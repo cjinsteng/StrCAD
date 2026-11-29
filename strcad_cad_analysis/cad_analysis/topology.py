@@ -19,7 +19,7 @@ from collections import defaultdict
 from .geometry import point_in_poly, dist_point_seg
 from .model import Member, Node, AnalysisResult, SRC_USER
 
-LINEAR = ("girder", "beam", "wall")
+LINEAR = ("girder", "beam", "wall", "masonry")
 
 
 # ============================================================================

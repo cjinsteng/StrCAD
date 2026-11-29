@@ -12,7 +12,7 @@ from .topology import build_topology
 from .postprocess import remove_wall_girders
 from .model import (KIND_KO, AnalysisResult, Member, TextItem, SRC_LABEL, SRC_INFERRED, SRC_DEFAULT)
 
-MEMBER_KINDS = ("column", "girder", "beam", "wall")
+MEMBER_KINDS = ("column", "girder", "beam", "wall", "masonry")
 
 
 def _ang_diff_deg(a, b):
@@ -22,7 +22,7 @@ def _ang_diff_deg(a, b):
 
 def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = None,
             infer_names: bool = True, build_nodes: bool = True,
-            wall_girder: bool = True, log=print) -> AnalysisResult:
+            wall_girder: bool = True, log=print, items=None) -> AnalysisResult:
     """roles: {layer: role}"""
     params = params or Params()
     res = AnalysisResult(layer_roles=dict(roles), source_file=dd.path)
@@ -32,19 +32,20 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
     geo = {"column": {"polygons": [], "lines": [], "circles": []},
            "girder": {"segments": [], "arcs": []},
            "beam": {"segments": [], "arcs": []},
-           "wall": {"segments": [], "arcs": []}}
+           "wall": {"segments": [], "arcs": []},
+           "masonry": {"segments": [], "arcs": []}}
     auto = {"segments": [], "arcs": [], "polygons": [], "lines": [], "circles": []}
     xs, ys = [], []
     col_cands = []          # closed outlines on wall/girder/beam layers (possible columns)
     for name, ld in dd.layers.items():
         role = roles.get(name, "ignore")
-        if role in ("wall", "girder", "beam"):
+        if role in ("wall", "girder", "beam", "masonry"):
             col_cands += [(pts, name) for pts in ld.polygons]
         if role == "column":
             geo["column"]["polygons"] += [(pts, name) for pts in ld.polygons]
             geo["column"]["lines"] += ld.line_segments
             geo["column"]["circles"] += [(cx, cy, r, name) for cx, cy, r in ld.circles]
-        elif role in ("girder", "beam", "wall"):
+        elif role in ("girder", "beam", "wall", "masonry"):
             geo[role]["segments"] += ld.segments
             geo[role]["arcs"] += ld.arcs
         elif role == "grid":
@@ -67,38 +68,8 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
       f"보선 {len(geo['beam']['segments'])}, 벽선 {len(geo['wall']['segments'])}")
 
     # ---- 1b. labels (read first: column marks help find columns) ----------------------------------------------------------
-    texts: list[TextItem] = []
-    text_role = {}
-    for name, ld in dd.layers.items():
-        role = roles.get(name, "ignore")
-        if role.endswith("_name") or role == "member_text":
-            texts += ld.texts
-            text_role[name] = role
-    uniq = list(dict.fromkeys(t.text for t in texts))
-    L(f"부재명 텍스트 {len(texts)}개 ({len(uniq)}종) 해석 중…")
-    lab = classify_labels(uniq, client, log=L)
-
-    items = []   # (TextItem, kind, name, w, d)
-    for t in texts:
-        role = text_role[t.layer]
-        info = lab.get(t.text)
-        if role == "member_text":
-            if not info or info["type"] not in MEMBER_KINDS:
-                continue
-            kind = info["type"]
-        else:
-            kind = role[:-5]
-            if info and info["type"] in MEMBER_KINDS and info["type"] != kind:
-                # layer says one thing, text says another: trust the layer, keep a note
-                pass
-        if info:
-            name, w, d = info["name"], info.get("width"), info.get("depth")
-        else:
-            s = t.text.strip()
-            if len(s) > 12:
-                continue
-            name, w, d = s, None, None
-        items.append((t, kind, name, w, d))
+    if items is None:
+        items = read_labels(dd, roles, client, log=L)
     res.texts = [it[0] for it in items]
 
     # ---- 2. columns on column layers; promote marked outlines on other layers
@@ -200,48 +171,7 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
     res.members = members
 
     # ---- 4. match labels to members ------------------------------------------
-    by_kind = defaultdict(list)
-    for m in members:
-        by_kind[m.kind].append(m)
-    assigned = defaultdict(list)    # member id -> [(name, w, d, dist)]
-    unmatched = 0
-    for t, kind, name, w, d in items:
-        best = _match(t, kind, by_kind)
-        cross = False
-        if best is None and kind in ("girder", "beam"):
-            other = "beam" if kind == "girder" else "girder"
-            best = _match(t, other, by_kind)
-            cross = best is not None
-        if best is None:
-            unmatched += 1
-            continue
-        m, dist = best
-        if cross:
-            m.notes.append(f"'{t.text}' 표기가 {'보' if kind == 'beam' else '거더'} 이름 레이어에 있으나 "
-                           f"형상은 {'거더' if kind == 'beam' else '보'} 레이어")
-        assigned[m.id].append((name, w, d, dist, t.text, kind))
-    for m in members:
-        got = assigned.get(m.id)
-        if not got:
-            continue
-        names = Counter(g[0] for g in got)
-        m.name = names.most_common(1)[0][0]
-        m.name_source = SRC_LABEL
-        m.labels = [g[4] for g in got]
-        lk = Counter(g[5] for g in got if g[0] == m.name).most_common(1)[0][0]
-        if m.auto and lk != m.kind and m.kind != "column" and lk != "column":
-            m.notes.append(f"표기 '{m.name}'에 따라 {KIND_KO[m.kind]}→{KIND_KO[lk]}로 변경")
-            m.kind = lk
-        if len(names) > 1:
-            m.notes.append("부재명 충돌: " + ", ".join(names))
-        for g in got:
-            if g[0] == m.name and (g[1] or g[2]):
-                if g[2]:
-                    m.depth = float(g[2])
-                if g[1] and m.kind != "column" and abs(g[1] - m.width) > 20:
-                    m.notes.append(f"표기폭 {g[1]} ≠ 도면폭 {m.width:.0f}")
-                break
-    L(f"부재명 매칭: {sum(1 for m in members if m.name)}개 부재 표기 확인, 미매칭 텍스트 {unmatched}개")
+    match_names(members, items, log=L)
 
     # ---- 5. inference ---------------------------------------------------------
     if infer_names:
@@ -269,6 +199,90 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
     return res
 
 
+def read_labels(dd: DrawingData, roles: dict, client=None, log=print):
+    """부재명 텍스트 → [(TextItem, kind, name, w, d)] (이름 레이어 / 혼합 레이어)."""
+    texts: list[TextItem] = []
+    text_role = {}
+    for name, ld in dd.layers.items():
+        role = roles.get(name, "ignore")
+        if role.endswith("_name") or role == "member_text":
+            texts += ld.texts
+            text_role[name] = role
+    uniq = list(dict.fromkeys(t.text for t in texts))
+    log(f"부재명 텍스트 {len(texts)}개 ({len(uniq)}종) 해석 중…")
+    lab = classify_labels(uniq, client, log=log)
+    items = []
+    for t in texts:
+        role = text_role[t.layer]
+        info = lab.get(t.text)
+        if role == "member_text":
+            if not info or info["type"] not in MEMBER_KINDS:
+                continue
+            kind = info["type"]
+        else:
+            kind = role[:-5]
+        if info:
+            name, w, d = info["name"], info.get("width"), info.get("depth")
+        else:
+            st = t.text.strip()
+            if len(st) > 12:
+                continue
+            name, w, d = st, None, None
+        items.append((t, kind, name, w, d))
+    return items
+
+
+def match_names(members, items, log=print, kinds=None):
+    """표기 텍스트를 가장 가까운 부재에 붙임 (kinds 를 주면 그 종류 부재만)."""
+    by_kind = defaultdict(list)
+    for m in members:
+        by_kind[m.kind].append(m)
+    assigned = defaultdict(list)    # member id -> [(name, w, d, dist)]
+    unmatched = 0
+    for t, kind, name, w, d in items:
+        if kinds and kind not in kinds:
+            continue
+        best = _match(t, kind, by_kind)
+        cross = False
+        if best is None and kind in ("girder", "beam"):
+            other = "beam" if kind == "girder" else "girder"
+            best = _match(t, other, by_kind)
+            cross = best is not None
+        if best is None and kind == "wall":
+            best = _match(t, "masonry", by_kind)
+        if best is None:
+            unmatched += 1
+            continue
+        m, dist = best
+        if cross:
+            m.notes.append(f"'{t.text}' 표기가 {'보' if kind == 'beam' else '거더'} 이름 레이어에 있으나 "
+                           f"형상은 {'거더' if kind == 'beam' else '보'} 레이어")
+        assigned[id(m)].append((name, w, d, dist, t.text, kind))
+    for m in members:
+        got = assigned.get(id(m))
+        if not got:
+            continue
+        names = Counter(g[0] for g in got)
+        m.name = names.most_common(1)[0][0]
+        m.name_source = SRC_LABEL
+        m.labels = [g[4] for g in got]
+        lk = Counter(g[5] for g in got if g[0] == m.name).most_common(1)[0][0]
+        if m.auto and lk != m.kind and m.kind != "column" and lk != "column" and lk in MEMBER_KINDS:
+            m.notes.append(f"표기 '{m.name}'에 따라 {KIND_KO[m.kind]}→{KIND_KO[lk]}로 변경")
+            m.kind = lk
+        if len(names) > 1:
+            m.notes.append("부재명 충돌: " + ", ".join(names))
+        for g in got:
+            if g[0] == m.name and (g[1] or g[2]):
+                if g[2]:
+                    m.depth = float(g[2])
+                if g[1] and m.kind != "column" and abs(g[1] - m.width) > 20:
+                    m.notes.append(f"표기폭 {g[1]} ≠ 도면폭 {m.width:.0f}")
+                break
+    log(f"부재명 매칭: {sum(1 for m in members if m.name)}개 부재 표기 확인, 미매칭 텍스트 {unmatched}개")
+    return unmatched
+
+
 def _ref_pt(m: Member):
     if m.kind == "column":
         return m.center
@@ -290,7 +304,7 @@ def _match(t: TextItem, kind: str, by_kind):
                 best = (m, d)
         return best
     cands = list(by_kind.get(kind, []))
-    for k in ("girder", "beam", "wall"):      # shape-recognised members: label may fix the type
+    for k in ("girder", "beam", "wall", "masonry"):      # shape-recognised members: label may fix the type
         if k != kind:
             cands += [x for x in by_kind.get(k, []) if x.auto]
     for m in cands:

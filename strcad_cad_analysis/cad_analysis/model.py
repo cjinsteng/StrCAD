@@ -8,12 +8,14 @@ import math
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
-KINDS = ("column", "girder", "beam", "wall")
-KIND_KO = {"column": "기둥", "girder": "거더", "beam": "보", "wall": "벽체"}
+KINDS = ("column", "girder", "beam", "wall", "masonry")
+KIND_KO = {"column": "기둥", "girder": "거더", "beam": "보", "wall": "벽체", "masonry": "조적벽"}
+VERT_KINDS = ("column", "wall", "masonry")       # 수직재 (단계 인식 1단계)
+HORZ_KINDS = ("girder", "beam")                  # 수평재 (단계 인식 2단계, 슬래브는 res.slabs)
 
 # Layer roles (what a layer holds)
 LAYER_ROLES = (
-    "column", "girder", "beam", "wall",                  # geometry
+    "column", "girder", "beam", "wall", "masonry",       # geometry
     "column_name", "girder_name", "beam_name", "wall_name",  # name text
     "member_text",                                        # mixed labels, decide by text
     "auto",                                               # geometry, member type decided by shape
@@ -21,7 +23,7 @@ LAYER_ROLES = (
     "ignore",
 )
 LAYER_ROLE_KO = {
-    "column": "기둥 형상", "girder": "거더 형상", "beam": "보 형상", "wall": "벽체 형상",
+    "column": "기둥 형상", "girder": "거더 형상", "beam": "보 형상", "wall": "벽체 형상", "masonry": "조적벽 형상",
     "column_name": "기둥 이름", "girder_name": "거더 이름", "beam_name": "보 이름",
     "wall_name": "벽체 이름", "member_text": "부재명 혼합", "auto": "형상 자동판별",
     "grid": "그리드", "ignore": "무시",
@@ -126,7 +128,7 @@ class Member:
                 return f"Ø{self.diameter:.0f}"
             s = f"{self.b:.0f}×{self.h:.0f}"
             return s + (" (비정형)" if self.shape == "polygon" else "")
-        if self.kind == "wall":
+        if self.kind in ("wall", "masonry"):
             return f"t={self.width:.0f}"
         if self.depth:
             return f"{self.width:.0f}×{self.depth:.0f}"
@@ -175,6 +177,8 @@ class AnalysisResult:
     bg_image: str = ""                                    # 배경 이미지 파일 (사진·스캔 도면, 도면 없이 현장조사)
     bg_rect: Optional[tuple] = None                       # 배경 이미지가 놓이는 도면 좌표 (x0, y0, x1, y1)
     sheet_uid: str = ""                                   # 휴대폰에서 만든 도면과 PC 분석을 잇는 고유값
+    slabs: list = field(default_factory=list)            # 슬래브 패널 [{id, name, polygon, center, area, t, src}]
+    src_type: str = ""                                    # 인식 원본 종류 dxf / pdf / jpg (단계 인식 스타일)
 
     def by_id(self) -> dict:
         return {m.id: m for m in self.members}

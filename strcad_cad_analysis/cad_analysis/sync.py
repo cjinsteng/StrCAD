@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, upd
 CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT,
     iw INTEGER, ih INTEGER, rect TEXT);
 """
-KIND_CODE = {"column": "c", "girder": "g", "beam": "b", "wall": "w"}
+KIND_CODE = {"column": "c", "girder": "g", "beam": "b", "wall": "w", "masonry": "w"}   # 조적벽은 휴대폰에선 벽으로
 
 
 def photo_uid(path):

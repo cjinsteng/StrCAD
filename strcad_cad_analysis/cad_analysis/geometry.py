@@ -25,6 +25,7 @@ class Params:
         "girder": (150.0, 2500.0),
         "beam": (100.0, 2000.0),
         "wall": (80.0, 1500.0),
+        "masonry": (50.0, 600.0),
     })
     ang_tol: float = 1.0 * DEG       # parallel tolerance for edge pairing
     min_overlap: float = 50.0        # mm, minimum overlap of paired edges
@@ -758,9 +759,10 @@ def extract_members(geo: dict, p: Params | None = None, log=None):
             m.notes.append(c["note"])
         members.append(m); nid += 1
 
-    groups = {}
-    arcs = {}
-    for kind in ("girder", "beam", "wall"):
+    groups = {"masonry": []}
+    arcs = {"masonry": []}
+    lin_kinds = [k for k in ("girder", "beam", "wall", "masonry") if k in geo]
+    for kind in lin_kinds:
         wmin, wmax = p.width_range[kind]
         pcs = _drop_inside_columns(pair_edges(geo[kind]["segments"], wmin, wmax, p), cols)
         groups[kind] = group_pieces(pcs, kind, p)
@@ -785,13 +787,15 @@ def extract_members(geo: dict, p: Params | None = None, log=None):
         "beam": [(g, 1) for g in groups["girder"]] + [(g, 1) for g in groups["wall"]]
                 + [(g, 2) for g in groups["beam"]],
         "wall": [(g, 1) for g in groups["wall"]] + [(g, 1) for g in groups["girder"]],
+        "masonry": [(g, 1) for g in groups["wall"]] + [(g, 1) for g in groups["girder"]]
+                   + [(g, 1) for g in groups["masonry"]],
     }
-    for kind in ("girder", "beam", "wall"):
+    for kind in ("girder", "beam", "wall", "masonry"):
         for g in groups[kind]:
             sup = _supports_for(g, cols, support_strips[kind], ext=max(1500.0, g.width * 3))
-            spans = split_group(g, sup, split_at_supports=(kind != "wall"), p=p)
+            spans = split_group(g, sup, split_at_supports=(kind not in ("wall", "masonry")), p=p)
             for (c0, c1, l0, l1) in spans:
-                if l1 - l0 < max(p.min_span, g.width * (0.9 if kind == "wall" else 0.0)):
+                if l1 - l0 < max(p.min_span, g.width * (0.9 if kind in ("wall", "masonry") else 0.0)):
                     continue
                 m = Member(nid, kind, layer=g.layer, width=round(g.width, 1),
                            p1=g.pt(c0), p2=g.pt(c1), c1=g.pt(l0), c2=g.pt(l1),

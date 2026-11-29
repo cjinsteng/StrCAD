@@ -54,6 +54,7 @@ KIND_KEYS = (("girder", ("GIRDER", "GIRD", "거더", "큰보")),
              ("column", ("COLUMN", "COL", "기둥")),
              ("wall", ("WALL", "벽")),
              ("beam", ("BEAM", "작은보", "보")))
+MASONRY_KEYS = ("조적", "벽돌", "BRICK", "BLOCK", "BLK", "CMU", "MASONRY", "MAS-", "MAS_")
 NAME_RE_LAYER = re.compile(r"([-_ ](N|NM|NAME|NO|TXT|TEXT|TAG|MARK|MK)$)|NAME|부재명|명칭")
 
 
@@ -67,6 +68,8 @@ def rule_layer_role(summary: dict) -> str:
         return "ignore"
     if any(k in u for k in GRID_KEYS):
         return "grid"
+    if any(k in u for k in MASONRY_KEYS) and n_geo > 0 and n_text < n_geo:
+        return "masonry"
     kind = next((k for k, keys in KIND_KEYS if any(x in u for x in keys)), None)
     is_name = bool(NAME_RE_LAYER.search(u)) or (n_text > 0 and n_text >= n_geo)
     if kind:
@@ -93,11 +96,12 @@ For each layer decide its role. Allowed roles:
 - girder: edge lines of girders (큰보, 거더, G1/TG1 ...) - long parallel line pairs
 - beam: edge lines of beams (작은보, 보, B1 ...) - long parallel line pairs
 - wall: edge lines of structural (bearing/shear) walls (내력벽, 전단벽, 옹벽)
+- masonry: edge lines of masonry walls (조적벽, 벽돌, 블록, CMU)
 - column_name, girder_name, beam_name, wall_name: text layers holding member marks of that type (e.g. layer "COL-N" with texts C1, C2)
 - member_text: text layer that mixes member marks of several types (C1, G1, B1 together)
 - grid: grid / centre lines (통심선, X1, Y1 axes)
 - ignore: anything else - dimensions, hatch, slab marks, title block, architecture, parking, furniture,
-  NON-bearing walls (비내력벽, 조적, 경량), layers marked 출력금지, lower/upper floor framing (하부골조, 상부)
+  light partitions (경량, 석고), layers marked 출력금지, lower/upper floor framing (하부골조, 상부)
 Use the layer name, entity counts, median line length and sample texts. Korean abbreviations: C=기둥, G=큰보, B=작은보, W=벽, S=슬래브.
 Return JSON: {"layers":[{"name":"<exact layer name>","role":"<role>"}]} covering every layer given."""
 
@@ -185,7 +189,7 @@ def classify_labels(texts: list, client: OllamaClient | None, log=print):
 def fallback_auto(summaries: list, roles: dict) -> dict:
     """If no layer was recognised as member geometry, geometry-heavy layers
     (not obviously non-structural) are switched to shape recognition."""
-    geo_roles = ("column", "girder", "beam", "wall", "auto")
+    geo_roles = ("column", "girder", "beam", "wall", "masonry", "auto")
     if any(r in geo_roles for r, _src in roles.values()):
         return roles
     out = dict(roles)

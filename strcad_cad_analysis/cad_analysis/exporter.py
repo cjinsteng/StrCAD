@@ -43,8 +43,24 @@ def to_rows(members, cs=None):
     return rows
 
 
-def export_csv(path, members, cs=None):
-    rows = to_rows(members, cs)
+def slab_rows(slabs, cs=None):
+    rows = []
+    for sl in slabs or []:
+        cx, cy = sl["center"]
+        row = {"ID": f"S{sl['id']}", "종류": "슬래브", "부재명": sl.get("name", ""),
+               "이름근거": {"label": "도면 표기", "user": "사용자 수정"}.get(sl.get("src"), "미표기"),
+               "크기": f"t={sl['t']}" if sl.get("t") else "", "폭(b/B/t)": sl.get("t"),
+               "면적(㎡)": sl.get("area"), "X1": _r(cx), "Y1": _r(cy),
+               "꼭짓점": " ".join(f"({x:.0f},{y:.0f})" for x, y in sl["polygon"])}
+        if cs:
+            lx, ly = cs.to_local(cx, cy)
+            row.update({"x1_국부": _r(lx), "y1_국부": _r(ly)})
+        rows.append(row)
+    return rows
+
+
+def export_csv(path, members, cs=None, slabs=None):
+    rows = to_rows(members, cs) + slab_rows(slabs, cs)
     keys = []
     for r in rows:
         for k in r:
@@ -67,10 +83,11 @@ def export_json(path, result, cs=None):
         json.dump(data, f, ensure_ascii=False, indent=1)
 
 
-LAYERS = {"column": ("CL-COLUMN", 1), "girder": ("CL-GIRDER", 5), "beam": ("CL-BEAM", 3), "wall": ("CL-WALL", 8)}
+LAYERS = {"column": ("CL-COLUMN", 1), "girder": ("CL-GIRDER", 5), "beam": ("CL-BEAM", 3), "wall": ("CL-WALL", 8),
+          "masonry": ("CL-MASONRY", 30)}
 
 
-def export_dxf(path, members, text_height=250.0):
+def export_dxf(path, members, text_height=250.0, slabs=None):
     doc = ezdxf.new("R2004")
     doc.header["$DWGCODEPAGE"] = "ANSI_949"
     doc.encoding = "cp949"
@@ -80,6 +97,13 @@ def export_dxf(path, members, text_height=250.0):
     doc.layers.add("CL-NAME", color=2)
     doc.layers.add("CL-OUTLINE", color=9)
     msp = doc.modelspace()
+    if slabs:
+        doc.layers.add("CL-SLAB", color=40)
+        for sl in slabs:
+            msp.add_lwpolyline(sl["polygon"], close=True, dxfattribs={"layer": "CL-SLAB"})
+            t = msp.add_text(f"{sl.get('name') or 'S?'} {sl.get('area', 0):.1f}m2", height=text_height,
+                             dxfattribs={"layer": "CL-SLAB"})
+            t.set_placement(sl["center"], align=ezdxf.enums.TextEntityAlignment.MIDDLE_CENTER)
     for m in members:
         lay = LAYERS[m.kind][0]
         label = f"{m.name or '?'} {m.size_text()}"

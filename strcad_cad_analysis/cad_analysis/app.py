@@ -38,9 +38,12 @@ from .ollama_client import OllamaClient, OllamaError
 from .region import detect_plans, crop, robust_extents
 from . import theme as TH
 from . import sheets as SH
+from .stage_ui import StageMixin
+from .staged import STYLE_KO
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".pdf")
-COLORS = {"column": "#d62828", "girder": "#1d4ed8", "beam": "#15803d", "wall": "#374151"}
+COLORS = {"column": "#d62828", "girder": "#1d4ed8", "beam": "#15803d", "wall": "#374151", "masonry": "#b45309"}
+ALL_KINDS = ("column", "girder", "beam", "wall", "masonry")
 SEL = TH.ORANGE
 BG = "#ffffff"
 FONT = TH.FONT
@@ -72,7 +75,33 @@ SV_HELP = {
     "delete": "삭제할 검측위치(번호 원)를 클릭 (Ctrl+Z로 되돌리기)",
 }
 
-HELP_USAGE = """[PDF 도면]
+HELP_USAGE = """[메뉴 구성 (v2.32)]
+· 파일: 도면(새 프로젝트 / 기존 프로젝트 불러오기) · DB(저장 Ctrl+S / 다른 이름 저장) · 내보내기(엑셀 CSV / 중심선 DXF / GEN txt)
+· 구조도면 분석: 도면(빈 도면 / DXF / PDF / 사진 열기) · 분석(종류 · 레이어 파악·분석 · 영역 선택 · 분석 시작)
+                · 후처리(부재네임 수정 / 🧱 Member 편집 도구) · AI 검토 모델
+· 건축도면 분석 · 일람표 분석(부재리스트) · 현장조사 · 도움말
+· 보기(부재 종류·원도면선·절점 표시, 전체보기, 좌표계)는 화면 아래 줄의 '👁 보기 ▾'
+
+[구조도면 단계 인식]
+1. 구조도면 분석 › 도면에서 DXF / PDF / 사진을 엽니다. 종류(인식 스타일)는 파일에 맞게 자동으로 정해집니다.
+   - DXF: 레이어·벡터 좌표 그대로 (허용오차 작게)
+   - PDF: CAD에서 내보낸 PDF는 벡터 선을 그대로 읽고, 선 색·굵기가 같은 것끼리 '레이어'로 묶습니다
+          (레이어 매핑 창에 색 견본이 보임 → 파랑=거더, 초록=보 처럼 지정). 스캔 PDF는 그림으로 인식.
+   - 사진: 네 모서리를 맞춰 펴고 선을 찾습니다 (허용오차 크게).
+2. 🗂 레이어 파악·분석: 레이어 역할을 먼저 확인·확정 (같은 이름/색 레이어는 다음에도 기억). 생략하면 분석 시작 때 물어봅니다.
+3. ⬚ 영역 선택 → ▶ 분석 시작
+4. ① 수직재(기둥·벽·조적) 확인 화면
+   - 색칠 = 수직재, 연회색 = 수평재로 인식된 것. 부재를 클릭하면 종류 변경/삭제 메뉴 (연회색 → 수직재로 변경 가능)
+   - 도면에서 드래그 = 재인식 영역. 오른쪽 목록에서 영역마다 기둥/벽/조적 체크(여러 개 가능) → 🔄 재인식
+     (그 영역의 선만으로 다시 찾아 기존 것을 바꿈 · '무시 레이어 선까지 포함'은 레이어가 엉망일 때)
+   - ↶ 되돌리기, Delete = 선택 삭제
+5. [수평재 인식 ▶] → ② 수평재(거더·보·슬래브) 확인 화면 — 확정한 수직재를 지점으로 다시 찾습니다.
+   슬래브는 보·벽 중심선으로 둘러싸인 칸이고, 칸 안의 S1/FS2 표기를 이름으로 씁니다. 칸 클릭 = 이름 변경/삭제.
+   같은 방법으로 클릭 변경, 드래그 영역(큰보/작은보/슬래브) 재인식.
+6. [다음 ▶] → ③ 절점(노드) 공유 · 중심선 생성 → 결과 화면. 후처리 › 🧱 Member 로 이동·추가·삭제, ✎ 부재네임 수정으로
+   같은 이름·크기 묶음 이름 바꾸기 / 찾아 바꾸기. 내보내기(CSV·DXF)에 슬래브도 포함됩니다.
+
+[PDF 도면]
 · 파일 › 열기 또는 현장조사 › 📷 새 조사 도면 › '사진·PDF 선택'에서 PDF를 고름 → 쪽 번호 · 축척(1/N) 선택
   - 용지 크기를 PDF에서 읽어 실제 치수가 자동으로 맞음 (축척 맞추기 불필요)
   - '배경으로' 또는 '부재 인식' (CAD PDF는 부재명 글자를 그대로 읽음, 스캔 PDF는 '영역 지정' 권장)
@@ -88,7 +117,7 @@ HELP_USAGE = """[PDF 도면]
   - 빈 도면(격자): 가로·세로(m)를 정하면 1 m 격자 위에 검측위치·스케치를 기록
   - 사진·이미지를 배경으로: 도면 사진/스캔/캡처를 깔고 그 위에 기록 (비스듬히 찍었으면 네 모서리를 맞춰 반듯하게)
   - 종이 도면 사진 → 부재 인식: 기둥(사각형)·보/벽(평행선)·부재명(G1, B1, C1 …)을 찾아 후보로 만듦.
-    결과는 사진을 배경으로 띄운 채 편집 탭에서 고치세요. (파일 › DXF 열기에서 사진을 골라도 같음)
+    결과는 사진을 배경으로 띄운 채 구조도면 분석 › 🧱 Member 에서 고치세요. (파일 › DXF 열기에서 사진을 골라도 같음)
 · 📏 축척 맞추기: 길이를 아는 두 점(그리드 간격 등)을 클릭하고 실제 길이(m)를 넣으면 전체 축척이 맞춰집니다.
 · 휴대폰에서도 '＋ 새 조사 (DXF 없이)'로 바로 시작할 수 있고, PC로 가져오면 새 도면으로 추가됩니다.
 · Ctrl+S = 저장 (입력 중인 현장조사 항목도 함께 저장)
@@ -131,8 +160,8 @@ HELP_USAGE = """[PDF 도면]
 - 그리드 번호(X1, Y3 …)를 읽어 기둥 이름을 'X2-Y3'처럼 붙입니다.
 - '기둥열 사이 거더 추정'을 켜면 같은 그리드선 위 이웃 기둥 사이에 거더를 추정해서 넣습니다(확인 필요).
 
-[편집 탭]
-- 도구: 선택 / 이동 / 기둥 추가 / 선부재 추가 / 삭제 (편집 탭이 열려 있을 때만 동작)
+[🧱 Member 편집 (구조도면 분석 › 후처리)]
+- 도구: 선택 / 이동 / 기둥 추가 / 선부재 추가 / 삭제 (Member 도구줄이 열려 있을 때만 동작)
 - 객체 스냅(F3): 절점·끝점·중간점·교차점·수직·근접·그리드·부재 위. 원도면 선의 점에 스냅됩니다.
 - 절점 위에 다른 절점을 놓으면 합쳐지고(공유), 부재 위에 놓으면 T접합이 됩니다.
 
@@ -176,7 +205,7 @@ HELP_KEYS = """마우스
 """
 
 
-class CadAnalysisApp:
+class CadAnalysisApp(StageMixin):
     def __init__(self, root: tk.Misc):
         self.root = root
         self.cfg = S.load()
@@ -224,6 +253,7 @@ class CadAnalysisApp:
             pass
         TH.apply(root)
         TH.set_icon(root)
+        self._stage_init()
         self._build()
         self._poll()
         self.root.after(200, self._refresh_models)
@@ -239,7 +269,9 @@ class CadAnalysisApp:
 
     # ======================================================================= UI
     def _build(self):
-        self.show = {k: tk.BooleanVar(value=True) for k in ("column", "girder", "beam", "wall")}
+        self.show = {k: tk.BooleanVar(value=True) for k in ALL_KINDS}
+        self.show_slab = tk.BooleanVar(value=True)
+        self.member_mode = tk.BooleanVar(value=False)
         self.show_bg = tk.BooleanVar(value=True)
         self.show_grid = tk.BooleanVar(value=True)
         self.show_names = tk.BooleanVar(value=True)
@@ -279,20 +311,28 @@ class CadAnalysisApp:
         self.rb = ttk.Notebook(self.root)
         self.rb.pack(fill="x", padx=0, pady=(0, 0))
         tabs = {}
-        for key, title in (("file", "파일"), ("view", "보기"), ("edit", "편집"), ("struct", "구조도면 분석"),
-                           ("arch", "건축도면 분석"), ("survey", "현장조사"), ("help", "도움말")):
+        for key, title in (("file", "파일"), ("struct", "구조도면 분석"), ("arch", "건축도면 분석"),
+                           ("sched", "일람표 분석"), ("survey", "현장조사"), ("help", "도움말")):
             f = ttk.Frame(self.rb, padding=(6, 6))
             self.rb.add(f, text=f"  {title}  ")
             tabs[key] = f
         self.tabs = tabs
         self.rb.bind("<<NotebookTabChanged>>", self._tab_changed)
         self._rib_file(tabs["file"])
-        self._rib_view(tabs["view"])
-        self._rib_edit(tabs["edit"])
         self._rib_struct(tabs["struct"])
         self._rib_arch(tabs["arch"])
+        self._rib_sched(tabs["sched"])
         self._rib_survey(tabs["survey"])
         self._rib_help(tabs["help"])
+        # 🧱 Member (부재 편집) 도구줄 — 후처리 › Member 를 누르면 리본 아래에 펼쳐짐
+        self.edit_bar = tk.Frame(self.root, bg=TH.PANEL, highlightthickness=1, highlightbackground=TH.ORANGE)
+        hdr = tk.Frame(self.edit_bar, bg=TH.ORANGE)
+        hdr.pack(side="left", fill="y")
+        tk.Label(hdr, text="🧱\nMember\n편집", bg=TH.ORANGE, fg="white", font=(TH.FAM, 9, "bold")).pack(padx=6, pady=4)
+        ttk.Button(hdr, text="✕ 닫기", width=7, command=lambda: self.toggle_member(False)).pack(padx=4, pady=(0, 4))
+        eb = ttk.Frame(self.edit_bar, padding=(4, 4))
+        eb.pack(side="left", fill="x")
+        self._rib_edit(eb)
 
         pw = ttk.PanedWindow(self.root, orient="horizontal")
         pw.pack(fill="both", expand=True)
@@ -305,6 +345,7 @@ class CadAnalysisApp:
         self.cv.pack(fill="both", expand=True)
         bar = ttk.Frame(left)
         bar.pack(fill="x")
+        self._build_view_menu(bar)
         self.coord_lbl = ttk.Label(bar, text="", anchor="w", font=("Consolas", 9))
         self.coord_lbl.pack(side="left", fill="x", expand=True)
         self.os_lbl = ttk.Label(bar, text="", anchor="e", font=FONT)
@@ -330,6 +371,7 @@ class CadAnalysisApp:
         self.info_box = ttk.Frame(right)
         self.info_box.pack(fill="both", expand=True)
         self._build_info(self.info_box)
+        self._build_stage_panel(right)
         self._build_sv_panel(right)
         self._build_sv_strip(left)
 
@@ -380,43 +422,40 @@ class CadAnalysisApp:
 
     def _rib_file(self, p):
         g = self._grp(p, "도면")
-        self._big(g, "📂\nDXF 열기", self.open_file, accent=True)
-        self._big(g, "⬚\n영역 선택", self.back_to_preview)
-        self._big(g, "▶\n구조도면\n분석 시작", lambda: self.start_analysis("struct"), 9)
-        self._big(g, "▶\n건축도면\n분석 시작", lambda: self.start_analysis("arch"), 9)
+        self._big(g, "🆕\n새\n프로젝트", self.new_project, 8, accent=True)
+        self._big(g, "📁\n기존 프로젝트\n불러오기", self.open_db, 11)
         g = self._grp(p, "DB")
-        self._big(g, "💾\n저장", self.save_db)
-        self._big(g, "💾\n다른 이름", lambda: self.save_db(as_new=True))
-        self._big(g, "📁\n불러오기", self.open_db)
+        self._big(g, "💾\n저장\n(Ctrl+S)", self.save_db, 8)
+        self._big(g, "💾\n다른 이름\n저장", lambda: self.save_db(as_new=True), 8)
         g = self._grp(p, "내보내기")
-        self._big(g, "📊\nCSV(엑셀)", lambda: self.export("csv"))
-        self._big(g, "{ }\nJSON", lambda: self.export("json"))
-        self._big(g, "📐\n중심선 DXF", lambda: self.export("dxf"), w=11)
-        g = self._grp(p, "창")
-        self._big(g, "✖\n닫기", self._on_close)
+        self._big(g, "📊\n엑셀\n(CSV)", lambda: self.export("csv"), 7)
+        self._big(g, "📐\n중심선\n(DXF)", lambda: self.export("dxf"), 7)
+        self._big(g, "📄\nGEN\n(txt)", self.export_gen, 7)
 
-    def _rib_view(self, p):
-        g = self._grp(p, "부재")
-        for i, k in enumerate(("column", "girder", "beam", "wall")):
-            ttk.Checkbutton(g, text=KIND_KO[k], variable=self.show[k], command=self.redraw).grid(
-                row=i % 2, column=i // 2, sticky="w", padx=4)
-        g = self._grp(p, "표시")
-        items = (("원도면선", self.show_bg), ("그리드", self.show_grid), ("기둥외곽", self.show_outline),
-                 ("부재명", self.show_names), ("절점", self.show_nodes), ("검측위치", self.show_survey),
-                 ("스케치", self.show_sketch), ("배경 사진", self.show_photo))
-        for i, (t, v) in enumerate(items):
-            ttk.Checkbutton(g, text=t, variable=v, command=self.redraw).grid(row=i % 2, column=i // 2, sticky="w",
-                                                                           padx=4)
-        g = self._grp(p, "화면")
-        self._big(g, "⛶\n전체보기", self.fit)
-        self._big(g, "＋\n확대", lambda: self._zoom_at(self.cv.winfo_width() / 2, self.cv.winfo_height() / 2, 1.5), 6)
-        self._big(g, "－\n축소", lambda: self._zoom_at(self.cv.winfo_width() / 2, self.cv.winfo_height() / 2, 1 / 1.5),
-                  6)
-        g = self._grp(p, "좌표")
-        self._big(g, "📐\n좌표계", self.coord_dialog)
-        g = self._grp(p, "범례")
-        ttk.Label(g, font=FONT, foreground="#555", justify="left",
-                  text="실선 = 도면 표기 이름   점선 = 추정/미표기\n◆ = 형상판별   ■ 공유절점  ◇ T접합  □ 자유단").pack()
+    def _build_view_menu(self, bar):
+        """보기 (부재 표시·원도면선·화면) — 화면 아래 줄의 👁 보기 ▾ 에서 언제든."""
+        mb = ttk.Menubutton(bar, text="👁 보기 ▾", direction="above")
+        mn = tk.Menu(mb, tearoff=0)
+        mb["menu"] = mn
+        for k in ALL_KINDS:
+            mn.add_checkbutton(label=KIND_KO[k], variable=self.show[k], command=self.redraw)
+        mn.add_checkbutton(label="슬래브", variable=self.show_slab, command=self.redraw)
+        mn.add_separator()
+        for t, v in (("원도면선", self.show_bg), ("그리드", self.show_grid), ("기둥외곽", self.show_outline),
+                     ("부재명", self.show_names), ("절점", self.show_nodes), ("검측위치", self.show_survey),
+                     ("스케치", self.show_sketch), ("배경 사진", self.show_photo)):
+            mn.add_checkbutton(label=t, variable=v, command=self.redraw)
+        mn.add_separator()
+        mn.add_command(label="⛶ 전체보기", command=self.fit)
+        mn.add_command(label="＋ 확대", command=lambda: self._zoom_at(self.cv.winfo_width() / 2,
+                                                                    self.cv.winfo_height() / 2, 1.5))
+        mn.add_command(label="－ 축소", command=lambda: self._zoom_at(self.cv.winfo_width() / 2,
+                                                                    self.cv.winfo_height() / 2, 1 / 1.5))
+        mn.add_command(label="📐 좌표계…", command=self.coord_dialog)
+        mn.add_separator()
+        mn.add_command(label="범례: 실선 = 도면 표기 이름 · 점선 = 추정/미표기 · ◆ = 형상판별", state="disabled")
+        mb.pack(side="left", padx=(4, 8))
+        ttk.Button(bar, text="⛶", width=3, command=self.fit).pack(side="left")
 
     def _rib_edit(self, p):
         g = self._grp(p, "도구")
@@ -427,7 +466,7 @@ class CadAnalysisApp:
         ttk.Label(g, text="선부재").grid(row=0, column=0, sticky="w")
         self.new_kind = tk.StringVar(value=KIND_KO["girder"])
         ttk.Combobox(g, textvariable=self.new_kind, state="readonly", width=6,
-                     values=[KIND_KO[k] for k in ("girder", "beam", "wall")]).grid(row=0, column=1, sticky="w")
+                     values=[KIND_KO[k] for k in ("girder", "beam", "wall", "masonry")]).grid(row=0, column=1, sticky="w")
         ttk.Label(g, text="폭/두께").grid(row=0, column=2, sticky="w", padx=(6, 0))
         self.new_w = tk.StringVar(value="400")
         ttk.Entry(g, textvariable=self.new_w, width=6).grid(row=0, column=3, sticky="w")
@@ -463,26 +502,34 @@ class CadAnalysisApp:
         self.tool_help.pack()
 
     def _rib_struct(self, p):
-        g = self._grp(p, "1. 영역 → 분석")
-        self._big(g, "⬚\n영역 선택", self.back_to_preview, 8)
-        self._big(g, "▶\n분석 시작", lambda: self.start_analysis("struct"), 9, accent=True)
-        self._big(g, "🗂\n레이어\n매핑", self.show_layers, 7)
-        self._big(g, "↻\n다시 분석", self.reanalyze, 8)
+        g = self._grp(p, "도면")
+        self._big(g, "⬜\n빈 도면\n열기", self.open_blank, 7)
+        self._big(g, "📂\nDXF\n열기", self.open_dxf, 6, accent=True)
+        self._big(g, "📄\nPDF\n열기", self.open_pdf, 6)
+        self._big(g, "📷\n사진\n열기", self.open_photo, 6)
+        g = self._grp(p, "분석")
+        kf = ttk.Frame(g)
+        kf.pack(side="left", padx=(2, 6), fill="y")
+        ttk.Label(kf, text="종류 (인식 스타일)", font=(TH.FAM, 8)).pack(anchor="w")
+        ttk.Combobox(kf, textvariable=self.src_style, state="readonly", width=17,
+                     values=list(STYLE_KO.values())).pack(anchor="w")
+        ttk.Checkbutton(kf, text="미표기 이름 추정", variable=self.infer, command=self._save_cfg).pack(anchor="w")
+        ttk.Checkbutton(kf, text="WallGirder 자동 정리", variable=self.wg_var, command=self._save_cfg).pack(anchor="w")
+        self._big(g, "🗂\n레이어\n파악·분석", self.struct_layers, 8)
+        self._big(g, "⬚\n영역\n선택", self.back_to_preview, 6)
+        self._big(g, "▶\n분석\n시작", lambda: self.start_analysis("struct"), 6, accent=True)
+        g = self._grp(p, "후처리")
+        self._big(g, "✎\n부재네임\n수정", self.name_editor, 8)
+        self.member_btn = self._big(g, "🧱\nMember", lambda: self.toggle_member(), 7)
+        self._big(g, "⛓\n절점\n다시연결", self.rebuild_nodes, 7)
+        self._big(g, "▤\nWall\nGirder", self.wall_girder_cleanup, 6)
+        g = self._grp(p, "AI 검토 모델")
+        self._big(g, "🤖\nAI 검토\n실행", self.ai_review, 7)
         opt = ttk.Frame(g)
         opt.pack(side="left", padx=4)
-        ttk.Checkbutton(opt, text="미표기 이름 추정", variable=self.infer, command=self._save_cfg).pack(anchor="w")
-        ttk.Checkbutton(opt, text="WallGirder 자동 정리", variable=self.wg_var, command=self._save_cfg).pack(anchor="w")
-        g = self._grp(p, "2. AI 2차 검토")
-        self._big(g, "🤖\n2차 검토\n실행", self.ai_review, 9)
-        opt = ttk.Frame(g)
-        opt.pack(side="left", padx=4)
-        ttk.Checkbutton(opt, text="분석 후 자동 실행", variable=self.auto_review, command=self._save_cfg).pack(anchor="w")
         ttk.Checkbutton(opt, text="레이어 역할 검증", variable=self.rv_layers, command=self._save_cfg).pack(anchor="w")
         ttk.Checkbutton(opt, text="거더 끝 기둥 추정", variable=self.rv_cols, command=self._save_cfg).pack(anchor="w")
-        g = self._grp(p, "후처리")
-        self._big(g, "▤\nWallGirder\n정리", self.wall_girder_cleanup, 10)
-        self._big(g, "⛓\n절점 다시\n연결", self.rebuild_nodes, 9)
-        self._ollama_group(p)
+        self._ollama_fields(g)
 
     def _rib_arch(self, p):
         g = self._grp(p, "1. 영역 → 분석")
@@ -503,6 +550,9 @@ class CadAnalysisApp:
                         command=self._save_cfg).grid(row=1, column=3, sticky="w", padx=(10, 0))
         ttk.Spinbox(g, from_=200, to=1200, increment=50, textvariable=self.ar_gw, width=5,
                     command=self._save_cfg).grid(row=1, column=4, sticky="w")
+        g = self._grp(p, "후처리")
+        self._big(g, "✎\n부재네임\n수정", self.name_editor, 8)
+        self._big(g, "🧱\nMember", lambda: self.toggle_member(), 7)
         g = self._grp(p, "2. AI 2차 검토")
         self._big(g, "🤖\n2차 검토\n실행", self.ai_review, 9)
         ttk.Checkbutton(g, text="분석 후\n자동 실행", variable=self.auto_review, command=self._save_cfg).pack(
@@ -510,20 +560,34 @@ class CadAnalysisApp:
         self._ollama_group(p)
 
     def _ollama_group(self, p):
+        g = self._grp(p, "Ollama")
+        self._ollama_fields(g)
+
+    def _ollama_fields(self, g):
         if not hasattr(self, "model_cbs"):
             self.model_cbs, self.ai_states = [], []
-        g = self._grp(p, "Ollama")
-        ttk.Checkbutton(g, text="사용", variable=self.use_ai, command=self._save_cfg).grid(row=0, column=0, sticky="w")
-        st = ttk.Label(g, text="●", foreground="#999")
+        f = ttk.Frame(g)
+        f.pack(side="left", padx=2)
+        ttk.Checkbutton(f, text="Ollama", variable=self.use_ai, command=self._save_cfg).grid(row=0, column=0, sticky="w")
+        st = ttk.Label(f, text="●", foreground="#999")
         st.grid(row=0, column=1, sticky="w")
         self.ai_states.append(st)
-        ttk.Entry(g, textvariable=self.host, width=24).grid(row=0, column=2, columnspan=2, sticky="w")
-        ttk.Label(g, text="모델").grid(row=1, column=0, sticky="w")
-        cb = ttk.Combobox(g, textvariable=self.model, width=20)
+        ttk.Entry(f, textvariable=self.host, width=22).grid(row=0, column=2, columnspan=2, sticky="w")
+        ttk.Label(f, text="모델").grid(row=1, column=0, sticky="w")
+        cb = ttk.Combobox(f, textvariable=self.model, width=18)
         cb.grid(row=1, column=1, columnspan=2, sticky="w")
         cb.bind("<<ComboboxSelected>>", lambda e: self._save_cfg())
         self.model_cbs.append(cb)
-        ttk.Button(g, text="⟳", width=3, command=self._refresh_models).grid(row=1, column=3, sticky="w")
+        ttk.Button(f, text="⟳", width=3, command=self._refresh_models).grid(row=1, column=3, sticky="w")
+
+    def _rib_sched(self, p):
+        g = self._grp(p, "부재리스트")
+        self._big(g, "📋\n부재\n리스트", lambda: self.toggle_schedule(), 8, accent=True)
+        g = self._grp(p, "일람표 분석")
+        ttk.Label(g, font=(TH.FAM, 9), foreground="#555", justify="left", wraplength=520,
+                  text="구조 일람표(기둥·보·슬래브·벽 리스트) DXF/PDF 를 읽어 부재리스트의 설계 단면을 채우는 기능은\n"
+                       "다음 단계에서 추가됩니다. 지금은 📋 부재리스트에서 도면 추정값 확인·직접 입력이 가능합니다.").pack(
+            side="left", padx=6)
 
     def _rib_survey(self, p):
         g = self._grp(p, "검측 도구")
@@ -592,7 +656,7 @@ class CadAnalysisApp:
         ttk.Label(kf, text="종류", foreground="#555", font=FONT, width=11).pack(side="left")
         self.kind_var = tk.StringVar()
         self.kind_cb = ttk.Combobox(kf, textvariable=self.kind_var, state="disabled", width=8,
-                                    values=[KIND_KO[k] for k in ("column", "girder", "beam", "wall")])
+                                    values=[KIND_KO[k] for k in ALL_KINDS])
         self.kind_cb.pack(side="left")
         self.kind_cb.bind("<<ComboboxSelected>>", self._kind_changed)
         self.kind_note = ttk.Label(kf, text="", foreground="#888", font=FONT)
@@ -741,6 +805,11 @@ class CadAnalysisApp:
                                else "도면을 열거나 DB에서 불러오세요")
 
     def _confirm_discard(self):
+        if self.mode == "stage" and self.st:
+            if not messagebox.askyesno("단계 인식", "단계 인식 중인 결과가 사라집니다. 계속할까요?", parent=self.root):
+                return False
+            self._stage_close()
+            return True
         if hasattr(self, "_sv_edit") and not self._sv_guard():
             return False
         if not self.dirty:
@@ -788,7 +857,11 @@ class CadAnalysisApp:
             return dd, plans
 
         def done(r):
+            self._stage_close()
+            self._pre_bg = None
+            self.set_style("dxf")
             self.dd, self.plans = r
+            self._roles, self._roles_ok = {}, False
             self.res, self.members, self.sel = None, [], None
             self.db_id, self.db_name = None, ""
             self.region, self.region_label, self.sub = None, "", None
@@ -808,6 +881,11 @@ class CadAnalysisApp:
 
     def back_to_preview(self):
         if self.mode == "preview":
+            return
+        if self.mode == "stage":
+            self.stage_back() if self.stage == "vert" else (
+                messagebox.askyesno("영역 선택", "단계 인식을 끝내고 영역 선택으로 돌아갈까요?", parent=self.root)
+                and (self._stage_close(), setattr(self, "mode", "preview"), self.fit()))
             return
         if self.dd is None:
             path = self.res.source_file if self.res else ""
@@ -880,10 +958,22 @@ class CadAnalysisApp:
         sub = self.sub
         part = self.ar_part.get()
         mem = self.cfg.get(self._mem_key(kind), {})
+        style = self.style_key()
+        if kind == "struct" and getattr(self, "_roles_ok", False) and all(k in self._roles for k in sub.layers):
+            self.log("레이어 역할: 🗂 레이어 파악에서 확인한 매핑 사용 → ① 수직재 인식")
+            self.stage_start({k: v[0] for k, v in self._roles.items()})
+            return
 
         def work():
             self.log(f"{'Ollama(' + client.model + ')' if client else '규칙'}로 레이어 분류 중…")
             sums = sub.layer_summaries()
+            if kind == "struct" and style in ("pdf", "jpg"):
+                from . import pdf_vector as PV
+                roles = PV.raster_roles(sub) if any(n.startswith("사진_") for n in sub.layers) else PV.guess_roles(sub)
+                for k in roles:
+                    if k in mem and mem[k] in LAYER_ROLES:
+                        roles[k] = (mem[k], "저장됨")
+                return roles
             if kind == "arch":
                 roles = classify_arch_layers(sums, client, part, log=self.log)
             else:
@@ -903,12 +993,59 @@ class CadAnalysisApp:
             self.show_layers()
         self._run_bg(work, done, "레이어 분류 중…")
 
-    def show_layers(self):
-        if not self.sub:
-            messagebox.showinfo("레이어 매핑", "DXF를 열고 영역을 선택하세요.", parent=self.root)
+    def show_layers(self, dd=None, on_ok=None, ok_text=None):
+        dd = dd or self.sub
+        if not dd:
+            messagebox.showinfo("레이어 매핑", "도면을 열고 영역을 선택하세요.", parent=self.root)
             return
-        LayerDialog(self.root, self.sub.layer_summaries(), self._roles, self._layers_ok,
-                    on_reclassify=self._reclassify if self._client() else None)
+        if ok_text is None:
+            ok_text = "확인 후 ① 수직재 인식 ▶" if self.analysis_kind == "struct" else "확인 후 분석 ▶"
+        LayerDialog(self.root, dd.layer_summaries(), self._roles, on_ok or self._layers_ok,
+                    on_reclassify=self._reclassify if self._client() else None, ok_text=ok_text)
+
+    def struct_layers(self):
+        """구조도면 분석 › 🗂 레이어 파악·분석 — 레이어 역할을 먼저 확인(저장)만 하고, 분석은 ▶ 분석 시작에서."""
+        if self.busy:
+            return
+        if self.dd is None:
+            messagebox.showinfo("레이어 파악", "먼저 구조도면 분석 › 도면에서 DXF / PDF / 사진을 여세요.", parent=self.root)
+            return
+        if self.mode == "stage":
+            messagebox.showinfo("레이어 파악", "단계 인식 중입니다. ◀ 이전으로 영역 선택까지 돌아간 뒤 바꾸세요.", parent=self.root)
+            return
+        self.analysis_kind = "struct"
+        dd = crop(self.dd, self.region) if self.region else self.dd
+        client, style = self._client(), self.style_key()
+        mem = self.cfg.get(self._mem_key("struct"), {})
+
+        def work():
+            if style in ("pdf", "jpg"):
+                from . import pdf_vector as PV
+                roles = PV.raster_roles(dd) if any(n.startswith("사진_") for n in dd.layers) else PV.guess_roles(dd)
+            else:
+                sums = dd.layer_summaries()
+                roles = fallback_auto(sums, classify_layers(sums, client, log=self.log))
+            for k in roles:
+                if k in mem and mem[k] in LAYER_ROLES:
+                    roles[k] = (mem[k], "저장됨")
+            return roles
+
+        def done(roles):
+            self._roles = roles
+            self.show_layers(dd, on_ok=self._layers_saved, ok_text="✔ 역할 확정 (분석은 ▶ 분석 시작)")
+        self._run_bg(work, done, "레이어 파악 중…")
+
+    def _layers_saved(self, roles, edited):
+        self._roles = {k: (v, "저장됨" if k in edited else self._roles.get(k, (v, "규칙"))[1]) for k, v in roles.items()}
+        self._roles_ok = True
+        if edited:
+            self.cfg.setdefault(self._mem_key("struct"), {}).update(edited)
+            self._save_cfg()
+        n = {}
+        for r, _src in self._roles.values():
+            n[r] = n.get(r, 0) + 1
+        self.log("레이어 역할 확정: " + ", ".join(f"{LAYER_ROLE_KO[k]} {v}" for k, v in n.items() if k != "ignore")
+                 + " → 영역을 확인하고 ▶ 분석 시작")
 
     def _reclassify(self):
         client, sub = self._client(), self.sub
@@ -927,6 +1064,10 @@ class CadAnalysisApp:
         if edited:
             self.cfg.setdefault(self._mem_key(), {}).update(edited)
             self._save_cfg()
+        if self.analysis_kind == "struct":
+            self._roles_ok = True
+            self.stage_start(roles)
+            return
         self._run_analysis(roles)
 
     def reanalyze(self):
@@ -963,6 +1104,7 @@ class CadAnalysisApp:
         self._run_bg(work, done, ("건축도면" if kind == "arch" else "구조도면") + " 1차 분석 중…")
 
     def _set_result(self, res, keep_cs=False):
+        self._stage_close()
         self.res = res
         self.analysis_kind = getattr(res, "kind", "struct") or "struct"
         if not getattr(res, "schedule", None):
@@ -1006,8 +1148,9 @@ class CadAnalysisApp:
         self.grid_pts = pts
 
     # ======================================================================= 도면 없이 현장조사
-    def new_field_sheet(self, path="", mode="blank", confirmed=False):
+    def new_field_sheet(self, path="", mode="blank", confirmed=False, struct=False):
         """빈 도면 / 사진 배경 / 종이 도면 사진 인식으로 조사 도면 만들기."""
+        self._ns_struct = struct
         if self.busy or (not confirmed and not self._confirm_discard()):
             return
         if confirmed and not self._confirm_discard():
@@ -1147,9 +1290,15 @@ class CadAnalysisApp:
             self._set_dirty(True)
             self.log(f"DB 저장 실패: {e}")
         self._sv_refresh_pager()
+        if getattr(self, "_ns_struct", False):
+            self._ns_struct = False
+            self.rb.select(self.tabs["struct"])
+            self.toggle_member(True)
+            self.log("빈 도면 — 🧱 Member 도구(기둥 추가 · 선부재 추가)로 부재를 그리세요.")
+            return
         self.rb.select(self.tabs["struct" if o["mode"] == "recognize" else "survey"])
         self.log(f"새 조사 도면: [{o['project'] or '-'}] '{o['name']}' — {what}"
-                 + ("  · 인식 결과는 후보입니다. 사진을 배경으로 편집 탭에서 고치세요." if o["mode"] == "recognize" else
+                 + ("  · 인식 결과는 후보입니다. 사진을 배경으로 구조도면 분석 › 🧱 Member 에서 고치세요." if o["mode"] == "recognize" else
                     "  · 현장조사 탭에서 검측위치를 찍으세요."))
         if o["mode"] != "blank":
             self.log("축척이 다르면 현장조사 › 📏 축척 맞추기로 아는 길이 두 점을 찍어 맞추세요.")
@@ -1286,6 +1435,8 @@ class CadAnalysisApp:
                 ext = (min(xs), min(ys), max(xs), max(ys))
             else:
                 ext = robust_extents(self.dd)
+        elif self.mode == "stage" and self.st:
+            ext = self.st["base"].extents
         elif self.res:
             ext = self.res.extents
         else:
@@ -1314,6 +1465,8 @@ class CadAnalysisApp:
             self.cv.configure(bg=BG)
         if self.mode == "preview":
             self._draw_preview()
+        elif self.mode == "stage" and self.st:
+            self._stage_draw()
         elif self.mode == "result" and self.res:
             self._draw_result()
 
@@ -1321,6 +1474,10 @@ class CadAnalysisApp:
         cv = self.cv
         x0, y0, x1, y1 = self._view_box()
         minlen = 1.0 / self.s
+        if self._pre_bg:
+            import types as _ty
+            self._bgimg.draw(cv, _ty.SimpleNamespace(bg_image=self._pre_bg[0], bg_rect=self._pre_bg[1]), self.w2s,
+                             (x0, y0, x1, y1), cv.winfo_width(), cv.winfo_height())
         for ld in self.dd.layers.values():
             for g in ld.segments:
                 if max(g.x1, g.x2) < x0 or min(g.x1, g.x2) > x1 or max(g.y1, g.y2) < y0 or min(g.y1, g.y2) > y1:
@@ -1355,7 +1512,7 @@ class CadAnalysisApp:
     def _start_bar(self):
         if getattr(self, "_sbar", None) is None:
             f = tk.Frame(self.cv, bg="#ffffff", highlightthickness=1, highlightbackground="#f59e0b")
-            ttk.Button(f, text="▶ 구조도면 분석 시작", style="Accent.TButton",
+            ttk.Button(f, text="▶ 구조도면 단계 분석", style="Accent.TButton",
                        command=lambda: self.start_analysis("struct")).pack(side="left", padx=3, pady=3)
             ttk.Button(f, text="▶ 건축도면 분석 시작", style="Accent.TButton",
                        command=lambda: self.start_analysis("arch")).pack(side="left", padx=3, pady=3)
@@ -1390,7 +1547,18 @@ class CadAnalysisApp:
                 if vis(g.x1, g.y1, g.x2, g.y2):
                     cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#dcdcdc")
         name_ok = self.show_names.get() and self.s * 300 > 5
-        for kind in ("wall", "girder", "beam", "column"):
+        if self.show_slab.get() and getattr(self.res, "slabs", None):
+            for sl in self.res.slabs:
+                xs = [q[0] for q in sl["polygon"]]; ys = [q[1] for q in sl["polygon"]]
+                if not vis(min(xs), min(ys), max(xs), max(ys)):
+                    continue
+                pts = [c for q in sl["polygon"] for c in self.w2s(*q)]
+                cv.create_polygon(*pts, fill="#fef3c7", outline="#f5c26b", tags=(f"sl{sl['id']}",))
+                if name_ok:
+                    cx, cy = self.w2s(*sl["center"])
+                    cv.create_text(cx, cy, text=sl.get("name") or "S?", fill="#b45309", font=(TH.FAM, 8),
+                                   tags=(f"sl{sl['id']}",))
+        for kind in ("wall", "masonry", "girder", "beam", "column"):
             if not self.show[kind].get():
                 continue
             col = COLORS[kind]
@@ -1423,14 +1591,15 @@ class CadAnalysisApp:
                 if not vis(min(xs), min(ys), max(xs), max(ys)):
                     continue
                 flat = [c for p in pts for c in self.w2s(*p)]
-                cv.create_line(*flat, fill=col, width=2 if kind != "wall" else 3, dash=dash, tags=(tag,))
+                cv.create_line(*flat, fill=col, width=3 if kind in ("wall", "masonry") else 2, dash=dash, tags=(tag,))
                 if name_ok and m.length_cc * self.s > 40 and (m.name or m.layer != "사진"):
                     if m.curved:
                         mx, my = self.w2s(*pts[len(pts) // 2]); ang = 0
                     else:
                         mx, my = self.w2s((pts[0][0] + pts[-1][0]) / 2, (pts[0][1] + pts[-1][1]) / 2)
                         ang = m.angle if m.angle <= 90 else m.angle - 180
-                    txt = m.display_name() if kind != "wall" else (m.name or f"W{m.width:.0f}")
+                    txt = m.display_name() if kind not in ("wall", "masonry") else (
+                        m.name or f"{'W' if kind == 'wall' else 'MW'}{m.width:.0f}")
                     if m.auto:
                         txt = "◆" + txt
                     try:
@@ -1705,7 +1874,25 @@ class CadAnalysisApp:
         return next((k for k, f in getattr(self, "tabs", {}).items() if str(f) == cur), None)
 
     def _edit_tab(self):
-        return self._tab_key() == "edit"
+        """🧱 Member 편집 도구줄이 열려 있고 결과 화면일 때만 편집 도구가 동작."""
+        return bool(self.member_mode.get()) and self.mode == "result" and self._tab_key() in ("struct", "arch")
+
+    def toggle_member(self, on=None):
+        on = (not self.member_mode.get()) if on is None else on
+        if on and self.mode != "result":
+            messagebox.showinfo("Member", "분석이 끝난 결과(③ 노드·중심선 생성 후)나 DB에서 불러온 도면에서 편집합니다.",
+                                parent=self.root)
+            return
+        self.member_mode.set(on)
+        if on:
+            if self._tab_key() not in ("struct", "arch"):
+                self.rb.select(self.tabs["arch" if self.analysis_kind == "arch" else "struct"])
+            self.edit_bar.pack(fill="x", after=self.rb)
+        else:
+            self.edit_bar.pack_forget()
+            self.tool.set("select")
+        self._tool_changed()
+        self.redraw()
 
     def _survey_tab(self):
         return self._tab_key() == "survey"
@@ -1715,6 +1902,11 @@ class CadAnalysisApp:
 
     def _tab_changed(self, _e=None):
         if not hasattr(self, "cv") or not hasattr(self, "tool_help"):
+            return
+        if self.member_mode.get() and self._tab_key() not in ("struct", "arch"):
+            self.toggle_member(False)
+        if self.mode == "stage":
+            self.redraw()
             return
         self._line_start = None
         self._snap = None
@@ -1751,6 +1943,9 @@ class CadAnalysisApp:
         return max(3, int(self.snap_px.get() or 10)) / self.s
 
     def _b1_down(self, e):
+        if self.mode == "stage":
+            self._stage_down(e)
+            return
         self._press = [e.x, e.y, e.x, e.y, False]
         self._sv_drag = None
         if self.mode == "result" and self._survey_tab() and self.sv_tool.get() != "delete" and not self._sv_start:
@@ -1781,6 +1976,9 @@ class CadAnalysisApp:
             self._mv = None
 
     def _b1_move(self, e):
+        if self.mode == "stage":
+            self._stage_move(e)
+            return
         p = self._press
         if not p:
             return
@@ -1832,6 +2030,9 @@ class CadAnalysisApp:
         p[2], p[3] = e.x, e.y
 
     def _b1_up(self, e):
+        if self.mode == "stage":
+            self._stage_up(e)
+            return
         p = self._press
         self._press = None
         if self._sv_drag:
@@ -2164,7 +2365,7 @@ class CadAnalysisApp:
 
     def _snapshot(self):
         return (copy.deepcopy(self.res.members), copy.deepcopy(self.res.nodes), copy.deepcopy(self.res.surveys),
-                copy.deepcopy(getattr(self.res, "schedule", []) or []))
+                copy.deepcopy(getattr(self.res, "schedule", []) or []), copy.deepcopy(getattr(self.res, "slabs", []) or []))
 
     def _restore(self, snap):
         self._sv_edit = None
@@ -2172,6 +2373,8 @@ class CadAnalysisApp:
         self.res.members, self.res.nodes, self.res.surveys = snap[:3]
         if len(snap) > 3:
             self.res.schedule = snap[3]
+        if len(snap) > 4:
+            self.res.slabs = snap[4]
         if self.sched_box.winfo_ismapped():
             self.sched_box.refresh()
         self.members = self.res.members
@@ -2179,6 +2382,9 @@ class CadAnalysisApp:
         self._after_edit(select=self.sel, push=False)
 
     def undo(self):
+        if self.mode == "stage":
+            self._stage_undo()
+            return
         if not self.undo_stack or not self.res:
             return
         self.redo_stack.append(self._snapshot())
@@ -2212,6 +2418,10 @@ class CadAnalysisApp:
             self.tv.see(f"DT_{self.sel.id}")
 
     def delete_selected(self):
+        if self.mode == "stage" and self.st_sel:
+            if not isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+                self._st_delete(*self.st_sel)
+            return
         if self.sel and self.res and self.mode == "result":
             if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
                 return
@@ -2393,7 +2603,7 @@ class CadAnalysisApp:
         tv = self.tv
         opened = {i for i in self._all_items() if tv.item(i, "open")}
         tv.delete(*tv.get_children())
-        for kind in ("column", "girder", "beam", "wall"):
+        for kind in ALL_KINDS:
             ms = [m for m in self.members if m.kind == kind]
             if not ms:
                 continue
@@ -2410,6 +2620,19 @@ class CadAnalysisApp:
                     L = "" if kind == "column" else f"{m.length_cc:,.0f}"
                     tag = ("◆" if m.auto else "") + SRC_KO.get(m.name_source, "")[:6]
                     tv.insert(gid, "end", iid=f"DT_{m.id}", text=f"#{m.id}", values=(m.size_text(), L, tag))
+        slabs = getattr(self.res, "slabs", None) if self.res else None
+        if slabs:
+            g = "GRP_slab"
+            tv.insert("", "end", iid=g, text="슬래브", values=("", f"{len(slabs)}개", ""), open=g in opened)
+            groups = {}
+            for sl in slabs:
+                groups.setdefault(sl.get("name") or "(미표기)", []).append(sl)
+            for name, lst in sorted(groups.items(), key=lambda kv: (kv[0] == "(미표기)", kv[0])):
+                gid = f"GRP_slab_{name}"
+                tv.insert(g, "end", iid=gid, text=name, values=("", f"{len(lst)}개", ""), open=gid in opened)
+                for sl in lst:
+                    tv.insert(gid, "end", iid=f"SL_{sl['id']}", text=f"S#{sl['id']}",
+                              values=(f"t={sl['t']}" if sl.get("t") else "", f"{sl['area']:.1f}㎡", ""))
 
     def _all_items(self, parent=""):
         out = []
@@ -2544,6 +2767,9 @@ class CadAnalysisApp:
             other = len(sel) - len(lay)
             self.log(f"레이어 {len(lay)}개 역할 변경 → 다시 분석합니다."
                      + (f" (나머지 {other}건은 새 결과로 다시 검토)" if other else ""))
+            if self.analysis_kind == "struct":
+                self.stage_start({k: v[0] for k, v in self._roles.items()})
+                return
             self._review_next = ("member",)
             self._run_analysis({k: v[0] for k, v in self._roles.items()})
             return
@@ -4156,6 +4382,38 @@ class CadAnalysisApp:
         a = max(hist, key=hist.get)
         return a if a < 45 else a - 90
 
+    def new_project(self):
+        """파일 › 새 프로젝트 — 프로젝트(건물·과업) 이름을 정하고 빈 화면에서 시작."""
+        if self.busy or not self._confirm_discard():
+            return
+        try:
+            known = db.projects()
+        except Exception:       # noqa: BLE001
+            known = []
+        name = simpledialog.askstring("새 프로젝트", "프로젝트(건물·과업) 이름" +
+                                      (f"\n(기존: {', '.join(known[:6])}{' …' if len(known) > 6 else ''})" if known else ""),
+                                      parent=self.root)
+        if name is None:
+            return
+        self._stage_close()
+        self.project = name.strip()
+        self.dd, self.sub, self.plans, self.region, self.region_label = None, None, [], None, ""
+        self.res, self.members, self.sel, self.db_id, self.db_name = None, [], None, None, ""
+        self._pre_bg, self._roles, self._roles_ok = None, {}, False
+        self.cs = CoordSystem()
+        self.undo_stack.clear(); self.redo_stack.clear()
+        self.mode = None
+        self._fill_tree(); self._show_info(None)
+        self._set_dirty(False)
+        self.rb.select(self.tabs["struct"])
+        self.redraw()
+        self.log(f"새 프로젝트 '{self.project or '-'}' — 구조도면 분석 › 도면에서 DXF / PDF / 사진 / 빈 도면을 여세요. "
+                 "저장하면 이 프로젝트에 층(도면)으로 쌓입니다.")
+
+    def export_gen(self):
+        messagebox.showinfo("GEN (txt)", "GEN(txt) 내보내기 형식(시트)을 받으면 이어서 만듭니다.\n"
+                                         "지금은 엑셀(CSV) · 중심선(DXF)을 사용하세요.", parent=self.root)
+
     def export(self, fmt):
         if not self.res:
             messagebox.showinfo("내보내기", "먼저 도면을 분석하세요.", parent=self.root)
@@ -4169,11 +4427,11 @@ class CadAnalysisApp:
         cs = None if self.cs.is_identity() else self.cs
         try:
             if fmt == "csv":
-                export_csv(path, self.members, cs)
+                export_csv(path, self.members, cs, slabs=getattr(self.res, "slabs", None))
             elif fmt == "json":
                 export_json(path, self.res, cs)
             else:
-                export_dxf(path, self.members)
+                export_dxf(path, self.members, slabs=getattr(self.res, "slabs", None))
         except Exception as e:      # noqa: BLE001
             messagebox.showerror("내보내기", str(e), parent=self.root)
             return

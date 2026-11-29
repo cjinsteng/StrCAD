@@ -16,9 +16,10 @@ FONT = TH.FONT
 class LayerDialog(tk.Toplevel):
     """Review / edit layer roles before geometry analysis."""
 
-    def __init__(self, master, summaries, roles, on_ok, on_reclassify=None):
+    def __init__(self, master, summaries, roles, on_ok, on_reclassify=None, ok_text="확인 후 분석 ▶"):
         super().__init__(master)
         self.title("레이어 매핑 확인")
+        self._swatch = {}
         self.geometry("900x540")
         self.transient(master)
         self.summaries = {s["name"]: s for s in summaries}
@@ -59,7 +60,7 @@ class LayerDialog(tk.Toplevel):
         if on_reclassify:
             ttk.Button(bot, text="AI 재분류", command=self._reclassify).pack(side="left", padx=12)
         ttk.Button(bot, text="취소", command=self.destroy).pack(side="right")
-        ttk.Button(bot, text="확인 후 분석 ▶", command=self._ok).pack(side="right", padx=6)
+        ttk.Button(bot, text=ok_text, command=self._ok).pack(side="right", padx=6)
         self._fill()
         self.grab_set()
 
@@ -72,7 +73,15 @@ class LayerDialog(tk.Toplevel):
                 continue
             s = self.summaries.get(name, {})
             ents = ", ".join(f"{k} {v}" for k, v in sorted(s.get("entities", {}).items(), key=lambda x: -x[1])[:4])
-            self.tv.insert("", "end", iid=name, text=name,
+            kw = {}
+            col = name[4:10] if name.startswith("PDF_") and len(name) >= 10 else None   # PDF 레이어 = 선 색
+            if col and all(c in "0123456789abcdef" for c in col):
+                if col not in self._swatch:
+                    im = tk.PhotoImage(width=16, height=10)
+                    im.put("#" + col, to=(0, 0, 16, 10))
+                    self._swatch[col] = im
+                kw["image"] = self._swatch[col]
+            self.tv.insert("", "end", iid=name, text=name, **kw,
                            values=(LAYER_ROLE_KO[role], src, ents, " ".join(s.get("sample_texts", [])[:5])))
 
     def _apply(self):
