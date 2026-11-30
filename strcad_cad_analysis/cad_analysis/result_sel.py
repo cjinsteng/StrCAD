@@ -12,7 +12,7 @@ import tkinter as tk
 
 from . import topology as T
 from .model import KIND_KO
-from .stage_ui import apply_section, dims_of
+from .stage_ui import apply_section, dims_of, fully_inside
 
 GRIP = "#2563eb"
 MSEL = "#f97316"
@@ -24,32 +24,7 @@ class ResultSelMixin:
         self._box = None          # 상자 선택 시작점 (화면 좌표)
         self._tree_map = {}
 
-    # ---------------------------------------------------------------- tree (부재 목록)
-    def _tree_payload(self, iid):
-        info = self._tree_map.get(iid)
-        return info if info and info.get("kind") else None
-
-    def _tree_dbl(self, e):
-        iid = self.tv.identify_row(e.y)
-        info = self._tree_map.get(iid)
-        if not info or self.mode != "result":
-            return
-        ms = [m for m in info["members"] if m in self.res.members]
-        self.msel = ms
-        self.sel = ms[0] if len(ms) == 1 else None
-        if ms:
-            pts = [m.center if m.kind == "column" else ((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2) for m in ms]
-            cx = (min(p[0] for p in pts) + max(p[0] for p in pts)) / 2
-            cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
-            x0, y0, x1, y1 = self._view_box()
-            if not (x0 <= cx <= x1 and y0 <= cy <= y1):
-                W, H = self.cv.winfo_width(), self.cv.winfo_height()
-                self.ox, self.oy = cx - W / 2 / self.s, cy + H / 2 / self.s
-        self.redraw()
-        self._show_info(self.sel)
-        self.status.config(text=f"{len(ms)}개 표시 — 목록 줄을 도면에 끌어 놓으면 이 부재들이 바뀝니다 · Esc = 해제")
-        return "break"
-
+    # ---------------------------------------------------------------- 목록 끌어 놓기 (works.py 에서 호출)
     def _res_drop(self, payload, sx, sy):
         if self.mode != "result" or not self.res:
             return
@@ -109,6 +84,7 @@ class ResultSelMixin:
             mn.grab_release()
 
     def _res_box_finish(self, e):
+        """드래그 상자: 외곽이 상자 안에 다 들어온 부재만 선택에 더함, Shift+드래그 = 선택 취소. (메뉴 없음)"""
         x0, y0 = self._box
         self._box = None
         self.cv.delete("rubber")
@@ -116,25 +92,25 @@ class ResultSelMixin:
             return False
         a, b = self.s2w(x0, y0), self.s2w(e.x, e.y)
         bx = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
-
-        def inside(m):
-            p = m.center if m.kind == "column" else ((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2)
-            return bx[0] <= p[0] <= bx[2] and bx[1] <= p[1] <= bx[3]
-        got = [m for m in self.members if self.show[m.kind].get() and inside(m)]
-        if e.state & 0x4:
-            got = self.msel + [m for m in got if m not in self.msel]
-        self.msel = got
-        self.sel = got[0] if len(got) == 1 else None
+        got = [m for m in self.members if self.show[m.kind].get() and fully_inside(m, bx)]
+        base = self.msel or ([self.sel] if self.sel else [])
+        if e.state & 0x1:
+            sel = [m for m in base if m not in got]
+        else:
+            sel = base + [m for m in got if m not in base]
+        self.msel = sel
+        self.sel = sel[0] if len(sel) == 1 else None
         self.redraw()
         self._show_info(self.sel)
-        self.status.config(text=f"{len(got)}개 선택 — 메뉴에서 바꾸거나, 목록 줄을 끌어 놓으세요 · Esc = 해제")
-        if got:
-            self._res_menu(got, e)
+        self.status.config(text=f"{len(sel)}개 선택 (드래그 = 더하기 · Shift+드래그 = 빼기 · Esc = 해제)"
+                                " — 목록 줄을 끌어 놓거나 목록 오른쪽 클릭으로 바꾸세요")
         return True
 
     # ---------------------------------------------------------------- grips (끝점 □)
     def _grip_members(self):
-        ms = list(self.msel[:300])
+        if len(self.msel) > 30:                     # 많이 고른 상태에선 끝점 □ 안 보임 (상자 선택과 안 겹치게)
+            return []
+        ms = list(self.msel)
         if self.sel is not None and self.sel not in ms:
             ms.append(self.sel)
         return [m for m in ms if m in self.res.members]

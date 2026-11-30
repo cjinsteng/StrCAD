@@ -1,0 +1,219 @@
+"""중심선 축(그리드) 읽기 — 그리드 레이어의 긴 선 + 축 번호(버블 안 X1, Y1, A, 1 …)
+
+· 같은 방향·같은 위치(30mm 이내)의 끊긴 선(점선 조각)은 하나의 축으로 합침, 3m 미만은 버림
+· 축 끝 바깥쪽(버블 자리)의 짧은 글자를 축 이름으로. 이름이 없으면 방향별로 X1…/Y1… 자동
+· 결과 형식 {name, p1, p2, ang, grp} — 휴대폰 현장조사 스케치 축과 같은 방식으로 쓰기 위함
+· snap_members: 축 근처(폭/2+100mm, 200~600mm)의 부재를 축선 위로 옮김 (중심선에 맞춰 깔끔하게)
+"""
+from __future__ import annotations
+
+import math
+import re
+
+from .model import role_parts
+
+AX_RE = re.compile(r"^(?=.*[A-Z0-9])[A-Z]{0,2}-?\d{0,3}[A-Z]?'?$")
+
+
+def _label_ok(t):
+    s = t.strip().upper().replace(" ", "")
+    return 1 <= len(s) <= 5 and bool(AX_RE.match(s)), s
+
+
+def read_axes(dd, roles, log=print, min_len=3000.0):
+    segs = [s for name, ld in dd.layers.items() if "grid" in role_parts(roles.get(name, "ignore"))
+            for s in ld.segments if s.length >= 300]
+    if not segs:
+        return []
+    lines = []
+    for s in sorted(segs, key=lambda s: -s.length):
+        ang = math.atan2(s.y2 - s.y1, s.x2 - s.x1) % math.pi
+        ux, uy = math.cos(ang), math.sin(ang)
+        nx, ny = -uy, ux
+        off = nx * s.x1 + ny * s.y1
+        t0, t1 = sorted((ux * s.x1 + uy * s.y1, ux * s.x2 + uy * s.y2))
+        for L in lines:
+            da = abs(L["ang"] - ang)
+            da = min(da, math.pi - da)
+            if da < math.radians(0.5) and abs((L["nx"] * s.x1 + L["ny"] * s.y1) - L["off"]) < 30:
+                tt = sorted((L["ux"] * s.x1 + L["uy"] * s.y1, L["ux"] * s.x2 + L["uy"] * s.y2))
+                L["t0"], L["t1"] = min(L["t0"], tt[0]), max(L["t1"], tt[1])
+                break
+        else:
+            lines.append({"ang": ang, "ux": ux, "uy": uy, "nx": nx, "ny": ny, "off": off, "t0": t0, "t1": t1})
+    longest = max((L["t1"] - L["t0"] for L in lines), default=0)
+    lines = [L for L in lines if L["t1"] - L["t0"] >= max(min_len, 0.1 * longest)]   # 짧은 보조 중심선은 축 아님
+    if not lines:
+        return []
+    from .classifier import parse_label
+    circles = [(cx, cy, r) for ld in dd.layers.values() for cx, cy, r in ld.circles if 150 <= r <= 2500]
+    texts = []
+    for name, ld in dd.layers.items():
+        u = name.upper()
+        axis_layer = "grid" in role_parts(roles.get(name, "ignore")) or any(
+            k in u for k in ("CEN", "GRID", "AXIS", "축", "BUB", "SYM"))
+        for t in ld.texts:
+            ok, s = _label_ok(t.text)
+            if not ok:
+                continue
+            bub = any(math.dist((cx, cy), (t.x, t.y)) <= r * 1.1 for cx, cy, r in circles)
+            info = parse_label(t.text)
+            if not (axis_layer or bub) or (info and info.get("type") in ("column", "girder", "beam", "wall")
+                                           and not bub):
+                continue                       # 부재 표기(C1, G1 …)는 버블 안이 아니면 축 이름 아님
+            texts.append((t.x, t.y, s, max(t.height, 100.0)))
+    out = []
+    for L in lines:
+        name, best = "", 1e18
+        for t_end, sgn in ((L["t0"], -1), (L["t1"], 1)):
+            ex = L["ux"] * t_end + L["nx"] * L["off"]
+            ey = L["uy"] * t_end + L["ny"] * L["off"]
+            for (tx, ty, s, h) in texts:
+                along = (tx - ex) * L["ux"] * sgn + (ty - ey) * L["uy"] * sgn      # 끝에서 바깥쪽으로
+                across = abs((tx - ex) * L["nx"] + (ty - ey) * L["ny"])
+                if -max(2 * h, 600) <= along <= max(8 * h, 4000) and across <= max(2 * h, 700):
+                    bub = any(math.dist((cx, cy), (tx, ty)) <= r * 1.1 for cx, cy, r in circles)
+                    sc = across + abs(along) * 0.3 - (500 if bub else 0)
+                    if sc < best:
+                        best, name = sc, s
+        p1 = (L["ux"] * L["t0"] + L["nx"] * L["off"], L["uy"] * L["t0"] + L["ny"] * L["off"])
+        p2 = (L["ux"] * L["t1"] + L["nx"] * L["off"], L["uy"] * L["t1"] + L["ny"] * L["off"])
+        out.append({"name": name, "p1": (round(p1[0], 1), round(p1[1], 1)), "p2": (round(p2[0], 1), round(p2[1], 1)),
+                    "ang": round(math.degrees(L["ang"]), 3), "off": L["off"]})
+    # 방향 묶음: 가장 긴 축과 나란한 것 = A, 나머지 = B
+    main = max(out, key=lambda a: math.dist(a["p1"], a["p2"]))["ang"]
+    for a in out:
+        d = abs(a["ang"] - main) % 180
+        a["grp"] = "A" if min(d, 180 - d) < 45 else "B"
+    # 이름 없는 축: 같은 묶음의 이름 형식을 따라 자동 (X1… / Y1…)
+    for g, auto in (("A", "X"), ("B", "Y")):
+        grp = sorted([a for a in out if a["grp"] == g], key=lambda a: a["off"])
+        named = [a for a in grp if a["name"]]
+        if len(named) < max(1, len(grp) // 2):      # 이름이 절반도 안 읽히면 방향별 자동 이름
+            for i, a in enumerate(grp, 1):
+                a["name"] = f"{auto}{i}"
+        else:
+            for a in grp:
+                if not a["name"]:
+                    a["name"] = "?"
+    seen = {}
+    for a in sorted(out, key=lambda a: -math.dist(a["p1"], a["p2"])):
+        if a["name"] != "?" and a["name"] in seen:
+            continue
+        seen.setdefault(a["name"] + ("" if a["name"] != "?" else str(len(seen))), a)
+    out = list(seen.values())
+    for a in out:
+        a.pop("off", None)
+    out.sort(key=lambda a: (a["grp"], _natkey(a["name"])))
+    log(f"중심선 축 {len(out)}개 (" + ", ".join(a["name"] for a in out[:12]) + (" …" if len(out) > 12 else "") + ")")
+    return out
+
+
+def _natkey(s):
+    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", s)]
+
+
+def _axis_frame(a):
+    ang = math.radians(a["ang"])
+    ux, uy = math.cos(ang), math.sin(ang)
+    nx, ny = -uy, ux
+    return ux, uy, nx, ny, nx * a["p1"][0] + ny * a["p1"][1]
+
+
+def snap_members(members, axes, log=print):
+    """축 근처 부재를 축선 위로 (선부재: 나란한 축으로 평행이동, 기둥: 두 방향 축 교점 쪽으로)."""
+    if not axes:
+        return 0
+    frames = [(a, *_axis_frame(a)) for a in axes]
+    n = 0
+    for m in members:
+        if m.kind == "column":
+            tol = min(max(0.5 * min(m.b, m.h) + 100, 200), 600)
+            dx = dy = 0.0
+            used = []
+            for a, ux, uy, nx, ny, off in frames:
+                d = nx * m.center[0] + ny * m.center[1] - off
+                if abs(d) <= tol and not any(abs(nx * u[0] + ny * u[1]) > 0.9 for u in used):
+                    if abs(d) > 1:
+                        dx -= nx * d
+                        dy -= ny * d
+                    used.append((nx, ny))
+            if dx or dy:
+                m.center = (m.center[0] + dx, m.center[1] + dy)
+                m.polygon = [(x + dx, y + dy) for x, y in m.polygon]
+                m.notes.append(f"축선에 맞춤 (이동 {math.hypot(dx, dy):.0f})")
+                n += 1
+            continue
+        if m.curved or m.p1 is None:
+            continue
+        tol = min(max(0.5 * m.width + 100, 200), 600)
+        mx, my = (m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2
+        best = None
+        for a, ux, uy, nx, ny, off in frames:
+            if abs(math.sin(math.radians(m.angle - a["ang"]))) > math.sin(math.radians(2)):
+                continue
+            d = nx * mx + ny * my - off
+            if abs(d) <= tol and (best is None or abs(d) < abs(best[0])):
+                best = (d, nx, ny, a)
+        if best and abs(best[0]) > 1:
+            d, nx, ny, a = best
+            sx, sy = -nx * d, -ny * d
+            m.p1 = (m.p1[0] + sx, m.p1[1] + sy)
+            m.p2 = (m.p2[0] + sx, m.p2[1] + sy)
+            if m.c1:
+                m.c1 = (m.c1[0] + sx, m.c1[1] + sy)
+            if m.c2:
+                m.c2 = (m.c2[0] + sx, m.c2[1] + sy)
+            m.notes.append(f"축 {a['name']} 선에 맞춤 ({abs(d):.0f} 이동)")
+            n += 1
+    if n:
+        log(f"축선에 맞춤: {n}개 부재")
+    return n
+
+
+def dedupe_linear(members, log=print):
+    """같은 자리에 겹쳐 그려진 선부재(같은 종류, 벽·조적은 서로) 하나로 합침 — 길이는 합집합, 폭은 큰 쪽."""
+    def fam(k):
+        return "W" if k in ("wall", "masonry") else k
+    lin = [m for m in members if m.kind != "column" and not m.curved and m.p1 is not None]
+    lin.sort(key=lambda m: -math.dist(m.p1, m.p2))
+    drop = set()
+    for i, a in enumerate(lin):
+        if id(a) in drop:
+            continue
+        ang = math.radians(a.angle)
+        ux, uy = math.cos(ang), math.sin(ang)
+        nx, ny = -uy, ux
+        ta = sorted((ux * a.p1[0] + uy * a.p1[1], ux * a.p2[0] + uy * a.p2[1]))
+        oa = nx * a.p1[0] + ny * a.p1[1]
+        for b in lin[i + 1:]:
+            if id(b) in drop or fam(b.kind) != fam(a.kind):
+                continue
+            if abs(math.sin(math.radians(b.angle - a.angle))) > math.sin(math.radians(3)):
+                continue
+            ob = nx * (b.p1[0] + b.p2[0]) / 2 + ny * (b.p1[1] + b.p2[1]) / 2
+            if abs(ob - oa) > max(a.width, b.width) / 2:
+                continue
+            tb = sorted((ux * b.p1[0] + uy * b.p1[1], ux * b.p2[0] + uy * b.p2[1]))
+            ov = min(ta[1], tb[1]) - max(ta[0], tb[0])
+            if ov < 0.5 * (tb[1] - tb[0]):
+                continue
+            t0, t1 = min(ta[0], tb[0]), max(ta[1], tb[1])
+            if (t0, t1) != tuple(ta):
+                rev = (ux * a.p1[0] + uy * a.p1[1]) > (ux * a.p2[0] + uy * a.p2[1])
+                q0 = (ux * t0 + nx * oa, uy * t0 + ny * oa)
+                q1 = (ux * t1 + nx * oa, uy * t1 + ny * oa)
+                a.p1, a.p2 = (q1, q0) if rev else (q0, q1)
+                a.c1, a.c2 = a.p1, a.p2
+                a.length_cc = a.length_clear = t1 - t0
+                ta = [t0, t1]
+            if b.width > a.width:
+                a.width = b.width
+            if not a.name and b.name:
+                a.name, a.name_source = b.name, b.name_source
+            a.notes.append(f"겹친 {b.kind} #{b.id} 합침")
+            drop.add(id(b))
+    if drop:
+        members[:] = [m for m in members if id(m) not in drop]
+        log(f"겹쳐 그려진 부재 {len(drop)}개 합침")
+    return len(drop)

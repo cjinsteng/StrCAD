@@ -24,7 +24,8 @@ from .geometry import (Params, DEG, extract_columns, pair_edges, pair_arcs, grou
                        dist_point_seg)
 from .model import Member, AnalysisResult, VERT_KINDS, HORZ_KINDS, KIND_KO, SRC_DEFAULT, role_parts
 from .region import crop
-from .topology import build_topology
+from .topology import build_topology, split_all
+from .axes import read_axes, snap_members, dedupe_linear
 from .postprocess import remove_wall_girders
 
 STYLES = {
@@ -147,14 +148,23 @@ def _is_masonry_layer(name: str, roles) -> bool:
 # ============================================================================
 #  1단계 — 수직재
 # ============================================================================
-def vertical(dd, roles: dict, style="dxf", client=None, infer=True, log=print):
-    """→ (res(배경·그리드·범위), verts[Member], others[Member 회색], items(부재표기))"""
+def tidy(members, axes, snap=True, log=print):
+    """축선에 맞춤 + 겹친 부재 합침 (단계마다, 최종에서 한 번 더)."""
+    if snap:
+        snap_members(members, axes, log=log)
+    dedupe_linear(members, log=log)
+    return members
+
+
+def vertical(dd, roles: dict, style="dxf", client=None, infer=True, log=print, snap=True):
+    """→ (res(배경·그리드·축·범위), verts[Member], others[Member 보·거더(어둡게)], items(부재표기))"""
     p = params_for(style)
     items = read_labels(dd, roles, client, log=log)
     res = analyze(dd, roles, client=client, params=p, infer_names=infer, build_nodes=False, wall_girder=False,
                   log=log, items=items)
-    verts = [m for m in res.members if m.kind in VERT_KINDS]
-    others = [m for m in res.members if m.kind not in VERT_KINDS]
+    res.axes = read_axes(dd, roles, log=log)
+    verts = tidy([m for m in res.members if m.kind in VERT_KINDS], res.axes, snap, log)
+    others = tidy([m for m in res.members if m.kind not in VERT_KINDS], res.axes, snap, log)
     res.members = []
     n = {k: sum(1 for m in verts if m.kind == k) for k in VERT_KINDS}
     log(f"[1단계 수직재] 기둥 {n['column']} · 벽 {n['wall']} · 조적 {n['masonry']}  (회색 = 수평재 후보 {len(others)}개)")
@@ -313,7 +323,7 @@ def _arc_member(nid, kind, a, why):
 # ============================================================================
 #  2단계 — 수평재 (수직재 기준)
 # ============================================================================
-def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=print, start_id=1):
+def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=print, start_id=1, axes=(), snap=True):
     """확정한 수직재를 지점으로 거더·보 인식 → (horz[Member], others[Member 회색])."""
     p = params_for(style)
     col_sups = [support_dict(v) for v in verts if v.kind == "column"]
@@ -385,6 +395,7 @@ def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=pr
                        c1=g.pt(l0), c2=g.pt(l1), length_cc=abs(c1 - c0), length_clear=abs(l1 - l0),
                        angle=g.ang / DEG, auto=True, notes=["수평재 단계에서 벽 형상으로 보임: " + g.reason])
             others.append(m); nid += 1
+    tidy(horz, axes, snap, log)
     if items:
         match_names(horz, [it for it in items if it[1] in ("girder", "beam")], log=log)
     if infer:
@@ -550,11 +561,11 @@ def slab_at(slabs, x, y):
 #  3단계 — 최종 절점·중심선
 # ============================================================================
 def finalize(base: AnalysisResult, verts, horz, slabs=None, wall_girder=False, infer=True, log=print,
-             dd=None) -> AnalysisResult:
+             dd=None, snap=True, split=True) -> AnalysisResult:
     """수직재+수평재 → 절점 공유·중심선 → 슬래브(기둥·보·벽 중심선 칸).
     wall_girder=False 가 기본: 벽 위에 그려진 보도 벽과 같은 선에 함께 남김."""
     res = base
-    res.members = copy.deepcopy(list(verts) + list(horz))
+    res.members = tidy(copy.deepcopy(list(verts) + list(horz)), getattr(res, "axes", []), snap, log)
     if infer:
         n = _infer_columns(res.members)
         if n:
@@ -566,6 +577,8 @@ def finalize(base: AnalysisResult, verts, horz, slabs=None, wall_girder=False, i
     build_topology(res, log=log)
     if wall_girder:
         remove_wall_girders(res, log=log)
+    if split:
+        split_all(res, log=log)
     res.slabs = slabs_from_result(res, dd, log=log, keep=slabs)
     cnt = defaultdict(int)
     for m in res.members:

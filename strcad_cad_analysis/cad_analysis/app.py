@@ -40,6 +40,7 @@ from . import theme as TH
 from . import sheets as SH
 from .stage_ui import StageMixin, bind_list_drag
 from .result_sel import ResultSelMixin
+from .works import WorksMixin
 from .stage_ui import dims_of
 from .staged import STYLE_KO
 
@@ -93,16 +94,20 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
 2. 🗂 레이어 파악: 캐드 레이어 목록 (👁 칸 = 켜기/끄기). 🔍 레이어 분석(또는 창 안 🔍 분석) = 역할 정리.
    역할 칸 클릭 → 형상(기둥·거더·보·벽체·조적·자동판별)은 여러 개 함께 선택 가능. 저장하면 다시 열 때 분석 없이 바로 보임.
 3. ⬚ 영역 선택 → ▶ 분석 시작 (리본)
-4. ① 수직재(기둥·벽·조적) 확인 화면
-   - 색칠 = 수직재, 연회색 = 수평재로 인식된 것. 클릭 = 종류 변경 메뉴, Ctrl+클릭 = 여러 개
-   - Ctrl+Shift+S = 왼쪽 버튼 클릭 선택 ↔ 드래그(상자) 선택 (화면 아래 표시를 눌러도 전환)
-   - 오른쪽 부재 목록(부재/단면): 더블클릭 = 도면에 표시, 줄을 도면에 끌어 놓기 = 선택한 부재를 그 종류·단면으로, Esc = 해제
-   - ▭ 영역 지정 → 드래그 또는 두 모서리 클릭 → 영역 아래 버튼으로 기둥/벽/조적(여러 개) → 🔄
+4. ① 수직재(기둥·벽·조적) 확인 화면 — 보·거더도 함께 인식해 같은 어두운 색으로 보여 줌('선택 가능' 끄면 안 골라짐)
+   - 클릭 = 종류 변경 메뉴, Ctrl+클릭 = 여러 개, Ctrl+Shift+S = 클릭 ↔ 드래그 선택
+   - 드래그 선택: 상자 안에 다 들어온 부재만 선택에 더함, Shift+드래그 = 선택 취소, Esc = 해제
+   - 오른쪽 Works 목록(부재/축/단면): 줄 선택(Ctrl/Shift 여러 줄) = 도면에서 선택, 더블클릭 = 그쪽으로 이동,
+     줄을 도면에 끌어 놓기 = 선택한 부재를 그 종류·단면으로, 오른쪽 클릭 = Property(부재 정보)·종류 바꾸기·삭제
+   - 도면 위 도구줄: 재인식 영역(▭ 영역 지정 → 영역 아래 버튼으로 종류 → 🔄), 캐드선 편집(✏ 선택 → 🗑 삭제 /
+     레이어 변경 / ➕ 선 / 끝점 □ 끌기, 🗂 레이어 역할) → 🔄 이 단계 다시 인식
+   - '축선(중심선)에 맞춤': 축 근처 부재를 축 위로 옮기고, 같은 자리에 겹친 벽·보는 하나로 합침
 5. [수평재 인식 ▶] → ② 수평재(거더·보) — 수직재(색)를 지점으로 다시 찾음. 벽 위 보는 벽과 같은 선에 함께 둠.
-6. [다음 ▶] → ③ 노드·중심선 생성 → 슬래브(기둥·보·벽 중심선 칸, 칸 안 S1 표기 = 이름) → 결과 화면
+6. [다음 ▶] → ③ 노드·중심선 생성 → 부재가 지나가는 절점·교차점마다 부재를 나눔 → 슬래브 → 결과 화면
    - 부재를 선택하면 끝점(□) 표시 → 끌어서 노드 이동 (다른 노드에 놓으면 합침, 부재 위면 T접합)
    - 후처리 › ▦ 슬래브 인식 = 고친 뒤 슬래브 다시 나누기, ✎ 부재네임 수정, 🧱 Member 편집
-   - 🗺 캐드도면 켜기/끄기, 진행 중인 작업은 아래 상태줄에 ⏳ 막대로 표시
+   - 🗺 캐드도면 켜기/끄기(곡선·원·글씨까지), 진행 중인 작업은 아래 상태줄에 ⏳ 막대로 표시
+7. 목록 위치: 보기 ▾ › 목록: 오른쪽만 / 양쪽(왼쪽+오른쪽). 중심선 축은 그리드 레이어에서 읽고 이름(X1, Y1…)을 붙임
 
 [PDF 도면]
 · 파일 › 열기 또는 현장조사 › 📷 새 조사 도면 › '사진·PDF 선택'에서 PDF를 고름 → 쪽 번호 · 축척(1/N) 선택
@@ -208,7 +213,7 @@ HELP_KEYS = """마우스
 """
 
 
-class CadAnalysisApp(StageMixin, ResultSelMixin):
+class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
     def __init__(self, root: tk.Misc):
         self.root = root
         self.cfg = S.load()
@@ -258,6 +263,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         TH.set_icon(root)
         self._stage_init()
         self._rs_init()
+        self._works_init()
         self._build()
         self._poll()
         self.root.after(200, self._refresh_models)
@@ -340,6 +346,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
 
         pw = ttk.PanedWindow(self.root, orient="horizontal")
         pw.pack(fill="both", expand=True)
+        self.pw = pw
+        self.left_dock = ttk.Frame(pw, width=320)          # 목록 '양쪽' 일 때 왼쪽 Works (Tree Menu 2)
         left = ttk.Frame(pw)
         right = ttk.Frame(pw, width=430)
         pw.add(left, weight=4)
@@ -374,8 +382,12 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
 
         self.info_box = ttk.Frame(right)
         self.info_box.pack(fill="both", expand=True)
-        self._build_info(self.info_box)
-        self._build_stage_panel(right)
+        self._build_works(self.info_box, "Works (목록)")          # 오른쪽 목록 = 메인
+        self._build_works(self.left_dock, "Works 2")             # 왼쪽 목록 (보기 ▾ › 목록 양쪽)
+        self._build_prop()                                       # 부재 정보 = 목록 오른쪽 클릭 › Property
+        if self.list_dock.get() == "both":
+            pw.insert(0, self.left_dock, weight=1)
+        self._build_stage_panel(right, left)
         self._build_sv_panel(right)
         self._build_sv_strip(left)
 
@@ -455,6 +467,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
             mn.add_checkbutton(label=t, variable=v, command=self.redraw)
         mn.add_separator()
         mn.add_command(label="🗺 캐드 도면 켜기/끄기", command=self.toggle_cad)
+        mn.add_radiobutton(label="목록: 오른쪽만", value="right", variable=self.list_dock, command=self.set_dock)
+        mn.add_radiobutton(label="목록: 양쪽 (왼쪽+오른쪽)", value="both", variable=self.list_dock, command=self.set_dock)
         mn.add_command(label="⛶ 전체보기", command=self.fit)
         mn.add_command(label="＋ 확대", command=lambda: self._zoom_at(self.cv.winfo_width() / 2,
                                                                     self.cv.winfo_height() / 2, 1.5))
@@ -702,19 +716,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         ttk.Button(sf, text="j분리", width=5, command=lambda: self.detach_end(2)).pack(side="left", padx=2)
         ttk.Button(sf, text="삭제", width=5, command=self.delete_selected).pack(side="left")
 
-        tf = ttk.LabelFrame(parent, text="부재 목록", padding=4)
-        tf.pack(fill="both", expand=True, padx=2, pady=2)
-        self.tv = ttk.Treeview(tf, columns=("size", "len", "src"), show="tree headings", selectmode="browse")
-        for c, t, w in (("#0", "부재", 140), ("size", "크기", 90), ("len", "L / 개수", 70), ("src", "근거", 70)):
-            self.tv.heading(c, text=t)
-            self.tv.column(c, width=w, anchor="e" if c == "len" else ("center" if c == "src" else "w"))
-        vs = ttk.Scrollbar(tf, orient="vertical", command=self.tv.yview)
-        self.tv.configure(yscrollcommand=vs.set)
-        vs.pack(side="right", fill="y")
-        self.tv.pack(fill="both", expand=True)
-        self.tv.bind("<<TreeviewSelect>>", self._tree_select)
-        self.tv.bind("<Double-Button-1>", self._tree_dbl)
-        bind_list_drag(self, self.tv, self._tree_payload, self._res_drop)
+        ttk.Label(parent, text="목록에서 부재를 오른쪽 클릭 › Property 로 이 창을 엽니다. 도면에서 부재를 고르면 여기 내용이 바뀝니다.",
+                  font=(TH.FAM, 8), foreground="#6B7280", wraplength=360).pack(fill="x", padx=6, pady=4)
 
     # ======================================================================= infra
     def log(self, msg):
@@ -1584,6 +1587,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         x0, y0, x1, y1 = self._view_box()
         minlen = (1.2 / self.s) if minlen is None else minlen
         hid = self.hidden_layers
+        tcol = "#9ca3af" if color in ("#d4d4d4", "#dcdcdc") else "#6b7280"
         for name, ld in dd.layers.items():
             if name in hid:
                 continue
@@ -1593,6 +1597,50 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
                 if abs(g.x2 - g.x1) + abs(g.y2 - g.y1) < minlen:
                     continue
                 cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill=color)
+            for a in ld.arcs:                          # 곡선(호)
+                r = a.r if hasattr(a, "r") else a[2]
+                cx, cy = (a.cx, a.cy) if hasattr(a, "cx") else (a[0], a[1])
+                if cx + r < x0 or cx - r > x1 or cy + r < y0 or cy - r > y1 or r * self.s < 0.8:
+                    continue
+                a0, a1 = (a.a0, a.a1) if hasattr(a, "a0") else (a[3], a[4])
+                (sx0, sy0), (sx1, sy1) = self.w2s(cx - r, cy + r), self.w2s(cx + r, cy - r)
+                cv.create_arc(sx0, sy0, sx1, sy1, start=math.degrees(a0), extent=math.degrees(a1 - a0),
+                              style="arc", outline=color)
+            for cx, cy, r in ld.circles:               # 원
+                if cx + r < x0 or cx - r > x1 or cy + r < y0 or cy - r > y1 or r * self.s < 0.8:
+                    continue
+                (sx0, sy0), (sx1, sy1) = self.w2s(cx - r, cy + r), self.w2s(cx + r, cy - r)
+                cv.create_oval(sx0, sy0, sx1, sy1, outline=color)
+            if self.s * 250 >= 4:                      # 글씨 (화면에서 읽힐 만큼 커졌을 때)
+                for t in ld.texts:
+                    if not (x0 <= t.x <= x1 and y0 <= t.y <= y1):
+                        continue
+                    px = t.height * self.s
+                    if px < 4:
+                        continue
+                    sx, sy = self.w2s(t.x, t.y)
+                    rot = t.rot if t.rot <= 90 or t.rot >= 270 else t.rot - 180
+                    try:
+                        cv.create_text(sx, sy, text=t.text, fill=tcol, font=(TH.FAM, max(5, min(int(px * 0.75), 40))),
+                                       angle=rot)
+                    except tk.TclError:
+                        cv.create_text(sx, sy, text=t.text, fill=tcol, font=(TH.FAM, max(5, min(int(px * 0.75), 40))))
+
+    def _draw_axes(self, axes):
+        """중심선 축 + 양 끝 버블(축 이름)."""
+        cv = self.cv
+        hl = getattr(self, "_hl_axis", None)
+        r = 11
+        for a in axes:
+            (x1, y1), (x2, y2) = self.w2s(*a["p1"]), self.w2s(*a["p2"])
+            on = hl is a
+            cv.create_line(x1, y1, x2, y2, fill="#e11d48" if on else "#f9a8b8", width=2 if on else 1, dash=(10, 3, 2, 3))
+            L = math.hypot(x2 - x1, y2 - y1) or 1
+            ux, uy = (x2 - x1) / L, (y2 - y1) / L
+            for (px, py, sg) in ((x1, y1, -1), (x2, y2, 1)):
+                bx, by = px + ux * r * sg, py + uy * r * sg
+                cv.create_oval(bx - r, by - r, bx + r, by + r, outline="#e11d48", fill="white", width=1.5 if on else 1)
+                cv.create_text(bx, by, text=a["name"], fill="#be123c", font=(TH.FAM, 8, "bold"))
 
     def toggle_cad(self):
         self.show_bg.set(not self.show_bg.get())
@@ -1628,7 +1676,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         def vis(xa, ya, xb, yb):
             return not (max(xa, xb) < x0 or min(xa, xb) > x1 or max(ya, yb) < y0 or min(ya, yb) > y1)
 
-        if self.show_grid.get():
+        if self.show_grid.get() and not getattr(self.res, "axes", None):
             for g in self.res.grid:
                 if vis(g.x1, g.y1, g.x2, g.y2):
                     cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#a5d8e6", dash=(6, 3))
@@ -1640,6 +1688,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
                 for g in self.res.background:
                     if vis(g.x1, g.y1, g.x2, g.y2):
                         cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#dcdcdc")
+        if self.show_grid.get() and getattr(self.res, "axes", None):
+            self._draw_axes(self.res.axes)
         name_ok = self.show_names.get() and self.s * 300 > 5
         if self.show_slab.get() and getattr(self.res, "slabs", None):
             for sl in self.res.slabs:
@@ -2054,7 +2104,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         if self.mode != "result":
             return
         if self._active_tool() == "select" and not self._survey_tab():
-            nid = self._grip_hit(e.x, e.y)          # 선택한 부재의 끝점(□) 잡기 = 캐드처럼 노드 이동
+            nid = None if e.state & 0x1 else self._grip_hit(e.x, e.y)   # 끝점(□) 잡기 = 노드 이동 (Shift = 상자 빼기)
             if nid is not None:
                 if T.locked_node(self.res, nid):
                     self.status.config(text="곡선부재의 절점은 이동할 수 없습니다.")
@@ -2543,13 +2593,17 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         self._fill_tree()
         self.redraw()
         self._show_info(self.sel)
-        if self.sel and self.tv.exists(f"DT_{self.sel.id}"):
-            self.tv.selection_set(f"DT_{self.sel.id}")
-            self.tv.see(f"DT_{self.sel.id}")
+        self._works_show_member(self.sel)
 
     def delete_selected(self):
-        if self.mode == "stage" and self.st_sel:
-            if not isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+        if self.mode == "stage":
+            if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+                return
+            if self.st_tool == "cad" and self.cad_sel:
+                self.cad_delete()
+            elif self.st_msel:
+                self._st_delete_many(self.st_msel)
+            elif self.st_sel:
                 self._st_delete(*self.st_sel)
             return
         if self.msel and self.res and self.mode == "result" and len(self.msel) > 1:
@@ -2632,10 +2686,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         self._draw_selection()
         self._show_info(m)
         if m and not from_tree:
-            iid = f"DT_{m.id}"
-            if self.tv.exists(iid):
-                self.tv.selection_set(iid)
-                self.tv.see(iid)
+            self._works_show_member(m)
 
     def _fmt_pt(self, p):
         s = f"X={p[0]:,.1f}, Y={p[1]:,.1f}"
@@ -2656,6 +2707,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
         return s
 
     def _show_info(self, m):
+        if not self.prop_win.winfo_exists():       # Property 창이 닫혀(파괴돼) 있으면 다시 만듦
+            self._build_prop()
         for v in self.info_rows.values():
             v.set("")
         if not m:
@@ -2734,68 +2787,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin):
 
     # ======================================================================= tree
     def _fill_tree(self):
-        tv = self.tv
-        opened = {i for i in self._all_items() if tv.item(i, "open")}
-        tv.delete(*tv.get_children())
-        self._tree_map = {}
-        for kind in ALL_KINDS:
-            ms = [m for m in self.members if m.kind == kind]
-            if not ms:
-                continue
-            g = f"GRP_{kind}"
-            self._tree_map[g] = {"kind": kind, "members": ms}
-            tv.insert("", "end", iid=g, text=f"{KIND_KO[kind]}", values=("", f"{len(ms)}개", ""),
-                      open=g in opened)
-            groups = {}
-            for m in ms:
-                groups.setdefault((m.name or "(미표기)", m.size_text()), []).append(m)
-            for (name, size), lst in sorted(groups.items(), key=lambda kv: (kv[0][0] == "(미표기)", kv[0])):
-                gid = f"GRP_{kind}_{name}_{size}"
-                tv.insert(g, "end", iid=gid, text=name, values=(size, f"{len(lst)}개", ""), open=gid in opened)
-                self._tree_map[gid] = {"kind": kind, "name": "" if name == "(미표기)" else name,
-                                       "dims": dims_of(lst[0]), "members": lst}
-                for m in sorted(lst, key=lambda x: x.id):
-                    self._tree_map[f"DT_{m.id}"] = {"kind": kind, "name": m.name, "dims": dims_of(m), "members": [m]}
-                    L = "" if kind == "column" else f"{m.length_cc:,.0f}"
-                    tag = ("◆" if m.auto else "") + SRC_KO.get(m.name_source, "")[:6]
-                    tv.insert(gid, "end", iid=f"DT_{m.id}", text=f"#{m.id}", values=(m.size_text(), L, tag))
-        slabs = getattr(self.res, "slabs", None) if self.res else None
-        if slabs:
-            g = "GRP_slab"
-            tv.insert("", "end", iid=g, text="슬래브", values=("", f"{len(slabs)}개", ""), open=g in opened)
-            groups = {}
-            for sl in slabs:
-                groups.setdefault(sl.get("name") or "(미표기)", []).append(sl)
-            for name, lst in sorted(groups.items(), key=lambda kv: (kv[0] == "(미표기)", kv[0])):
-                gid = f"GRP_slab_{name}"
-                tv.insert(g, "end", iid=gid, text=name, values=("", f"{len(lst)}개", ""), open=gid in opened)
-                for sl in lst:
-                    tv.insert(gid, "end", iid=f"SL_{sl['id']}", text=f"S#{sl['id']}",
-                              values=(f"t={sl['t']}" if sl.get("t") else "", f"{sl['area']:.1f}㎡", ""))
-
-    def _all_items(self, parent=""):
-        out = []
-        for i in self.tv.get_children(parent):
-            out.append(i)
-            out += self._all_items(i)
-        return out
-
-    def _tree_select(self, _e):
-        sel = self.tv.selection()
-        if not sel or not sel[0].startswith("DT_"):
-            return
-        mid = int(sel[0][3:])
-        m = next((x for x in self.members if x.id == mid), None)
-        if m is None or m is self.sel:
-            return
-        self.select(m, from_tree=True)
-        p = m.center if m.kind == "column" else ((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2)
-        sx, sy = self.w2s(*p)
-        W, H = self.cv.winfo_width(), self.cv.winfo_height()
-        if not (40 < sx < W - 40 and 40 < sy < H - 40):
-            self.ox = p[0] - W / 2 / self.s
-            self.oy = p[1] + H / 2 / self.s
-            self.redraw()
+        """부재 목록 = Works 트리 (works.py)."""
+        self._works_fill()
 
     # ======================================================================= 해석: WallGirder / AI 검토
     def wall_girder_cleanup(self):

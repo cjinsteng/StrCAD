@@ -86,6 +86,7 @@ def result_to_dict(res: AnalysisResult, cs: CoordSystem | None):
         "schedule": getattr(res, "schedule", []),
         "slabs": getattr(res, "slabs", []),
         "src_type": getattr(res, "src_type", ""),
+        "axes": getattr(res, "axes", []),
     }
 
 
@@ -118,6 +119,9 @@ def result_from_dict(d):
         sl["polygon"] = [tuple(q) for q in sl.get("polygon", [])]
         sl["center"] = _tup(sl.get("center"))
     res.src_type = d.get("src_type", "") or ""
+    res.axes = list(d.get("axes", []) or [])
+    for a in res.axes:
+        a["p1"], a["p2"] = _tup(a.get("p1")), _tup(a.get("p2"))
     c = d.get("cs")
     cs = CoordSystem(c["x0"], c["y0"], c["rot_deg"]) if c else CoordSystem()
     return res, cs

@@ -593,3 +593,82 @@ def change_kind(res, m, new_kind):
     sync_all(res)
     _gc_nodes(res)
     return nm
+
+
+# ============================================================================
+#  절점마다 분리 (보를 가로지르는 벽 → 만나는 곳에 절점, 양쪽 다 나눔)
+# ============================================================================
+def _seg_x(a1, a2, b1, b2):
+    """두 선분의 교점 (t, u, x, y) — 평행이면 None."""
+    dx1, dy1 = a2[0] - a1[0], a2[1] - a1[1]
+    dx2, dy2 = b2[0] - b1[0], b2[1] - b1[1]
+    den = dx1 * dy2 - dy1 * dx2
+    if abs(den) < 1e-9:
+        return None
+    t = ((b1[0] - a1[0]) * dy2 - (b1[1] - a1[1]) * dx2) / den
+    u = ((b1[0] - a1[0]) * dy1 - (b1[1] - a1[1]) * dx1) / den
+    return t, u, a1[0] + dx1 * t, a1[1] + dy1 * t
+
+
+def split_all(res: AnalysisResult, log=None, tol=50.0):
+    """선부재가 지나가는 모든 절점에서 부재를 나눔.
+    1) 서로 가로지르는 선부재(X자, 절점 없음) → 교점에 절점을 만들고 양쪽에 걸어 둠
+    2) 부재 위에 걸린 절점(T접합·교점, m.inner) 마다 부재를 조각으로 나눔 (이름·폭·종류 유지)"""
+    lin = [m for m in res.members if m.kind in LINEAR and not m.curved and m.n1 in res.nodes and m.n2 in res.nodes]
+    nodes = res.nodes
+    n_x = 0
+    box = {id(m): (min(m.p1[0], m.p2[0]), min(m.p1[1], m.p2[1]), max(m.p1[0], m.p2[0]), max(m.p1[1], m.p2[1]))
+           for m in lin}
+    for i, a in enumerate(lin):
+        ba = box[id(a)]
+        for b in lin[i + 1:]:
+            bb = box[id(b)]
+            if bb[0] > ba[2] + tol or bb[2] < ba[0] - tol or bb[1] > ba[3] + tol or bb[3] < ba[1] - tol:
+                continue
+            r = _seg_x(a.p1, a.p2, b.p1, b.p2)
+            if r is None:
+                continue
+            t, u, x, y = r
+            La, Lb = math.dist(a.p1, a.p2), math.dist(b.p1, b.p2)
+            ea, eb = tol / max(La, 1), tol / max(Lb, 1)
+            if not (ea < t < 1 - ea and eb < u < 1 - eb):
+                continue                       # 끝점에서 만나는 것은 이미 절점 공유
+            ends_a = {a.n1, a.n2} | {k[0] for k in a.inner}
+            ends_b = {b.n1, b.n2} | {k[0] for k in b.inner}
+            hit = next((n for n in ends_a | ends_b if n in nodes and math.dist(nodes[n].xy, (x, y)) <= tol), None)
+            if hit is None:
+                hit = _new_node(res, x, y)
+                n_x += 1
+            if hit not in ends_a:
+                a.inner.append([hit, t])
+            if hit not in ends_b:
+                b.inner.append([hit, u])
+    sync_all(res)
+    new_members = []
+    n_split = 0
+    for m in res.members:
+        if m.kind not in LINEAR or m.curved or not m.inner or m.n1 not in nodes or m.n2 not in nodes:
+            new_members.append(m)
+            continue
+        seq = [m.n1]
+        for nid, _t in sorted(m.inner, key=lambda k: k[1]):
+            if nid in nodes and nid not in seq and nid != m.n2:
+                seq.append(nid)
+        seq.append(m.n2)
+        if len(seq) <= 2:
+            m.inner = []
+            new_members.append(m)
+            continue
+        for k, (p, q) in enumerate(zip(seq, seq[1:])):
+            pc = Member(m.id, m.kind, name=m.name, name_source=m.name_source, labels=list(m.labels), layer=m.layer,
+                        width=m.width, depth=m.depth, n1=p, n2=q, p1=nodes[p].xy, p2=nodes[q].xy,
+                        auto=m.auto, user=m.user, notes=list(m.notes) + [f"절점에서 분리 ({k + 1}/{len(seq) - 1})"])
+            new_members.append(pc)
+        n_split += 1
+    res.members = new_members
+    for i, m in enumerate(res.members, 1):
+        m.id = i
+    sync_all(res)
+    if log:
+        log(f"절점마다 분리: 교차점 절점 {n_x}개 추가, 부재 {n_split}개를 나눔 → 부재 {len(res.members)}개")
+    return n_split

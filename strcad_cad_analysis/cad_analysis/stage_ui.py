@@ -116,6 +116,12 @@ class StageMixin:
         self.st_msel = []             # [(list_name, obj)] — 여러 개 선택
         self.st_undo = []
         self.st_show_gray = tk.BooleanVar(value=True)
+        self.st_pick_gray = tk.BooleanVar(value=True)     # 수직재 단계: 보·거더(어둡게)도 클릭·드래그로 선택되게
+        self.snap_axes = tk.BooleanVar(value=True)        # 축선(중심선) 근처 부재를 축 위로
+        self.cad_sel = []                                 # 캐드선 편집: [(layer, Segment)]
+        self._cad_line0 = None
+        self._cad_grip = None
+        self._hl_axis = None
         self.st_all_layers = tk.BooleanVar(value=False)
         self.drag_select = tk.BooleanVar(value=False)    # Ctrl+Shift+S : 클릭 ↔ 드래그 선택
         self.st_tool = "select"                          # select / area
@@ -146,7 +152,35 @@ class StageMixin:
         return im
 
     # ================================================================ panel
-    def _build_stage_panel(self, parent):
+    def _build_stage_bar(self, parent):
+        """도면 위 단계 도구줄: 재인식 영역 / 캐드선 편집 (단계 인식 중에만 보임)."""
+        bar = tk.Frame(parent, bg="#fff7ed", highlightthickness=1, highlightbackground="#fdba74")
+        self.stage_bar = bar
+        r1 = tk.Frame(bar, bg="#fff7ed")
+        r1.pack(fill="x", padx=4, pady=(3, 1))
+        tk.Label(r1, text="재인식 영역", bg="#fff7ed", fg="#c2410c", font=(FAM, 9, "bold"), width=10,
+                 anchor="w").pack(side="left")
+        self.st_area_btn = ttk.Button(r1, text="▭ 영역 지정", command=self.stage_area_tool)
+        self.st_area_btn.pack(side="left")
+        ttk.Button(r1, text="🔄 모두 재인식", style="Accent.TButton", command=self.stage_rerecognize).pack(side="left", padx=3)
+        ttk.Button(r1, text="영역 지우기", command=self._st_area_clear).pack(side="left")
+        ttk.Checkbutton(r1, text="무시 레이어 선까지 포함", variable=self.st_all_layers).pack(side="left", padx=8)
+        r2 = tk.Frame(bar, bg="#fff7ed")
+        r2.pack(fill="x", padx=4, pady=(1, 3))
+        tk.Label(r2, text="캐드선 편집", bg="#fff7ed", fg="#be185d", font=(FAM, 9, "bold"), width=10,
+                 anchor="w").pack(side="left")
+        self.cad_btn = ttk.Button(r2, text="✏ 캐드선 선택", command=lambda: self.stage_cad_tool("cad"))
+        self.cad_btn.pack(side="left")
+        ttk.Button(r2, text="🗑 삭제", command=self.cad_delete).pack(side="left", padx=2)
+        ttk.Button(r2, text="레이어 변경…", command=self.cad_relayer).pack(side="left", padx=2)
+        ttk.Button(r2, text="➕ 선", command=lambda: self.stage_cad_tool("cadline")).pack(side="left", padx=2)
+        ttk.Button(r2, text="🗂 레이어 역할", command=self.stage_layer_roles).pack(side="left", padx=(8, 2))
+        ttk.Button(r2, text="🔄 이 단계 다시 인식", style="Accent.TButton", command=self.stage_redo).pack(side="left", padx=2)
+        return bar
+
+    def _build_stage_panel(self, parent, bar_parent=None):
+        if bar_parent is not None:
+            self._build_stage_bar(bar_parent)
         box = ttk.Frame(parent)
         self.stage_box = box
         hd = tk.Frame(box, bg=TH.NAVY)
@@ -167,16 +201,6 @@ class StageMixin:
         sel.pack(fill="x", padx=6, pady=2, side="bottom")
         self.st_sel_lbl = ttk.Label(sel, text="-", font=(FAM, 9), wraplength=400, justify="left")
         self.st_sel_lbl.pack(anchor="w")
-        ar = ttk.LabelFrame(box, text="재인식 영역", padding=4)
-        ar.pack(fill="x", padx=6, pady=2, side="bottom")
-        b = ttk.Frame(ar)
-        b.pack(fill="x")
-        self.st_area_btn = ttk.Button(b, text="▭ 영역 지정", command=self.stage_area_tool)
-        self.st_area_btn.pack(side="left")
-        ttk.Button(b, text="🔄 모두 재인식", style="Accent.TButton", command=self.stage_rerecognize).pack(side="left", padx=4)
-        ttk.Button(b, text="영역 지우기", command=self._st_area_clear).pack(side="left")
-        ttk.Checkbutton(ar, text="무시 레이어 선까지 포함 (레이어가 엉망일 때)", variable=self.st_all_layers).pack(anchor="w")
-
         steps = tk.Frame(box, bg=TH.PANEL)
         steps.pack(fill="x", pady=(4, 0), padx=6)
         self.st_step_lbls = []
@@ -194,23 +218,16 @@ class StageMixin:
         self.st_cnt.pack(anchor="w")
         opt = ttk.Frame(cnt)
         opt.pack(fill="x", pady=(2, 0))
-        ttk.Checkbutton(opt, text="연회색 후보", variable=self.st_show_gray, command=self.redraw).pack(side="left")
-        ttk.Checkbutton(opt, text="캐드 도면", variable=self.show_bg, command=self.redraw).pack(side="left", padx=6)
+        self.st_gray_chk = ttk.Checkbutton(opt, text="보·거더 표시", variable=self.st_show_gray, command=self.redraw)
+        self.st_gray_chk.pack(side="left")
+        ttk.Checkbutton(opt, text="선택 가능", variable=self.st_pick_gray).pack(side="left", padx=(2, 6))
+        ttk.Checkbutton(opt, text="캐드 도면", variable=self.show_bg, command=self.redraw).pack(side="left")
+        opt2 = ttk.Frame(cnt)
+        opt2.pack(fill="x")
+        ttk.Checkbutton(opt2, text="축선(중심선)에 맞춤", variable=self.snap_axes).pack(side="left")
         self.st_mode_btn = ttk.Button(opt, text="", command=self.toggle_drag_select)
         self.st_mode_btn.pack(side="right")
 
-        lf = ttk.LabelFrame(box, text="부재 목록 — 더블클릭: 표시 · 끌어 놓기: 바꾸기 · Esc: 해제", padding=2)
-        lf.pack(fill="both", expand=True, padx=6, pady=4)
-        self.st_tv = ttk.Treeview(lf, columns=("size", "n"), show="tree headings", selectmode="browse", height=12)
-        for c, t, w, a in (("#0", "이름", 170, "w"), ("size", "종류·크기", 150, "w"), ("n", "개수", 50, "e")):
-            self.st_tv.heading(c, text=t)
-            self.st_tv.column(c, width=w, anchor=a)
-        vs = ttk.Scrollbar(lf, orient="vertical", command=self.st_tv.yview)
-        self.st_tv.configure(yscrollcommand=vs.set)
-        vs.pack(side="right", fill="y")
-        self.st_tv.pack(fill="both", expand=True)
-        self.st_tv.bind("<Double-Button-1>", self._st_list_dbl)
-        bind_list_drag(self, self.st_tv, lambda iid: self._st_lmap.get(iid), self._st_drop)
         return box
 
     def _st_show_panel(self, on=True):
@@ -221,8 +238,15 @@ class StageMixin:
             if hasattr(self, "sv_strip") and self.sv_strip.winfo_ismapped():
                 self.sv_strip.pack_forget()
             if not self.stage_box.winfo_ismapped():
-                self.stage_box.pack(fill="both", expand=True)
+                self.stage_box.pack(fill="x", side="top", before=self.info_box) if self.info_box.winfo_ismapped() \
+                    else self.stage_box.pack(fill="x", side="top")
+            if not self.info_box.winfo_ismapped():
+                self.info_box.pack(fill="both", expand=True)
+            if hasattr(self, "stage_bar") and not self.stage_bar.winfo_ismapped():
+                self.stage_bar.pack(fill="x", side="top", before=self.cv)
         else:
+            if hasattr(self, "stage_bar") and self.stage_bar.winfo_ismapped():
+                self.stage_bar.pack_forget()
             if self.stage_box.winfo_ismapped():
                 self.stage_box.pack_forget()
             if not self.info_box.winfo_ismapped():
@@ -259,65 +283,28 @@ class StageMixin:
             self.st_back_btn.config(text="◀ 수직재로")
         self.st_mode_btn.config(text=self._st_mode_text())
         self.st_area_btn.config(text="▭ 영역 지정 끝" if self.st_tool == "area" else "▭ 영역 지정")
-        self._st_fill_list()
+        self.st_gray_chk.config(text="보·거더 표시" if stg == "vert" else "연회색 후보 표시")
+        self.cad_btn.config(text="✏ 캐드선 선택 끝" if self.st_tool == "cad" else "✏ 캐드선 선택")
+        self._works_fill()
         self._st_show_sel()
 
     # ---------------------------------------------------------------- 부재 목록 (Elements / Section)
+    def _st_pickable(self):
+        """클릭·드래그로 고를 수 있는 묶음."""
+        return [(src, g) for src, g in self._st_pools()
+                if not g or (self.st_show_gray.get() and self.st_pick_gray.get())]
+
     def _st_pools(self):
         """(목록 이름, 회색 여부) — 현재 단계에서 보이는 부재 묶음."""
         if self.stage == "vert":
             return (("verts", False), ("others", True))
         return (("horz", False), ("verts", False), ("hothers", True))
 
-    def _st_fill_list(self):
-        tv, st = self.st_tv, self.st
-        opened = {i for i in ("E", "S") if tv.exists(i) and tv.item(i, "open")} or {"E", "S"}
-        tv.delete(*tv.get_children())
-        self._st_lmap = {}
-        items = {}
-        gray = []
-        for src, g in self._st_pools():
-            for m in st[src]:
-                (gray if g else items.setdefault(m.kind, [])).append((src, m))
-        order = ("column", "wall", "masonry", "girder", "beam") if self.stage == "vert" else \
-            ("girder", "beam", "column", "wall", "masonry")
-        tv.insert("", "end", iid="E", text="부재 (Elements)", values=("", sum(len(v) for v in items.values())),
-                  open="E" in opened)
-        for k in order:
-            lst = items.get(k, [])
-            if self.stage == "vert" and k in HORZ_KINDS:
-                continue
-            iid = f"E:{k}"
-            tv.insert("E", "end", iid=iid, text=KIND_KO[k], image=self.swatch(ST_COL[k]), values=("", len(lst)))
-            self._st_lmap[iid] = {"kind": k, "items": lst}
-        if gray or self.stage == "vert":
-            tv.insert("E", "end", iid="E:gray", text="연회색 후보" + (" (수평재)" if self.stage == "vert" else ""),
-                      image=self.swatch(GRAY), values=("", len(gray)))
-            self._st_lmap["E:gray"] = {"kind": "__gray__" if self.stage == "vert" else None, "items": gray}
-        tv.insert("", "end", iid="S", text="단면 (Section)", open="S" in opened)
-        groups = {}
-        for k in order:
-            for src, m in items.get(k, []):
-                groups.setdefault((k, m.name or "", m.size_text()), []).append((src, m))
-        for i, ((k, name, size), lst) in enumerate(sorted(groups.items(), key=lambda kv: (
-                order.index(kv[0][0]), kv[0][1] == "", kv[0][1], kv[0][2]))):
-            iid = f"S:{i}"
-            tv.insert("S", "end", iid=iid, text=name or "(미표기)", image=self.swatch(ST_COL[k]),
-                      values=(f"{KIND_KO[k]} {size}", len(lst)))
-            self._st_lmap[iid] = {"kind": k, "name": name, "dims": dims_of(lst[0][1]), "items": lst}
-        tv.item("S", values=("", len(groups)))
-
-    def _st_list_dbl(self, e):
-        iid = self.st_tv.identify_row(e.y)
-        info = self._st_lmap.get(iid)
-        if not info:
-            return
-        self.st_msel = [it for it in info["items"]]
-        self.st_sel = self.st_msel[0] if len(self.st_msel) == 1 else None
-        self._st_focus(self.st_msel)
-        self._st_show_sel()
-        self.status.config(text=f"{len(self.st_msel)}개 표시 — 목록 줄을 끌어 도면에 놓으면 이 부재들이 바뀝니다 · Esc = 해제")
-        return "break"
+    def _st_locate(self, m):
+        for src, _g in self._st_pools():
+            if any(x is m for x in self.st[src]):
+                return (src, m)
+        return None
 
     def _st_focus(self, items):
         """선택한 부재가 화면 밖이면 그쪽으로 옮김."""
@@ -429,8 +416,10 @@ class StageMixin:
         ctx = self._st_ctx()
         self.log(f"[단계 인식] {ST.STYLE_KO[ctx['style']]} · {self.region_label}")
 
+        snap = self.snap_axes.get()
+
         def work():
-            return ST.vertical(sub, roles, ctx["style"], ctx["client"], ctx["infer"], log=self.log)
+            return ST.vertical(sub, roles, ctx["style"], ctx["client"], ctx["infer"], log=self.log, snap=snap)
 
         def done(r):
             base, verts, others, items = r
@@ -468,9 +457,11 @@ class StageMixin:
         verts = list(st["verts"])
         ctx = self._st_ctx()
 
+        snap = self.snap_axes.get()
+
         def work():
             return ST.horizontal(sub, st["roles"], verts, st["style"], st["items"], ctx["infer"],
-                                 log=self.log, start_id=st["next"])
+                                 log=self.log, start_id=st["next"], axes=getattr(st["base"], "axes", []), snap=snap)
 
         def done(r):
             self._st_push()
@@ -511,9 +502,11 @@ class StageMixin:
         base = copy.deepcopy(st["base"])
         sub = self.sub
 
+        snap = self.snap_axes.get()
+
         def work():
             return ST.finalize(base, st["verts"], st["horz"], None, wall_girder=False, infer=infer, log=self.log,
-                               dd=sub)
+                               dd=sub, snap=snap, split=True)
 
         def done(res):
             res.kind, res.src_type = "struct", st["style"]
@@ -541,10 +534,12 @@ class StageMixin:
             self.mode = None
 
     # ================================================================ undo
-    def _st_push(self):
+    def _st_push(self, cad=None):
         st = self.st
         snap = copy.deepcopy({k: st[k] for k in ("verts", "others", "horz", "hothers")})
         snap["stage"] = self.stage
+        if cad:
+            snap["cad"] = cad
         self.st_undo.append(snap)
         if len(self.st_undo) > 40:
             self.st_undo.pop(0)
@@ -555,6 +550,13 @@ class StageMixin:
             return
         snap = self.st_undo.pop()
         stg = snap.pop("stage")
+        cad = snap.pop("cad", None)
+        if cad and self.sub is not None:
+            for name, (sg, ls, pg, ht) in cad.items():
+                ld = self.sub.layers.get(name)
+                if ld is not None:
+                    ld.segments, ld.line_segments, ld.polygons, ld.hatches = sg, ls, pg, ht
+            self.cad_sel = []
         if stg != self.stage:
             self._st_area_clear()
         self.stage = stg
@@ -681,12 +683,15 @@ class StageMixin:
         if self._pre_bg and self.show_bg.get():
             ns = types.SimpleNamespace(bg_image=self._pre_bg[0], bg_rect=self._pre_bg[1])
             self._bgimg.draw(cv, ns, self.w2s, (x0, y0, x1, y1), cv.winfo_width(), cv.winfo_height())
-        if self.show_grid.get():
-            for g in base.grid:
-                if vis(g.x1, g.y1, g.x2, g.y2):
-                    cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#a5d8e6", dash=(6, 3))
         if self.show_bg.get():
             self._draw_cad_layers(self.sub, "#d4d4d4")
+        if self.show_grid.get():
+            if getattr(base, "axes", None):
+                self._draw_axes(base.axes)
+            else:
+                for g in base.grid:
+                    if vis(g.x1, g.y1, g.x2, g.y2):
+                        cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#a5d8e6", dash=(6, 3))
         stg = self.stage
         if self.st_show_gray.get():
             for m in (st["others"] if stg == "vert" else st["hothers"]):
@@ -716,8 +721,11 @@ class StageMixin:
             cv.create_text(sx + 8, sy + 8, anchor="nw", text="두 번째 모서리를 클릭", fill="#c2410c",
                            font=(FAM, 9, "bold"))
         self._st_draw_sel()
+        self._cad_draw_sel()
         cv.create_rectangle(0, 0, W, 26, fill="#fff7e6", outline="")
-        mode = "영역 지정: 드래그 또는 두 점 클릭 (Esc 끝)" if self.st_tool == "area" else (
+        mode = {"area": "영역 지정: 드래그 또는 두 점 클릭 (Esc 끝)",
+                "cad": "캐드선 선택: 클릭·드래그(Shift=빼기) · 끝점 □ 끌기 · Delete = 삭제",
+                "cadline": "캐드선 그리기: 두 점 클릭 (Esc 끝)"}.get(self.st_tool) or (
             "선택: 드래그 상자" if self.drag_select.get() else "선택: 클릭") + " · Ctrl+Shift+S 전환"
         hint = ("① 수직재 — " if stg == "vert" else "② 수평재 — ") + mode + \
             " · 목록 줄 끌어 놓기 = 바꾸기 · 이동 = 휠 버튼/오른쪽 드래그"
@@ -730,7 +738,13 @@ class StageMixin:
         if not vis(min(xs), min(ys), max(xs), max(ys)):
             return
         if gray:
-            self._st_poly(pts, fill=GRAY_F, outline=GRAY, width=1)
+            if self.stage == "vert" and m.kind in HORZ_KINDS:          # 보·거더: 같은 어두운 색
+                self._st_poly(pts, fill="#64748b", outline="#1e293b", width=1, stipple="gray50")
+                if m.kind != "column" and self.s * m.width < 3:
+                    flat = [c for p in m.polyline() for c in self.w2s(*p)]
+                    self.cv.create_line(*flat, fill="#334155", width=2)
+            else:
+                self._st_poly(pts, fill=GRAY_F, outline=GRAY, width=1)
             return
         col, fill = ST_COL.get(m.kind, "#111"), ST_FILL.get(m.kind, "#ddd")
         if m.kind == "column":
@@ -798,6 +812,17 @@ class StageMixin:
         return "break"
 
     def _stage_esc(self):
+        if self._cad_line0:
+            self._cad_line0 = None
+            self.redraw()
+            return
+        if self.st_tool in ("cad", "cadline"):
+            if self.cad_sel:
+                self.cad_sel = []
+                self.redraw()
+                return
+            self.stage_cad_tool(None)
+            return
         if self._st_area0:
             self._st_area0 = None
         elif self.st_tool == "area":
@@ -810,6 +835,8 @@ class StageMixin:
 
     def _stage_down(self, e):
         self._st_press = [e.x, e.y, e.x, e.y, False]
+        if self.st_tool == "cad":
+            self._cad_grip = self._cad_grip_hit(e.x, e.y)
 
     def _stage_move(self, e):
         p = self._st_press
@@ -818,7 +845,10 @@ class StageMixin:
         if not p[4] and abs(e.x - p[0]) + abs(e.y - p[1]) < 6:
             return
         p[4] = True
-        if self.st_tool == "area" or self.drag_select.get():
+        if self.st_tool == "cad" and self._cad_grip:
+            self._cad_grip_move(e)
+            return
+        if self.st_tool in ("area", "cad") or self.drag_select.get():
             self.cv.delete("rubber")
             col = "#ea580c" if self.st_tool == "area" else "#2563eb"
             self.cv.create_rectangle(p[0], p[1], e.x, e.y, outline=col, width=2, dash=(4, 2), tags="rubber")
@@ -834,6 +864,9 @@ class StageMixin:
         if not p or not self.st:
             return
         big = abs(e.x - p[0]) > 10 and abs(e.y - p[1]) > 10
+        if self.st_tool in ("cad", "cadline"):
+            self._cad_up(e, p, big)
+            return
         if self.st_tool == "area":
             if p[4]:
                 if big:
@@ -857,16 +890,16 @@ class StageMixin:
             if self.drag_select.get() and big:
                 a, b = self.s2w(p[0], p[1]), self.s2w(e.x, e.y)
                 box = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
-                got = [(src, m) for src, g in self._st_pools() if not g or self.st_show_gray.get()
-                       for m in self.st[src] if ST.in_area(m, box)]
-                if e.state & 0x4:
-                    got = self.st_msel + [t for t in got if not any(t[1] is o for _s, o in self.st_msel)]
-                self.st_msel = got
-                self.st_sel = got[0] if len(got) == 1 else None
+                got = [(src, m) for src, g in self._st_pickable() for m in self.st[src] if fully_inside(m, box)]
+                if e.state & 0x1:                      # Shift+드래그 = 상자 안 부재 선택 취소
+                    self.st_msel = [t for t in self.st_msel if not any(t[1] is o for _s, o in got)]
+                else:                                  # 드래그 = 상자 안에 다 들어온 부재를 선택에 더함
+                    self.st_msel = self.st_msel + [t for t in got if not any(t[1] is o for _s, o in self.st_msel)]
+                self.st_sel = self.st_msel[0] if len(self.st_msel) == 1 else None
                 self.redraw()
                 self._st_show_sel()
-                if got:
-                    self._st_menu(got, e)
+                self.status.config(text=f"{len(self.st_msel)}개 선택 (드래그 = 더하기 · Shift+드래그 = 빼기 · Esc = 해제)"
+                                        " — 목록 줄을 끌어 놓거나 오른쪽 클릭 메뉴로 바꾸세요")
                 return
             self.redraw()
             return
@@ -875,7 +908,7 @@ class StageMixin:
     def _st_hit(self, x, y):
         st = self.st
         tol = 8 / self.s
-        lists = [(src, st[src], g) for src, g in self._st_pools() if not g or self.st_show_gray.get()]
+        lists = [(src, st[src], g) for src, g in self._st_pickable()]
         best, bd = None, tol
         for name, lst, g in lists:
             for m in lst:
@@ -939,6 +972,330 @@ class StageMixin:
             mn.tk_popup(e.x_root, e.y_root)
         finally:
             mn.grab_release()
+
+
+    # ================================================================ 캐드선 편집 (레이어가 잘못된 선 고치기)
+    def stage_cad_tool(self, tool):
+        if not self.st:
+            return
+        tool = None if (tool is None or self.st_tool == tool) else tool
+        self.st_tool = tool or "select"
+        self._cad_line0 = self._st_area0 = None
+        if tool == "cadline" and not getattr(self, "_cad_layer", None):
+            self._cad_layer = self.cad_sel[0][0] if self.cad_sel else self._ask_layer("새 선을 넣을 레이어")
+            if not self._cad_layer:
+                self.st_tool = "select"
+        if self.st_tool != "cad":
+            self.cad_sel = [] if self.st_tool == "select" else self.cad_sel
+        self.cv.config(cursor="tcross" if self.st_tool in ("cad", "cadline") else "")
+        self._st_refresh()
+        self.redraw()
+        if self.st_tool == "cad":
+            self.status.config(text="캐드선 선택: 클릭(Ctrl=더하기) · 드래그 상자(Shift=빼기) · 선 하나면 끝점 □ 끌어 수정 · "
+                                    "Delete/🗑 = 삭제 · 레이어 변경… · Esc = 끝")
+        elif self.st_tool == "cadline":
+            self.status.config(text=f"캐드선 그리기 (레이어 {self._cad_layer}): 두 점 클릭 · 끝점에 붙음 · Esc = 끝")
+
+    def _cad_snapshot(self, names):
+        out = {}
+        for n in names:
+            ld = self.sub.layers.get(n)
+            if ld is not None:
+                out[n] = (list(ld.segments), list(ld.line_segments), list(ld.polygons), list(ld.hatches))
+        return out
+
+    def _cad_visible(self):
+        x0, y0, x1, y1 = self._view_box()
+        for name, ld in self.sub.layers.items():
+            if name in self.hidden_layers:
+                continue
+            for g in ld.segments:
+                if max(g.x1, g.x2) < x0 or min(g.x1, g.x2) > x1 or max(g.y1, g.y2) < y0 or min(g.y1, g.y2) > y1:
+                    continue
+                yield name, g
+
+    def _cad_hit(self, sx, sy):
+        x, y = self.s2w(sx, sy)
+        tol = 6 / self.s
+        best, bd = None, tol
+        for name, g in self._cad_visible():
+            d, _t = dist_point_seg(x, y, g.x1, g.y1, g.x2, g.y2)
+            if d < bd:
+                best, bd = (name, g), d
+        return best
+
+    def _cad_snap(self, sx, sy, skip=None):
+        """화면점 → 도면점, 8px 안의 캐드선 끝점에 붙임."""
+        x, y = self.s2w(sx, sy)
+        tol = 8 / self.s
+        best, bd = (x, y), tol
+        for _n, g in self._cad_visible():
+            if g is skip:
+                continue
+            for q in ((g.x1, g.y1), (g.x2, g.y2)):
+                d = math.dist(q, (x, y))
+                if d < bd:
+                    best, bd = q, d
+        return best
+
+    @staticmethod
+    def _edge_keys(polys):
+        keys = set()
+        for q in polys:
+            n = len(q)
+            for i in range(n):
+                a = (round(q[i][0], 1), round(q[i][1], 1))
+                b = (round(q[(i + 1) % n][0], 1), round(q[(i + 1) % n][1], 1))
+                keys.add((a, b)); keys.add((b, a))
+        return keys
+
+    @staticmethod
+    def _seg_key(g):
+        return ((round(g.x1, 1), round(g.y1, 1)), (round(g.x2, 1), round(g.y2, 1)))
+
+    def _cad_take(self, name, segs):
+        """레이어에서 segs(+그 선을 변으로 가진 닫힌 도형 전체)를 빼고 (뺀 선, 뺀 도형) 돌려줌."""
+        ld = self.sub.layers[name]
+        keys = {self._seg_key(g) for g in segs}
+        polys = [q for q in ld.polygons + ld.hatches if keys & self._edge_keys([q])]
+        ids = {id(g) for g in segs}
+        if polys:
+            ek = self._edge_keys(polys)
+            ids |= {id(g) for g in ld.segments if self._seg_key(g) in ek}
+        taken = [g for g in ld.segments if id(g) in ids]
+        ld.segments = [g for g in ld.segments if id(g) not in ids]
+        ld.line_segments = [g for g in ld.line_segments if id(g) not in ids]
+        pid = {id(q) for q in polys}
+        hat = [q for q in ld.hatches if id(q) in pid]
+        ld.polygons = [q for q in ld.polygons if id(q) not in pid]
+        ld.hatches = [q for q in ld.hatches if id(q) not in pid]
+        return taken, [q for q in polys if not any(q is h for h in hat)], hat
+
+    def cad_delete(self):
+        if not self.st or not self.cad_sel:
+            self.status.config(text="지울 캐드선을 먼저 고르세요 (✏ 캐드선 선택).")
+            return
+        names = {n for n, _g in self.cad_sel}
+        self._st_push(cad=self._cad_snapshot(names))
+        n = 0
+        for name in names:
+            taken, _p, _h = self._cad_take(name, [g for nm, g in self.cad_sel if nm == name])
+            n += len(taken)
+        self.cad_sel = []
+        self.redraw()
+        self.log(f"캐드선 {n}개 삭제 — 🔄 이 단계 다시 인식 또는 영역 재인식으로 반영 (↶ 되돌리기 가능)")
+
+    def _ask_layer(self, title, cur=None):
+        names = sorted(self.sub.layers)
+        roles = (self.st or {}).get("roles", {})
+        vals = [f"{n}   [{ST_ROLE(roles.get(n, 'ignore'))}]" for n in names]
+        w = tk.Toplevel(self.root)
+        w.title(title)
+        w.transient(self.root)
+        w.resizable(False, False)
+        f = ttk.Frame(w, padding=12)
+        f.pack()
+        ttk.Label(f, text="레이어 (오른쪽 [ ] = 역할)").pack(anchor="w")
+        v = tk.StringVar(value=vals[names.index(cur)] if cur in names else (vals[0] if vals else ""))
+        cb = ttk.Combobox(f, textvariable=v, values=vals, width=48, state="readonly")
+        cb.pack(pady=4)
+        out = {"r": None}
+
+        def ok():
+            out["r"] = names[vals.index(v.get())] if v.get() in vals else None
+            w.destroy()
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(6, 0))
+        ttk.Button(b, text="취소", command=w.destroy).pack(side="right")
+        ttk.Button(b, text="확인", style="Accent.TButton", command=ok).pack(side="right", padx=6)
+        w.grab_set()
+        self.root.wait_window(w)
+        return out["r"]
+
+    def cad_relayer(self):
+        if not self.st or not self.cad_sel:
+            self.status.config(text="레이어를 바꿀 캐드선을 먼저 고르세요 (✏ 캐드선 선택).")
+            return
+        tgt = self._ask_layer(f"캐드선 {len(self.cad_sel)}개 → 레이어 변경", self.cad_sel[0][0])
+        if not tgt:
+            return
+        from .model import Segment
+        names = {n for n, _g in self.cad_sel} | {tgt}
+        self._st_push(cad=self._cad_snapshot(names))
+        dst = self.sub.layers[tgt]
+        moved = []
+        for name in {n for n, _g in self.cad_sel}:
+            if name == tgt:
+                continue
+            taken, polys, hats = self._cad_take(name, [g for nm, g in self.cad_sel if nm == name])
+            for g in taken:
+                ng = Segment(g.x1, g.y1, g.x2, g.y2, tgt)
+                dst.segments.append(ng)
+                dst.line_segments.append(ng)
+                moved.append((tgt, ng))
+            dst.polygons += polys
+            dst.hatches += hats
+        self.cad_sel = moved
+        self._cad_layer = tgt
+        self.redraw()
+        role = ST_ROLE(self.st["roles"].get(tgt, "ignore"))
+        self.log(f"캐드선 {len(moved)}개 → 레이어 {tgt} [{role}] — 🔄 이 단계 다시 인식으로 반영")
+
+    def _cad_add(self, p, q):
+        from .model import Segment
+        name = self._cad_layer
+        if not name or math.dist(p, q) < 1:
+            return
+        self._st_push(cad=self._cad_snapshot({name}))
+        g = Segment(p[0], p[1], q[0], q[1], name)
+        ld = self.sub.layers[name]
+        ld.segments.append(g)
+        ld.line_segments.append(g)
+        self.cad_sel = [(name, g)]
+        self.redraw()
+        self.log(f"캐드선 추가 (레이어 {name}, 길이 {math.dist(p, q):,.0f})")
+
+    def _cad_grip_hit(self, sx, sy):
+        if len(self.cad_sel) != 1:
+            return None
+        name, g = self.cad_sel[0]
+        for k, q in ((1, (g.x1, g.y1)), (2, (g.x2, g.y2))):
+            gx, gy = self.w2s(*q)
+            if max(abs(gx - sx), abs(gy - sy)) <= 7:
+                return {"name": name, "seg": g, "end": k, "pushed": False}
+        return None
+
+    def _cad_grip_move(self, e):
+        gp = self._cad_grip
+        if not gp["pushed"]:
+            self._st_push(cad=self._cad_snapshot({gp["name"]}))
+            gp["pushed"] = True
+        q = self._cad_snap(e.x, e.y, skip=gp["seg"])
+        gp["to"] = q
+        self.cv.delete("cadrub")
+        g = gp["seg"]
+        a = (g.x2, g.y2) if gp["end"] == 1 else (g.x1, g.y1)
+        self.cv.create_line(*self.w2s(*a), *self.w2s(*q), fill="#db2777", width=3, dash=(4, 2), tags="cadrub")
+
+    def _cad_grip_commit(self):
+        from .model import Segment
+        gp, self._cad_grip = self._cad_grip, None
+        self.cv.delete("cadrub")
+        if not gp or "to" not in gp:
+            return
+        g, ld = gp["seg"], self.sub.layers[gp["name"]]
+        old = ((g.x1, g.y1), (g.x2, g.y2))
+        new = (gp["to"], old[1]) if gp["end"] == 1 else (old[0], gp["to"])
+        ng = Segment(new[0][0], new[0][1], new[1][0], new[1][1], g.layer)
+        ld.segments = [ng if x is g else x for x in ld.segments]
+        ld.line_segments = [ng if x is g else x for x in ld.line_segments]
+        moved_pt = old[0] if gp["end"] == 1 else old[1]
+        for lst in ("polygons", "hatches"):         # 닫힌 도형의 같은 꼭짓점도 함께 이동
+            out = []
+            for q in getattr(ld, lst):
+                if any(math.dist(v, moved_pt) < 0.5 for v in q):
+                    q = [gp["to"] if math.dist(v, moved_pt) < 0.5 else v for v in q]
+                out.append(q)
+            setattr(ld, lst, out)
+        self.cad_sel = [(gp["name"], ng)]
+        self.redraw()
+        self.log("캐드선 끝점 이동 — 🔄 다시 인식으로 반영")
+
+    def _cad_up(self, e, p, big):
+        if self.st_tool == "cadline":
+            if p[4]:
+                self.redraw()
+                return
+            q = self._cad_snap(e.x, e.y)
+            if self._cad_line0 is None:
+                self._cad_line0 = q
+                self.redraw()
+            else:
+                a, self._cad_line0 = self._cad_line0, None
+                self._cad_add(a, q)
+            return
+        if self._cad_grip:
+            self._cad_grip_commit()
+            return
+        if p[4] and big:
+            a, b = self.s2w(p[0], p[1]), self.s2w(e.x, e.y)
+            bx = (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
+            got = [(n, g) for n, g in self._cad_visible()
+                   if bx[0] <= min(g.x1, g.x2) and max(g.x1, g.x2) <= bx[2]
+                   and bx[1] <= min(g.y1, g.y2) and max(g.y1, g.y2) <= bx[3]]
+            if e.state & 0x1:
+                gone = {id(g) for _n, g in got}
+                self.cad_sel = [t for t in self.cad_sel if id(t[1]) not in gone]
+            else:
+                have = {id(g) for _n, g in self.cad_sel}
+                self.cad_sel += [t for t in got if id(t[1]) not in have]
+            self.redraw()
+            self.status.config(text=f"캐드선 {len(self.cad_sel)}개 선택 — 🗑 삭제 / 레이어 변경… / Esc")
+            return
+        if p[4]:
+            self.redraw()
+            return
+        hit = self._cad_hit(e.x, e.y)
+        if e.state & 0x4:
+            if hit:
+                if any(t[1] is hit[1] for t in self.cad_sel):
+                    self.cad_sel = [t for t in self.cad_sel if t[1] is not hit[1]]
+                else:
+                    self.cad_sel.append(hit)
+        else:
+            self.cad_sel = [hit] if hit else []
+        self.redraw()
+        if hit:
+            g = hit[1]
+            self.status.config(text=f"캐드선: 레이어 {hit[0]} [{ST_ROLE(self.st['roles'].get(hit[0], 'ignore'))}] · "
+                                    f"길이 {g.length:,.0f} — 선택 {len(self.cad_sel)}개")
+
+    def _cad_draw_sel(self):
+        cv = self.cv
+        for _n, g in self.cad_sel[:5000]:
+            cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#db2777", width=3)
+        if len(self.cad_sel) == 1 and self.st_tool == "cad":
+            g = self.cad_sel[0][1]
+            for q in ((g.x1, g.y1), (g.x2, g.y2)):
+                x, y = self.w2s(*q)
+                cv.create_rectangle(x - 5, y - 5, x + 5, y + 5, fill="#db2777", outline="white")
+        if self._cad_line0:
+            x, y = self.w2s(*self._cad_line0)
+            cv.create_oval(x - 5, y - 5, x + 5, y + 5, outline="#db2777", width=2)
+            cv.create_text(x + 8, y + 8, anchor="nw", text="두 번째 점 클릭", fill="#db2777", font=(FAM, 9, "bold"))
+
+    def stage_layer_roles(self):
+        """단계 중에 레이어 역할 고치기 → 🔄 다시 인식."""
+        if not self.st:
+            return
+        from .dialogs import LayerDialog
+        roles = {k: (v, "저장됨") for k, v in self.st["roles"].items()}
+        sub = self.sub
+
+        def ok(new, edited):
+            self.st["roles"] = dict(new)
+            self._roles = {k: (v, "수정" if k in edited else "저장됨") for k, v in new.items()}
+            self._roles_ok = True
+            if edited:
+                self.cfg.setdefault(self._mem_key("struct"), {}).update(edited)
+                self._save_cfg()
+            self.log("레이어 역할 변경 — 🔄 이 단계 다시 인식으로 반영")
+        LayerDialog(self.root, sub.layer_summaries(), roles, ok, ok_text="✔ 역할 저장",
+                    on_analyze=lambda dlg: self._layer_analyze(sub, dlg, "struct"), hidden=self.hidden_layers,
+                    on_vis=lambda _h: self.redraw(), title="레이어 역할 (단계 인식 중)")
+
+    def stage_redo(self):
+        """고친 캐드선·레이어 역할로 지금 단계를 다시 인식."""
+        if not self.st or self.busy:
+            return
+        if self.stage == "vert":
+            if not messagebox.askyesno("다시 인식", "① 수직재를 고친 캐드선·레이어 역할로 다시 인식합니다.\n"
+                                                    "(이 단계에서 손으로 바꾼 부재는 새로 인식한 것으로 바뀝니다)",
+                                       parent=self.root):
+                return
+            self.stage_start(dict(self.st["roles"]))
+        else:
+            self._stage_horizontal()
 
     # ================================================================ opening drawings (구조도면 분석 › 도면)
     def open_dxf(self):
@@ -1099,6 +1456,16 @@ class StageMixin:
             messagebox.showinfo("부재네임 수정", "먼저 분석을 끝내세요 (③ 노드·중심선 생성 후).", parent=self.root)
             return
         NameDialog(self.root, self)
+
+
+def ST_ROLE(r):
+    from .model import role_ko
+    return role_ko(r)
+
+
+def fully_inside(m, box):
+    """부재 외곽이 상자 안에 다 들어왔는지 (드래그 선택)."""
+    return all(box[0] <= x <= box[2] and box[1] <= y <= box[3] for x, y in ST.outline(m))
 
 
 def _overlap(a, b):
