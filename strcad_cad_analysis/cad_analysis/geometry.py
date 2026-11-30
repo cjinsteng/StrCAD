@@ -439,6 +439,7 @@ class Piece:
     t1: float
     width: float
     layer: str
+    layer2: str = ""   # 짝이 된 반대쪽 선의 레이어 (보 한쪽 선만 보 레이어인 도면)
 
 
 def pair_edges(segs, wmin, wmax, p: Params):
@@ -518,7 +519,7 @@ def pair_edges(segs, wmin, wmax, p: Params):
         for a, b in out:
             if b - a < 0.5 * abs(dm):
                 continue          # overlap much shorter than the spacing: two line ends, not a member
-            pieces.append(Piece(li.ang, li.ux, li.uy, li.nx, li.ny, off, a, b, abs(dm), li.layer))
+            pieces.append(Piece(li.ang, li.ux, li.uy, li.nx, li.ny, off, a, b, abs(dm), li.layer, lj.layer))
             used[i] = _merge_intervals(used[i] + [(a, b)])
             ja, jb = sorted((to_j(a), to_j(b)))
             used[j] = _merge_intervals(used[j] + [(ja, jb)])

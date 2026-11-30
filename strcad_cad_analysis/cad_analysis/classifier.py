@@ -70,6 +70,8 @@ def rule_layer_role(summary: dict) -> str:
         return "grid"
     if any(k in u for k in MASONRY_KEYS) and n_geo > 0 and n_text < n_geo:
         return "masonry"
+    if re.fullmatch(r"(S-)?(CON|CONC|CONCRETE|RC|OUTLINE)([-_ ].*)?|.*콘크리트.*", u) and n_geo >= 20 and n_text < n_geo:
+        return "auto"            # 콘크리트 외곽선 레이어 (기둥·벽·보 선이 섞임) → 형상으로 판별
     kind = next((k for k, keys in KIND_KEYS if any(x in u for x in keys)), None)
     is_name = bool(NAME_RE_LAYER.search(u)) or (n_text > 0 and n_text >= n_geo)
     if kind:

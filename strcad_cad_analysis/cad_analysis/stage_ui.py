@@ -34,7 +34,7 @@ AREA_KINDS = {"vert": (("column", "기둥"), ("wall", "벽"), ("masonry", "조�
               "horz": (("girder", "큰보"), ("beam", "작은보"))}
 STAGE_HELP = {
     "vert": "색 = 수직재 · 연회색 = 수평재 후보 · 클릭 = 종류 변경 · 목록 줄 끌어 놓기 = 바꾸기",
-    "horz": "수직재(색)를 지점으로 거더·보 인식 · 벽 위 보는 같은 선에 함께 · [다음 ▶] = 노드·중심선·슬래브",
+    "horz": "기둥-기둥 선 = 거더(파랑), 나머지 = 보(초록) · 겹친 거더·보는 하나로 · [다음 ▶] = 노드·중심선",
 }
 _aid = itertools.count(1)
 
@@ -118,6 +118,10 @@ class StageMixin:
         self.st_show_gray = tk.BooleanVar(value=True)
         self.st_pick_gray = tk.BooleanVar(value=True)     # 수직재 단계: 보·거더(어둡게)도 클릭·드래그로 선택되게
         self.snap_axes = tk.BooleanVar(value=True)        # 축선(중심선) 근처 부재를 축 위로
+        self.min_wall_len = tk.IntVar(value=int(self.cfg.get("min_wall_len", 400)))   # 이 길이 이하 벽은 인식 안 함
+        self.min_col_size = tk.IntVar(value=int(self.cfg.get("min_col_size", 300)))   # 이 크기 미만 기둥은 인식 안 함
+        for v, k in ((self.min_wall_len, "min_wall_len"), (self.min_col_size, "min_col_size")):
+            v.trace_add("write", lambda *_a, v=v, k=k: self._save_size_opt(v, k))
         self.cad_sel = []                                 # 캐드선 편집: [(layer, Segment)]
         self._cad_line0 = None
         self._cad_grip = None
@@ -135,6 +139,32 @@ class StageMixin:
         self._st_lmap = {}
         self._swatch_img = {}
         self._st_last_kinds = {"vert": {"column"}, "horz": {"girder", "beam"}}
+
+    def _save_size_opt(self, var, key):
+        try:
+            self.cfg[key] = int(var.get())
+            self._save_cfg()
+        except (tk.TclError, ValueError):
+            pass
+
+    def size_opts(self):
+        """(벽 최소 길이, 기둥 최소 크기) mm — 메인 스레드에서 읽기."""
+        def g(v, d):
+            try:
+                return float(v.get())
+            except (tk.TclError, ValueError):
+                return d
+        return g(self.min_wall_len, 400.0), g(self.min_col_size, 300.0)
+
+    def size_fields(self, parent):
+        """'벽 ≤ [400] · 기둥 < [300] mm 제외' 입력칸 (리본·단계 패널 공통)."""
+        f = ttk.Frame(parent)
+        ttk.Label(f, text="벽 ≤").pack(side="left")
+        ttk.Spinbox(f, from_=0, to=5000, increment=50, width=5, textvariable=self.min_wall_len).pack(side="left")
+        ttk.Label(f, text="기둥 <").pack(side="left", padx=(4, 0))
+        ttk.Spinbox(f, from_=0, to=2000, increment=50, width=5, textvariable=self.min_col_size).pack(side="left")
+        ttk.Label(f, text="mm 제외").pack(side="left")
+        return f
 
     def style_key(self):
         v = self.src_style.get()
@@ -225,6 +255,7 @@ class StageMixin:
         opt2 = ttk.Frame(cnt)
         opt2.pack(fill="x")
         ttk.Checkbutton(opt2, text="축선(중심선)에 맞춤", variable=self.snap_axes).pack(side="left")
+        self.size_fields(opt2).pack(side="left", padx=8)
         self.st_mode_btn = ttk.Button(opt, text="", command=self.toggle_drag_select)
         self.st_mode_btn.pack(side="right")
 
@@ -417,9 +448,11 @@ class StageMixin:
         self.log(f"[단계 인식] {ST.STYLE_KO[ctx['style']]} · {self.region_label}")
 
         snap = self.snap_axes.get()
+        mw, mc = self.size_opts()
 
         def work():
-            return ST.vertical(sub, roles, ctx["style"], ctx["client"], ctx["infer"], log=self.log, snap=snap)
+            return ST.vertical(sub, roles, ctx["style"], ctx["client"], ctx["infer"], log=self.log, snap=snap,
+                               min_wall=mw, min_col=mc)
 
         def done(r):
             base, verts, others, items = r
@@ -472,7 +505,7 @@ class StageMixin:
             self.st_sel, self.st_msel = None, []
             self._st_refresh()
             self.redraw()
-            self.log("② 수평재 확인: 수직재(색)를 기준으로 거더·보를 확인하고 [다음 ▶]으로 노드·중심선·슬래브를 만듭니다.")
+            self.log("② 수평재 확인: 기둥에서 기둥까지 이어진 선 = 거더, 나머지 = 보. 확인 후 [다음 ▶]으로 노드·중심선을 만듭니다.")
         self._run_bg(work, done, "2단계 수평재 인식 중 (수직재 기준)…")
 
     def stage_back(self):
@@ -518,9 +551,9 @@ class StageMixin:
             self._set_result(res, keep_cs=True)
             self.db_id, self.db_name = None, ""
             self._set_dirty(True)
-            self.log("③ 노드·중심선·슬래브 생성 완료 — 부재를 클릭하면 끝점(□)이 보이고, 끌어서 노드를 옮길 수 있습니다. "
+            self.log("③ 노드·중심선 생성 완료 — 슬래브는 후처리 › ▦ 슬래브 인식. 부재를 클릭하면 끝점(□)을 끌어 노드 이동. "
                      "Ctrl+S로 저장.")
-        self._run_bg(work, done, "절점·중심선·슬래브 생성 중…")
+        self._run_bg(work, done, "절점·중심선 생성 중…")
 
     def _stage_close(self):
         if self.stage is None and self.st is None:
@@ -629,13 +662,14 @@ class StageMixin:
         stage = self.stage
         verts, horz = list(st["verts"]), list(st["horz"])
         start = st["next"]
+        mw, mc = self.size_opts()
 
         def work():
             out = []
             nid = start
             for a in areas:
                 new = ST.rerecognize(sub, roles, a["rect"], set(a["kinds"]), style, alll, log=self.log, start_id=nid,
-                                     horizontal_ctx={"verts": verts, "horz": horz})
+                                     horizontal_ctx={"verts": verts, "horz": horz}, min_wall=mw, min_col=mc)
                 nid += len(new) + 1
                 out.append((a, new))
             return out, nid

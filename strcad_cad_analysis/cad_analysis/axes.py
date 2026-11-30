@@ -61,18 +61,18 @@ def read_axes(dd, roles, log=print, min_len=3000.0):
             if not (axis_layer or bub) or (info and info.get("type") in ("column", "girder", "beam", "wall")
                                            and not bub):
                 continue                       # 부재 표기(C1, G1 …)는 버블 안이 아니면 축 이름 아님
-            texts.append((t.x, t.y, s, max(t.height, 100.0)))
+            texts.append((t.x, t.y, s, max(t.height, 100.0), bub))
     out = []
     for L in lines:
         name, best = "", 1e18
         for t_end, sgn in ((L["t0"], -1), (L["t1"], 1)):
             ex = L["ux"] * t_end + L["nx"] * L["off"]
             ey = L["uy"] * t_end + L["ny"] * L["off"]
-            for (tx, ty, s, h) in texts:
+            for (tx, ty, s, h, bub) in texts:
                 along = (tx - ex) * L["ux"] * sgn + (ty - ey) * L["uy"] * sgn      # 끝에서 바깥쪽으로
                 across = abs((tx - ex) * L["nx"] + (ty - ey) * L["ny"])
-                if -max(2 * h, 600) <= along <= max(8 * h, 4000) and across <= max(2 * h, 700):
-                    bub = any(math.dist((cx, cy), (tx, ty)) <= r * 1.1 for cx, cy, r in circles)
+                far = max(25 * h, 20000) if bub else max(8 * h, 4000)            # 버블은 치수선 너머 멀리 있기도 함
+                if -max(2 * h, 600) <= along <= far and across <= max(2 * h, 700):
                     sc = across + abs(along) * 0.3 - (500 if bub else 0)
                     if sc < best:
                         best, name = sc, s
@@ -172,9 +172,10 @@ def snap_members(members, axes, log=print):
 
 
 def dedupe_linear(members, log=print):
-    """같은 자리에 겹쳐 그려진 선부재(같은 종류, 벽·조적은 서로) 하나로 합침 — 길이는 합집합, 폭은 큰 쪽."""
+    """같은 자리에 겹쳐 그려진 선부재 하나로 합침 — 길이는 합집합, 폭은 큰 쪽.
+    벽·조적은 서로, 거더·보는 서로 같은 묶음 (거더와 보는 같은 선에 있을 수 없음). 이름 있는 쪽 우선."""
     def fam(k):
-        return "W" if k in ("wall", "masonry") else k
+        return "W" if k in ("wall", "masonry") else ("H" if k in ("girder", "beam") else k)
     lin = [m for m in members if m.kind != "column" and not m.curved and m.p1 is not None]
     lin.sort(key=lambda m: -math.dist(m.p1, m.p2))
     drop = set()
@@ -209,8 +210,10 @@ def dedupe_linear(members, log=print):
                 ta = [t0, t1]
             if b.width > a.width:
                 a.width = b.width
-            if not a.name and b.name:
-                a.name, a.name_source = b.name, b.name_source
+            if not a.name and b.name:                  # 이름 있는 쪽의 이름·종류를 남김
+                a.name, a.name_source, a.labels = b.name, b.name_source, list(b.labels)
+                if fam(a.kind) == "H":
+                    a.kind = b.kind
             a.notes.append(f"겹친 {b.kind} #{b.id} 합침")
             drop.add(id(b))
     if drop:

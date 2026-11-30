@@ -102,8 +102,10 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
    - 도면 위 도구줄: 재인식 영역(▭ 영역 지정 → 영역 아래 버튼으로 종류 → 🔄), 캐드선 편집(✏ 선택 → 🗑 삭제 /
      레이어 변경 / ➕ 선 / 끝점 □ 끌기, 🗂 레이어 역할) → 🔄 이 단계 다시 인식
    - '축선(중심선)에 맞춤': 축 근처 부재를 축 위로 옮기고, 같은 자리에 겹친 벽·보는 하나로 합침
-5. [수평재 인식 ▶] → ② 수평재(거더·보) — 수직재(색)를 지점으로 다시 찾음. 벽 위 보는 벽과 같은 선에 함께 둠.
-6. [다음 ▶] → ③ 노드·중심선 생성 → 부재가 지나가는 절점·교차점마다 부재를 나눔 → 슬래브 → 결과 화면
+5. [수평재 인식 ▶] → ② 수평재(거더·보) — 수직재(색)를 지점으로 다시 찾음. 기둥에서 기둥까지 이어진 선 = 거더,
+   기둥에 이어지지 않은 부재 = 보. 같은 선에 겹친 거더·보는 하나로(표기 이름 있는 쪽 우선). 벽 위 보는 벽과 같은 선에 함께.
+   벽 길이 ≤ 400mm, 기둥 < 300mm 는 인식에서 뺌 (리본 '분석'·단계 패널에서 숫자 변경)
+6. [다음 ▶] → ③ 노드·중심선 생성 → 부재가 지나가는 절점·교차점마다 부재를 나눔 → 결과 화면 (슬래브는 후처리 › ▦ 슬래브 인식)
    - 부재를 선택하면 끝점(□) 표시 → 끌어서 노드 이동 (다른 노드에 놓으면 합침, 부재 위면 T접합)
    - 후처리 › ▦ 슬래브 인식 = 고친 뒤 슬래브 다시 나누기, ✎ 부재네임 수정, 🧱 Member 편집
    - 🗺 캐드도면 켜기/끄기(곡선·원·글씨까지), 진행 중인 작업은 아래 상태줄에 ⏳ 막대로 표시
@@ -542,6 +544,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         ttk.Combobox(kf, textvariable=self.src_style, state="readonly", width=17,
                      values=list(STYLE_KO.values())).pack(anchor="w")
         ttk.Checkbutton(kf, text="미표기 이름 추정", variable=self.infer, command=self._save_cfg).pack(anchor="w")
+        self.size_fields(kf).pack(anchor="w")
         self._big(g, "🗂\n레이어\n파악", lambda: self.open_layers(False), 6)
         self._big(g, "🔍\n레이어\n분석", lambda: self.open_layers(True), 6)
         self._big(g, "⬚\n영역\n선택", self.back_to_preview, 6)

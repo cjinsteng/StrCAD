@@ -156,14 +156,66 @@ def tidy(members, axes, snap=True, log=print):
     return members
 
 
-def vertical(dd, roles: dict, style="dxf", client=None, infer=True, log=print, snap=True):
+def size_filter(members, min_wall=400.0, min_col=300.0, log=print):
+    """벽(조적 포함) 길이 min_wall mm 이하, 기둥 작은 변 min_col mm 미만은 인식에서 뺌 (옵션으로 조정)."""
+    out, nw, nc = [], 0, 0
+    for m in members:
+        if m.kind in ("wall", "masonry") and min_wall and (m.length_cc or 0) <= min_wall:
+            nw += 1
+            continue
+        if m.kind == "column" and min_col:
+            sz = m.diameter if (m.shape == "round" and m.diameter) else min(m.b, m.h)
+            if sz < min_col:
+                nc += 1
+                continue
+        out.append(m)
+    if nw or nc:
+        log(f"크기 기준으로 뺌: 벽 {nw}개 (길이 ≤ {min_wall:.0f}mm), 기둥 {nc}개 (< {min_col:.0f}mm)")
+    members[:] = out
+    return members
+
+
+def _walls_on_beams(members, log=print):
+    """형상으로만 벽이라 본 것(자동 레이어)이 보 레이어의 보와 같은 선에 겹치면 → 그 보의 선으로 봄 (벽 아님)."""
+    beams = [m for m in members if m.kind in HORZ_KINDS and not m.auto and not m.curved]
+    n = 0
+    for w in members:
+        if w.kind not in ("wall", "masonry") or not w.auto or w.curved:
+            continue
+        ang = math.radians(w.angle)
+        ux, uy = math.cos(ang), math.sin(ang)
+        nx, ny = -uy, ux
+        ow = nx * w.p1[0] + ny * w.p1[1]
+        tw = sorted((ux * w.p1[0] + uy * w.p1[1], ux * w.p2[0] + uy * w.p2[1]))
+        cover = 0.0
+        for b in beams:
+            if abs(math.sin(math.radians(b.angle - w.angle))) > math.sin(3 * DEG):
+                continue
+            bx, by = mid(b)
+            if abs(nx * bx + ny * by - ow) > max(w.width, b.width) / 2 + 50:
+                continue
+            tb = sorted((ux * b.p1[0] + uy * b.p1[1], ux * b.p2[0] + uy * b.p2[1]))
+            cover += max(0.0, min(tw[1], tb[1]) - max(tw[0], tb[0]))
+        if cover >= 0.5 * (tw[1] - tw[0]):
+            w.kind = "girder" if w.width >= 400 else "beam"
+            w.notes.append("보 레이어의 보와 같은 선 → 벽 아님 (보로 봄)")
+            n += 1
+    if n:
+        log(f"보 레이어 보와 겹친 '형상 벽' {n}개 → 보로 봄")
+    return n
+
+
+def vertical(dd, roles: dict, style="dxf", client=None, infer=True, log=print, snap=True, min_wall=400.0,
+             min_col=300.0):
     """→ (res(배경·그리드·축·범위), verts[Member], others[Member 보·거더(어둡게)], items(부재표기))"""
     p = params_for(style)
     items = read_labels(dd, roles, client, log=log)
     res = analyze(dd, roles, client=client, params=p, infer_names=infer, build_nodes=False, wall_girder=False,
                   log=log, items=items)
     res.axes = read_axes(dd, roles, log=log)
-    verts = tidy([m for m in res.members if m.kind in VERT_KINDS], res.axes, snap, log)
+    _walls_on_beams(res.members, log)
+    verts = tidy(size_filter([m for m in res.members if m.kind in VERT_KINDS], min_wall, min_col, log),
+                 res.axes, snap, log)
     others = tidy([m for m in res.members if m.kind not in VERT_KINDS], res.axes, snap, log)
     res.members = []
     n = {k: sum(1 for m in verts if m.kind == k) for k in VERT_KINDS}
@@ -193,7 +245,7 @@ def _area_geometry(dd, roles, area, all_layers=False):
 
 
 def rerecognize(dd, roles: dict, area, kinds, style="dxf", all_layers=False, log=print, start_id=1,
-                horizontal_ctx=None):
+                horizontal_ctx=None, min_wall=400.0, min_col=300.0):
     """영역 안의 선만으로 kinds(기둥/벽/조적 또는 거더/보) 를 다시 찾는다 → [Member]."""
     p = params_for(style)
     g = _area_geometry(dd, roles, area, all_layers)
@@ -264,6 +316,11 @@ def rerecognize(dd, roles: dict, area, kinds, style="dxf", all_layers=False, log
                            c1=gr.pt(l0), c2=gr.pt(l1), length_cc=abs(c1 - c0), length_clear=abs(l1 - l0),
                            angle=gr.ang / DEG, user=True, notes=[f"영역 재인식 ({KIND_KO[k]})"])
                 out.append(m); nid += 1
+    size_filter(out, min_wall, min_col, log)
+    hnew = [m for m in out if m.kind in HORZ_KINDS]
+    if hnew and len(want_h) == 2:          # 큰보·작은보 둘 다 고르면 기둥-기둥 규칙으로
+        ctx = horizontal_ctx or {}
+        kind_by_columns(list(ctx.get("horz", [])) + hnew, ctx.get("verts", []), log=log, only=hnew)
     cnt = defaultdict(int)
     for m in out:
         cnt[m.kind] += 1
@@ -324,80 +381,82 @@ def _arc_member(nid, kind, a, why):
 #  2단계 — 수평재 (수직재 기준)
 # ============================================================================
 def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=print, start_id=1, axes=(), snap=True):
-    """확정한 수직재를 지점으로 거더·보 인식 → (horz[Member], others[Member 회색])."""
+    """확정한 수직재를 지점으로 수평재 인식 → (horz[Member], [])
+
+    1) 보·거더·자동 레이어 선을 한데 모아 평행선 쌍 찾기 (한쪽 선만 보 레이어인 도면도 짝이 됨)
+    2) 기둥 + 엇갈리는 벽을 지점으로 스팬 나누기 (나란한 벽 = 벽 위 보 → 같은 선에 함께)
+    3) 같은 선에 겹친 거더·보는 하나로 (표기 이름 있는 쪽 우선) — 거더와 보는 같은 선에 있을 수 없음
+    4) 종류: 기둥에서 기둥까지 이어지는 선 = 거더, 기둥에 이어지지 않은 부재 = 보
+    5) 부재명 붙이기 (G 표기는 거더에서, B 표기는 보에서 먼저 찾음)"""
     p = params_for(style)
     col_sups = [support_dict(v) for v in verts if v.kind == "column"]
     walls = [v for v in verts if v.kind == "wall" and not v.curved]
     wall_sups = [(support_dict(v), math.radians(v.angle)) for v in walls]
-    sups = col_sups + [s for s, _a in wall_sups]
-    segs = {"girder": [], "beam": [], "auto": []}
-    arcs = {"girder": [], "beam": [], "auto": []}
+    pool, arcs_pool, beam_layers = [], [], set()
     for name, ld in dd.layers.items():
-        for role in role_parts(roles.get(name, "ignore")):
-            if role in segs:
-                segs[role] += ld.segments
-                arcs[role] += ld.arcs
-    groups = {}
-    garcs = {}
-    for kind in ("girder", "beam"):
-        wmin, wmax = p.width_range[kind]
-        # 보·거더 레이어 선은 기둥 안만 뺀다 — 벽 위에 그려진 보는 벽과 같은 선에 둘 다 남김
-        pcs = _drop_inside_columns(pair_edges(segs[kind], wmin, wmax, p), col_sups)
-        groups[kind] = group_pieces(pcs, kind, p)
-        garcs[kind] = pair_arcs(arcs[kind], wmin, wmax, p)
-    groups["wall"] = []
-    others_g = []
-    if segs["auto"]:
-        pcs = _drop_inside_columns(pair_edges(segs["auto"], 100.0, 2500.0, p), sups)
-        ag = group_pieces(pcs, "auto", p)
-        classify_auto_groups(ag, col_sups, groups, p)
-        for g in ag:
-            (others_g if g.kind == "wall" else groups[g.kind]).append(g)
-        for a in pair_arcs(arcs["auto"], 100.0, 2500.0, p):
-            if a["width"] >= 300:
-                a["auto"] = True
-                garcs["girder"].append(a)
-    strips = {"girder": [(g, 1) for g in groups["girder"]],
-              "beam": [(g, 1) for g in groups["girder"]] + [(g, 2) for g in groups["beam"]]}
-    horz, others = [], []
-    nid = start_id
+        parts = role_parts(roles.get(name, "ignore"))
+        if any(r in ("girder", "beam", "auto") for r in parts):
+            pool += ld.segments
+            arcs_pool += ld.arcs
+            if any(r in ("girder", "beam") for r in parts):
+                beam_layers.add(name)
+    pcs = _drop_inside_columns(pair_edges(pool, 150.0, 2000.0, p), col_sups)
+    on_beam = [pc for pc in pcs if pc.layer in beam_layers or pc.layer2 in beam_layers]
+    other = [pc for pc in pcs if not (pc.layer in beam_layers or pc.layer2 in beam_layers)]
+    pcs = on_beam + _drop_inside_columns(other, [s for s, _a in wall_sups])    # 벽 자기 선(자동 레이어)은 보 아님
+    groups = group_pieces(pcs, "beam", p)
+    strips = [(g, 1) for g in groups]
+
     def sups_for(g):
         """기둥 + 이 보와 엇갈리는 벽 (나란한 벽 = 벽 위 보 → 지점 아님)."""
         return col_sups + [s for s, a in wall_sups if abs(math.sin(a - g.ang)) > math.sin(20 * DEG)]
 
-    for kind in ("girder", "beam"):
-        for g in groups[kind]:
-            sup = _supports_for(g, sups_for(g), strips[kind], ext=max(1500.0, g.width * 3))
-            for (c0, c1, l0, l1) in split_group(g, sup, split_at_supports=True, p=p):
-                if l1 - l0 < p.min_span:
-                    continue
-                m = Member(nid, kind, layer=g.layer, width=round(g.width, 1), p1=g.pt(c0), p2=g.pt(c1),
-                           c1=g.pt(l0), c2=g.pt(l1), length_cc=abs(c1 - c0), length_clear=abs(l1 - l0),
-                           angle=g.ang / DEG)
-                if getattr(g, "auto", False):
-                    m.auto = True
-                    m.notes.append("형상으로 종류 판별: " + g.reason)
-                if _on_wall(m, walls):
-                    m.notes.append("벽 위 보 — 벽과 같은 선에 함께 표시")
-                m._axis = (g.ux, g.uy, g.nx, g.ny, g.off, c0, c1)
-                m._gid = id(g)
-                horz.append(m); nid += 1
-        for a in garcs[kind]:
-            m = _arc_member(nid, kind, a, "곡선부재")
-            m.user = False
-            horz.append(m); nid += 1
-    for g in others_g:
-        sup = _supports_for(g, sups, [], ext=max(1500.0, g.width * 3))
-        for (c0, c1, l0, l1) in split_group(g, sup, split_at_supports=False, p=p):
-            if l1 - l0 < max(p.min_span, g.width):
+    horz = []
+    nid = start_id
+    for g in groups:
+        sup = _supports_for(g, sups_for(g), strips, ext=max(1500.0, g.width * 3))
+        for (c0, c1, l0, l1) in split_group(g, sup, split_at_supports=True, p=p):
+            if l1 - l0 < p.min_span:
                 continue
-            m = Member(nid, "wall", layer=g.layer, width=round(g.width, 1), p1=g.pt(c0), p2=g.pt(c1),
+            m = Member(nid, "beam", layer=g.layer, width=round(g.width, 1), p1=g.pt(c0), p2=g.pt(c1),
                        c1=g.pt(l0), c2=g.pt(l1), length_cc=abs(c1 - c0), length_clear=abs(l1 - l0),
-                       angle=g.ang / DEG, auto=True, notes=["수평재 단계에서 벽 형상으로 보임: " + g.reason])
-            others.append(m); nid += 1
+                       angle=g.ang / DEG)
+            if _on_wall(m, walls):
+                m.notes.append("벽 위 보 — 벽과 같은 선에 함께 표시")
+            m._axis = (g.ux, g.uy, g.nx, g.ny, g.off, c0, c1)
+            m._gid = id(g)
+            horz.append(m); nid += 1
+    for a in pair_arcs(arcs_pool, 150.0, 2000.0, p):
+        m = _arc_member(nid, "beam", a, "곡선부재")
+        m.user = False
+        horz.append(m); nid += 1
+    hitems = [it for it in items if it[1] in ("girder", "beam")]
+    # 겹친 것 정리 전에 이름을 한 번 붙여 봄 → 겹치면 이름 있는 쪽을 남김
+    for m in horz:
+        m.auto = False
+        m._n0 = len(m.notes)
+    if hitems:
+        match_names(horz, hitems, log=lambda *_: None)
     tidy(horz, axes, snap, log)
-    if items:
-        match_names(horz, [it for it in items if it[1] in ("girder", "beam")], log=log)
+    kind_by_columns(horz, verts, log=log)
+    # 종류를 정한 뒤 이름을 다시 붙임 (G 표기는 거더에서, B 표기는 보에서 먼저)
+    for m in horz:
+        n0 = getattr(m, "_n0", len(m.notes))
+        keep_notes = [n for n in m.notes[n0:] if n.startswith(("겹친", "축 "))]
+        m.notes = m.notes[:n0] + keep_notes
+        m.name, m.labels, m.name_source = "", [], SRC_DEFAULT
+        if hasattr(m, "_n0"):
+            del m._n0
+    if hitems:
+        match_names(horz, hitems, log=log)
+    n_mis = 0
+    for m in horz:
+        if m.name:
+            info = parse_label(m.name)
+            if info and info.get("type") in HORZ_KINDS and info["type"] != m.kind:
+                m.notes.append(f"표기 '{m.name}'는 {KIND_KO[info['type']]} 이름이지만 형상은 {KIND_KO[m.kind]} "
+                               "(기둥-기둥 = 거더 규칙)")
+                n_mis += 1
     if infer:
         n = _infer_linear(horz)
         if n:
@@ -409,8 +468,62 @@ def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=pr
         if not m.name:
             m.name_source = SRC_DEFAULT
     cnt = {k: sum(1 for m in horz if m.kind == k) for k in HORZ_KINDS}
-    log(f"[2단계 수평재] 거더 {cnt['girder']} · 보 {cnt['beam']}  (수직재 {len(verts)}개 기준, 회색 후보 {len(others)}개)")
-    return horz, others
+    log(f"[2단계 수평재] 거더 {cnt['girder']} · 보 {cnt['beam']}  (수직재 {len(verts)}개 기준"
+        + (f", 표기와 형상 종류가 다른 것 {n_mis}개" if n_mis else "") + ")")
+    return horz, []
+
+
+def kind_by_columns(horz, verts, log=print, only=None):
+    """기둥에서 기둥까지 끊김 없이 이어지는 선 위의 부재 = 거더, 나머지 = 보.
+    같은 방향·같은 선(폭/2+50mm)의 수평재를 한 줄로 묶고, 그 줄 위 기둥 사이 구간에 들어가는지 봄.
+    only = 종류를 바꿀 부재 (영역 재인식 때 새 부재만)."""
+    cols = [v for v in verts if v.kind == "column"]
+    lin = [m for m in horz if not m.curved and m.p1 is not None]
+    chains = []
+    for m in sorted(lin, key=lambda m: -m.length_cc):
+        mx, my = mid(m)
+        for ch in chains:
+            if abs(math.sin(math.radians(m.angle - ch["ang"]))) > math.sin(2 * DEG):
+                continue
+            if abs(ch["nx"] * mx + ch["ny"] * my - ch["off"]) <= max(m.width, ch["w"]) / 2 + 50:
+                ch["ms"].append(m)
+                break
+        else:
+            ang = math.radians(m.angle)
+            ux, uy = math.cos(ang), math.sin(ang)
+            chains.append({"ang": m.angle, "ux": ux, "uy": uy, "nx": -uy, "ny": ux,
+                           "off": -uy * mx + ux * my, "w": m.width, "ms": [m]})
+    n_g = n_all = 0
+    for ch in chains:
+        ux, uy, nx, ny, off = ch["ux"], ch["uy"], ch["nx"], ch["ny"], ch["off"]
+        iv = sorted(((min(ux * m.p1[0] + uy * m.p1[1], ux * m.p2[0] + uy * m.p2[1]),
+                      max(ux * m.p1[0] + uy * m.p1[1], ux * m.p2[0] + uy * m.p2[1]), m) for m in ch["ms"]),
+                    key=lambda r: r[0])
+        blocks = []                                # 끊김 없이 이어진 구간들
+        for t0, t1, _m in iv:
+            if blocks and t0 <= blocks[-1][1] + 300:
+                blocks[-1][1] = max(blocks[-1][1], t1)
+            else:
+                blocks.append([t0, t1])
+        cts = []
+        for c in cols:
+            half = max(c.b, c.h) / 2
+            if abs(nx * c.center[0] + ny * c.center[1] - off) <= half + 50:
+                cts.append((ux * c.center[0] + uy * c.center[1], half))
+        for t0, t1, m in iv:
+            if only is not None and not any(m is o for o in only):
+                continue
+            left = [t for t, h in cts if t <= t0 + h + 100]
+            right = [t for t, h in cts if t >= t1 - h - 100]
+            girder = False
+            if left and right:
+                a, b = max(left), min(right)
+                girder = b > a and any(bl[0] <= a + 600 and bl[1] >= b - 600 for bl in blocks)
+            m.kind = "girder" if girder else "beam"
+            n_g += girder
+            n_all += 1
+    log(f"종류 판별: 기둥-기둥 선 위 = 거더 {n_g}개, 나머지 = 보 {n_all - n_g}개")
+    return n_g
 
 
 # ============================================================================
@@ -579,7 +692,7 @@ def finalize(base: AnalysisResult, verts, horz, slabs=None, wall_girder=False, i
         remove_wall_girders(res, log=log)
     if split:
         split_all(res, log=log)
-    res.slabs = slabs_from_result(res, dd, log=log, keep=slabs)
+    res.slabs = list(slabs or [])          # 슬래브는 후처리 › ▦ 슬래브 인식에서 따로
     cnt = defaultdict(int)
     for m in res.members:
         cnt[m.kind] += 1
