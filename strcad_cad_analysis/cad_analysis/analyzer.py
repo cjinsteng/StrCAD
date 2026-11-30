@@ -10,7 +10,7 @@ from .geometry import (Params, extract_members, extract_columns, dist_point_seg,
                        columns_in_wall_network, pair_edges, _edges)
 from .topology import build_topology
 from .postprocess import remove_wall_girders
-from .model import (KIND_KO, AnalysisResult, Member, TextItem, SRC_LABEL, SRC_INFERRED, SRC_DEFAULT)
+from .model import (KIND_KO, AnalysisResult, Member, TextItem, SRC_LABEL, SRC_INFERRED, SRC_DEFAULT, role_parts)
 
 MEMBER_KINDS = ("column", "girder", "beam", "wall", "masonry")
 
@@ -18,6 +18,24 @@ MEMBER_KINDS = ("column", "girder", "beam", "wall", "masonry")
 def _ang_diff_deg(a, b):
     d = abs(a - b) % 180
     return min(d, 180 - d)
+
+
+def _collect_role(role, name, ld, geo, auto, res):
+    if role == "column":
+        geo["column"]["polygons"] += [(pts, name) for pts in ld.polygons]
+        geo["column"]["lines"] += ld.line_segments
+        geo["column"]["circles"] += [(cx, cy, r, name) for cx, cy, r in ld.circles]
+    elif role in ("girder", "beam", "wall", "masonry"):
+        geo[role]["segments"] += ld.segments
+        geo[role]["arcs"] += ld.arcs
+    elif role == "grid":
+        res.grid += ld.segments
+    elif role == "auto":
+        auto["segments"] += ld.segments
+        auto["arcs"] += ld.arcs
+        auto["polygons"] += [(pts, name) for pts in ld.polygons]
+        auto["lines"] += ld.line_segments
+        auto["circles"] += [(cx, cy, r, name) for cx, cy, r in ld.circles]
 
 
 def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = None,
@@ -38,28 +56,15 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
     xs, ys = [], []
     col_cands = []          # closed outlines on wall/girder/beam layers (possible columns)
     for name, ld in dd.layers.items():
-        role = roles.get(name, "ignore")
-        if role in ("wall", "girder", "beam", "masonry"):
+        parts = role_parts(roles.get(name, "ignore"))
+        if any(r in ("wall", "girder", "beam", "masonry") for r in parts) and "column" not in parts:
             col_cands += [(pts, name) for pts in ld.polygons]
-        if role == "column":
-            geo["column"]["polygons"] += [(pts, name) for pts in ld.polygons]
-            geo["column"]["lines"] += ld.line_segments
-            geo["column"]["circles"] += [(cx, cy, r, name) for cx, cy, r in ld.circles]
-        elif role in ("girder", "beam", "wall", "masonry"):
-            geo[role]["segments"] += ld.segments
-            geo[role]["arcs"] += ld.arcs
-        elif role == "grid":
-            res.grid += ld.segments
-        elif role == "auto":
-            auto["segments"] += ld.segments
-            auto["arcs"] += ld.arcs
-            auto["polygons"] += [(pts, name) for pts in ld.polygons]
-            auto["lines"] += ld.line_segments
-            auto["circles"] += [(cx, cy, r, name) for cx, cy, r in ld.circles]
-        if role in MEMBER_KINDS or role == "auto":
+        if any(r in MEMBER_KINDS or r == "auto" for r in parts):
             res.background += ld.segments
             for s in ld.segments:
                 xs += [s.x1, s.x2]; ys += [s.y1, s.y2]
+        for role in parts:
+            _collect_role(role, name, ld, geo, auto, res)
     if xs:
         res.extents = (min(xs), min(ys), max(xs), max(ys))
     else:
@@ -106,8 +111,8 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
         if promoted:
             L(f"타 레이어에 그려진 기둥 {len(promoted)}개 발견 (기둥 표기 근거)")
     # columns drawn into the wall line network without a mark (shape: clearly thicker than the walls)
-    wl = [sg for name, ld in dd.layers.items() if roles.get(name) == "wall" for sg in ld.line_segments]
-    wl += [sg for name, ld in dd.layers.items() if roles.get(name) == "wall" for q in ld.polygons
+    wl = [sg for name, ld in dd.layers.items() if "wall" in role_parts(roles.get(name)) for sg in ld.line_segments]
+    wl += [sg for name, ld in dd.layers.items() if "wall" in role_parts(roles.get(name)) for q in ld.polygons
            for sg in _edges(q, name)]
     if wl:
         ws = sorted(pc.width for pc in pair_edges(wl, 80.0, 800.0, params))

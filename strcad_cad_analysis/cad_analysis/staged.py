@@ -22,7 +22,7 @@ from .classifier import parse_label, MASONRY_KEYS
 from .geometry import (Params, DEG, extract_columns, pair_edges, pair_arcs, group_pieces, _supports_for, split_group,
                        _drop_inside_columns, _find_rects, classify_auto_groups, point_in_poly, _poly_area_centroid,
                        dist_point_seg)
-from .model import Member, AnalysisResult, VERT_KINDS, HORZ_KINDS, KIND_KO, SRC_DEFAULT
+from .model import Member, AnalysisResult, VERT_KINDS, HORZ_KINDS, KIND_KO, SRC_DEFAULT, role_parts
 from .region import crop
 from .topology import build_topology
 from .postprocess import remove_wall_girders
@@ -141,7 +141,7 @@ def in_area(m: Member, area):
 
 def _is_masonry_layer(name: str, roles) -> bool:
     u = (name or "").upper()
-    return roles.get(name) == "masonry" or any(k in u for k in MASONRY_KEYS)
+    return "masonry" in role_parts(roles.get(name)) or any(k in u for k in MASONRY_KEYS)
 
 
 # ============================================================================
@@ -167,10 +167,10 @@ def _area_geometry(dd, roles, area, all_layers=False):
     for use_all in ((True,) if all_layers else (False, True)):
         g = {"segs": [], "lines": [], "polys": [], "circles": [], "arcs": []}
         for name, ld in sub.layers.items():
-            role = roles.get(name, "ignore")
-            if role == "grid" or role.endswith("_name") or role in TEXT_ROLES:
+            parts = role_parts(roles.get(name, "ignore"))
+            if all(r == "grid" or r.endswith("_name") or r in TEXT_ROLES for r in parts):
                 continue
-            if role == "ignore" and not use_all:
+            if parts == ["ignore"] and not use_all:
                 continue
             g["segs"] += ld.segments
             g["lines"] += ld.line_segments
@@ -261,6 +261,18 @@ def rerecognize(dd, roles: dict, area, kinds, style="dxf", all_layers=False, log
     return out
 
 
+def _on_wall(m, walls):
+    """보가 벽과 같은 선 위(나란하고 중심선이 벽 두께 안)에 있는지."""
+    mx, my = mid(m)
+    for w in walls:
+        if abs(math.sin(math.radians(w.angle - m.angle))) > math.sin(5 * DEG):
+            continue
+        d, t = dist_point_seg(mx, my, *w.p1, *w.p2)
+        if d <= max(w.width, m.width) / 2 + 50 and -0.05 <= t <= 1.05:
+            return True
+    return False
+
+
 def _supports_from_members(gr, members):
     """이미 있는 수평재(다른 방향)를 지점으로 (영역 재인식용)."""
     from .geometry import _Support
@@ -305,19 +317,22 @@ def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=pr
     """확정한 수직재를 지점으로 거더·보 인식 → (horz[Member], others[Member 회색])."""
     p = params_for(style)
     col_sups = [support_dict(v) for v in verts if v.kind == "column"]
-    sups = col_sups + [support_dict(v) for v in verts if v.kind == "wall"]
+    walls = [v for v in verts if v.kind == "wall" and not v.curved]
+    wall_sups = [(support_dict(v), math.radians(v.angle)) for v in walls]
+    sups = col_sups + [s for s, _a in wall_sups]
     segs = {"girder": [], "beam": [], "auto": []}
     arcs = {"girder": [], "beam": [], "auto": []}
     for name, ld in dd.layers.items():
-        role = roles.get(name, "ignore")
-        if role in segs:
-            segs[role] += ld.segments
-            arcs[role] += ld.arcs
+        for role in role_parts(roles.get(name, "ignore")):
+            if role in segs:
+                segs[role] += ld.segments
+                arcs[role] += ld.arcs
     groups = {}
     garcs = {}
     for kind in ("girder", "beam"):
         wmin, wmax = p.width_range[kind]
-        pcs = _drop_inside_columns(pair_edges(segs[kind], wmin, wmax, p), sups)
+        # 보·거더 레이어 선은 기둥 안만 뺀다 — 벽 위에 그려진 보는 벽과 같은 선에 둘 다 남김
+        pcs = _drop_inside_columns(pair_edges(segs[kind], wmin, wmax, p), col_sups)
         groups[kind] = group_pieces(pcs, kind, p)
         garcs[kind] = pair_arcs(arcs[kind], wmin, wmax, p)
     groups["wall"] = []
@@ -336,9 +351,13 @@ def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=pr
               "beam": [(g, 1) for g in groups["girder"]] + [(g, 2) for g in groups["beam"]]}
     horz, others = [], []
     nid = start_id
+    def sups_for(g):
+        """기둥 + 이 보와 엇갈리는 벽 (나란한 벽 = 벽 위 보 → 지점 아님)."""
+        return col_sups + [s for s, a in wall_sups if abs(math.sin(a - g.ang)) > math.sin(20 * DEG)]
+
     for kind in ("girder", "beam"):
         for g in groups[kind]:
-            sup = _supports_for(g, sups, strips[kind], ext=max(1500.0, g.width * 3))
+            sup = _supports_for(g, sups_for(g), strips[kind], ext=max(1500.0, g.width * 3))
             for (c0, c1, l0, l1) in split_group(g, sup, split_at_supports=True, p=p):
                 if l1 - l0 < p.min_span:
                     continue
@@ -348,6 +367,8 @@ def horizontal(dd, roles: dict, verts, style="dxf", items=(), infer=True, log=pr
                 if getattr(g, "auto", False):
                     m.auto = True
                     m.notes.append("형상으로 종류 판별: " + g.reason)
+                if _on_wall(m, walls):
+                    m.notes.append("벽 위 보 — 벽과 같은 선에 함께 표시")
                 m._axis = (g.ux, g.uy, g.nx, g.ny, g.off, c0, c1)
                 m._gid = id(g)
                 horz.append(m); nid += 1
@@ -388,16 +409,22 @@ SLAB_T_RE = re.compile(r"[Tt]\s*=?\s*(\d{2,3})")
 
 
 def find_slabs(verts, horz, dd=None, area=None, log=print, min_m2=1.0, max_m2=3000.0):
-    """수직재+수평재 중심선 그래프의 닫힌 칸 → 슬래브 [{id, name, polygon, center, area, t}]."""
-    mem = copy.deepcopy([m for m in verts if m.kind != "masonry"] + list(horz))
+    """수직재+수평재로 임시 절점망을 만들어 슬래브 칸 찾기 (영역 재인식용)."""
+    mem = copy.deepcopy([m for m in verts] + list(horz))
     if not mem:
         return []
     tmp = AnalysisResult(members=mem)
     build_topology(tmp, log=lambda *_: None)
-    nodes = tmp.nodes
+    return slabs_from_result(tmp, dd, area=area, log=log, min_m2=min_m2, max_m2=max_m2)
+
+
+def slabs_from_result(res, dd=None, area=None, log=print, min_m2=1.0, max_m2=3000.0, keep=None):
+    """노드·중심선 생성 후: 기둥·보·벽 중심선으로 둘러싸인 닫힌 칸 → 슬래브 [{id, name, polygon, center, area, t}].
+    조적벽은 슬래브를 나누지 않음. keep = 기존 슬래브(이름 이어받기)."""
+    nodes = res.nodes
     adj = defaultdict(set)
-    for m in tmp.members:
-        if m.kind == "column" or m.n1 is None or m.n2 is None or m.curved:
+    for m in res.members:
+        if m.kind in ("column", "masonry") or m.n1 is None or m.n2 is None or m.curved:
             continue
         seq = [m.n1] + [i[0] for i in sorted(m.inner, key=lambda i: i[1])] + [m.n2]
         for a, b in zip(seq, seq[1:]):
@@ -456,17 +483,21 @@ def find_slabs(verts, horz, dd=None, area=None, log=print, min_m2=1.0, max_m2=30
             continue
         if not point_in_poly(cen[0], cen[1], pts):
             cen = _inner_point(pts) or cen
-        name, t = "", None
+        name, t, src = "", None, "auto"
         hits = [(lb, math.dist((lb[0].x, lb[0].y), cen)) for lb in labels if point_in_poly(lb[0].x, lb[0].y, pts)]
         if hits:
             lb = min(hits, key=lambda h: h[1])[0]
-            name, t = lb[1], lb[2]
-        out.append({"id": 0, "name": name, "polygon": [(round(x, 1), round(y, 1)) for x, y in pts],
-                    "center": (round(float(cen[0]), 1), round(float(cen[1]), 1)), "area": round(float(a_m2), 2), "t": t,
-                    "src": "label" if name else "auto"})
+            name, t, src = lb[1], lb[2], "label"
+        for old in keep or ():
+            if old.get("src") == "user" and point_in_poly(cen[0], cen[1], old["polygon"]):
+                name, t, src = old.get("name", ""), old.get("t", t), "user"
+                break
+        out.append({"id": 0, "name": name, "polygon": [(round(float(x), 1), round(float(y), 1)) for x, y in pts],
+                    "center": (round(float(cen[0]), 1), round(float(cen[1]), 1)), "area": round(float(a_m2), 2),
+                    "t": t, "src": src})
     for i, s in enumerate(sorted(out, key=lambda s: (-round(s["center"][1] / 1000), s["center"][0])), 1):
         s["id"] = i
-    log(f"슬래브 칸 {len(out)}개 (이름 표기 {sum(1 for s in out if s['name'])}개)")
+    log(f"슬래브 칸 {len(out)}개 (이름 표기 {sum(1 for s in out if s['name'])}개) — 기둥·보·벽 중심선 기준")
     return out
 
 
@@ -518,7 +549,10 @@ def slab_at(slabs, x, y):
 # ============================================================================
 #  3단계 — 최종 절점·중심선
 # ============================================================================
-def finalize(base: AnalysisResult, verts, horz, slabs, wall_girder=True, infer=True, log=print) -> AnalysisResult:
+def finalize(base: AnalysisResult, verts, horz, slabs=None, wall_girder=False, infer=True, log=print,
+             dd=None) -> AnalysisResult:
+    """수직재+수평재 → 절점 공유·중심선 → 슬래브(기둥·보·벽 중심선 칸).
+    wall_girder=False 가 기본: 벽 위에 그려진 보도 벽과 같은 선에 함께 남김."""
     res = base
     res.members = copy.deepcopy(list(verts) + list(horz))
     if infer:
@@ -532,7 +566,7 @@ def finalize(base: AnalysisResult, verts, horz, slabs, wall_girder=True, infer=T
     build_topology(res, log=log)
     if wall_girder:
         remove_wall_girders(res, log=log)
-    res.slabs = copy.deepcopy(list(slabs))
+    res.slabs = slabs_from_result(res, dd, log=log, keep=slabs)
     cnt = defaultdict(int)
     for m in res.members:
         cnt[m.kind] += 1

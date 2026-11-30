@@ -29,6 +29,25 @@ LAYER_ROLE_KO = {
     "grid": "그리드", "ignore": "무시",
 }
 
+GEO_ROLES = ("column", "girder", "beam", "wall", "masonry", "auto")   # 여러 개 함께 지정 가능 (예: "column+wall")
+
+
+def role_parts(role) -> list:
+    """레이어 역할 문자열 → 역할 목록. 형상 역할은 '+' 로 여러 개 (한 레이어에 기둥·벽이 같이 그려진 경우)."""
+    out = [p for p in str(role or "ignore").split("+") if p]
+    return out or ["ignore"]
+
+
+def role_ko(role) -> str:
+    return " + ".join(LAYER_ROLE_KO.get(p, p).replace(" 형상", "") if len(role_parts(role)) > 1
+                      else LAYER_ROLE_KO.get(p, p) for p in role_parts(role))
+
+
+def role_valid(role) -> bool:
+    ps = role_parts(role)
+    return all(p in LAYER_ROLES for p in ps) and (len(ps) == 1 or all(p in GEO_ROLES for p in ps))
+
+
 # Name sources
 SRC_LABEL = "label"        # matched to a text in the drawing
 SRC_INFERRED = "inferred"  # copied from a collinear neighbour / same-size columns

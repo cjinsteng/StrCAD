@@ -23,7 +23,7 @@ from .classifier import GRID_KEYS
 from .dxf_loader import DrawingData
 from .geometry import (Params, extract_members, extract_columns, min_area_rect, point_in_poly, dist_point_seg,
                        _find_rects, pair_edges, split_wall_like)
-from .model import AnalysisResult, Member, LAYER_ROLES, SRC_INFERRED, SRC_DEFAULT
+from .model import AnalysisResult, Member, LAYER_ROLES, SRC_INFERRED, SRC_DEFAULT, role_parts
 from .ollama_client import OllamaError
 from .topology import build_topology
 
@@ -169,24 +169,25 @@ def analyze_arch(dd: DrawingData, roles: dict, client=None, params: Params | Non
     auto_lines = []
     xs, ys = [], []
     for name, ld in dd.layers.items():
-        role = roles.get(name, "ignore")
+        parts = role_parts(roles.get(name, "ignore"))
         u = name.upper()
-        if role == "column":
+        if "column" in parts:
             col_polys += [(q, name) for q in ld.polygons + ld.hatches]
             col_lines += ld.line_segments
             col_circles += [(cx, cy, r, name) for cx, cy, r in ld.circles]
-        elif role in ("wall", "auto"):
+        if "wall" in parts or "masonry" in parts or "auto" in parts:
             wall_segs += ld.segments
             wall_arcs += ld.arcs
             other_polys += [(q, name, True) for q in ld.hatches] + [(q, name, False) for q in ld.polygons]
-            if role == "auto":
+            if "auto" in parts:
                 auto_lines += ld.line_segments
                 col_circles += [(cx, cy, r, name) for cx, cy, r in ld.circles if 250 <= 2 * r <= 1500]
-        elif role == "grid":
+        if "grid" in parts:
             res.grid += ld.segments
-        if role in ("column", "wall", "auto") or (o["context_lines"] and any(k in u for k in CONTEXT_KEYS)):
+        geo_l = any(r in ("column", "wall", "masonry", "auto") for r in parts)
+        if geo_l or (o["context_lines"] and any(k in u for k in CONTEXT_KEYS)):
             res.background += ld.segments
-        if role in ("column", "wall", "auto"):
+        if geo_l:
             for s in ld.segments:
                 xs += [s.x1, s.x2]; ys += [s.y1, s.y2]
     res.extents = (min(xs), min(ys), max(xs), max(ys)) if xs else dd.extents

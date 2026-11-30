@@ -33,12 +33,14 @@ from .detail_ui import DetailDialog
 from .dxf_loader import load_drawing
 from .exporter import export_csv, export_json, export_dxf
 from .geometry import dist_point_seg, point_in_poly
-from .model import KIND_KO, LAYER_ROLES, LAYER_ROLE_KO, SRC_KO, SRC_LABEL, SRC_USER, CoordSystem
+from .model import KIND_KO, LAYER_ROLES, LAYER_ROLE_KO, SRC_KO, SRC_LABEL, SRC_USER, CoordSystem, role_valid, role_ko
 from .ollama_client import OllamaClient, OllamaError
 from .region import detect_plans, crop, robust_extents
 from . import theme as TH
 from . import sheets as SH
-from .stage_ui import StageMixin
+from .stage_ui import StageMixin, bind_list_drag
+from .result_sel import ResultSelMixin
+from .stage_ui import dims_of
 from .staged import STYLE_KO
 
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".pdf")
@@ -88,18 +90,19 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
    - PDF: CAD에서 내보낸 PDF는 벡터 선을 그대로 읽고, 선 색·굵기가 같은 것끼리 '레이어'로 묶습니다
           (레이어 매핑 창에 색 견본이 보임 → 파랑=거더, 초록=보 처럼 지정). 스캔 PDF는 그림으로 인식.
    - 사진: 네 모서리를 맞춰 펴고 선을 찾습니다 (허용오차 크게).
-2. 🗂 레이어 파악·분석: 레이어 역할을 먼저 확인·확정 (같은 이름/색 레이어는 다음에도 기억). 생략하면 분석 시작 때 물어봅니다.
-3. ⬚ 영역 선택 → ▶ 분석 시작
+2. 🗂 레이어 파악: 캐드 레이어 목록 (👁 칸 = 켜기/끄기). 🔍 레이어 분석(또는 창 안 🔍 분석) = 역할 정리.
+   역할 칸 클릭 → 형상(기둥·거더·보·벽체·조적·자동판별)은 여러 개 함께 선택 가능. 저장하면 다시 열 때 분석 없이 바로 보임.
+3. ⬚ 영역 선택 → ▶ 분석 시작 (리본)
 4. ① 수직재(기둥·벽·조적) 확인 화면
-   - 색칠 = 수직재, 연회색 = 수평재로 인식된 것. 부재를 클릭하면 종류 변경/삭제 메뉴 (연회색 → 수직재로 변경 가능)
-   - 도면에서 드래그 = 재인식 영역. 오른쪽 목록에서 영역마다 기둥/벽/조적 체크(여러 개 가능) → 🔄 재인식
-     (그 영역의 선만으로 다시 찾아 기존 것을 바꿈 · '무시 레이어 선까지 포함'은 레이어가 엉망일 때)
-   - ↶ 되돌리기, Delete = 선택 삭제
-5. [수평재 인식 ▶] → ② 수평재(거더·보·슬래브) 확인 화면 — 확정한 수직재를 지점으로 다시 찾습니다.
-   슬래브는 보·벽 중심선으로 둘러싸인 칸이고, 칸 안의 S1/FS2 표기를 이름으로 씁니다. 칸 클릭 = 이름 변경/삭제.
-   같은 방법으로 클릭 변경, 드래그 영역(큰보/작은보/슬래브) 재인식.
-6. [다음 ▶] → ③ 절점(노드) 공유 · 중심선 생성 → 결과 화면. 후처리 › 🧱 Member 로 이동·추가·삭제, ✎ 부재네임 수정으로
-   같은 이름·크기 묶음 이름 바꾸기 / 찾아 바꾸기. 내보내기(CSV·DXF)에 슬래브도 포함됩니다.
+   - 색칠 = 수직재, 연회색 = 수평재로 인식된 것. 클릭 = 종류 변경 메뉴, Ctrl+클릭 = 여러 개
+   - Ctrl+Shift+S = 왼쪽 버튼 클릭 선택 ↔ 드래그(상자) 선택 (화면 아래 표시를 눌러도 전환)
+   - 오른쪽 부재 목록(부재/단면): 더블클릭 = 도면에 표시, 줄을 도면에 끌어 놓기 = 선택한 부재를 그 종류·단면으로, Esc = 해제
+   - ▭ 영역 지정 → 드래그 또는 두 모서리 클릭 → 영역 아래 버튼으로 기둥/벽/조적(여러 개) → 🔄
+5. [수평재 인식 ▶] → ② 수평재(거더·보) — 수직재(색)를 지점으로 다시 찾음. 벽 위 보는 벽과 같은 선에 함께 둠.
+6. [다음 ▶] → ③ 노드·중심선 생성 → 슬래브(기둥·보·벽 중심선 칸, 칸 안 S1 표기 = 이름) → 결과 화면
+   - 부재를 선택하면 끝점(□) 표시 → 끌어서 노드 이동 (다른 노드에 놓으면 합침, 부재 위면 T접합)
+   - 후처리 › ▦ 슬래브 인식 = 고친 뒤 슬래브 다시 나누기, ✎ 부재네임 수정, 🧱 Member 편집
+   - 🗺 캐드도면 켜기/끄기, 진행 중인 작업은 아래 상태줄에 ⏳ 막대로 표시
 
 [PDF 도면]
 · 파일 › 열기 또는 현장조사 › 📷 새 조사 도면 › '사진·PDF 선택'에서 PDF를 고름 → 쪽 번호 · 축척(1/N) 선택
@@ -205,7 +208,7 @@ HELP_KEYS = """마우스
 """
 
 
-class CadAnalysisApp(StageMixin):
+class CadAnalysisApp(StageMixin, ResultSelMixin):
     def __init__(self, root: tk.Misc):
         self.root = root
         self.cfg = S.load()
@@ -254,6 +257,7 @@ class CadAnalysisApp(StageMixin):
         TH.apply(root)
         TH.set_icon(root)
         self._stage_init()
+        self._rs_init()
         self._build()
         self._poll()
         self.root.after(200, self._refresh_models)
@@ -263,8 +267,8 @@ class CadAnalysisApp(StageMixin):
                         ("<Control-z>", lambda e: self.undo()), ("<Control-y>", lambda e: self.redo()),
                         ("<F3>", self._toggle_osnap),
                         ("<Control-s>", self._ctrl_s), ("<Control-S>", self._ctrl_s),
-                        ("<Control-Shift-s>", lambda e: self._ctrl_s(e, as_new=True)),
-                        ("<Control-Shift-S>", lambda e: self._ctrl_s(e, as_new=True))):
+                        ("<Control-Shift-s>", self.toggle_drag_select),     # 클릭 ↔ 드래그 선택
+                        ("<Control-Shift-S>", self.toggle_drag_select)):
             root.bind(seq, fn)
 
     # ======================================================================= UI
@@ -376,13 +380,17 @@ class CadAnalysisApp(StageMixin):
         self._build_sv_strip(left)
 
         lf = tk.Frame(self.root, bg=TH.LINE)
-        lf.pack(fill="x")
-        self.log_txt = tk.Text(lf, height=4, font=("Consolas", 9), bg=TH.PANEL, fg="#4B5563", relief="flat",
+        lf.pack(fill="x", side="bottom", before=pw)       # 로그·상태줄은 창이 작아도 항상 보이게 (아래부터 자리 확보)
+        self.log_txt = tk.Text(lf, height=3, font=("Consolas", 9), bg=TH.PANEL, fg="#4B5563", relief="flat",
                                padx=10, pady=4, highlightthickness=0)
         self.log_txt.pack(fill="x", side="left", expand=True, pady=(1, 0))
-        self.status = ttk.Label(self.root, text="DXF 평면도를 열거나 DB에서 불러오세요.", anchor="w",
+        sbar = tk.Frame(self.root, bg=TH.LINE)
+        sbar.pack(fill="x", side="bottom", before=lf)
+        self.prog = ttk.Progressbar(sbar, mode="indeterminate", length=220)
+        self.prog_lbl = ttk.Label(sbar, text="", style="Status.TLabel", foreground=TH.ORANGE)
+        self.status = ttk.Label(sbar, text="DXF 평면도를 열거나 DB에서 불러오세요.", anchor="w",
                                 style="Status.TLabel")
-        self.status.pack(fill="x")
+        self.status.pack(side="left", fill="x", expand=True)
 
     def _build_header(self):
         from . import __version__
@@ -441,11 +449,12 @@ class CadAnalysisApp(StageMixin):
             mn.add_checkbutton(label=KIND_KO[k], variable=self.show[k], command=self.redraw)
         mn.add_checkbutton(label="슬래브", variable=self.show_slab, command=self.redraw)
         mn.add_separator()
-        for t, v in (("원도면선", self.show_bg), ("그리드", self.show_grid), ("기둥외곽", self.show_outline),
+        for t, v in (("캐드 도면(원도면선)", self.show_bg), ("그리드", self.show_grid), ("기둥외곽", self.show_outline),
                      ("부재명", self.show_names), ("절점", self.show_nodes), ("검측위치", self.show_survey),
                      ("스케치", self.show_sketch), ("배경 사진", self.show_photo)):
             mn.add_checkbutton(label=t, variable=v, command=self.redraw)
         mn.add_separator()
+        mn.add_command(label="🗺 캐드 도면 켜기/끄기", command=self.toggle_cad)
         mn.add_command(label="⛶ 전체보기", command=self.fit)
         mn.add_command(label="＋ 확대", command=lambda: self._zoom_at(self.cv.winfo_width() / 2,
                                                                     self.cv.winfo_height() / 2, 1.5))
@@ -456,6 +465,10 @@ class CadAnalysisApp(StageMixin):
         mn.add_command(label="범례: 실선 = 도면 표기 이름 · 점선 = 추정/미표기 · ◆ = 형상판별", state="disabled")
         mb.pack(side="left", padx=(4, 8))
         ttk.Button(bar, text="⛶", width=3, command=self.fit).pack(side="left")
+        self.sel_mode_lbl = tk.Label(bar, text="☝ 클릭 선택 (Ctrl+Shift+S)", fg="#1d4ed8", bg=TH.PANEL, cursor="hand2",
+                                     font=(TH.FAM, 9, "bold"))
+        self.sel_mode_lbl.pack(side="left", padx=8)
+        self.sel_mode_lbl.bind("<Button-1>", lambda e: self.toggle_drag_select())
 
     def _rib_edit(self, p):
         g = self._grp(p, "도구")
@@ -507,6 +520,7 @@ class CadAnalysisApp(StageMixin):
         self._big(g, "📂\nDXF\n열기", self.open_dxf, 6, accent=True)
         self._big(g, "📄\nPDF\n열기", self.open_pdf, 6)
         self._big(g, "📷\n사진\n열기", self.open_photo, 6)
+        self._big(g, "🗺\n캐드도면\n켜기/끄기", self.toggle_cad, 8)
         g = self._grp(p, "분석")
         kf = ttk.Frame(g)
         kf.pack(side="left", padx=(2, 6), fill="y")
@@ -514,13 +528,14 @@ class CadAnalysisApp(StageMixin):
         ttk.Combobox(kf, textvariable=self.src_style, state="readonly", width=17,
                      values=list(STYLE_KO.values())).pack(anchor="w")
         ttk.Checkbutton(kf, text="미표기 이름 추정", variable=self.infer, command=self._save_cfg).pack(anchor="w")
-        ttk.Checkbutton(kf, text="WallGirder 자동 정리", variable=self.wg_var, command=self._save_cfg).pack(anchor="w")
-        self._big(g, "🗂\n레이어\n파악·분석", self.struct_layers, 8)
+        self._big(g, "🗂\n레이어\n파악", lambda: self.open_layers(False), 6)
+        self._big(g, "🔍\n레이어\n분석", lambda: self.open_layers(True), 6)
         self._big(g, "⬚\n영역\n선택", self.back_to_preview, 6)
         self._big(g, "▶\n분석\n시작", lambda: self.start_analysis("struct"), 6, accent=True)
         g = self._grp(p, "후처리")
         self._big(g, "✎\n부재네임\n수정", self.name_editor, 8)
         self.member_btn = self._big(g, "🧱\nMember", lambda: self.toggle_member(), 7)
+        self._big(g, "▦\n슬래브\n인식", self.recognize_slabs, 6)
         self._big(g, "⛓\n절점\n다시연결", self.rebuild_nodes, 7)
         self._big(g, "▤\nWall\nGirder", self.wall_girder_cleanup, 6)
         g = self._grp(p, "AI 검토 모델")
@@ -698,6 +713,8 @@ class CadAnalysisApp(StageMixin):
         vs.pack(side="right", fill="y")
         self.tv.pack(fill="both", expand=True)
         self.tv.bind("<<TreeviewSelect>>", self._tree_select)
+        self.tv.bind("<Double-Button-1>", self._tree_dbl)
+        bind_list_drag(self, self.tv, self._tree_payload, self._res_drop)
 
     # ======================================================================= infra
     def log(self, msg):
@@ -710,7 +727,7 @@ class CadAnalysisApp(StageMixin):
                 if kind == "log":
                     self.log_txt.insert("end", payload + "\n")
                     self.log_txt.see("end")
-                    self.status.config(text=payload)
+                    self.status.config(text=("⏳ " if self.busy else "") + payload)
                 elif kind == "call":
                     payload()
         except queue.Empty:
@@ -720,9 +737,16 @@ class CadAnalysisApp(StageMixin):
     def _run_bg(self, fn, done=None, busy_msg="처리 중…"):
         if self.busy:
             return
+        import gc
+        gc.collect()          # 버려진 Tk 변수는 메인 스레드에서 정리 (작업 스레드에서 정리되면 경고)
         self.busy = True
         self.status.config(text=busy_msg)
         self.root.config(cursor="watch")
+        self._busy_msg = busy_msg
+        self.prog_lbl.config(text="⏳ " + busy_msg)
+        self.prog.pack(side="right", padx=8, pady=2)
+        self.prog_lbl.pack(side="right")
+        self.prog.start(12)
 
         def work():
             try:
@@ -735,6 +759,9 @@ class CadAnalysisApp(StageMixin):
             def fin():
                 self.busy = False
                 self.root.config(cursor="")
+                self.prog.stop()
+                self.prog.pack_forget()
+                self.prog_lbl.pack_forget()
                 if err:
                     messagebox.showerror("오류", str(err), parent=self.root)
                 elif done:
@@ -964,14 +991,25 @@ class CadAnalysisApp(StageMixin):
             self.stage_start({k: v[0] for k, v in self._roles.items()})
             return
 
+        rctx = self._roles_ctx(kind)
+        if kind == "struct" and self._roles:          # 이미 정리한 역할이 있으면 분석 없이 창만 (빠진 레이어는 규칙)
+            missing = [k for k in sub.layers if k not in self._roles]
+            if not missing:
+                self.show_layers()
+                return
+
         def work():
             self.log(f"{'Ollama(' + client.model + ')' if client else '규칙'}로 레이어 분류 중…")
             sums = sub.layer_summaries()
+            if kind == "struct" and self._roles:
+                r = self._classify_roles(sub, "struct", rctx)
+                r.update({k: v for k, v in self._roles.items() if k in r})
+                return r
             if kind == "struct" and style in ("pdf", "jpg"):
                 from . import pdf_vector as PV
                 roles = PV.raster_roles(sub) if any(n.startswith("사진_") for n in sub.layers) else PV.guess_roles(sub)
                 for k in roles:
-                    if k in mem and mem[k] in LAYER_ROLES:
+                    if k in mem and role_valid(mem[k]):
                         roles[k] = (mem[k], "저장됨")
                 return roles
             if kind == "arch":
@@ -979,7 +1017,7 @@ class CadAnalysisApp(StageMixin):
             else:
                 roles = classify_layers(sums, client, log=self.log)
             for k in roles:
-                if k in mem and mem[k] in LAYER_ROLES:
+                if k in mem and role_valid(mem[k]):
                     roles[k] = (mem[k], "저장됨")
             if kind == "arch":
                 return roles
@@ -1001,39 +1039,74 @@ class CadAnalysisApp(StageMixin):
         if ok_text is None:
             ok_text = "확인 후 ① 수직재 인식 ▶" if self.analysis_kind == "struct" else "확인 후 분석 ▶"
         LayerDialog(self.root, dd.layer_summaries(), self._roles, on_ok or self._layers_ok,
-                    on_reclassify=self._reclassify if self._client() else None, ok_text=ok_text)
+                    on_reclassify=self._reclassify if self._client() else None, ok_text=ok_text,
+                    on_analyze=lambda dlg: self._layer_analyze(dd, dlg, self.analysis_kind),
+                    hidden=self.hidden_layers, on_vis=lambda _h: self.redraw())
 
-    def struct_layers(self):
-        """구조도면 분석 › 🗂 레이어 파악·분석 — 레이어 역할을 먼저 확인(저장)만 하고, 분석은 ▶ 분석 시작에서."""
-        if self.busy:
-            return
-        if self.dd is None:
-            messagebox.showinfo("레이어 파악", "먼저 구조도면 분석 › 도면에서 DXF / PDF / 사진을 여세요.", parent=self.root)
-            return
-        if self.mode == "stage":
-            messagebox.showinfo("레이어 파악", "단계 인식 중입니다. ◀ 이전으로 영역 선택까지 돌아간 뒤 바꾸세요.", parent=self.root)
-            return
-        self.analysis_kind = "struct"
-        dd = crop(self.dd, self.region) if self.region else self.dd
-        client, style = self._client(), self.style_key()
-        mem = self.cfg.get(self._mem_key("struct"), {})
+    def _roles_ctx(self, kind="struct"):
+        """Tk 값은 메인 스레드에서 미리 읽어 둠 (백그라운드 스레드에서 Tk 변수를 읽으면 오류)."""
+        return {"client": self._client(), "style": self.style_key(), "part": self.ar_part.get(),
+                "mem": dict(self.cfg.get(self._mem_key(kind), {}))}
 
-        def work():
-            if style in ("pdf", "jpg"):
-                from . import pdf_vector as PV
-                roles = PV.raster_roles(dd) if any(n.startswith("사진_") for n in dd.layers) else PV.guess_roles(dd)
-            else:
-                sums = dd.layer_summaries()
-                roles = fallback_auto(sums, classify_layers(sums, client, log=self.log))
-            for k in roles:
-                if k in mem and mem[k] in LAYER_ROLES:
-                    roles[k] = (mem[k], "저장됨")
-            return roles
+    def _classify_roles(self, dd, kind="struct", ctx=None):
+        """레이어 역할 자동 정리 (백그라운드에서 호출, ctx 는 _roles_ctx()) → {layer: (role, 근거)}."""
+        ctx = ctx or {}
+        client, style, part, mem = ctx.get("client"), ctx.get("style", "dxf"), ctx.get("part", False), ctx.get("mem", {})
+        sums = dd.layer_summaries()
+        if kind == "struct" and style in ("pdf", "jpg"):
+            from . import pdf_vector as PV
+            roles = PV.raster_roles(dd) if any(n.startswith("사진_") for n in dd.layers) else PV.guess_roles(dd)
+        elif kind == "arch":
+            roles = classify_arch_layers(sums, client, part, log=self.log)
+        else:
+            roles = fallback_auto(sums, classify_layers(sums, client, log=self.log))
+        for k in roles:
+            if k in mem and role_valid(mem[k]):
+                roles[k] = (mem[k], "저장됨")
+        return roles
 
+    def _layer_analyze(self, dd, dlg, kind="struct"):
+        """레이어 창의 🔍 분석 → 역할 정리 후 창에 채움."""
         def done(roles):
             self._roles = roles
-            self.show_layers(dd, on_ok=self._layers_saved, ok_text="✔ 역할 확정 (분석은 ▶ 분석 시작)")
-        self._run_bg(work, done, "레이어 파악 중…")
+            if dlg.winfo_exists():
+                dlg.set_roles(roles)
+        ctx = self._roles_ctx(kind)
+        self._run_bg(lambda: self._classify_roles(dd, kind, ctx), done, "레이어 역할 분석 중…")
+
+    def _layer_dd(self):
+        if self.dd is None:
+            return None
+        return self.sub if (self.sub is not None and self.mode in ("stage", "result")) else (
+            crop(self.dd, self.region) if self.region else self.dd)
+
+    def open_layers(self, analyze=False):
+        """구조도면 분석 › 🗂 레이어 파악 — 캐드 레이어 목록(켜기/끄기). 저장된 역할이 있으면 분석 없이 바로 보여줌.
+        🔍 레이어 분석(analyze=True) = 창을 열면서 역할 정리."""
+        if self.busy:
+            return
+        dd = self._layer_dd()
+        if dd is None:
+            roles = getattr(self.res, "layer_roles", None) if self.res else None
+            if roles:
+                if not self._roles:
+                    self._roles = {k: (v, "저장됨") for k, v in roles.items()}
+                LayerDialog(self.root, [], self._roles, lambda r, e: self._layers_saved(r, e), ok_text="✔ 역할 저장",
+                            hidden=self.hidden_layers, on_vis=lambda _h: self.redraw(), title="레이어 (저장된 역할)")
+                return
+            messagebox.showinfo("레이어", "먼저 구조도면 분석 › 도면에서 DXF / PDF / 사진을 여세요.", parent=self.root)
+            return
+        if self.analysis_kind not in ("struct", "arch"):
+            self.analysis_kind = "struct"
+        kind = "arch" if self._tab_key() == "arch" else "struct"
+        LayerDialog(self.root, dd.layer_summaries(), self._roles if self._roles_ok or self._roles else {},
+                    self._layers_saved, ok_text="✔ 역할 저장 (분석은 ▶ 분석 시작)",
+                    on_analyze=lambda dlg: self._layer_analyze(dd, dlg, kind), hidden=self.hidden_layers,
+                    on_vis=lambda _h: self.redraw(), analyze_now=analyze,
+                    title="레이어 파악" if not analyze else "레이어 분석")
+
+    def struct_layers(self):
+        self.open_layers(analyze=True)
 
     def _layers_saved(self, roles, edited):
         self._roles = {k: (v, "저장됨" if k in edited else self._roles.get(k, (v, "규칙"))[1]) for k, v in roles.items()}
@@ -1044,8 +1117,8 @@ class CadAnalysisApp(StageMixin):
         n = {}
         for r, _src in self._roles.values():
             n[r] = n.get(r, 0) + 1
-        self.log("레이어 역할 확정: " + ", ".join(f"{LAYER_ROLE_KO[k]} {v}" for k, v in n.items() if k != "ignore")
-                 + " → 영역을 확인하고 ▶ 분석 시작")
+        self.log("레이어 역할 저장: " + ", ".join(f"{role_ko(k)} {v}" for k, v in n.items() if k != "ignore")
+                 + " → 다시 볼 때는 🗂 레이어 파악 (분석 없이 바로) · 영역을 확인하고 ▶ 분석 시작")
 
     def _reclassify(self):
         client, sub = self._client(), self.sub
@@ -1478,13 +1551,8 @@ class CadAnalysisApp(StageMixin):
             import types as _ty
             self._bgimg.draw(cv, _ty.SimpleNamespace(bg_image=self._pre_bg[0], bg_rect=self._pre_bg[1]), self.w2s,
                              (x0, y0, x1, y1), cv.winfo_width(), cv.winfo_height())
-        for ld in self.dd.layers.values():
-            for g in ld.segments:
-                if max(g.x1, g.x2) < x0 or min(g.x1, g.x2) > x1 or max(g.y1, g.y2) < y0 or min(g.y1, g.y2) > y1:
-                    continue
-                if abs(g.x2 - g.x1) + abs(g.y2 - g.y1) < minlen:
-                    continue
-                cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#9aa1a9")
+        if self.show_bg.get():
+            self._draw_cad_layers(self.dd, "#9aa1a9", minlen=minlen)
         for i, p in enumerate(self.plans, 1):
             a = self.w2s(p[0], p[3])
             b = self.w2s(p[2], p[1])
@@ -1502,12 +1570,34 @@ class CadAnalysisApp(StageMixin):
             tx, ty = max(a[0], 8), max(a[1], 34)
             cv.create_text(tx + 8, ty + 8, anchor="nw", text="✔ 선택됨: " + self.region_label, fill="#b45309",
                            font=(TH.FAM, 12, "bold"))
-            cv.create_window(min(tx + 8, max(W - 330, 8)), ty + 36, anchor="nw", window=self._start_bar())
-            hint = "선택한 영역을 확인하고 ▶ 분석 시작을 누르세요 · 다른 평면 클릭 = 선택 변경 · 드래그 = 영역 직접 지정"
+            hint = "선택한 영역을 확인하고 리본의 ▶ 분석 시작을 누르세요 · 다른 평면 클릭 = 선택 변경 · 드래그 = 영역 직접 지정"
         else:
             hint = "① 분석할 평면(파란 박스)을 클릭  ② 또는 드래그로 영역 지정  ③ 빈 곳 더블클릭 = 도면 전체 선택"
         cv.create_rectangle(0, 0, W, 28, fill="#fff7e6", outline="")
         cv.create_text(10, 14, anchor="w", fill="#111", font=(TH.FAM, 10, "bold"), text=hint)
+
+    def _draw_cad_layers(self, dd, color, minlen=None):
+        """캐드 원도면 (레이어 창에서 끈 레이어는 빼고)."""
+        if dd is None:
+            return
+        cv = self.cv
+        x0, y0, x1, y1 = self._view_box()
+        minlen = (1.2 / self.s) if minlen is None else minlen
+        hid = self.hidden_layers
+        for name, ld in dd.layers.items():
+            if name in hid:
+                continue
+            for g in ld.segments:
+                if max(g.x1, g.x2) < x0 or min(g.x1, g.x2) > x1 or max(g.y1, g.y2) < y0 or min(g.y1, g.y2) > y1:
+                    continue
+                if abs(g.x2 - g.x1) + abs(g.y2 - g.y1) < minlen:
+                    continue
+                cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill=color)
+
+    def toggle_cad(self):
+        self.show_bg.set(not self.show_bg.get())
+        self.status.config(text="캐드 도면 " + ("켬" if self.show_bg.get() else "끔"))
+        self.redraw()
 
     def _start_bar(self):
         if getattr(self, "_sbar", None) is None:
@@ -1543,9 +1633,13 @@ class CadAnalysisApp(StageMixin):
                 if vis(g.x1, g.y1, g.x2, g.y2):
                     cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#a5d8e6", dash=(6, 3))
         if self.show_bg.get():
-            for g in self.res.background:
-                if vis(g.x1, g.y1, g.x2, g.y2):
-                    cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#dcdcdc")
+            if self.sub is not None and self.res.source_file in (getattr(self.sub, "path", None),
+                                                                 getattr(self.dd, "path", None)):
+                self._draw_cad_layers(self.sub, "#dcdcdc")      # 방금 분석한 도면 = 캐드 레이어 전부
+            else:
+                for g in self.res.background:
+                    if vis(g.x1, g.y1, g.x2, g.y2):
+                        cv.create_line(*self.w2s(g.x1, g.y1), *self.w2s(g.x2, g.y2), fill="#dcdcdc")
         name_ok = self.show_names.get() and self.s * 300 > 5
         if self.show_slab.get() and getattr(self.res, "slabs", None):
             for sl in self.res.slabs:
@@ -1794,6 +1888,7 @@ class CadAnalysisApp(StageMixin):
 
     def _draw_selection(self):
         self.cv.delete("sel")
+        self._draw_msel_grips()
         if self.sel_sv is not None and self.res and self.mode == "result":
             rec = next((r for r in self.res.surveys if r["id"] == self.sel_sv), None)
             if rec:
@@ -1958,6 +2053,17 @@ class CadAnalysisApp(StageMixin):
             return
         if self.mode != "result":
             return
+        if self._active_tool() == "select" and not self._survey_tab():
+            nid = self._grip_hit(e.x, e.y)          # 선택한 부재의 끝점(□) 잡기 = 캐드처럼 노드 이동
+            if nid is not None:
+                if T.locked_node(self.res, nid):
+                    self.status.config(text="곡선부재의 절점은 이동할 수 없습니다.")
+                else:
+                    self._mv = {"type": "node", "nid": nid, "pushed": False}
+                return
+            if self.drag_select.get():
+                self._box = (e.x, e.y)
+                return
         if self._active_tool() == "move":
             x, y = self.s2w(e.x, e.y)
             nid = T.find_node(self.res, x, y, self._tol())
@@ -1985,6 +2091,10 @@ class CadAnalysisApp(StageMixin):
         if not p[4] and abs(e.x - p[0]) + abs(e.y - p[1]) < 5:
             return
         p[4] = True
+        if self._box:
+            self.cv.delete("rubber")
+            self.cv.create_rectangle(*self._box, e.x, e.y, outline="#2563eb", width=2, dash=(4, 2), tags="rubber")
+            return
         if self._sv_drag:
             if not self._sv_drag["pushed"]:
                 self._push_undo()
@@ -2035,6 +2145,9 @@ class CadAnalysisApp(StageMixin):
             return
         p = self._press
         self._press = None
+        if self._box:
+            if self._res_box_finish(e):
+                return
         if self._sv_drag:
             dr, self._sv_drag = self._sv_drag, None
             if dr["pushed"]:
@@ -2068,6 +2181,17 @@ class CadAnalysisApp(StageMixin):
         if p and p[4]:
             self.redraw()
             return
+        if self.mode == "result" and not self._survey_tab() and self._active_tool() == "select":
+            if e.state & 0x4:                       # Ctrl+클릭 = 여러 개 선택에 더하기/빼기
+                m = self._hit(*self.s2w(e.x, e.y))
+                if m is not None:
+                    base = self.msel or ([self.sel] if self.sel else [])
+                    self.msel = [x for x in base if x is not m] if m in base else base + [m]
+                    self.sel = self.msel[0] if len(self.msel) == 1 else None
+                    self._draw_selection()
+                    self._show_info(self.sel)
+                return
+            self.msel = []
         self._click(e.x, e.y)
 
     def _dbl(self, e):
@@ -2339,6 +2463,12 @@ class CadAnalysisApp(StageMixin):
         self.select(m)
 
     def _esc(self, _e=None):
+        if self.mode == "stage":
+            self._stage_esc()
+            return
+        if self.mode == "result" and not (self._line_start or self._snap or self._sv_start or self._sv_area0
+                                          or self._calib is not None):
+            self._res_esc()
         if self._calib is not None:
             self._calib = None
             self.cv.delete("calib")
@@ -2421,6 +2551,10 @@ class CadAnalysisApp(StageMixin):
         if self.mode == "stage" and self.st_sel:
             if not isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
                 self._st_delete(*self.st_sel)
+            return
+        if self.msel and self.res and self.mode == "result" and len(self.msel) > 1:
+            if not isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+                self._res_delete_many(self.msel)
             return
         if self.sel and self.res and self.mode == "result":
             if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
@@ -2603,11 +2737,13 @@ class CadAnalysisApp(StageMixin):
         tv = self.tv
         opened = {i for i in self._all_items() if tv.item(i, "open")}
         tv.delete(*tv.get_children())
+        self._tree_map = {}
         for kind in ALL_KINDS:
             ms = [m for m in self.members if m.kind == kind]
             if not ms:
                 continue
             g = f"GRP_{kind}"
+            self._tree_map[g] = {"kind": kind, "members": ms}
             tv.insert("", "end", iid=g, text=f"{KIND_KO[kind]}", values=("", f"{len(ms)}개", ""),
                       open=g in opened)
             groups = {}
@@ -2616,7 +2752,10 @@ class CadAnalysisApp(StageMixin):
             for (name, size), lst in sorted(groups.items(), key=lambda kv: (kv[0][0] == "(미표기)", kv[0])):
                 gid = f"GRP_{kind}_{name}_{size}"
                 tv.insert(g, "end", iid=gid, text=name, values=(size, f"{len(lst)}개", ""), open=gid in opened)
+                self._tree_map[gid] = {"kind": kind, "name": "" if name == "(미표기)" else name,
+                                       "dims": dims_of(lst[0]), "members": lst}
                 for m in sorted(lst, key=lambda x: x.id):
+                    self._tree_map[f"DT_{m.id}"] = {"kind": kind, "name": m.name, "dims": dims_of(m), "members": [m]}
                     L = "" if kind == "column" else f"{m.length_cc:,.0f}"
                     tag = ("◆" if m.auto else "") + SRC_KO.get(m.name_source, "")[:6]
                     tv.insert(gid, "end", iid=f"DT_{m.id}", text=f"#{m.id}", values=(m.size_text(), L, tag))
@@ -4409,6 +4548,18 @@ class CadAnalysisApp(StageMixin):
         self.redraw()
         self.log(f"새 프로젝트 '{self.project or '-'}' — 구조도면 분석 › 도면에서 DXF / PDF / 사진 / 빈 도면을 여세요. "
                  "저장하면 이 프로젝트에 층(도면)으로 쌓입니다.")
+
+    def recognize_slabs(self):
+        """후처리 › ▦ 슬래브 인식 — 지금의 기둥·보·벽 중심선(노드)으로 슬래브 칸을 다시 나눔 (직접 고친 이름은 유지)."""
+        if not self.res or self.mode != "result":
+            messagebox.showinfo("슬래브 인식", "노드·중심선 생성(③) 뒤에 사용합니다.", parent=self.root)
+            return
+        from . import staged as ST
+        self._push_undo()
+        T.sync_all(self.res)
+        self.res.slabs = ST.slabs_from_result(self.res, self.sub, log=self.log, keep=getattr(self.res, "slabs", None))
+        self._after_edit()
+        self.redraw()
 
     def export_gen(self):
         messagebox.showinfo("GEN (txt)", "GEN(txt) 내보내기 형식(시트)을 받으면 이어서 만듭니다.\n"

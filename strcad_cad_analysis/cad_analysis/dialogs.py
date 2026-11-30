@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
 from . import db
-from .model import LAYER_ROLES, LAYER_ROLE_KO, CoordSystem
+from .model import LAYER_ROLES, LAYER_ROLE_KO, CoordSystem, GEO_ROLES, role_parts, role_ko
 from . import theme as TH
 
 FONT = TH.FONT
@@ -14,62 +14,82 @@ FONT = TH.FONT
 
 # ============================================================================
 class LayerDialog(tk.Toplevel):
-    """Review / edit layer roles before geometry analysis."""
+    """레이어 창 — 레이어 파악(캐드 레이어 목록·켜기/끄기) + 분석(역할 정리) + 역할 지정(형상은 여러 개).
 
-    def __init__(self, master, summaries, roles, on_ok, on_reclassify=None, ok_text="확인 후 분석 ▶"):
+    roles: {layer: (role, 근거)} — 비어 있으면 아직 분석 안 한 상태 (역할 칸 '-')
+    on_analyze(dialog): 🔍 분석 버튼 → 앱이 역할을 계산해서 dialog.set_roles(...) 로 채움
+    hidden / on_vis(hidden): 👁 칸으로 레이어 켜기/끄기 (도면 표시에 바로 반영)
+    """
+
+    def __init__(self, master, summaries, roles, on_ok, on_reclassify=None, ok_text="확인 후 분석 ▶",
+                 on_analyze=None, hidden=None, on_vis=None, analyze_now=False, title="레이어"):
         super().__init__(master)
-        self.title("레이어 매핑 확인")
+        self.title(title)
         self._swatch = {}
-        self.geometry("900x540")
+        self.geometry("980x580")
         self.transient(master)
         self.summaries = {s["name"]: s for s in summaries}
-        self.roles = dict(roles)            # name -> (role, source)
-        self.on_ok = on_ok
-        self.on_reclassify = on_reclassify
+        names = set(self.summaries) | set(roles)
+        self.roles = {n: tuple(roles.get(n, ("", ""))) for n in names}   # "" = 아직 분석 안 함
+        self.on_ok, self.on_reclassify, self.on_analyze, self.on_vis = on_ok, on_reclassify, on_analyze, on_vis
+        self.hidden = hidden if hidden is not None else set()
 
         top = ttk.Frame(self, padding=6)
         top.pack(fill="x")
-        ttk.Label(top, text="각 레이어의 역할을 확인하세요. 행 선택(Ctrl/Shift 다중) → 아래에서 역할 변경 → [적용].\n"
-                            "레이어가 정리되지 않은 도면은 '형상 자동판별'로 두면 모양으로 기둥/보/벽을 구분합니다.",
+        ttk.Label(top, text="👁 칸 클릭 = 레이어 켜기/끄기 (도면에 바로 반영) · [🔍 분석] = 역할 자동 정리 · 역할 칸 클릭 = 역할 지정\n"
+                            "형상 역할(기둥·거더·보·벽체·조적·자동판별)은 여러 개를 함께 고를 수 있습니다 (한 레이어에 기둥과 벽이 같이 그려진 경우).",
                   font=FONT).pack(side="left")
-        self.show_all = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="무시 레이어도 표시", variable=self.show_all,
-                        command=self._fill).pack(side="right")
+        tr = ttk.Frame(top)
+        tr.pack(side="right")
+        self.hide_ignore = tk.BooleanVar(value=False)
+        ttk.Checkbutton(tr, text="무시 레이어 숨기기", variable=self.hide_ignore, command=self._fill).pack(anchor="e")
+        bb = ttk.Frame(tr)
+        bb.pack(anchor="e")
+        ttk.Button(bb, text="모두 켜기", command=lambda: self._vis_all(True)).pack(side="left")
+        ttk.Button(bb, text="모두 끄기", command=lambda: self._vis_all(False)).pack(side="left", padx=2)
 
-        cols = ("role", "src", "ents", "texts")
+        cols = ("vis", "role", "src", "ents", "texts")
         frm = ttk.Frame(self)
         frm.pack(fill="both", expand=True, padx=6)
         self.tv = ttk.Treeview(frm, columns=cols, show="tree headings", selectmode="extended")
-        for c, t, w in (("#0", "레이어", 210), ("role", "역할", 120), ("src", "판정", 60),
-                        ("ents", "엔티티", 230), ("texts", "텍스트 예시", 220)):
+        for c, t, w in (("#0", "레이어", 220), ("vis", "👁", 40), ("role", "역할", 170), ("src", "판정", 60),
+                        ("ents", "엔티티", 230), ("texts", "텍스트 예시", 200)):
             self.tv.heading(c, text=t)
-            self.tv.column(c, width=w, anchor="center" if c == "src" else "w")
+            self.tv.column(c, width=w, anchor="center" if c in ("src", "vis") else "w", stretch=c not in ("vis",))
         sb = ttk.Scrollbar(frm, orient="vertical", command=self.tv.yview)
         self.tv.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.tv.pack(side="left", fill="both", expand=True)
+        self.tv.bind("<ButtonRelease-1>", self._cell_click)
 
         bot = ttk.Frame(self, padding=6)
         bot.pack(fill="x")
-        ttk.Label(bot, text="역할:").pack(side="left")
-        self.role_var = tk.StringVar()
-        self.cb = ttk.Combobox(bot, textvariable=self.role_var, state="readonly", width=16,
-                               values=[LAYER_ROLE_KO[r] for r in LAYER_ROLES])
-        self.cb.pack(side="left", padx=4)
-        ttk.Button(bot, text="적용", command=self._apply).pack(side="left")
+        if on_analyze:
+            ttk.Button(bot, text="🔍 분석 (역할 정리)", style="Accent.TButton", command=self._analyze).pack(side="left")
+        ttk.Button(bot, text="역할 지정… (선택한 줄)", command=lambda: self._pick(None)).pack(side="left", padx=6)
         if on_reclassify:
-            ttk.Button(bot, text="AI 재분류", command=self._reclassify).pack(side="left", padx=12)
-        ttk.Button(bot, text="취소", command=self.destroy).pack(side="right")
+            ttk.Button(bot, text="AI 재분류", command=self._reclassify).pack(side="left", padx=6)
+        self.msg = ttk.Label(bot, text="", foreground=TH.ORANGE)
+        self.msg.pack(side="left", padx=8)
+        ttk.Button(bot, text="닫기", command=self.destroy).pack(side="right")
         ttk.Button(bot, text=ok_text, command=self._ok).pack(side="right", padx=6)
         self._fill()
-        self.grab_set()
+        if not any(r for r, _s in self.roles.values()):
+            self.msg.config(text="아직 역할을 정리하지 않았습니다 — 🔍 분석을 누르세요.")
+        if analyze_now and on_analyze:
+            self.after(50, self._analyze)
 
+    # ---------------------------------------------------------------- list
     def _fill(self):
+        sel = self.tv.selection()
         self.tv.delete(*self.tv.get_children())
         order = {r: i for i, r in enumerate(LAYER_ROLES)}
-        for name in sorted(self.roles, key=lambda n: (order.get(self.roles[n][0], 99), n)):
+        def key(n):
+            r = self.roles[n][0]
+            return (order.get(role_parts(r)[0], 98) if r else 99, n)
+        for name in sorted(self.roles, key=key):
             role, src = self.roles[name]
-            if role == "ignore" and not self.show_all.get():
+            if self.hide_ignore.get() and role == "ignore":
                 continue
             s = self.summaries.get(name, {})
             ents = ", ".join(f"{k} {v}" for k, v in sorted(s.get("entities", {}).items(), key=lambda x: -x[1])[:4])
@@ -82,23 +102,103 @@ class LayerDialog(tk.Toplevel):
                     self._swatch[col] = im
                 kw["image"] = self._swatch[col]
             self.tv.insert("", "end", iid=name, text=name, **kw,
-                           values=(LAYER_ROLE_KO[role], src, ents, " ".join(s.get("sample_texts", [])[:5])))
+                           values=("☐" if name in self.hidden else "☑", role_ko(role) if role else "-", src, ents,
+                                   " ".join(s.get("sample_texts", [])[:5])))
+        keep = [i for i in sel if self.tv.exists(i)]
+        if keep:
+            self.tv.selection_set(keep)
 
-    def _apply(self):
-        ko = self.role_var.get()
-        role = next((r for r, k in LAYER_ROLE_KO.items() if k == ko), None)
-        if not role:
-            return
-        for iid in self.tv.selection():
-            self.roles[iid] = (role, "수정")
+    def set_roles(self, roles):
+        """🔍 분석 결과 채우기 (사용자가 직접 고친 줄은 그대로)."""
+        for k, v in roles.items():
+            if self.roles.get(k, ("", ""))[1] != "수정":
+                self.roles[k] = tuple(v)
+        self.msg.config(text="역할 정리 완료 — 확인하고 고칠 줄은 역할 칸을 누르세요.")
         self._fill()
+
+    def busy(self, on):
+        self.msg.config(text="분석 중…" if on else "")
+
+    def _analyze(self):
+        self.busy(True)
+        self.on_analyze(self)
+
+    def _vis_all(self, on):
+        if on:
+            self.hidden.clear()
+        else:
+            self.hidden.update(self.roles)
+        self._fill()
+        if self.on_vis:
+            self.on_vis(self.hidden)
+
+    def _cell_click(self, e):
+        iid = self.tv.identify_row(e.y)
+        col = self.tv.identify_column(e.x)
+        if not iid:
+            return
+        if col == "#1":
+            self.hidden.symmetric_difference_update({iid})
+            self.tv.set(iid, "vis", "☐" if iid in self.hidden else "☑")
+            if self.on_vis:
+                self.on_vis(self.hidden)
+        elif col == "#2":
+            if iid not in self.tv.selection():
+                self.tv.selection_set(iid)
+            self._pick(e)
+
+    # ---------------------------------------------------------------- 역할 고르기 (형상 여러 개)
+    def _pick(self, e):
+        rows = list(self.tv.selection())
+        if not rows:
+            messagebox.showinfo("역할 지정", "레이어 줄을 먼저 선택하세요 (Ctrl/Shift 로 여러 줄).", parent=self)
+            return
+        cur = role_parts(self.roles[rows[0]][0] or "ignore")
+        w = tk.Toplevel(self)
+        w.title(f"역할 지정 — {len(rows)}개 레이어")
+        w.transient(self)
+        w.resizable(False, False)
+        if e is not None:
+            w.geometry(f"+{e.x_root + 10}+{e.y_root - 40}")
+        f = ttk.Frame(w, padding=10)
+        f.pack()
+        ttk.Label(f, text="형상 (여러 개 선택 가능)", font=TH.FONT_B).grid(row=0, column=0, sticky="w")
+        gv = {}
+        for i, r in enumerate(GEO_ROLES):
+            gv[r] = tk.BooleanVar(value=r in cur)
+            ttk.Checkbutton(f, text=LAYER_ROLE_KO[r], variable=gv[r],
+                            command=lambda: other.set("")).grid(row=1 + i // 3, column=i % 3, sticky="w", padx=4)
+        ttk.Separator(f).grid(row=4, column=0, columnspan=3, sticky="ew", pady=6)
+        ttk.Label(f, text="그 외 (하나만)", font=TH.FONT_B).grid(row=5, column=0, sticky="w")
+        other = tk.StringVar(value=cur[0] if len(cur) == 1 and cur[0] not in GEO_ROLES else "")
+        others = [r for r in LAYER_ROLES if r not in GEO_ROLES]
+        for i, r in enumerate(others):
+            ttk.Radiobutton(f, text=LAYER_ROLE_KO[r], value=r, variable=other,
+                            command=lambda: [v.set(False) for v in gv.values()]).grid(
+                row=6 + i // 3, column=i % 3, sticky="w", padx=4)
+
+        def ok():
+            geo = [r for r in GEO_ROLES if gv[r].get()]
+            role = "+".join(geo) if geo else (other.get() or "ignore")
+            for iid in rows:
+                self.roles[iid] = (role, "수정")
+            w.destroy()
+            self._fill()
+        b = ttk.Frame(f)
+        b.grid(row=9, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        ttk.Button(b, text="취소", command=w.destroy).pack(side="right")
+        ttk.Button(b, text="적용", style="Accent.TButton", command=ok).pack(side="right", padx=6)
+        w.grab_set()
 
     def _reclassify(self):
         self.destroy()
         self.on_reclassify()
 
     def _ok(self):
-        roles = {k: v[0] for k, v in self.roles.items()}
+        if not any(r for r, _s in self.roles.values()):
+            messagebox.showinfo("레이어", "아직 역할이 없습니다 — 🔍 분석을 누르거나 역할 칸에서 지정하세요.", parent=self)
+            return
+        roles = {k: (v[0] or "ignore") for k, v in self.roles.items()}
         edited = {k: v[0] for k, v in self.roles.items() if v[1] == "수정"}
         self.destroy()
         self.on_ok(roles, edited)

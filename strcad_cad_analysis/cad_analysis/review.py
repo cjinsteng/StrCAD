@@ -386,6 +386,8 @@ def _top_mark(f, min_n=3, share=0.6, key="nearest_layer_for_marks", kinds=GEO):
 def rule_layer(f):
     """→ (action, reason, new_role|None)"""
     role = f["current_role"]
+    if "+" in role:                       # 사용자가 여러 역할을 직접 지정한 레이어는 그대로 둠
+        return "keep", "", None
     # ---- text layers
     mk = f.get("member_marks_in_texts", {})
     if f["texts"] >= 3 and f["texts"] >= f["lines"]:
