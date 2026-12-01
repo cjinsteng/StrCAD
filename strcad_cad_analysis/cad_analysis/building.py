@@ -353,40 +353,211 @@ def check(stories, up=True, log=print):
     return rows, ax
 
 
-def reconcile(stories, ax, load_sub=None, snap_tol=60.0, log=print):
+def _split_member(res, m, pts, note):
+    """선부재 m 을 점들(pts, 부재 위 좌표)에서 나눔 → 새 조각 수.  T접합(inner)은 조각에 나눠 담음."""
+    import copy as _cp
+    from . import topology as TP
+    if m.curved or m.n1 not in res.nodes or m.n2 not in res.nodes:
+        return 0
+    a, b = res.nodes[m.n1].xy, res.nodes[m.n2].xy
+    L = math.dist(a, b)
+    if L < 1:
+        return 0
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    cuts = []                                  # (t, nid)
+    for x, y in pts:
+        t = ((x - a[0]) * ux + (y - a[1]) * uy) / L
+        if not (0.0 < t < 1.0) or min(t * L, (1 - t) * L) < 150:
+            continue
+        if any(abs(t - c[0]) * L < 150 for c in cuts):
+            continue
+        q = (a[0] + ux * t * L, a[1] + uy * t * L)
+        old = next((e for e in m.inner if e[0] in res.nodes and math.dist(res.nodes[e[0]].xy, q) <= 60), None)
+        nid = old[0] if old else (TP.find_node(res, q[0], q[1], 30.0) or TP._new_node(res, q[0], q[1]))
+        cuts.append((t, nid))
+    if not cuts:
+        return 0
+    cuts.sort()
+    cut_ids = {c[1] for c in cuts}
+    seq = [(0.0, m.n1)] + cuts + [(1.0, m.n2)]
+    rest = [e for e in m.inner if e[0] not in cut_ids]
+    pieces = []
+    for k, ((t0, p), (t1, q)) in enumerate(zip(seq, seq[1:])):
+        pc = m if k == 0 else _cp.copy(m)
+        if k:
+            pc.id = res.next_member_id()
+            pc.labels, pc.design = list(m.labels), dict(m.design)
+            res.members.append(pc)
+        pc.n1, pc.n2 = p, q
+        pc.p1, pc.p2 = res.nodes[p].xy, res.nodes[q].xy
+        pc.inner = [[e[0], (e[1] - t0) / (t1 - t0)] for e in rest if t0 < e[1] < t1]
+        pc.notes = list(m.notes if k == 0 else pieces[0].notes[:-1]) + [note]
+        pieces.append(pc)
+    TP.sync_all(res)
+    return len(pieces) - 1
+
+
+def _vert_nodes(st):
+    """층의 수직재 절점 → [(전체좌표, nid, 'column'|'wall')]"""
+    res = st["res"]
+    out, seen = [], set()
+    for m in res.members:
+        if m.kind == "column" and m.node in res.nodes:
+            ids = [(m.node, "column")]
+        elif m.kind in ("wall", "masonry"):
+            ids = [(n, "wall") for n in [m.n1, m.n2] + [e[0] for e in m.inner] if n in res.nodes]
+        else:
+            continue
+        for nid, kd in ids:
+            if (nid, kd) in seen:
+                continue
+            seen.add((nid, kd))
+            out.append((T(st, res.nodes[nid].xy), nid, kd))
+    return out
+
+
+def _grid(pts, cell=500.0):
+    g = defaultdict(list)
+    for it in pts:
+        g[(int(it[0][0] // cell), int(it[0][1] // cell))].append(it)
+    return g
+
+
+def _near(g, p, r, cell=500.0):
+    cx, cy = int(p[0] // cell), int(p[1] // cell)
+    k = int(r // cell) + 1
+    out = []
+    for i in range(cx - k, cx + k + 1):
+        for j in range(cy - k, cy + k + 1):
+            out += g.get((i, j), [])
+    return out
+
+
+def snap_to_lower(up, lo, tol=300.0, col_tol=100.0):
+    """위층 도면 절점 → 아래층 기둥·벽 절점에 맞춤 (보 끝·벽 끝·기둥).  가까운 위층 절점이 이미 그 자리에 있으면 합침.
+    → (옮긴 수, 합친 수)"""
+    from . import topology as TP
+    res = up["res"]
+    dx, dy = up.get("shift", (0.0, 0.0))
+    g = _grid(_vert_nodes(lo))
+    used = defaultdict(set)
+    for m in res.members:
+        for nid in ([m.node] if m.kind == "column" else [m.n1, m.n2] + [e[0] for e in m.inner]):
+            if nid in res.nodes:
+                used[nid].add(m.kind)
+    prop = []                                   # (d, nid, target)
+    for nid, kinds in used.items():
+        if TP.locked_node(res, nid):
+            continue
+        c = T(up, res.nodes[nid].xy)
+        cand = _near(g, c, tol)
+        if any(math.dist(q, c) <= 5.0 for q, _i, _k in cand):
+            continue                            # 이미 맞음
+        best = None
+        for q, _i, kd in cand:
+            d = math.dist(q, c)
+            lim = (col_tol if kd == "column" else 150.0) if "column" in kinds else tol
+            if d <= lim and (best is None or d < best[0]):
+                best = (d, q)
+        if best:
+            prop.append((best[0], nid, best[1]))
+    prop.sort()
+    taken, moved, merged = set(), 0, 0
+    for d, nid, q in prop:
+        key = (round(q[0]), round(q[1]))
+        if key in taken or nid not in res.nodes:
+            continue
+        taken.add(key)
+        tx, ty = q[0] - dx, q[1] - dy
+        other = TP.find_node(res, tx, ty, 5.0, exclude=(nid,))
+        try:
+            if other is not None:
+                if any(mm.kind == "column" and mm.node == nid for mm in res.members) and \
+                        not any(mm.kind == "column" and mm.node == other for mm in res.members):
+                    TP.merge_nodes(res, other, nid)
+                    TP.move_node(res, nid, tx, ty)
+                else:
+                    TP.merge_nodes(res, nid, other)
+                merged += 1
+            else:
+                TP.move_node(res, nid, tx, ty)
+                moved += 1
+        except Exception:       # noqa: BLE001
+            continue
+    return moved, merged
+
+
+def split_walls_alike(sa, sb, tol=None):
+    """위·아래층 벽 나눔을 같게 — 한 층 벽이 중간에서 나뉘어 있는데 다른 층의 같은 줄 벽은 안 나뉘어 있으면 같은 자리에서 나눔.
+    → {sheet_id: 나눈 수}"""
+    out = {}
+    for s, o in ((sa, sb), (sb, sa)):
+        res = s["res"]
+        dx, dy = s.get("shift", (0.0, 0.0))
+        ow = [m for m in o["res"].members if m.kind in ("wall", "masonry") and not m.curved
+              and m.n1 in o["res"].nodes and m.n2 in o["res"].nodes]
+        opts = []
+        for m in ow:
+            for nid in (m.n1, m.n2):
+                q = T(o, o["res"].nodes[nid].xy)
+                opts.append(((q[0] - dx, q[1] - dy), m))
+        n = 0
+        for m in [m for m in res.members if m.kind in ("wall", "masonry") and not m.curved]:
+            if m.n1 not in res.nodes or m.n2 not in res.nodes:
+                continue
+            a, b = res.nodes[m.n1].xy, res.nodes[m.n2].xy
+            L = math.dist(a, b)
+            if L < 400:
+                continue
+            ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+            pts = []
+            for q, om in opts:
+                oa, ob = om.p1, om.p2
+                Lo = math.dist(oa, ob)
+                if Lo < 1 or abs((ob[0] - oa[0]) / Lo * uy - (ob[1] - oa[1]) / Lo * ux) > 0.04:
+                    continue                    # 같은 방향 벽만
+                off = abs((q[0] - a[0]) * uy - (q[1] - a[1]) * ux)
+                if off > max(m.width, om.width, 200.0) / 2 + 50:
+                    continue
+                t = (q[0] - a[0]) * ux + (q[1] - a[1]) * uy
+                if 150 < t < L - 150:
+                    pts.append((a[0] + ux * t, a[1] + uy * t))
+            if pts:
+                n += _split_member(res, m, pts, f"층별 맞춤: {o['name']} 벽 나눔 위치에 맞춰 분리")
+        if n:
+            out[s["sheet_id"]] = n
+    return out
+
+
+def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
     """층별 맞춤 (층별 검토 전에) — 이미 분석된 층들을 서로 비교해 각 층 도면에 맞춰 추가 분석.
-    ① 위·아래층 기둥과 snap_tol 안으로 살짝 어긋난 기둥 → 위·아래층 위치로 맞춤
-    ② 위·아래층에는 있는데 이 층에 없는 기둥·보 → 이 층 DXF 의 그 자리 선만으로 다시 인식, 찾으면 추가
-    load_sub(res) → 그 층 DXF 영역 (DrawingData) 또는 None.   → {sheet_id: {"snap": n, "col": n, "horz": n}}"""
+    ① 위층 절점(보 끝·벽 끝·기둥) → 아래층 기둥·벽 절점에 맞춤 (snap_tol 안, 기둥끼리는 100mm) · 그 자리에 절점이 있으면 합침
+    ② 위·아래층 벽 나눔을 같게 (한쪽만 중간에서 나뉘어 있으면 다른 쪽도 같은 자리에서 나눔)
+    ③ 위·아래층에는 있는데 이 층에 없는 기둥·보 → 이 층 DXF 의 그 자리 선만으로 다시 인식, 찾으면 추가
+    load_sub(res) → 그 층 DXF 영역 (DrawingData) 또는 None.
+    → {sheet_id: {"snap", "merge", "split", "col", "horz"}}"""
     from . import staged as ST
     from . import topology as TP
-    have = [s for s in stories if s["res"] is not None]
+    have = [s for s in stories if s["res"] is not None]          # 레벨 낮은 순
     out = {}
+
+    def cnt_of(s):
+        return out.setdefault(s["sheet_id"], {"snap": 0, "merge": 0, "split": 0, "col": 0, "horz": 0})
+
+    for k in range(1, len(have)):                                # 아래층부터 위로: 위층을 아래층에 맞춤
+        lo, up = have[k - 1], have[k]
+        mv, mg = snap_to_lower(up, lo, tol=snap_tol)
+        if mv or mg:
+            c = cnt_of(up)
+            c["snap"] += mv
+            c["merge"] += mg
+        for sid, n in split_walls_alike(lo, up).items():
+            cnt_of(lo if sid == lo["sheet_id"] else up)["split"] += n
     for k, s in enumerate(have):
         res = s["res"]
-        nb = ([have[k - 1]] if k > 0 else []) + ([have[k + 1]] if k + 1 < len(have) else [])
-        if not nb:
-            continue
         dx, dy = s.get("shift", (0.0, 0.0))
-        cnt = {"snap": 0, "col": 0, "horz": 0}
-        # ① 기둥 위치 맞춤
-        nb_cols = [[T(o, m.center) for m in o["res"].members if m.kind == "column"] for o in nb]
-        for m in [m for m in res.members if m.kind == "column" and m.node is not None]:
-            c = T(s, m.center)
-            tg = []
-            for pts in nb_cols:
-                q = min(pts, key=lambda q: math.dist(q, c), default=None)
-                if q is not None and math.dist(q, c) <= 150:
-                    tg.append(q)
-            if len(tg) != len(nb) or (len(tg) == 2 and math.dist(tg[0], tg[1]) > snap_tol):
-                continue
-            tx, ty = sum(q[0] for q in tg) / len(tg), sum(q[1] for q in tg) / len(tg)
-            d = math.dist((tx, ty), c)
-            if 5.0 < d <= snap_tol:
-                TP.move_node(res, m.node, tx - dx, ty - dy)
-                m.notes.append(f"층별 맞춤: 위·아래층 기둥 위치로 {d:.0f}mm 옮김")
-                cnt["snap"] += 1
-        # ② 위·아래층에는 있는데 이 층에 없는 부재 → 다시 인식
+        cnt = cnt_of(s)
+        # ③ 위·아래층에는 있는데 이 층에 없는 부재 → 다시 인식
         if 0 < k < len(have) - 1 and load_sub is not None:
             lo, hi = have[k - 1], have[k + 1]
             cl = [T(lo, m.center) for m in lo["res"].members if m.kind == "column"]
@@ -448,10 +619,12 @@ def reconcile(stories, ax, load_sub=None, snap_tol=60.0, log=print):
                         if nm is not None:
                             nm.notes.append(f"층별 맞춤: 위·아래층에 있는 {SL.KO.get(mb.kind, '보')} 자리에서 다시 찾음")
                             cnt["horz"] += 1
-        if any(cnt.values()):
-            out[s["sheet_id"]] = cnt
-            log(f"층 {s['name']} 맞춤: 기둥 위치 {cnt['snap']}개 · 다시 찾은 기둥 {cnt['col']}개 · 보 {cnt['horz']}개")
-    return out
+    for s in have:
+        c = out.get(s["sheet_id"])
+        if c and any(c.values()):
+            log(f"층 {s['name']} 맞춤: 절점 맞춤 {c['snap']} · 합침 {c['merge']} · 벽 나눔 {c['split']} · "
+                f"다시 찾은 기둥 {c['col']} · 보 {c['horz']}")
+    return {k: v for k, v in out.items() if any(v.values())}
 
 
 def _hz_index(st):

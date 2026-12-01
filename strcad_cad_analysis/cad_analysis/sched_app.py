@@ -327,8 +327,9 @@ class ScheduleMixin:
                         self._set_result(st["res"])
                         self._set_dirty(False)
             if fixed:
-                tot = {k: sum(v[k] for v in fixed.values()) for k in ("snap", "col", "horz")}
-                self.log(f"층별 맞춤 저장: 층 {len(fixed)}개 — 기둥 위치 {tot['snap']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
+                tot = {k: sum(v.get(k, 0) for v in fixed.values()) for k in ("snap", "merge", "split", "col", "horz")}
+                self.log(f"층별 맞춤 저장: 층 {len(fixed)}개 — 절점 맞춤 {tot['snap']} · 합침 {tot['merge']} · "
+                         f"벽 나눔 {tot['split']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
             rows, _ax = BD.check(stories, up=self.cfg.get("story_up", True), log=self.log)
             self.check_rows, self.check_cur = rows, None
             if self.mode == "result":

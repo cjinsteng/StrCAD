@@ -55,7 +55,7 @@ class BatchDialog(tk.Toplevel):
                         command=self.refresh).pack(side="left")
         self.match = tk.BooleanVar(value=True)
         ttk.Checkbutton(of, text="일람표 매칭 (_Listcheck)", variable=self.match).pack(side="left", padx=10)
-        ttk.Label(of, text="옵션(축선 맞춤 · 미표기 이름 추정 · 벽/기둥 최소 크기)은 리본 '분석' 값 그대로",
+        ttk.Label(of, text="옵션(미표기 이름 추정 · 벽/기둥 최소 크기)은 리본 '⚙ 분석 설정' 값 그대로",
                   foreground=TH.MUTED).pack(side="left", padx=6)
         bot = ttk.Frame(self, padding=10)
         bot.pack(fill="x")

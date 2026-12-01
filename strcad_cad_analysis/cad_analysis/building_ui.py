@@ -63,7 +63,8 @@ class StoryCheckWindow(tk.Toplevel):
         if fixed:
             nm = {s["sheet_id"]: s["name"] for s in stories}
             txt = ("층별 맞춤(저장됨): " + " · ".join(
-                f"{nm.get(k, k)} 기둥위치 {v['snap']}/기둥 +{v['col']}/보 +{v['horz']}" for k, v in fixed.items()) + "\n" + txt)
+                f"{nm.get(k, k)} 절점 {v.get('snap', 0)}·합침 {v.get('merge', 0)}·벽나눔 {v.get('split', 0)}·기둥 +{v.get('col', 0)}·보 +{v.get('horz', 0)}"
+                for k, v in fixed.items()) + "\n" + txt)
         info = ttk.Label(self, foreground=TH.MUTED, padding=(8, 0, 8, 6), justify="left", wraplength=1040, text=txt)
         info.pack(fill="x")
         self.fill()

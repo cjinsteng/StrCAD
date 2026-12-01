@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import itertools
 import math
+import time
 import os
 import types
 import tkinter as tk
@@ -41,10 +42,29 @@ _aid = itertools.count(1)
 
 def bind_list_drag(app, tv, payload_fn, drop_fn):
     """Treeview 줄을 끌어 도면(캔버스)에 놓기. payload_fn(iid) → dict|None, drop_fn(payload, sx, sy)."""
-    st = {"iid": None, "x": 0, "y": 0, "on": False}
+    st = {"iid": None, "x": 0, "y": 0, "on": False, "prev": None}
 
     def down(e):
-        st.update(iid=tv.identify_row(e.y), x=e.x_root, y=e.y_root, on=False)
+        # 줄을 누르면 목록 선택이 그 줄로 바뀌기 전에 지금 선택(도면 부재)을 기억 → 끌기 시작하면 되돌림
+        st.update(iid=tv.identify_row(e.y), x=e.x_root, y=e.y_root, on=False,
+                  prev=(list(getattr(app, "msel", []) or []), getattr(app, "sel", None),
+                        list(getattr(app, "st_msel", []) or []), getattr(app, "st_sel", None), tv.selection()))
+
+    def restore():
+        msel, sel, smsel, ssel, tsel = st["prev"]
+        app._wskip_until = time.time() + 0.4          # 아래 selection_set 이 다시 선택을 바꾸지 않게
+        try:
+            tv.selection_set(tsel)
+        except tk.TclError:
+            pass
+        if app.mode == "stage":
+            app.st_msel, app.st_sel = smsel, ssel
+            app.redraw()
+        elif app.mode == "result":
+            app.msel, app.sel = msel, sel
+            app.redraw()
+        n = len(smsel if app.mode == "stage" else (msel or ([sel] if sel else [])))
+        return n
 
     def move(e):
         if not st["iid"]:
@@ -54,11 +74,14 @@ def bind_list_drag(app, tv, payload_fn, drop_fn):
                 st["iid"] = None
                 return
             st["on"] = True
+            st["n"] = restore() if st["prev"] is not None else 0
             tv.config(cursor="hand2")
             app.cv.config(cursor="hand2")
         if st["on"]:
             w = app.root.winfo_containing(e.x_root, e.y_root)
-            app.status.config(text="놓을 곳: 도면 위 (선택한 부재, 없으면 놓은 자리 부재가 바뀝니다)" if w is app.cv
+            n = st.get("n", 0)
+            app.status.config(text=(f"놓으면 선택한 부재 {n}개가 이 단면으로 바뀝니다" if n else
+                                    "놓을 곳: 놓은 자리의 부재가 바뀝니다 (먼저 부재를 고르면 고른 부재가 바뀜)") if w is app.cv
                               else "도면 위로 끌어다 놓으세요")
 
     def up(e):

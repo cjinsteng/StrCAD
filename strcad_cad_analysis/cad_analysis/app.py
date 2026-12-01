@@ -87,7 +87,8 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
 · 보기(부재 종류·원도면선·절점 표시, 전체보기, 좌표계)는 화면 아래 줄의 '👁 보기 ▾'
 
 [구조도면 단계 인식]
-1. 구조도면 분석 › 도면에서 DXF / PDF / 사진을 엽니다. 종류(인식 스타일)는 파일에 맞게 자동으로 정해집니다.
+1. 구조도면 분석 › 📂 도면 열기 ▾ 에서 DXF / PDF / 사진을 엽니다. 종류(인식 스타일)는 파일에 맞게 자동으로 정해집니다.
+   (종류 · 미표기 이름 추정 · 벽/기둥 최소 크기 = ⚙ 분석 설정, AI 검토 항목·Ollama = AI 검토 › ⚙ AI 설정)
    - DXF: 레이어·벡터 좌표 그대로 (허용오차 작게)
    - PDF: CAD에서 내보낸 PDF는 벡터 선을 그대로 읽고, 선 색·굵기가 같은 것끼리 '레이어'로 묶습니다
           (레이어 매핑 창에 색 견본이 보임 → 파랑=거더, 초록=보 처럼 지정). 스캔 PDF는 그림으로 인식.
@@ -130,11 +131,14 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
   - Property › 일람표 단면 = Auto Table 단면 그림, ✎ 일람표 고치기 = 그림 보며 B·H·철근 수정 → 프로젝트 일람표 · 연결 부재 모두
   - 📋 Auto Table 에서 고치기 = Auto Table 창에서 표로 고친 뒤 [⇦ StrCAD로 보내기]
 · Works › 부재 Elements = 종류별 개수만, 단면 Section = 이름·단면별 (도면에서 부재를 고른 뒤 Section 줄을 도면으로 끌어 놓으면 그 단면으로)
+  - 예: C1_Listcheck 줄 클릭(그 부재들 선택) → C1 줄을 도면으로 끌어 놓기 = C1 로 바뀜 · 목록 줄 더블클릭 = 도면에서 위치 표시(확대 + 주황 동그라미)
 · 🔍 층별 부재검토 (층 정보 창 · 일람표 분석 탭): 층별 도면을 축 이름으로 맞춰 위치를 'L-2', 'I (3~4)' 처럼 표시
   - 아래층 기둥·벽 없음(불연속, 벽/보 위 기둥) · 위 기둥이 더 큼 · 기둥 중심 어긋남 · 아래 벽이 덜 받침 · 지지 안 된 보 끝 · _Listcheck · 이름 없음 · 축 간격 차이
   - 더블클릭 = 그 층 도면을 열고 부재 선택 → 고친 뒤 Ctrl+S → ↻ 다시 검토
-  - 검토 전에 '층별 맞춤' 먼저: 위·아래층과 살짝 어긋난 기둥 → 위·아래층 위치로, 위·아래층엔 있는데 이 층에 없는 기둥·보
-    → 그 층 DXF 의 그 자리 선으로 다시 인식해 추가 (맞춘 층은 자동 저장, 부재 비고 '층별 맞춤: …')
+  - 검토 전에 '층별 맞춤' 먼저 (맞춘 층은 자동 저장, 부재 비고 '층별 맞춤: …'):
+    · 위층 절점(보 끝·벽 끝·기둥) → 아래층 기둥·벽 절점에 맞춤 (300mm 안, 기둥끼리 100mm) · 그 자리에 절점이 있으면 합침
+    · 위·아래층 벽 나눔을 같게 (한쪽만 중간에서 나뉘어 있으면 다른 쪽도 같은 자리에서 나눔)
+    · 위·아래층엔 있는데 이 층에 없는 기둥·보 → 그 층 DXF 의 그 자리 선으로 다시 인식해 추가
 · ⊕ 기준점 찍기: 층마다 같은 자리(예: X1-Y1 교차 기둥)를 클릭 → 3D·층별 검토가 그 점끼리 층을 맞춤
   (기준점이 없으면 같은 이름 축 → 기둥 위치 겹치기 → 축 범위 순으로 자동 맞춤)
 · 🧊 3D 모델: 층 레벨로 쌓은 3D (왼쪽 끌기 = 끈 방향으로 돌리기 · 오른쪽 끌기 = 옮기기 · 휠 = 확대), 도면의 기둥·벽 = 그 층 → 위층 (MIDAS Story, 옵션 '아래층'),
@@ -565,18 +569,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
     def _rib_struct(self, p):
         g = self._grp(p, "도면")
         self._big(g, "⬜\n빈 도면\n열기", self.open_blank, 7)
-        self._big(g, "📂\nDXF\n열기", self.open_dxf, 6, accent=True)
-        self._big(g, "📄\nPDF\n열기", self.open_pdf, 6)
-        self._big(g, "📷\n사진\n열기", self.open_photo, 6)
+        ob = self._big(g, "📂\n도면 열기\n▾", None, 8, accent=True)
+        ob.config(command=lambda b=ob: self._open_menu(b))
         self._big(g, "🗺\n캐드도면\n켜기/끄기", self.toggle_cad, 8)
         g = self._grp(p, "분석")
-        kf = ttk.Frame(g)
-        kf.pack(side="left", padx=(2, 6), fill="y")
-        ttk.Label(kf, text="종류 (인식 스타일)", font=(TH.FAM, 8)).pack(anchor="w")
-        ttk.Combobox(kf, textvariable=self.src_style, state="readonly", width=17,
-                     values=list(STYLE_KO.values())).pack(anchor="w")
-        ttk.Checkbutton(kf, text="미표기 이름 추정", variable=self.infer, command=self._save_cfg).pack(anchor="w")
-        self.size_fields(kf).pack(anchor="w")
+        self._big(g, "⚙\n분석\n설정", self.analysis_settings, 6)
         self._big(g, "🗂\n레이어\n파악", lambda: self.open_layers(False), 6)
         self._big(g, "🔍\n레이어\n분석", lambda: self.open_layers(True), 6)
         self._big(g, "⬚\n영역\n선택", self.back_to_preview, 6)
@@ -585,8 +582,6 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "✎\n부재네임\n수정", self.name_editor, 8)
         self.member_btn = self._big(g, "🧱\nMember", lambda: self.toggle_member(), 7)
         self._big(g, "▦\n슬래브\n인식", self.recognize_slabs, 6)
-        self._big(g, "⛓\n절점\n다시연결", self.rebuild_nodes, 7)
-        self._big(g, "▤\nWall\nGirder", self.wall_girder_cleanup, 6)
         self._big(g, "📥\n일람표\n가져오기", self.import_schedule, 7, accent=True)
         g = self._grp(p, "층")
         self._big(g, "⏩\n층별\n일괄 분석", self.open_batch, 7, accent=True)
@@ -594,13 +589,74 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         sm.pack(side="left", padx=2, fill="y")
         for t, c in (("⊕ 기준점 찍기", self.pick_ref_point), ("🔍 층별 부재검토", self.story_check), ("🧊 3D 모델", self.view_3d)):
             ttk.Button(sm, text=t, command=c, width=13).pack(fill="x", pady=1)
-        g = self._grp(p, "AI 검토 모델")
+        g = self._grp(p, "AI 검토")
         self._big(g, "🤖\nAI 검토\n실행", self.ai_review, 7)
-        opt = ttk.Frame(g)
-        opt.pack(side="left", padx=4)
-        ttk.Checkbutton(opt, text="레이어 역할 검증", variable=self.rv_layers, command=self._save_cfg).pack(anchor="w")
-        ttk.Checkbutton(opt, text="거더 끝 기둥 추정", variable=self.rv_cols, command=self._save_cfg).pack(anchor="w")
-        self._ollama_fields(g)
+        self._big(g, "⚙\nAI\n설정", self.ai_settings, 6)
+
+    def _open_menu(self, btn):
+        """📂 도면 열기 ▾ — 버튼 바로 아래에 DXF / PDF / 사진"""
+        mn = tk.Menu(self.root, tearoff=0)
+        mn.add_command(label="📂  DXF 열기", command=self.open_dxf)
+        mn.add_command(label="📄  PDF 열기", command=self.open_pdf)
+        mn.add_command(label="📷  사진 열기", command=self.open_photo)
+        try:
+            mn.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+        finally:
+            mn.grab_release()
+
+    def _popup(self, attr, title):
+        """설정 팝업 (한 번 만들고 닫으면 숨김) → (창, 새로 만들었는지)"""
+        w = getattr(self, attr, None)
+        if w is not None and w.winfo_exists():
+            w.deiconify()
+            w.lift()
+            return w, False
+        w = tk.Toplevel(self.root)
+        w.title(title)
+        w.transient(self.root)
+        w.resizable(False, False)
+        w.protocol("WM_DELETE_WINDOW", lambda: (self._save_cfg(), w.withdraw()))
+        w.bind("<Escape>", lambda e: (self._save_cfg(), w.withdraw()))
+        setattr(self, attr, w)
+        return w, True
+
+    def _place_popup(self, w):
+        w.update_idletasks()
+        x = self.root.winfo_pointerx() - 40
+        y = self.root.winfo_pointery() + 20
+        w.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def analysis_settings(self):
+        """⚙ 분석 설정 — 인식 스타일 · 미표기 이름 추정 · 벽/기둥 최소 크기"""
+        w, new = self._popup("_an_win", "분석 설정")
+        if new:
+            f = ttk.Frame(w, padding=12)
+            f.pack(fill="both")
+            ttk.Label(f, text="종류 (인식 스타일)", font=TH.FONT_B).pack(anchor="w")
+            ttk.Combobox(f, textvariable=self.src_style, state="readonly", width=22,
+                         values=list(STYLE_KO.values())).pack(anchor="w", pady=(2, 8))
+            ttk.Checkbutton(f, text="미표기 이름 추정", variable=self.infer, command=self._save_cfg).pack(anchor="w")
+            ttk.Label(f, text="작은 부재 제외", font=TH.FONT_B).pack(anchor="w", pady=(10, 2))
+            self.size_fields(f).pack(anchor="w")
+            ttk.Button(f, text="닫기", command=lambda: (self._save_cfg(), w.withdraw())).pack(anchor="e", pady=(12, 0))
+        self._place_popup(w)
+
+    def ai_settings(self):
+        """⚙ AI 설정 — AI 검토 옵션 · Ollama 주소 · 모델"""
+        w, new = self._popup("_ai_win", "AI 검토 설정")
+        if new:
+            f = ttk.Frame(w, padding=12)
+            f.pack(fill="both")
+            ttk.Label(f, text="AI 검토 항목", font=TH.FONT_B).pack(anchor="w")
+            ttk.Checkbutton(f, text="레이어 역할 검증", variable=self.rv_layers, command=self._save_cfg).pack(anchor="w")
+            ttk.Checkbutton(f, text="거더 끝 기둥 추정", variable=self.rv_cols, command=self._save_cfg).pack(anchor="w")
+            ttk.Label(f, text="Ollama (AI 모델)", font=TH.FONT_B).pack(anchor="w", pady=(10, 2))
+            of = ttk.Frame(f)
+            of.pack(anchor="w")
+            self._ollama_fields(of)
+            ttk.Button(f, text="닫기", command=lambda: (self._save_cfg(), w.withdraw())).pack(anchor="e", pady=(12, 0))
+            self._refresh_models() if hasattr(self, "_refresh_models") else None
+        self._place_popup(w)
 
     def _rib_arch(self, p):
         g = self._grp(p, "1. 영역 → 분석")

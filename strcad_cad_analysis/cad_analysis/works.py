@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import math
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -220,7 +221,7 @@ class WorksMixin:
         return out
 
     def _works_select(self, tv, focus=False):
-        if self._wsync:
+        if self._wsync or time.time() < getattr(self, "_wskip_until", 0):
             return
         ms = self._works_members(tv)
         if self.mode == "stage" and self.st:
@@ -256,6 +257,45 @@ class WorksMixin:
             self.ox, self.oy = cx - W / 2 / self.s, cy + H / 2 / self.s
         self.redraw()
 
+    def _member_box(self, m):
+        if m.kind == "column":
+            pts = list(m.polygon or []) or [m.center]
+        else:
+            pts = [m.p1, m.p2]
+        return pts
+
+    def _show_where(self, ms):
+        """목록 더블클릭 = 도면에서 그 부재들이 보이게 확대 + 잠깐 깜빡이는 동그라미로 위치 표시"""
+        if not ms:
+            return
+        pts = [p for m in ms for p in self._member_box(m)]
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+        W, H = max(self.cv.winfo_width(), 50), max(self.cv.winfo_height(), 50)
+        bw, bh = max(x1 - x0, 6000.0), max(y1 - y0, 4000.0)     # 한 부재여도 주변이 보이게 (최소 6 × 4 m)
+        self.s = min(W / (bw * 1.25), H / (bh * 1.25))
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        self.ox, self.oy = cx - W / 2 / self.s, cy + H / 2 / self.s
+        self.redraw()
+        self.root.after(60, lambda: self._flash(ms))      # 선택 바뀜(목록 이벤트)으로 다시 그린 뒤에 표시
+
+    def _flash(self, ms, step=0):
+        cv = self.cv
+        cv.delete("wflash")
+        if step % 2 == 0:                      # 깜빡임 3번 → 마지막은 남겨 둠 (다음 다시 그리기까지)
+            for m in ms[:400]:
+                pts = self._member_box(m)
+                cx = sum(p[0] for p in pts) / len(pts)
+                cy = sum(p[1] for p in pts) / len(pts)
+                sx, sy = self.w2s(cx, cy)
+                r = 14 if len(ms) > 30 else 22
+                cv.create_oval(sx - r, sy - r, sx + r, sy + r, outline="#f59e0b", width=3, tags=("wflash",))
+                if m.kind != "column":
+                    a, b = self.w2s(*m.p1), self.w2s(*m.p2)
+                    cv.create_line(*a, *b, fill="#f59e0b", width=6, tags=("wflash",))
+        if step < 6:
+            self.root.after(380 if step % 2 == 0 else 180, lambda: self._flash(ms, step + 1))
+
     def _works_dbl(self, tv, e):
         iid = tv.identify_row(e.y)
         if iid and iid not in tv.selection():
@@ -269,7 +309,16 @@ class WorksMixin:
             self._hl_axis = a
             self.redraw()
             return "break"
-        self._works_select(tv, focus=True)
+        self._works_select(tv, focus=False)
+        ms = self._works_members(tv)
+        if self.mode == "result" and self.res:
+            self._show_where([m for m in ms if m in self.res.members])
+        elif self.mode == "stage" and self.st:
+            self._st_focus(self.st_msel)
+        n = len(ms)
+        if n:
+            self.root.after(80, lambda: self.status.config(
+                text=f"도면에 위치 표시: {n}개 (주황 동그라미) — 다른 줄을 도면에 끌어 놓으면 이 부재들이 그 단면으로 바뀝니다"))
         return "break"
 
     def _works_payload(self, iid):
