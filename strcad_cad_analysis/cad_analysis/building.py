@@ -1,0 +1,603 @@
+"""층별 도면 → 건물 (층별 부재검토 · 3D 모델 · MIDAS Gen 텍스트(MGT) 내보내기).
+
+· 층(Story) 마다 연결된 도면(분석 결과)을 불러와 중심축 이름으로 서로 맞춤 (축 '1' 의 x, 축 'A' 의 y 가 같아지게 평행이동)
+· 수직재 방향: 그 층 도면의 기둥·벽은 그 층 레벨에서 위층 레벨까지 (MIDAS Story 와 같음, 옵션으로 '아래로')
+· 도면이 없는 아래층은 위층 도면의 기둥·벽을 이어 내림 (옵션) — 일람표에 그 층 부호(-2C1 등)가 있으면 그 단면·철근으로
+· 검토: 하부 기둥/벽 없음(불연속) · 기둥 크기 상부 > 하부 · 기둥 중심 어긋남 · 지지 안 된 보 끝 · _Listcheck · 이름 없음 · 축 차이
+· MGT: *UNIT(KN, M) *NODE *ELEMENT(BEAM·WALL) *MATERIAL *SECTION(DBUSER SB/SR) *THICKNESS *STORY *REBAR-BEAM *REBAR-COLUMN
+"""
+from __future__ import annotations
+
+import math
+import re
+from collections import defaultdict
+
+from . import db
+from . import schedlist as SL
+
+HORZ = ("girder", "beam")
+VERT = ("column", "wall", "masonry")
+
+
+# ============================================================================ 층 · 도면 불러오기
+def load_stories(project, info, current=None, log=print):
+    """→ [{name, level(m), diaphragm, sheet_id, sheet_name, res}] 레벨 낮은 순.  current=(id, res) 이면 저장 안 된 지금 도면 사용."""
+    out = []
+    for r in info.get("stories", []):
+        st = {"name": r.get("name", ""), "level": float(r.get("level") or 0.0), "diaphragm": r.get("diaphragm", True),
+              "sheet_id": r.get("drawing"), "sheet_name": r.get("drawing_name", ""), "res": None}
+        if st["sheet_id"] is not None:
+            if current and current[0] == st["sheet_id"] and current[1] is not None:
+                st["res"] = current[1]
+            else:
+                try:
+                    _n, res, _cs = db.load(st["sheet_id"])
+                    st["res"] = res
+                except Exception as e:      # noqa: BLE001
+                    log(f"층 {st['name']}: 도면 #{st['sheet_id']} 불러오기 실패 — {e}")
+        out.append(st)
+    out.sort(key=lambda s: s["level"])
+    return out
+
+
+# ============================================================================ 축으로 맞추기
+def _axes_pos(res):
+    """→ ({이름: x} 세로축, {이름: y} 가로축)"""
+    vx, hy = {}, {}
+    for a in getattr(res, "axes", None) or []:
+        (x1, y1), (x2, y2) = a["p1"], a["p2"]
+        nm = (a.get("name") or "").strip()
+        if not nm:
+            continue
+        if abs(x2 - x1) < abs(y2 - y1):
+            vx[nm] = (x1 + x2) / 2
+        else:
+            hy[nm] = (y1 + y2) / 2
+    return vx, hy
+
+
+def align(stories, log=print):
+    """기준 도면(축이 가장 많은 도면)에 맞춘 평행이동 (dx, dy) 를 st["shift"] 에, 기준 축을 반환."""
+    have = [s for s in stories if s["res"] is not None]
+    if not have:
+        return None
+    ref = max(have, key=lambda s: len(getattr(s["res"], "axes", None) or []))
+    rvx, rhy = _axes_pos(ref["res"])
+    for s in have:
+        if s is ref:
+            s["shift"] = (0.0, 0.0)
+            s["shift_note"] = "기준 도면"
+            continue
+        vx, hy = _axes_pos(s["res"])
+        dxs = sorted(rvx[n] - vx[n] for n in vx if n in rvx)
+        dys = sorted(rhy[n] - hy[n] for n in hy if n in rhy)
+        dx = dxs[len(dxs) // 2] if dxs else 0.0
+        dy = dys[len(dys) // 2] if dys else 0.0
+        s["shift"] = (dx, dy)
+        s["shift_note"] = (f"축 {len(dxs)}+{len(dys)}개로 맞춤 (dx {dx:,.0f}, dy {dy:,.0f})" if dxs or dys
+                           else "같은 이름 축이 없어 그대로 겹침")
+        if not (dxs or dys):
+            log(f"층 {s['name']}: 기준 도면과 같은 이름의 축이 없습니다 — 좌표 그대로 겹쳐 봅니다.")
+    return {"ref": ref, "vx": rvx, "hy": rhy}
+
+
+def T(st, p):
+    dx, dy = st.get("shift", (0.0, 0.0))
+    return (p[0] + dx, p[1] + dy)
+
+
+def loc_label(ax, p, tol=1500.0):
+    """좌표 → 'L-2' (가로축-세로축), 축에서 벗어나면 (+120,-30)"""
+    if not ax:
+        return f"({p[0] / 1000:.1f}, {p[1] / 1000:.1f})"
+    vx, hy = ax["vx"], ax["hy"]
+    bv = min(vx.items(), key=lambda kv: abs(kv[1] - p[0]), default=None)
+    bh = min(hy.items(), key=lambda kv: abs(kv[1] - p[1]), default=None)
+    parts, off = [], []
+    if bh and abs(bh[1] - p[1]) <= tol:
+        parts.append(bh[0])
+        if abs(bh[1] - p[1]) > 50:
+            off.append(f"{p[1] - bh[1]:+.0f}")
+    if bv and abs(bv[1] - p[0]) <= tol:
+        parts.append(bv[0])
+        if abs(bv[1] - p[0]) > 50:
+            off.append(f"{p[0] - bv[1]:+.0f}")
+    on_h = bool(bh and abs(bh[1] - p[1]) <= tol)
+    on_v = bool(bv and abs(bv[1] - p[0]) <= tol)
+
+    def between(d, v):              # 두 축 사이 'a~b'
+        lo = max(((n, x) for n, x in d.items() if x <= v), key=lambda kv: kv[1], default=None)
+        hi = min(((n, x) for n, x in d.items() if x >= v), key=lambda kv: kv[1], default=None)
+        if lo and hi and lo[0] != hi[0]:
+            return f"{lo[0]}~{hi[0]}"
+        return (lo or hi or ("?",))[0]
+    if on_h and not on_v and vx:
+        return f"{bh[0]} ({between(vx, p[0])})" + (f" ({', '.join(off)})" if off else "")
+    if on_v and not on_h and hy:
+        return f"{bv[0]} ({between(hy, p[1])})" + (f" ({', '.join(off)})" if off else "")
+    if not parts:
+        return f"{between(hy, p[1])}, {between(vx, p[0])}" if vx and hy else f"({p[0] / 1000:.1f}, {p[1] / 1000:.1f})"
+    return "-".join(parts) + (f" ({', '.join(off)})" if off else "")
+
+
+def _sort_key(loc):
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", loc)]
+
+
+# ============================================================================ 층별 부재검토
+def check(stories, up=True, log=print):
+    """→ (rows, ax).  rows = [{story, loc, kind, level(오류|주의|참고), msg, sheet_id, member_id, xy}]"""
+    ax = align(stories, log)
+    rows = []
+
+    def add(st, m, lvl, msg, xy=None):
+        p = xy or (m.center if m is not None and m.kind == "column" else
+                   (((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2) if m is not None else (0, 0)))
+        pt = T(st, p)
+        rows.append({"story": st["name"], "loc": loc_label(ax, pt), "kind": SL.KO.get(m.kind, m.kind) if m else "",
+                     "level": lvl, "msg": msg, "sheet_id": st["sheet_id"], "member_id": m.id if m else None,
+                     "xy": p, "name": (m.name if m else "") or ""})
+
+    for s in stories:
+        if s["res"] is None:
+            rows.append({"story": s["name"], "loc": "-", "kind": "", "level": "참고",
+                         "msg": "연결된 도면 없음 (Story › Tracing Drawing)", "sheet_id": None, "member_id": None,
+                         "xy": None, "name": ""})
+    have = [s for s in stories if s["res"] is not None]
+    # ---- 층 안 검토
+    for s in have:
+        res = s["res"]
+        for m in res.members:
+            if (m.name or "").endswith(SL.LC):
+                why = next((t[len(SL.LC_NOTE):].strip() for t in reversed(m.notes) if t.startswith(SL.LC_NOTE)), "")
+                add(s, m, "주의", f"{m.name} — {why or '일람표와 안 맞음'}")
+        un = [m for m in res.members if not m.name and m.kind in ("column", "girder", "beam")]
+        for m in un:
+            add(s, m, "참고", f"이름 없는 {SL.KO.get(m.kind, m.kind)} ({m.size_text()})")
+        deg = defaultdict(int)
+        for m in res.members:
+            if m.kind in HORZ + ("wall", "masonry"):
+                deg[m.n1] += 1
+                deg[m.n2] += 1
+            elif m.kind == "column" and m.node is not None:
+                deg[m.node] += 5
+        for m in res.members:
+            if m.kind not in HORZ:
+                continue
+            for nid, p in ((m.n1, m.p1), (m.n2, m.p2)):
+                if nid is not None and deg.get(nid, 0) <= 1 and not _inner_of_any(res, nid):
+                    add(s, m, "주의", f"{m.name or SL.KO[m.kind]} 끝이 지지되지 않음 (기둥·벽·보 없음)", xy=p)
+    # ---- 위·아래 층 비교 (기둥·벽)
+    for k in range(1, len(have)):
+        s, below = have[k], have[k - 1]           # 위 도면의 기둥·벽 ↔ 바로 아래 도면의 기둥·벽
+        cols_b = [(T(below, m.center), m) for m in below["res"].members if m.kind == "column"]
+        walls_b = [m for m in below["res"].members if m.kind in ("wall", "masonry")]
+        floor = s if up else below                # 위 기둥이 서는 바닥의 보 (위로 = 이 층 바닥, 아래로 = 아래 도면 바닥)
+        beams_s = [(floor, m) for m in floor["res"].members if m.kind in HORZ]
+        for m in s["res"].members:
+            if m.kind == "column":
+                c = T(s, m.center)
+                best = min(cols_b, key=lambda cm: math.dist(cm[0], c), default=None)
+                if best is None or math.dist(best[0], c) > max(300.0, max(m.b, m.h) / 2):
+                    on_wall = any(_near_seg(T(below, w.p1), T(below, w.p2), c, w.width / 2 + 100) for w in walls_b)
+                    on_beam = next((b for fl, b in beams_s if _near_seg(T(fl, b.p1), T(fl, b.p2), c, b.width / 2 + 100)),
+                                   None)
+                    if on_wall:
+                        add(s, m, "참고", f"{m.name or '기둥'}: 아래층({below['name']}) 기둥 없음 — 벽 위 기둥")
+                    elif on_beam is not None:
+                        add(s, m, "주의", f"{m.name or '기둥'}: 아래층({below['name']}) 기둥 없음 — 보({on_beam.name or SL.KO.get(on_beam.kind, '보')}) 위 기둥 (전이)")
+                    else:
+                        add(s, m, "오류", f"{m.name or '기둥'}: 아래층({below['name']}) 기둥·벽 없음 (불연속)")
+                    continue
+                d = math.dist(best[0], c)
+                lo = best[1]
+                if d > 50:
+                    add(s, m, "주의", f"{m.name or '기둥'}: 아래층 기둥({lo.name or '?'})과 중심이 {d:.0f}mm 어긋남")
+                if max(m.b, m.h) > max(lo.b, lo.h) + 1 or min(m.b, m.h) > min(lo.b, lo.h) + 1:
+                    add(s, m, "주의", f"{m.name or '기둥'} {max(m.b, m.h):.0f}×{min(m.b, m.h):.0f} 가 아래층 "
+                                      f"{lo.name or '기둥'} {max(lo.b, lo.h):.0f}×{min(lo.b, lo.h):.0f} 보다 큼")
+            elif m.kind in ("wall", "masonry") and not m.curved:
+                a, b = T(s, m.p1), T(s, m.p2)
+                cov = _coverage(a, b, [(T(below, w.p1), T(below, w.p2), w) for w in walls_b])
+                if cov < 0.5:
+                    add(s, m, "주의" if cov < 0.2 else "참고",
+                        f"{m.name or '벽'} t{m.width:.0f}: 아래층({below['name']}) 벽이 {cov * 100:.0f}% 만 받침")
+    # ---- 축 차이
+    if ax:
+        for s in have:
+            if s is ax["ref"]:
+                continue
+            vx, hy = _axes_pos(s["res"])
+            dx, dy = s.get("shift", (0, 0))
+            bad = [f"{n}({vx[n] + dx - ax['vx'][n]:+.0f})" for n in vx if n in ax["vx"] and abs(vx[n] + dx - ax["vx"][n]) > 20]
+            bad += [f"{n}({hy[n] + dy - ax['hy'][n]:+.0f})" for n in hy if n in ax["hy"] and abs(hy[n] + dy - ax["hy"][n]) > 20]
+            miss = [n for n in list(ax["vx"]) + list(ax["hy"]) if n not in vx and n not in hy]
+            if bad:
+                rows.append({"story": s["name"], "loc": "축", "kind": "축", "level": "주의",
+                             "msg": f"기준({ax['ref']['name']})과 축 간격 다름: " + ", ".join(bad[:10]),
+                             "sheet_id": s["sheet_id"], "member_id": None, "xy": None, "name": ""})
+            if miss and len(miss) < len(ax["vx"]) + len(ax["hy"]):
+                rows.append({"story": s["name"], "loc": "축", "kind": "축", "level": "참고",
+                             "msg": "이 도면에 없는 축: " + ", ".join(miss[:12]) + (" …" if len(miss) > 12 else ""),
+                             "sheet_id": s["sheet_id"], "member_id": None, "xy": None, "name": ""})
+    # 같은 층·같은 내용은 한 줄로 (위치 여러 곳)
+    merged, idx = [], {}
+    for r in rows:
+        key = (r["story"], r["level"], r["msg"])
+        g = idx.get(key)
+        if g is None:
+            g = dict(r, locs=[r["loc"]], member_ids=[r["member_id"]] if r["member_id"] is not None else [])
+            idx[key] = g
+            merged.append(g)
+        else:
+            g["locs"].append(r["loc"])
+            if r["member_id"] is not None:
+                g["member_ids"].append(r["member_id"])
+    for g in merged:
+        locs = sorted(dict.fromkeys(g["locs"]), key=_sort_key)
+        g["n"] = len(g["locs"])
+        g["loc"] = ", ".join(locs[:4]) + (f" … ({len(locs)}곳)" if len(locs) > 4 else "")
+    rows = merged
+    order = {s["name"]: -k for k, s in enumerate(stories)}
+    lv = {"오류": 0, "주의": 1, "참고": 2}
+    rows.sort(key=lambda r: (order.get(r["story"], 0), lv.get(r["level"], 3), _sort_key(r["loc"])))
+    log(f"층별 부재검토: 층 {len(stories)}개 (도면 {len(have)}개) — 오류 {sum(r['level'] == '오류' for r in rows)} · "
+        f"주의 {sum(r['level'] == '주의' for r in rows)} · 참고 {sum(r['level'] == '참고' for r in rows)}")
+    return rows, ax
+
+
+def _inner_of_any(res, nid):
+    for m in res.members:
+        if m.kind in HORZ + ("wall", "masonry") and any(i[0] == nid for i in (m.inner or [])):
+            return True
+    return False
+
+
+def _near_seg(a, b, p, tol):
+    ax_, ay = a
+    bx, by = b
+    L2 = (bx - ax_) ** 2 + (by - ay) ** 2
+    if L2 < 1e-9:
+        return math.dist(a, p) <= tol
+    t = max(0.0, min(1.0, ((p[0] - ax_) * (bx - ax_) + (p[1] - ay) * (by - ay)) / L2))
+    return math.dist((ax_ + t * (bx - ax_), ay + t * (by - ay)), p) <= tol
+
+
+def _coverage(a, b, segs):
+    L = math.dist(a, b)
+    if L < 1:
+        return 1.0
+    ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    iv = []
+    for p, q, w in segs:
+        if abs(ux * (q[1] - p[1]) - uy * (q[0] - p[0])) > 0.05 * max(math.dist(p, q), 1):
+            continue
+        mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        if abs(-uy * (mid[0] - a[0]) + ux * (mid[1] - a[1])) > w.width / 2 + 100:
+            continue
+        t0 = ux * (p[0] - a[0]) + uy * (p[1] - a[1])
+        t1 = ux * (q[0] - a[0]) + uy * (q[1] - a[1])
+        lo, hi = max(0.0, min(t0, t1)), min(L, max(t0, t1))
+        if hi > lo:
+            iv.append((lo, hi))
+    iv.sort()
+    cov, cur = 0.0, None
+    for lo, hi in iv:
+        if cur is None or lo > cur[1]:
+            if cur:
+                cov += cur[1] - cur[0]
+            cur = [lo, hi]
+        else:
+            cur[1] = max(cur[1], hi)
+    if cur:
+        cov += cur[1] - cur[0]
+    return cov / L
+
+
+# ============================================================================ 3D 모델
+class Model3D:
+    def __init__(self):
+        self.nodes = []                 # [(x, y, z)] m
+        self._grid = defaultdict(list)
+        self.elems = []                 # {type: BEAM|WALL, kind, nodes, sec | thk, story, name, member}
+        self.secs = {}                  # key → {id, name, kind, b, h, shape, design}
+        self.thks = {}                  # t(mm) → id
+        self.levels = []
+
+    def node(self, x, y, z, tol=0.08):
+        key = (round(x / tol), round(y / tol), round(z * 1000))
+        for kx in (-1, 0, 1):
+            for ky in (-1, 0, 1):
+                for i in self._grid.get((key[0] + kx, key[1] + ky, key[2]), []):
+                    nx, ny, nz = self.nodes[i]
+                    if abs(nx - x) <= tol and abs(ny - y) <= tol and abs(nz - z) < 1e-6:
+                        return i
+        self.nodes.append((x, y, z))
+        self._grid[key].append(len(self.nodes) - 1)
+        return len(self.nodes) - 1
+
+    def section(self, m, story, entries, design=None):
+        dz = design if design is not None else (getattr(m, "design", None) or {})
+        if m.kind == "column":
+            b, h = max(m.b, m.h), min(m.b, m.h)
+            shape = "SR" if m.shape == "round" else "SB"
+        else:
+            b, h = m.width, (dz.get("h") or m.depth or 600.0)
+            shape = "SB"
+        if dz.get("code"):
+            name = dz["code"]
+            if dz.get("b"):
+                b = float(dz["b"])
+            if dz.get("h"):
+                h = float(dz["h"]) if m.kind != "column" else min(float(dz["b"] or b), float(dz["h"]))
+        else:
+            base = (m.name or {"column": "C", "girder": "G", "beam": "B"}.get(m.kind, "M"))
+            name = f"{_prefix(story)}{base}" if m.name else f"{base}_{b:.0f}x{h:.0f}"
+        key = (m.kind if m.kind != "girder" else "beam", name, round(b), round(h), shape)
+        s = self.secs.get(key)
+        if s is None:
+            s = {"id": len(self.secs) + 1, "name": name, "kind": m.kind, "b": b, "h": h, "shape": shape, "design": dz}
+            self.secs[key] = s
+        return s["id"]
+
+    def thickness(self, t):
+        t = int(round(t))
+        if t not in self.thks:
+            self.thks[t] = t
+        return self.thks[t]
+
+
+def _prefix(story):
+    k = SL.story_key(story)
+    if k.startswith("B"):
+        return "-" + k[1:]
+    if k == "R":
+        return "R"
+    return k if k.isdigit() else ""
+
+
+def build(stories, ax, entries, up=True, copy_down=True, log=print):
+    """층별 도면 → Model3D (m 단위, 원점 = 기준 축 가장 왼쪽·아래 교점)"""
+    md = Model3D()
+    have = [s for s in stories if s["res"] is not None]
+    if not have:
+        return md
+    if ax and ax["vx"] and ax["hy"]:
+        ox, oy = min(ax["vx"].values()), min(ax["hy"].values())
+    else:
+        pts = [T(s, m.center if m.kind == "column" else m.p1) for s in have for m in s["res"].members]
+        ox, oy = min(p[0] for p in pts), min(p[1] for p in pts)
+    levels = [s["level"] for s in stories]
+    md.levels = [(s["name"], s["level"]) for s in stories]
+    md.origin = (ox, oy)
+
+    def P(s, p):
+        q = T(s, p)
+        return (q[0] - ox) / 1000.0, (q[1] - oy) / 1000.0
+
+    def add_vert(src, m, z0, z1, story_name, design=None):
+        if abs(z1 - z0) < 1e-6:
+            return
+        if m.kind == "column":
+            x, y = P(src, m.center)
+            n0, n1 = md.node(x, y, min(z0, z1)), md.node(x, y, max(z0, z1))
+            md.elems.append({"type": "BEAM", "kind": "column", "nodes": (n0, n1),
+                             "sec": md.section(m, story_name, entries, design), "story": story_name, "name": m.name,
+                             "angle": (m.angle or 0.0) % 180.0, "member": m})
+        else:
+            pts = m.polyline() if m.curved else [m.p1, m.p2]
+            for a, b in zip(pts, pts[1:]):
+                (x1, y1), (x2, y2) = P(src, a), P(src, b)
+                lo, hi = min(z0, z1), max(z0, z1)
+                ns = (md.node(x1, y1, lo), md.node(x2, y2, lo), md.node(x2, y2, hi), md.node(x1, y1, hi))
+                md.elems.append({"type": "WALL", "kind": m.kind, "nodes": ns, "thk": md.thickness(m.width),
+                                 "story": story_name, "name": m.name, "member": m})
+
+    for s in have:
+        z = s["level"]
+        for m in s["res"].members:
+            if m.kind in HORZ:
+                pts = m.polyline() if m.curved else [m.p1, m.p2]
+                for a, b in zip(pts, pts[1:]):
+                    (x1, y1), (x2, y2) = P(s, a), P(s, b)
+                    md.elems.append({"type": "BEAM", "kind": m.kind, "nodes": (md.node(x1, y1, z), md.node(x2, y2, z)),
+                                     "sec": md.section(m, s["name"], entries), "story": s["name"], "name": m.name,
+                                     "angle": 0.0, "member": m})
+        i = levels.index(z) if z in levels else None
+        if i is None:
+            continue
+        j = i + 1 if up else i - 1
+        if 0 <= j < len(stories):
+            for m in s["res"].members:
+                if m.kind in VERT:
+                    add_vert(s, m, z, stories[j]["level"], s["name"])
+    # 도면 없는 아래층: 바로 위 도면의 수직재를 이어 내림 (그 층 부호 일람표가 있으면 그 단면)
+    if copy_down:
+        for i, s in enumerate(stories):
+            if s["res"] is not None or i + 1 >= len(stories):
+                continue
+            src = next((t for t in stories[i + 1:] if t["res"] is not None), None)
+            if src is None:
+                continue
+            z0, z1 = s["level"], stories[i + 1]["level"]
+            if up:
+                n = 0
+                for m in src["res"].members:
+                    if m.kind in VERT:
+                        dz = None
+                        if m.kind == "column" and m.name:
+                            e = SL.pick(entries, m.name.replace(SL.LC, ""), "column", s["name"])
+                            if isinstance(e, dict) and SL.story_key(e.get("story")) == SL.story_key(s["name"]):
+                                dz = {"code": e["code"], "b": e.get("b"), "h": e.get("h"), "pos": e.get("pos", []),
+                                      "at": e.get("at")}
+                        add_vert(src, m, z0, z1, s["name"], dz)
+                        n += 1
+                log(f"층 {s['name']}: 도면이 없어 {src['name']} 도면의 기둥·벽 {n}개를 이어 내림")
+    log(f"3D 모델: 절점 {len(md.nodes)}개 · 요소 {len(md.elems)}개 (보·기둥 {sum(e['type'] == 'BEAM' for e in md.elems)}, "
+        f"벽 {sum(e['type'] == 'WALL' for e in md.elems)}) · 단면 {len(md.secs)} · 두께 {len(md.thks)}")
+    return md
+
+
+# ============================================================================ MIDAS Gen MGT
+DGN_CONC = """*DGN-CONC    ; Concrete Design Code
+   CODE=KDS 41 20 : 2022, 0, 0, 0, 1, 0, , , , ,
+   NO, 1, 1, 0.85, 0.8, 0.8, 1, 1, , NO, 0, 4.5, 1.2, 0, , 0, NO, 1, 1, YES, 0, NO, 0
+   YES, YES, YES, YES, YES, YES, YES, YES, YES, YES, YES, YES, YES, YES, YES, 0
+"""
+
+
+def _bar(spec):
+    """'4/2-D22' → (4, 2, 'D22', 'D22');  '6-D25/2-D22' → (6, 2, 'D25', 'D22');  '' → (0, 0, '', '')"""
+    s = (spec or "").replace(" ", "").upper()
+    if not s or s in ("-",):
+        return 0, 0, "", ""
+    m = re.match(r"^(\d+)-[A-Z]*D(\d+)/(\d+)-[A-Z]*D(\d+)$", s)
+    if m:
+        return int(m.group(1)), int(m.group(3)), f"D{m.group(2)}", f"D{m.group(4)}"
+    m = re.match(r"^(\d+)(?:/(\d+))?-[A-Z]*D(\d+)", s)
+    if m:
+        d = f"D{m.group(3)}"
+        return int(m.group(1)), int(m.group(2) or 0), d, d
+    return 0, 0, "", ""
+
+
+def _stir(spec):
+    """'D10@200' → ('D10', 0.2, 2);  '3-D10@150' → ('D10', 0.15, 3)"""
+    s = (spec or "").replace(" ", "").upper()
+    m = re.match(r"^(?:(\d+)-)?[A-Z]*D(\d+)@(\d+)", s)
+    if not m:
+        return "", 0.0, 2
+    return f"D{m.group(2)}", int(m.group(3)) / 1000.0, int(m.group(1) or 2)
+
+
+def _zones(design):
+    ps = {p.get("pos"): p for p in (design.get("pos") or [])}
+    lst = design.get("pos") or []
+    if not lst:
+        return None
+    end_i = ps.get("외단") or ps.get("단부") or ps.get("전체") or lst[0]
+    mid = ps.get("중앙") or ps.get("전체") or end_i
+    end_j = ps.get("내단") or ps.get("단부") or end_i
+    return end_i, mid, end_j
+
+
+def export_mgt(path, md, stories, project="", log=print):
+    L = []
+    w = L.append
+    w(";---------------------------------------------------------------------------")
+    w(";  MIDAS GEN NX Text(MGT) File — StrCAD CAD Analysis 에서 만듦")
+    w(";---------------------------------------------------------------------------")
+    w("")
+    w("*UNIT    ; Unit System")
+    w("; FORCE, LENGTH, HEAT, TEMPER")
+    w("   KN   , M, KCAL, C")
+    w("")
+    w("*PROJINFO    ; Project Information")
+    w(f"   PROJECT={project}")
+    w("")
+    w("*STRUCTYPE    ; Structure Type")
+    w("; iSTYP, iMASS, iSMAS, bMASSOFFSET, bSELFWEIGHT, GRAV, TEMPER, bALIGNBEAM, bALIGNSLAB, bROTRIGID")
+    w("     0, 1, 2, YES, YES, 9.806, 0, YES, NO, NO")
+    w("")
+    w("*REBAR-MATL-CODE    ; Rebar Material Code")
+    w("; CONC_CODE, CONC_MDB, SRC_CODE, SRC_MDB")
+    w(" KS19(RC), SD400, KS19(RC), SD400")
+    w("")
+    w("*NODE    ; Nodes")
+    w("; iNO, X, Y, Z")
+    for i, (x, y, z) in enumerate(md.nodes):
+        w(f"  {i + 1:5d}, {x:.4g}, {y:.4g}, {z:.4g}")
+    w("")
+    w("*ELEMENT    ; Elements")
+    w("; iEL, TYPE, iMAT, iPRO, iN1, iN2, ANGLE, iSUB,                     ; Frame  Element")
+    w("; iEL, TYPE, iMAT, iPRO, iN1, iN2, iN3, iN4, iSUB, iWID , LCAXIS    ; Planar Element")
+    wid = 0
+    for k, e in enumerate(md.elems):
+        n = [i + 1 for i in e["nodes"]]
+        if e["type"] == "BEAM":
+            w(f"  {k + 1:5d}, BEAM  ,    1, {e['sec']:5d}, {n[0]:5d}, {n[1]:5d}, {e.get('angle', 0):g},     0")
+        else:
+            wid += 1
+            w(f"  {k + 1:5d}, WALL  ,    1, {e['thk']:5d}, {n[0]:5d}, {n[1]:5d}, {n[2]:5d}, {n[3]:5d},     1, {wid:5d},     1,     1")
+    w("")
+    w("*MATERIAL    ; Material")
+    w("; iMAT, TYPE, MNAME, SPHEAT, HEATCO, PLAST, TUNIT, bMASS, DAMPRATIO, [DATA1]")
+    w("    1, CONC , C240              , 0, 0, , C, NO, 0.05, 1, KS(RC)     ,            , C240          , NO, 2.2628e+07")
+    w("")
+    w("*SECTION    ; Section")
+    w("; iSEC, TYPE, SNAME, [OFFSET], bSD, bWE, SHAPE, [DATA1], [DATA2]                    ; 1st line - DB/USER")
+    for s in sorted(md.secs.values(), key=lambda s: s["id"]):
+        if s["shape"] == "SR":
+            dims = f"SR , 2, {s['b'] / 1000:g}, 0, 0, 0, 0, 0, 0, 0, 0, 0"
+        else:
+            dims = f"SB , 2, {s['h'] / 1000:g}, {s['b'] / 1000:g}, 0, 0, 0, 0, 0, 0, 0, 0"
+        w(f"  {s['id']:4d}, DBUSER    , {s['name']:<18s}, CC, 0, 0, 0, 0, 0, 0, YES, NO, {dims}")
+    w("")
+    if md.thks:
+        w("*THICKNESS    ; Thickness")
+        w("; iTHK, NAME, TYPE, bSAME, THIK-IN, THIK-OUT, bOFFSET, OFFTYPE, VALUE ; TYPE=VALUE")
+        for t in sorted(md.thks):
+            w(f"  {t:4d}, VALUE, {t}, YES, {t / 1000:g}, 0,  NO, 0, 0")
+        w("")
+    w("*STLDCASE    ; Static Load Cases")
+    w("; LCNAME, LCTYPE, DESC")
+    w("   DL   , D , ")
+    w("   LL   , L , ")
+    w("")
+    xs = [p[0] for p in md.nodes] or [0]
+    ys = [p[1] for p in md.nodes] or [0]
+    lx, ly = max(xs) - min(xs), max(ys) - min(ys)
+    w("*STORY    ; Story")
+    w(";  NAME=NAME, LEVEL, bFLDIAP, WINDWX, WINDWY, WINDCX, WINDCY, ECCX, ECCY, IECCX, IECCY, TAFX, TAFY, WTAFX, WTAFY, AreaPosNum")
+    for s in stories:
+        w(f"   NAME={s['name']}, {s['level']:g}, {'YES' if s.get('diaphragm', True) else 'NO '}, {lx:.4g}, {ly:.4g}, "
+          f"{lx / 2:.4g}, {ly / 2:.4g}, {0.05 * lx:.4g}, {0.05 * ly:.4g}, 0, 0, 1, 1, {0.15 * lx:.4g}, {0.15 * ly:.4g}, 0")
+    w("")
+    w(DGN_CONC)
+    rb = [s for s in sorted(md.secs.values(), key=lambda s: s["id"]) if s["kind"] in HORZ and s["design"].get("pos")]
+    if rb:
+        w("*REBAR-BEAM    ; Modify Beam Rebar Data")
+        w("; iSEC, iSUBSEC, SBARNAME, DT, DB, CRACK, iDEFLEC, SIDEBAR, iSIDENUM, STIRNAME, SKINNAME, bSAMETOPBOT, bSAMEIMJ, bSAMELAYER ; line 1")
+        w("; iTIARR, iTIRB1, iTIRB2, TINAME1, TINAME2, iBIARR, iBIRB1, iBIRB2, BINAME1, BINAME2, ISPACE, iISRBN, nISkin ; line 2")
+        w("; iTMARR, iTMRB1, iTMRB2, TMNAME1, TMNAME2, iBMARR, iBMRB1, iBMRB2, BMNAME1, BMNAME2, MSPACE, iMSRBN, nMSkin ; line 3")
+        w("; iTJARR, iTJRB1, iTJRB2, TJNAME1, TJNAME2, iBJARR, iBJRB1, iBJRB2, BJNAME1, BJNAME2, JSPACE, iJSRBN, nJSkin ; line 4")
+        for s in rb:
+            z = _zones(s["design"])
+            sname = next((_stir(p.get("stir"))[0] for p in z if _stir(p.get("stir"))[0]), "") or "D10"
+            dt = 0.04 + int(sname[1:] or 10) / 1000.0 + 0.0115
+            w(f"  {s['id']:4d},    0, {sname}, {dt:.4g}, {dt:.4g}, 0, 0, , 0, , , YES, YES, YES")
+            for p in z:
+                t1, t2, td1, td2 = _bar(p.get("top"))
+                b1, b2, bd1, bd2 = _bar(p.get("bot"))
+                _sn, sp, legs = _stir(p.get("stir"))
+                td1, td2 = td1 or td2 or "D22", td2 or td1 or "D22"
+                bd1, bd2 = bd1 or bd2 or "D22", bd2 or bd1 or "D22"
+                w(f"       0, {t1}, {t2}, {td1}, {td2},   0, {b1}, {b2}, {bd1}, {bd2},   {sp:g}, {legs}, 0")
+        w("")
+    rc = [s for s in sorted(md.secs.values(), key=lambda s: s["id"]) if s["kind"] == "column" and s["design"].get("pos")]
+    if rc:
+        w("*REBAR-COLUMN    ; Modify Column Rebar Data")
+        w("; iSEC, iSUBSEC, HOOP, RBNAME, bUseCornerRB, CornerRBNAME, iNQRB, iNROW, DO, SRBNAME, SPACE, iSRBN1, iSRBN2, iBHJRN, SRBNAME_C, SPACE_C, iSRBN1_C, iSRBN2_C, bSameRebar, iHookType")
+        for s in rc:
+            p = s["design"]["pos"][0]
+            n1, _n2, dname, _d2 = _bar(p.get("main"))
+            hn, hs, legs = _stir(p.get("hoop"))
+            if not n1:
+                continue
+            dname = dname or "D22"
+            hn = hn or "D10"
+            hs = hs or 0.3
+            nrow = max(2, n1 // 4 + 1)
+            do = 0.04 + int(hn[1:]) / 1000.0 + int(dname[1:]) / 2000.0
+            w(f"  {s['id']:4d},    0, {'SPIRAL' if s['shape'] == 'SR' else 'TIED'}, {dname}, NO, {dname}, {n1}, {nrow}, "
+              f"{do:.4g}, {hn}, {hs:g}, {legs}, {legs}, 0, {hn}, {hs:g}, {legs}, {legs}, YES, 1")
+        w("")
+    w("*SELFWEIGHT    ; Self Weight")
+    w("; X, Y, Z, GROUP")
+    w("0, 0, -1, ")
+    w("")
+    w("*ENDDATA")
+    with open(path, "w", encoding="cp949", errors="replace", newline="\r\n") as f:
+        f.write("\n".join(L) + "\n")
+    log(f"MIDAS Gen 텍스트 저장: {path} (절점 {len(md.nodes)} · 요소 {len(md.elems)} · 단면 {len(md.secs)} · "
+        f"보 배근 {len(rb)} · 기둥 배근 {len(rc)})")

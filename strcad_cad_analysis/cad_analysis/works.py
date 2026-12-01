@@ -134,19 +134,10 @@ class WorksMixin:
             lst = items.get(k, [])
             if not lst:
                 continue
-            add("W:elem", f"E:{k}", KIND_KO[k], ST_COL[k], n=len(lst), data={"kind": k, "members": lst})
-            groups = {}
-            for m in lst:
-                groups.setdefault((m.name or "", m.size_text()), []).append(m)
-            for (name, size), g in sorted(groups.items(), key=lambda kv: (kv[0][0] == "", kv[0][0], kv[0][1])):
-                gid = f"G:{k}:{name}:{size}"
-                add(f"E:{k}", gid, name or "(미표기)", ST_COL[k], size, len(g),
-                    {"kind": k, "name": name, "dims": dims_of(g[0]), "members": g})
-                for m in sorted(g, key=lambda x: x.id):
-                    mid = f"M:{m.id}" if self.mode == "result" else f"M:{id(m)}"
-                    L = "" if m.kind == "column" else f"{m.length_cc:,.0f}"
-                    add(gid, mid, f"#{m.id}", None, size, L,
-                        {"kind": k, "name": m.name, "dims": dims_of(m), "members": [m]})
+            # 부재 Elements = 종류별 개수만 (이름·단면별은 아래 '단면 Section' 에서 — 끌어 놓기로 바꾸기)
+            nlc = sum(1 for m in lst if (m.name or "").endswith("_Listcheck"))
+            add("W:elem", f"E:{k}", KIND_KO[k], ST_COL[k], f"_Listcheck {nlc}" if nlc else "", n=len(lst),
+                data={"kind": k, "members": lst})
 
     def _works_axes(self, add, axes):
         if not axes:
@@ -358,7 +349,7 @@ class WorksMixin:
         w = tk.Toplevel(self.root)
         w.title("Property — 부재 정보")
         w.transient(self.root)
-        w.geometry("400x600")
+        w.geometry("420x840")
         w.withdraw()
         w.protocol("WM_DELETE_WINDOW", w.withdraw)
         self.prop_win = w

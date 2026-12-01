@@ -412,8 +412,39 @@ def pick(entries, name, kind, story):
     return "ambiguous" if not want else None
 
 
-def match(res, entries, story="", log=print, apply=True):
-    """분석 결과(한 층 도면)의 부재 ↔ 일람표.  → rows [{name, kind, n, entry, status, note, members}]"""
+LC = "_Listcheck"
+LC_NOTE = "일람표 확인:"
+
+
+def strip_listcheck(res):
+    """앞선 일람표 가져오기의 '_Listcheck' 표시와 비고를 지움 (다시 가져올 때)."""
+    n = 0
+    for m in res.members:
+        if m.name and m.name.endswith(LC):
+            m.name = m.name[:-len(LC)]
+            n += 1
+        if m.notes:
+            m.notes = [t for t in m.notes if not t.startswith(LC_NOTE)]
+    return n
+
+
+def _mark(m, why):
+    if not m.name.endswith(LC):
+        m.name = m.name + LC
+    m.notes.append(f"{LC_NOTE} {why}")
+
+
+def _why(m, e):
+    if m.kind == "column":
+        return (f"도면 {max(m.b, m.h):.0f}×{min(m.b, m.h):.0f} ↔ 일람표 {e['code']} {size_text(e)}")
+    return f"도면 폭 {m.width:.0f} ↔ 일람표 {e['code']} b {e['b']:.0f}" + (f"×{e['h']:.0f}" if e.get("h") else "")
+
+
+def match(res, entries, story="", log=print, apply=True, listcheck=False):
+    """분석 결과(한 층 도면)의 부재 ↔ 일람표.  → rows [{name, kind, n, entry, status, note, members}]
+    listcheck=True: 안 맞는 부재 이름 뒤에 '_Listcheck' + 비고에 이유 (일람표 가져오기)"""
+    if listcheck:
+        strip_listcheck(res)
     groups = defaultdict(list)
     for m in res.members:
         if m.name and m.kind in ("column", "girder", "beam", "wall"):
@@ -444,6 +475,23 @@ def match(res, entries, story="", log=print, apply=True):
         rows.append(row)
     if apply:
         _apply_schedule(res, rows)
+    if listcheck:
+        nmk = 0
+        for r in rows:
+            e = r["entry"]
+            if r["status"] == "일람표 없음":
+                for m in r["members"]:
+                    _mark(m, f"일람표에 '{r['name']}' 없음 (층 {story_key(story) or '미정'})")
+                    nmk += 1
+            elif r["status"] == "층 선택 필요":
+                for m in r["members"]:
+                    _mark(m, r["note"])
+                    nmk += 1
+            elif e:
+                for m in r.get("off") or []:
+                    _mark(m, _why(m, e))
+                    nmk += 1
+        log(f"일람표와 안 맞는 부재 {nmk}개 → 이름 뒤 '{LC}', 이유는 부재 정보 비고에")
     n_ok = sum(1 for r in rows if r["entry"])
     log(f"일람표 매칭 ({story_key(story) or '층 미정'}): 부재명 {len(rows)}종 중 {n_ok}종 연결 · "
         f"없음 {sum(r['status'] == '일람표 없음' for r in rows)} · "
@@ -497,6 +545,8 @@ def _compare(ms, e):
 def _apply(m, e):
     d = {"code": e["code"], "story": e["story"], "b": e.get("b"), "h": e.get("h"),
          "pos": [dict(p) for p in e.get("pos", [])], "src": e.get("file", "")}
+    if e.get("at"):
+        d["at"] = {"type": e["at"].get("type"), "row": dict(e["at"].get("row") or {})}
     m.design = d
     if m.kind in HORZ and e.get("h"):
         m.depth = float(e["h"])

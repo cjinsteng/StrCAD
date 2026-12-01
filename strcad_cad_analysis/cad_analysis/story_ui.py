@@ -43,8 +43,9 @@ class StoryDialog(tk.Toplevel):
             ("diaph", "강막\nFloor Diaphragm", 150), ("drawing", "도면\nTracing Drawing", 230),
             ("grid", "축선\nLine Grid", 70))
 
-    def __init__(self, master, project, info, sheets, on_save):
+    def __init__(self, master, project, info, sheets, on_save, actions=None):
         super().__init__(master)
+        self.actions = actions or {}
         self.title(f"층 정보 (Story Data) — {project or '프로젝트 없음'}")
         self.transient(master)
         self.geometry("860x460")
@@ -83,6 +84,10 @@ class StoryDialog(tk.Toplevel):
         ttk.Button(bot, text="＋ 층 추가", command=self.add).pack(side="left")
         ttk.Button(bot, text="－ 층 삭제", command=self.delete).pack(side="left", padx=4)
         ttk.Button(bot, text="⚙ 자동 생성…", command=self.auto).pack(side="left", padx=4)
+        if self.actions.get("check"):
+            ttk.Button(bot, text="🔍 층별 부재검토", command=lambda: self._act("check")).pack(side="left", padx=(16, 4))
+        if self.actions.get("3d"):
+            ttk.Button(bot, text="🧊 3D 모델", command=lambda: self._act("3d")).pack(side="left", padx=4)
         ttk.Button(bot, text="닫기 (저장)", command=self.close).pack(side="right")
         ttk.Button(bot, text="취소", command=self.destroy).pack(side="right", padx=4)
         self._ed = None
@@ -239,6 +244,12 @@ class StoryDialog(tk.Toplevel):
             self.refresh()
         ttk.Button(f, text="만들기", command=go).grid(row=7, column=0, columnspan=2, pady=(8, 0))
 
+    def _act(self, key):
+        """저장하고 닫은 뒤 층별 부재검토 / 3D 실행"""
+        fn = self.actions.get(key)
+        if self.close() is not False and fn:
+            self.master.after(10, fn)
+
     def close(self):
         if self._ed is not None:
             self._ed.event_generate("<Return>")
@@ -251,7 +262,7 @@ class StoryDialog(tk.Toplevel):
         dup = {n for n in names if n and names.count(n) > 1}
         if dup:
             messagebox.showwarning("Story", "같은 층 이름이 있습니다: " + ", ".join(sorted(dup)), parent=self)
-            return
+            return False
         self.on_save(g, rows)
         self.destroy()
 

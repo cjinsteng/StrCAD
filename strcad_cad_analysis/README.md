@@ -514,3 +514,12 @@ kind, name, size, 길이, 좌표, 절점 i/j) — 다른 모듈에서 `SELECT * 
 - 영역을 고를 때 이름을 받아 그 이름으로 층별 도면 저장 (한 DXF 안 여러 평면을 각각 저장).
 - 📂 일람표 DXF 열기: 보·거더·기둥 일람표에서 부호·층(-1 = B1, R = 지붕)·위치·단면(치수선)·철근을 읽어 프로젝트에 넣음.
 - 🔗 도면 부재와 매칭: 도면 층의 일람표와 부재명으로 연결 → Property 에 철근, 보 춤·부재리스트 단면 채움, 크기 다른 부재 표시.
+
+## v2.38.0 — 일람표 Auto Table 연동 · _Listcheck · 층별 부재검토 · 3D · GEN(MGT)
+
+- 구조도면 분석 › 후처리 › 📥 일람표 가져오기: Auto Table 로 읽음(.atbl · DXF · 엑셀 · TXT · MIDAS MGT · PDF), Auto Table 창에서 고치고 돌려받기.
+- 일람표와 안 맞는 부재는 이름 뒤 `_Listcheck`, 이유는 부재 정보 비고에.
+- 부재 정보에 일람표 단면 그림(Auto Table), ✎ 일람표 고치기(그림 보며 B·H·철근 수정 → 프로젝트 일람표·연결 부재 모두).
+- Works › 부재 Elements 는 종류별 개수만, 단면 Section 줄을 도면으로 끌어 놓아 단면 바꾸기.
+- 🔍 층별 부재검토: 층별 도면을 축 이름으로 맞춰 불연속·크기·어긋남·지지 없는 보 끝 등을 축 위치로 정리.
+- 🧊 3D 모델(층 레벨로 쌓기) → 📄 GEN(txt) = MIDAS Gen MGT (NODE·ELEMENT·SECTION·THICKNESS·STORY·REBAR-BEAM·REBAR-COLUMN).

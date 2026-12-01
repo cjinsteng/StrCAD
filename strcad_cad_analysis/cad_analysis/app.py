@@ -125,6 +125,17 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
   - 단면 = 치수선(가로 b · 세로 h), 철근 = '4-D22' (보: 위 줄 상부근 · 다음 줄 하부근 / 기둥: 주근), 'D10@200' = 늑근·대근
 · 🔗 도면 부재와 매칭: 지금 도면의 층(Story 연결 → 없으면 도면 이름 → 없으면 물음) 일람표와 부재명으로 연결
   - 부재 Property › 일람표 에 부호·단면·철근, 보 춤 D 와 부재리스트 단면이 채워짐, 크기가 다른 부재는 결과 창에서 표시
+· 구조도면 분석 › 후처리 › 📥 일람표 가져오기: Auto Table 로 읽음 (작업파일 .atbl · CAD DXF · 엑셀 · TXT · MIDAS MGT · PDF)
+  - 일람표와 안 맞는 부재 = 이름 뒤 '_Listcheck', 이유는 부재 정보 비고 '일람표 확인: …' (다시 가져오면 새로 판정)
+  - Property › 일람표 단면 = Auto Table 단면 그림, ✎ 일람표 고치기 = 그림 보며 B·H·철근 수정 → 프로젝트 일람표 · 연결 부재 모두
+  - 📋 Auto Table 에서 고치기 = Auto Table 창에서 표로 고친 뒤 [⇦ StrCAD로 보내기]
+· Works › 부재 Elements = 종류별 개수만, 단면 Section = 이름·단면별 (도면에서 부재를 고른 뒤 Section 줄을 도면으로 끌어 놓으면 그 단면으로)
+· 🔍 층별 부재검토 (층 정보 창 · 일람표 분석 탭): 층별 도면을 축 이름으로 맞춰 위치를 'L-2', 'I (3~4)' 처럼 표시
+  - 아래층 기둥·벽 없음(불연속, 벽/보 위 기둥) · 위 기둥이 더 큼 · 기둥 중심 어긋남 · 아래 벽이 덜 받침 · 지지 안 된 보 끝 · _Listcheck · 이름 없음 · 축 간격 차이
+  - 더블클릭 = 그 층 도면을 열고 부재 선택 → 고친 뒤 Ctrl+S → ↻ 다시 검토
+· 🧊 3D 모델: 층 레벨로 쌓은 3D (돌리기·옮기기·확대), 도면의 기둥·벽 = 그 층 → 위층 (MIDAS Story, 옵션 '아래층'),
+  도면 없는 아래층은 위 도면 기둥·벽을 이어 내림 → 📄 GEN(txt) 내보내기 = MIDAS Gen MGT
+  (*NODE *ELEMENT *SECTION *THICKNESS *STORY *REBAR-BEAM *REBAR-COLUMN, 단위 KN·M, 원점 = 축 가장 왼쪽·아래 교점)
 
 [PDF 도면]
 · 파일 › 열기 또는 현장조사 › 📷 새 조사 도면 › '사진·PDF 선택'에서 PDF를 고름 → 쪽 번호 · 축척(1/N) 선택
@@ -572,6 +583,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "▦\n슬래브\n인식", self.recognize_slabs, 6)
         self._big(g, "⛓\n절점\n다시연결", self.rebuild_nodes, 7)
         self._big(g, "▤\nWall\nGirder", self.wall_girder_cleanup, 6)
+        self._big(g, "📥\n일람표\n가져오기", self.import_schedule, 7, accent=True)
         g = self._grp(p, "AI 검토 모델")
         self._big(g, "🤖\nAI 검토\n실행", self.ai_review, 7)
         opt = ttk.Frame(g)
@@ -633,11 +645,15 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         g = self._grp(p, "부재리스트")
         self._big(g, "📋\n부재\n리스트", lambda: self.toggle_schedule(), 8, accent=True)
         g = self._grp(p, "일람표 (모든 층)")
-        self._big(g, "📂\n일람표\nDXF 열기", self.open_schedule_dxf, 8, accent=True)
+        self._big(g, "📥\n일람표\n가져오기", self.import_schedule, 8, accent=True)
         self._big(g, "📑\n일람표\n보기", self.show_schedule_list, 7)
         self._big(g, "🔗\n도면 부재와\n매칭", self.match_schedule, 9)
+        self._big(g, "📋\nAuto Table\n에서 고치기", self.edit_in_autotable, 9)
+        self._big(g, "💾\n.atbl\n저장", self.export_atbl, 6)
         g = self._grp(p, "층")
         self._big(g, "🏢\n층 정보\n(Story)", self.open_story, 8)
+        self._big(g, "🔍\n층별\n부재검토", self.story_check, 7)
+        self._big(g, "🧊\n3D\n모델", self.view_3d, 6)
         g = self._grp(p, "안내")
         ttk.Label(g, font=(TH.FAM, 9), foreground="#555", justify="left", wraplength=430,
                   text="일람표는 모든 층이 한 파일에 묶여 있어 프로젝트에 한 번 넣습니다 (부호 앞 -1 = B1, R = 지붕층).\n"
@@ -742,6 +758,15 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         ttk.Button(sf, text="j분리", width=5, command=lambda: self.detach_end(2)).pack(side="left", padx=2)
         ttk.Button(sf, text="삭제", width=5, command=self.delete_selected).pack(side="left")
 
+        df = ttk.LabelFrame(parent, text="일람표 단면 (Auto Table 그림)", padding=4)
+        df.pack(fill="x", padx=2, pady=(2, 2))
+        self.design_cv = tk.Canvas(df, height=190, bg="#FBFCFE", highlightthickness=1, highlightbackground="#D9DEE7")
+        self.design_cv.pack(fill="x")
+        self.design_cv.bind("<Configure>", lambda e: self._draw_design())
+        dbf = ttk.Frame(df)
+        dbf.pack(fill="x", pady=(4, 0))
+        ttk.Button(dbf, text="✎ 일람표 고치기", command=self.edit_design).pack(side="left")
+        ttk.Button(dbf, text="Auto Table 에서 열기", command=self.edit_in_autotable).pack(side="left", padx=4)
         ttk.Label(parent, text="목록에서 부재를 오른쪽 클릭 › Property 로 이 창을 엽니다. 도면에서 부재를 고르면 여기 내용이 바뀝니다.",
                   font=(TH.FAM, 8), foreground="#6B7280", wraplength=360).pack(fill="x", padx=6, pady=4)
 
@@ -2761,6 +2786,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self.kind_note.config(text="")
             self.sel_lbl.config(text="(없음)")
             self.ed_w.set(""); self.ed_d.set("")
+            self._draw_design(None)
             return
         self.name_var.set(m.display_name())
         self.kind_var.set(KIND_KO[m.kind])
@@ -2802,6 +2828,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                            SL.rebar_text({"kind": m.kind, "pos": dz.get("pos", [])}))
         else:
             R["일람표"].set("-")
+        self._draw_design(m)
         R["현장조사"].set(SV.member_summary(self.res.surveys, m, self.P))
         R["비고"].set("\n".join(m.notes) or "-")
 
@@ -4603,10 +4630,6 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.res.slabs = ST.slabs_from_result(self.res, self.sub, log=self.log, keep=getattr(self.res, "slabs", None))
         self._after_edit()
         self.redraw()
-
-    def export_gen(self):
-        messagebox.showinfo("GEN (txt)", "GEN(txt) 내보내기 형식(시트)을 받으면 이어서 만듭니다.\n"
-                                         "지금은 엑셀(CSV) · 중심선(DXF)을 사용하세요.", parent=self.root)
 
     def export(self, fmt):
         if not self.res:
