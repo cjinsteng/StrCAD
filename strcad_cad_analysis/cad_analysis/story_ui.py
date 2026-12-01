@@ -84,6 +84,8 @@ class StoryDialog(tk.Toplevel):
         ttk.Button(bot, text="＋ 층 추가", command=self.add).pack(side="left")
         ttk.Button(bot, text="－ 층 삭제", command=self.delete).pack(side="left", padx=4)
         ttk.Button(bot, text="⚙ 자동 생성…", command=self.auto).pack(side="left", padx=4)
+        if self.actions.get("batch"):
+            ttk.Button(bot, text="⏩ 층별 일괄 분석", command=lambda: self._act("batch")).pack(side="left", padx=(16, 4))
         if self.actions.get("check"):
             ttk.Button(bot, text="🔍 층별 부재검토", command=lambda: self._act("check")).pack(side="left", padx=(16, 4))
         if self.actions.get("3d"):

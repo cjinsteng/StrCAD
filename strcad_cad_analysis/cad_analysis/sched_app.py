@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, simpledialog
 from . import db
 from . import schedlist as SL
 from .model import KIND_KO
+from .theme import FAM as TH_FAM
 
 
 class ScheduleMixin:
@@ -59,7 +60,7 @@ class ScheduleMixin:
             st = [f"{r['name']}({r['level']:+.2f})" for r in rows]
             self.log(f"층 정보 저장 [{self.project}]: " + (", ".join(st) or "(없음)"))
         StoryDialog(self.root, self.project, info, sheets, save,
-                    actions={"check": self.story_check, "3d": self.view_3d})
+                    actions={"batch": self.open_batch, "check": self.story_check, "3d": self.view_3d})
 
     def current_story(self):
         from .story_ui import story_of_sheet
@@ -280,6 +281,9 @@ class ScheduleMixin:
                                     parent=self.root)
                 return
             rows, _ax = BD.check(stories, up=self.cfg.get("story_up", True), log=self.log)
+            self.check_rows, self.check_cur = rows, None
+            if self.mode == "result":
+                self.redraw()
             StoryCheckWindow(self.root, self, rows, stories, self.story_check)
         self._stories_bg(then, "층별 도면 불러오는 중…")
 
@@ -289,8 +293,10 @@ class ScheduleMixin:
         return BD.build(stories, ax, self.sched_entries(), up=opts.get("up", True), copy_down=opts.get("copy_down", True),
                         log=self.log)
 
-    def view_3d(self):
+    def view_3d(self, issues=None):
         from .building_ui import View3D
+        if issues is None:
+            issues = getattr(self, "check_rows", None) or []
 
         def then(stories):
             opts = {"up": self.cfg.get("story_up", True), "copy_down": self.cfg.get("story_copy_down", True)}
@@ -300,7 +306,7 @@ class ScheduleMixin:
                 self._save_cfg()
                 return self._build3d(stories, o)
             md = self._build3d(stories, opts)
-            View3D(self.root, self, md, stories, rebuild, lambda m: self._save_gen(m, stories), opts)
+            View3D(self.root, self, md, stories, rebuild, lambda m: self._save_gen(m, stories), opts, issues=issues)
         self._stories_bg(then, "층별 도면 불러오는 중 (3D)…")
 
     def export_gen(self):
@@ -344,6 +350,177 @@ class ScheduleMixin:
         ms = [m for m in self.res.members if m.id in ids]
         if ms:
             self.select_members(ms)
+
+    # ---------------------------------------------------------------- 층별 일괄 분석
+    def open_batch(self):
+        from .batch_ui import BatchDialog
+        if not self.project or not self._pinfo().get("stories"):
+            messagebox.showinfo("층별 일괄 분석", "먼저 🏢 층 정보(Story)에서 층과 레벨을 만드세요.", parent=self.root)
+            self.open_story()
+            return
+        w = getattr(self, "_batch_dlg", None)
+        if w is not None and w.winfo_exists():
+            w.lift()
+            return
+        self._batch_dlg = BatchDialog(self.root, self)
+
+    def batch_analyze(self, jobs, match=True):
+        """층마다 (DXF·영역) → 수직재 → 수평재 → 노드·중심선 → 저장 · Story 연결 → 일람표 매칭 → 층별 연속성 검토"""
+        from . import staged as ST
+        from .dxf_loader import load_drawing
+        from .region import crop
+        ctx = self._roles_ctx("struct")
+        stc = self._st_ctx()
+        snap = self.snap_axes.get()
+        mw, mc = self.size_opts()
+        cur_path = getattr(self.dd, "path", None) if self.dd is not None else None
+        cur_dd = self.dd
+        cur_roles = dict(self._roles) if getattr(self, "_roles", None) and getattr(self, "_roles_ok", False) else None
+        logs = self.log
+        cache = {}
+
+        def get_dd(path):
+            if path == cur_path and cur_dd is not None:
+                return cur_dd
+            if path not in cache:
+                cache[path] = load_drawing(path, progress=lambda *a: None)
+            return cache[path]
+
+        def work():
+            out = []
+            for k, j in enumerate(jobs, 1):
+                try:
+                    path, rect = j["file"], j["rect"]
+                    if path is None:                      # 저장된 도면 다시 분석 → 원래 DXF·영역
+                        _n, old, _cs = db.load(j["sheet"])
+                        path, rect = old.source_file, old.region
+                        if not path or not os.path.exists(path) or not rect:
+                            out.append((j, None, "원래 DXF 파일·영역을 찾지 못함"))
+                            continue
+                    if not os.path.exists(path):
+                        out.append((j, None, f"파일 없음: {path}"))
+                        continue
+                    logs(f"[일괄 {k}/{len(jobs)}] 층 {j['story']} — {os.path.basename(path)} {j.get('label', '')}")
+                    dd = get_dd(path)
+                    sub = crop(dd, rect)
+                    if cur_roles and path == cur_path:
+                        roles = {n: (v[0] if isinstance(v, tuple) else v) for n, v in cur_roles.items()}
+                    else:
+                        roles = {n: v[0] for n, v in self._classify_roles(sub, "struct", ctx).items()}
+                    base, verts, _others, items = ST.vertical(sub, roles, stc["style"], stc["client"], stc["infer"],
+                                                              log=lambda *a: None, snap=snap, min_wall=mw, min_col=mc)
+                    nxt = max([m.id for m in verts] + [0]) + 1000
+                    horz, _ = ST.horizontal(sub, roles, verts, stc["style"], items, stc["infer"], log=lambda *a: None,
+                                            start_id=nxt, axes=getattr(base, "axes", []), snap=snap)
+                    res = ST.finalize(base, verts, horz, None, wall_girder=False, infer=stc["infer"], log=lambda *a: None,
+                                      dd=sub, snap=snap, split=True)
+                    res.kind, res.src_type = "struct", stc["style"]
+                    res.layer_roles = dict(roles)
+                    res.region, res.source_file = tuple(rect), path
+                    cnt = {}
+                    for m in res.members:
+                        cnt[m.kind] = cnt.get(m.kind, 0) + 1
+                    logs(f"   → 기둥 {cnt.get('column', 0)} · 거더 {cnt.get('girder', 0)} · 보 {cnt.get('beam', 0)} · "
+                         f"벽 {cnt.get('wall', 0)} · 절점 {len(res.nodes)}")
+                    out.append((j, res, ""))
+                except Exception as e:      # noqa: BLE001
+                    import traceback
+                    traceback.print_exc()
+                    out.append((j, None, str(e)))
+            return out
+
+        def done(out):
+            info = self._pinfo()
+            es = [e for v in info.get("schedule", {}).values() for e in v] if match else []
+            ok = 0
+            for j, res, err in out:
+                if res is None:
+                    self.log(f"층 {j['story']}: 분석 실패 — {err}")
+                    continue
+                if es:
+                    SL.match(res, es, j["story"], log=lambda *a: None, listcheck=True)
+                name = j.get("sheet_name") or f"{j['story']} 구조평면도"
+                aid = j.get("sheet")
+                if aid is None:
+                    same = [i for i, n in db.project_sheets(self.project) if n == name]
+                    aid = same[0] if same else None
+                aid = db.save(res, None, name, aid, project=self.project)
+                for r in info.get("stories", []):
+                    if r.get("name") == j["story"]:
+                        r["drawing"], r["drawing_name"] = aid, name
+                ok += 1
+                if aid == self.db_id and self.mode == "result":
+                    self._set_result(res)
+                    self._set_dirty(False)
+            self._pinfo_save(info)
+            self.log(f"층별 일괄 분석: {ok}/{len(out)}개 층 저장 · Story 연결 → 층별 연속성 검토")
+            if ok:
+                self.story_check()
+        self._run_bg(work, done, f"층별 일괄 분석 중 ({len(jobs)}개 층)…")
+
+    def _draw_plan_assign(self):
+        """미리보기: 이 DXF 평면 중 층이 지정된 것에 층 이름 표시"""
+        if self.dd is None or not self.project:
+            return
+        try:
+            asg = self._pinfo().get("plan_assign", {})
+        except Exception:       # noqa: BLE001
+            return
+        path = getattr(self.dd, "path", "")
+        cv = self.cv
+        for st, a in asg.items():
+            if a.get("file") != path:
+                continue
+            x0, y0, x1, y1 = a["rect"]
+            p, q = self.w2s(x0, y1), self.w2s(x1, y0)
+            cv.create_rectangle(*p, *q, outline="#16a34a", width=3)
+            cv.create_rectangle(p[0], p[1], p[0] + 16 + 11 * len(st) + 40, p[1] + 26, fill="#16a34a", outline="")
+            cv.create_text(p[0] + 8, p[1] + 13, anchor="w", text=f"🏢 {st}", fill="white", font=(TH_FAM, 11, "bold"))
+
+    # ---------------------------------------------------------------- 층별 검토 오류 — 도면(2D) 위 표시
+    def _draw_check_marks(self):
+        """지금 도면(층)의 층별 검토 오류를 도면 위에 동그라미로 (빨강 = 오류, 주황 = 주의, 회색 = 참고)"""
+        rows = getattr(self, "check_rows", None)
+        if not rows or not self.cfg.get("show_check", True) or self.db_id is None:
+            return
+        from .building_ui import LV_COL
+        cv = self.cv
+        cur = getattr(self, "check_cur", None)
+        for r in rows:
+            if r.get("sheet_id") != self.db_id or not r.get("xys"):
+                continue
+            if r["level"] == "참고" and r is not cur:
+                continue
+            big = r is cur
+            col = "#ca8a04" if big else LV_COL.get(r["level"], "#dc2626")
+            rr = 16 if big else 10
+            for k, (x, y) in enumerate(r["xys"][:200]):
+                sx, sy = self.w2s(x, y)
+                cv.create_oval(sx - rr, sy - rr, sx + rr, sy + rr, outline=col, width=3 if big else 2, tags=("chk",))
+                cv.create_text(sx, sy, text="!", fill=col, font=(TH_FAM, 9, "bold"), tags=("chk",))
+                if big and k == 0:
+                    cv.create_rectangle(sx + rr + 2, sy - 10, sx + rr + 8 + 7 * min(len(r["msg"]), 70), sy + 10,
+                                        fill="#fffbeb", outline=col, tags=("chk",))
+                    cv.create_text(sx + rr + 6, sy, text=r["msg"][:70], anchor="w", fill="#7c2d12",
+                                   font=(TH_FAM, 9, "bold"), tags=("chk",))
+
+    def show_check_row(self, r):
+        """층별 검토 창에서 고른 오류 → 지금 도면이면 그 자리로 확대 (다른 층이면 도면을 열지 묻지 않고 안내)"""
+        self.check_cur = r
+        if r.get("sheet_id") != self.db_id or not r.get("xys") or self.mode != "result":
+            self.redraw() if self.mode == "result" else None
+            if r.get("sheet_id") != self.db_id:
+                self.status.config(text=f"{r['story']} 층 도면의 오류입니다 — 더블클릭하면 그 도면을 엽니다.")
+            return
+        xs = [p[0] for p in r["xys"]]
+        ys = [p[1] for p in r["xys"]]
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        span = max(max(xs) - min(xs), max(ys) - min(ys), 6000.0) * 1.6
+        W, H = self.cv.winfo_width(), self.cv.winfo_height()
+        self.s = min(W, H) / span
+        self.ox, self.oy = cx - W / 2 / self.s, cy + H / 2 / self.s
+        self.redraw()
+        self.status.config(text=f"[{r['level']}] {r['story']} · {r['loc']} — {r['msg']}")
 
     # ---------------------------------------------------------------- 도면에서 선택
     def select_members(self, ms):

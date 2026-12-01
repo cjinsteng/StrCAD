@@ -1,2 +1,2 @@
 """StrCAD — CAD Analysis (Ollama-assisted structural plan reader)."""
-__version__ = "2.38.0"
+__version__ = "2.39.0"

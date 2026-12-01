@@ -584,6 +584,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "⛓\n절점\n다시연결", self.rebuild_nodes, 7)
         self._big(g, "▤\nWall\nGirder", self.wall_girder_cleanup, 6)
         self._big(g, "📥\n일람표\n가져오기", self.import_schedule, 7, accent=True)
+        g = self._grp(p, "층")
+        self._big(g, "⏩\n층별\n일괄 분석", self.open_batch, 7, accent=True)
+        self._big(g, "🧊\n3D", self.view_3d, 4)
         g = self._grp(p, "AI 검토 모델")
         self._big(g, "🤖\nAI 검토\n실행", self.ai_review, 7)
         opt = ttk.Frame(g)
@@ -652,6 +655,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "💾\n.atbl\n저장", self.export_atbl, 6)
         g = self._grp(p, "층")
         self._big(g, "🏢\n층 정보\n(Story)", self.open_story, 8)
+        self._big(g, "⏩\n층별\n일괄 분석", self.open_batch, 7, accent=True)
         self._big(g, "🔍\n층별\n부재검토", self.story_check, 7)
         self._big(g, "🧊\n3D\n모델", self.view_3d, 6)
         g = self._grp(p, "안내")
@@ -991,6 +995,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.region = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         w, h = (self.region[2] - self.region[0]) / 1000, (self.region[3] - self.region[1]) / 1000
         self.region_name, self._region_named = label or "지정 영역", False
+        bd = getattr(self, "_batch_dlg", None)
+        if ask and bd is not None and bd.winfo_exists():          # 층별 일괄 분석 창이 열려 있으면 → 고른 층에 지정
+            self.region_label = f"{label or '지정 영역'} ({w:,.1f} × {h:,.1f} m)"
+            bd.assign_from_region(self.region, label or "지정 영역")
+            return
         if ask:
             if self.mode == "preview":
                 self.redraw()
@@ -1644,6 +1653,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             hint = "선택한 영역을 확인하고 리본의 ▶ 분석 시작을 누르세요 · 다른 평면 클릭 = 선택 변경 · 드래그 = 영역 직접 지정"
         else:
             hint = "① 분석할 평면(파란 박스)을 클릭  ② 또는 드래그로 영역 지정  ③ 빈 곳 더블클릭 = 도면 전체 선택"
+        self._draw_plan_assign()
+        bd = getattr(self, "_batch_dlg", None)
+        if bd is not None and bd.winfo_exists():
+            hint = "층별 일괄 분석: 창에서 층을 고른 뒤 평면(파란 박스)을 클릭하면 그 층의 도면으로 지정됩니다"
         cv.create_rectangle(0, 0, W, 28, fill="#fff7e6", outline="")
         cv.create_text(10, 14, anchor="w", fill="#111", font=(TH.FAM, 10, "bold"), text=hint)
 
@@ -1855,6 +1868,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                            arrow="last")
             cv.create_text(sx + 46 * math.cos(r), sy - 46 * math.sin(r), text="X", fill="#e11d48")
             cv.create_text(sx - 46 * math.sin(r), sy - 46 * math.cos(r), text="Y", fill="#16a34a")
+        self._draw_check_marks()
         self._draw_selection()
         self._draw_snap()
 

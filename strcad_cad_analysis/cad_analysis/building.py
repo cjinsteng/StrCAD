@@ -130,13 +130,15 @@ def check(stories, up=True, log=print):
     ax = align(stories, log)
     rows = []
 
-    def add(st, m, lvl, msg, xy=None):
+    def add(st, m, lvl, msg, xy=None, kind=""):
         p = xy or (m.center if m is not None and m.kind == "column" else
                    (((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2) if m is not None else (0, 0)))
         pt = T(st, p)
-        rows.append({"story": st["name"], "loc": loc_label(ax, pt), "kind": SL.KO.get(m.kind, m.kind) if m else "",
+        hz = (m is not None and m.kind in HORZ) or kind in HORZ
+        rows.append({"story": st["name"], "loc": loc_label(ax, pt, 400.0 if hz else 1500.0),
+                     "kind": SL.KO.get(m.kind, m.kind) if m else SL.KO.get(kind, kind),
                      "level": lvl, "msg": msg, "sheet_id": st["sheet_id"], "member_id": m.id if m else None,
-                     "xy": p, "name": (m.name if m else "") or ""})
+                     "xy": p, "name": (m.name if m else "") or "", "mkind": m.kind if m else kind})
 
     for s in stories:
         if s["res"] is None:
@@ -202,6 +204,31 @@ def check(stories, up=True, log=print):
                 if cov < 0.5:
                     add(s, m, "주의" if cov < 0.2 else "참고",
                         f"{m.name or '벽'} t{m.width:.0f}: 아래층({below['name']}) 벽이 {cov * 100:.0f}% 만 받침")
+    # ---- 위·아래층에는 있는데 이 층에만 없는 기둥 · 보 (인식 누락 의심 — 상하부 연속성)
+    for k in range(1, len(have) - 1):
+        lo, s, hi = have[k - 1], have[k], have[k + 1]
+        cl = [T(lo, m.center) for m in lo["res"].members if m.kind == "column"]
+        cs = [T(s, m.center) for m in s["res"].members if m.kind == "column"]
+        for m in hi["res"].members:
+            if m.kind != "column":
+                continue
+            c = T(hi, m.center)
+            tol = max(300.0, max(m.b, m.h) / 2)
+            if any(math.dist(c, q) <= tol for q in cl) and not any(math.dist(c, q) <= tol for q in cs):
+                dx, dy = s.get("shift", (0.0, 0.0))
+                add(s, None, "오류", f"위층({hi['name']})·아래층({lo['name']})에는 있는 기둥({m.name or '?'})이 이 층에 없음 "
+                                    "— 인식 누락 의심", xy=(c[0] - dx, c[1] - dy), kind="column")
+        ih = _hz_index(hi)
+        il = _hz_index(lo)
+        isx = _hz_index(s)
+        for key, lst in il.items():
+            for (o, off, t0, t1, mb) in lst:
+                if not _hz_has(ih, o, off, t0, t1) or _hz_has(isx, o, off, t0, t1):
+                    continue
+                dx, dy = s.get("shift", (0.0, 0.0))
+                mid = (off, (t0 + t1) / 2) if o == "v" else ((t0 + t1) / 2, off)
+                add(s, None, "주의", f"위층({hi['name']})·아래층({lo['name']})에는 있는 {SL.KO.get(mb.kind, '보')}"
+                                    f"({mb.name or '?'})가 이 층에 없음", xy=(mid[0] - dx, mid[1] - dy), kind=mb.kind)
     # ---- 축 차이
     if ax:
         for s in have:
@@ -234,6 +261,12 @@ def check(stories, up=True, log=print):
             if r["member_id"] is not None:
                 g["member_ids"].append(r["member_id"])
     for g in merged:
+        g["xys"] = []
+    for r in rows:
+        g = idx[(r["story"], r["level"], r["msg"])]
+        if r.get("xy") is not None:
+            g["xys"].append(r["xy"])
+    for g in merged:
         locs = sorted(dict.fromkeys(g["locs"]), key=_sort_key)
         g["n"] = len(g["locs"])
         g["loc"] = ", ".join(locs[:4]) + (f" … ({len(locs)}곳)" if len(locs) > 4 else "")
@@ -244,6 +277,35 @@ def check(stories, up=True, log=print):
     log(f"층별 부재검토: 층 {len(stories)}개 (도면 {len(have)}개) — 오류 {sum(r['level'] == '오류' for r in rows)} · "
         f"주의 {sum(r['level'] == '주의' for r in rows)} · 참고 {sum(r['level'] == '참고' for r in rows)}")
     return rows, ax
+
+
+def _hz_index(st):
+    """수평재(가로·세로 방향) → {(방향, 위치칸): [(방향, 위치, t0, t1, 부재)]}  (축 맞춘 좌표)"""
+    out = defaultdict(list)
+    for m in st["res"].members:
+        if m.kind not in HORZ or m.curved:
+            continue
+        a, b = T(st, m.p1), T(st, m.p2)
+        if abs(a[1] - b[1]) <= 0.02 * max(abs(a[0] - b[0]), 1):
+            o, off, t0, t1 = "h", (a[1] + b[1]) / 2, min(a[0], b[0]), max(a[0], b[0])
+        elif abs(a[0] - b[0]) <= 0.02 * max(abs(a[1] - b[1]), 1):
+            o, off, t0, t1 = "v", (a[0] + b[0]) / 2, min(a[1], b[1]), max(a[1], b[1])
+        else:
+            continue
+        if t1 - t0 < 500:
+            continue
+        out[(o, round(off / 250))].append((o, off, t0, t1, m))
+    return out
+
+
+def _hz_has(idx, o, off, t0, t1, tol=200.0):
+    k = round(off / 250)
+    need = 0.5 * (t1 - t0)
+    for kk in (k - 1, k, k + 1):
+        for (_o, of2, a, b, _m) in idx.get((o, kk), []):
+            if abs(of2 - off) <= tol and min(b, t1) - max(a, t0) >= need:
+                return True
+    return False
 
 
 def _inner_of_any(res, nid):
@@ -303,6 +365,8 @@ class Model3D:
         self.secs = {}                  # key → {id, name, kind, b, h, shape, design}
         self.thks = {}                  # t(mm) → id
         self.levels = []
+        self.origin = (0.0, 0.0)
+        self.shift = {}
 
     def node(self, x, y, z, tol=0.08):
         key = (round(x / tol), round(y / tol), round(z * 1000))
@@ -370,6 +434,7 @@ def build(stories, ax, entries, up=True, copy_down=True, log=print):
     levels = [s["level"] for s in stories]
     md.levels = [(s["name"], s["level"]) for s in stories]
     md.origin = (ox, oy)
+    md.shift = {s["name"]: s.get("shift", (0.0, 0.0)) for s in stories}
 
     def P(s, p):
         q = T(s, p)
