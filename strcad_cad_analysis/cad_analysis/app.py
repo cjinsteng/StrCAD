@@ -41,6 +41,7 @@ from . import sheets as SH
 from .stage_ui import StageMixin, bind_list_drag
 from .result_sel import ResultSelMixin
 from .works import WorksMixin
+from .sched_app import ScheduleMixin
 from .stage_ui import dims_of
 from .staged import STYLE_KO
 
@@ -114,6 +115,16 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
    - 후처리 › ▦ 슬래브 인식 = 고친 뒤 슬래브 다시 나누기, ✎ 부재네임 수정, 🧱 Member 편집
    - 🗺 캐드도면 켜기/끄기(곡선·원·글씨까지), 진행 중인 작업은 아래 상태줄에 ⏳ 막대로 표시
 7. 목록 위치: 보기 ▾ › 목록: 오른쪽만 / 양쪽(왼쪽+오른쪽). 중심선 축은 그리드 레이어에서 읽고 이름(X1, Y1…)을 붙임
+8. 영역을 클릭·드래그로 고르면 영역 이름을 물음 (예: B1 구조평면도) → 저장 이름 = 프로젝트의 층별 도면
+
+[층 정보 (Story) · 일람표 분석]
+· 파일 › 🏢 층 정보 (또는 일람표 분석 탭): 층 이름 · 레벨(m) 입력 → 층고 = 위층 레벨 − 이 층 레벨 (자동),
+  Tracing Drawing = 저장된 층별 도면(영역 이름) 연결 — 프로젝트에 저장
+· 일람표 분석 › 📂 일람표 DXF 열기 (여러 개): 보·거더·기둥 일람표를 읽어 프로젝트에 한 번 넣음 (모든 층)
+  - 부호 앞 층 표시: -1G1 / B1G1 = 지하1층, 1G1 = 1층, RG1 = 지붕층, 앞 표시 없으면 모든 층 공통
+  - 단면 = 치수선(가로 b · 세로 h), 철근 = '4-D22' (보: 위 줄 상부근 · 다음 줄 하부근 / 기둥: 주근), 'D10@200' = 늑근·대근
+· 🔗 도면 부재와 매칭: 지금 도면의 층(Story 연결 → 없으면 도면 이름 → 없으면 물음) 일람표와 부재명으로 연결
+  - 부재 Property › 일람표 에 부호·단면·철근, 보 춤 D 와 부재리스트 단면이 채워짐, 크기가 다른 부재는 결과 창에서 표시
 
 [PDF 도면]
 · 파일 › 열기 또는 현장조사 › 📷 새 조사 도면 › '사진·PDF 선택'에서 PDF를 고름 → 쪽 번호 · 축척(1/N) 선택
@@ -219,7 +230,7 @@ HELP_KEYS = """마우스
 """
 
 
-class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
+class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
     def __init__(self, root: tk.Misc):
         self.root = root
         self.cfg = S.load()
@@ -234,6 +245,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         self.cs = CoordSystem()
         self.mode = None          # None / "preview" / "result"
         self.region_label = ""
+        self.region_name, self._region_named = "", False
         self.analysis_kind = "struct"   # struct 구조도면 / arch 건축도면
         self._review_next = None        # stages of the review to run after the next analysis
         self.tool = tk.StringVar(value="select")
@@ -450,6 +462,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         g = self._grp(p, "도면")
         self._big(g, "🆕\n새\n프로젝트", self.new_project, 8, accent=True)
         self._big(g, "📁\n기존 프로젝트\n불러오기", self.open_db, 11)
+        self._big(g, "🏢\n층 정보\n(Story)", self.open_story, 8)
         g = self._grp(p, "DB")
         self._big(g, "💾\n저장\n(Ctrl+S)", self.save_db, 8)
         self._big(g, "💾\n다른 이름\n저장", lambda: self.save_db(as_new=True), 8)
@@ -619,10 +632,16 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
     def _rib_sched(self, p):
         g = self._grp(p, "부재리스트")
         self._big(g, "📋\n부재\n리스트", lambda: self.toggle_schedule(), 8, accent=True)
-        g = self._grp(p, "일람표 분석")
-        ttk.Label(g, font=(TH.FAM, 9), foreground="#555", justify="left", wraplength=520,
-                  text="구조 일람표(기둥·보·슬래브·벽 리스트) DXF/PDF 를 읽어 부재리스트의 설계 단면을 채우는 기능은\n"
-                       "다음 단계에서 추가됩니다. 지금은 📋 부재리스트에서 도면 추정값 확인·직접 입력이 가능합니다.").pack(
+        g = self._grp(p, "일람표 (모든 층)")
+        self._big(g, "📂\n일람표\nDXF 열기", self.open_schedule_dxf, 8, accent=True)
+        self._big(g, "📑\n일람표\n보기", self.show_schedule_list, 7)
+        self._big(g, "🔗\n도면 부재와\n매칭", self.match_schedule, 9)
+        g = self._grp(p, "층")
+        self._big(g, "🏢\n층 정보\n(Story)", self.open_story, 8)
+        g = self._grp(p, "안내")
+        ttk.Label(g, font=(TH.FAM, 9), foreground="#555", justify="left", wraplength=430,
+                  text="일람표는 모든 층이 한 파일에 묶여 있어 프로젝트에 한 번 넣습니다 (부호 앞 -1 = B1, R = 지붕층).\n"
+                       "층별 도면은 🏢 층 정보에서 Tracing Drawing 으로 연결 → 🔗 매칭 때 그 층의 부재와 이어집니다.").pack(
             side="left", padx=6)
 
     def _rib_survey(self, p):
@@ -702,7 +721,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         grid = ttk.Frame(info)
         grid.pack(fill="x", pady=(4, 0))
         for r, key in enumerate(("크기", "길이 L(중심)", "순경간 ln", "시점", "종점", "중심", "각도", "절점",
-                                 "레이어", "이름 근거", "도면 표기", "현장조사", "비고")):
+                                 "레이어", "이름 근거", "도면 표기", "일람표", "현장조사", "비고")):
             ttk.Label(grid, text=key, foreground="#555", font=FONT, width=11).grid(row=r, column=0, sticky="nw")
             v = tk.StringVar(value="")
             ttk.Label(grid, textvariable=v, font=FONT, wraplength=300, justify="left").grid(
@@ -940,11 +959,18 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         self.log("분석할 평면을 클릭(또는 드래그)해서 선택한 뒤 ▶ 분석 시작을 누르세요."
                  + (f" 현재 선택: {self.region_label}" if self.region else ""))
 
-    def select_region(self, rect, label="", quiet=False):
-        """Mark the area to analyse (nothing is analysed until ▶ 분석 시작)."""
+    def select_region(self, rect, label="", quiet=False, ask=False):
+        """Mark the area to analyse (nothing is analysed until ▶ 분석 시작).
+        ask=True (도면을 클릭·드래그해서 고를 때) → 영역 이름을 받음 = 저장되는 도면(층) 이름 · Story 의 Tracing Drawing"""
         x0, y0, x1, y1 = rect
         self.region = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
         w, h = (self.region[2] - self.region[0]) / 1000, (self.region[3] - self.region[1]) / 1000
+        self.region_name, self._region_named = label or "지정 영역", False
+        if ask:
+            if self.mode == "preview":
+                self.redraw()
+            self.region_name, self._region_named = self._ask_region_name(self.region, label or "지정 영역"), True
+            label = self.region_name
         self.region_label = f"{label or '지정 영역'} ({w:,.1f} × {h:,.1f} m)"
         self.sub = None
         if self.mode == "preview":
@@ -983,6 +1009,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         if self.res is not None and self.dirty and self.undo_stack and not messagebox.askyesno(
                 "분석 시작", "현재 분석의 편집 내용이 사라집니다. 계속할까요?", parent=self.root):
             return
+        if getattr(self, "_region_named", False) and self.region_name and self.region_name != self.db_name:
+            # 이름 붙인 새 영역 = 프로젝트의 새 도면(층) — 저장하면 앞 도면을 덮지 않고 새로 쌓임
+            self.db_id, self.db_name = None, self.region_name
         self.analysis_kind = kind
         self._review_next = None
         self._save_cfg()
@@ -1469,6 +1498,13 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
             if not out:
                 return False
             project, name = out["p"], out["n"]
+            try:
+                same = [i for i, n in db.project_sheets(project) if n == name]
+            except Exception:       # noqa: BLE001
+                same = []
+            if same and messagebox.askyesno("저장", f"프로젝트 [{project or '-'}] 에 '{name}' 도면이 이미 있습니다.\n"
+                                            "덮어쓸까요? (아니오 = 같은 이름으로 하나 더)", parent=self.root):
+                aid = same[0]
         cs = None if self.cs.is_identity() else self.cs
         try:
             self.db_id = db.save(self.res, cs, name, aid, project=project)
@@ -2218,7 +2254,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
                 b = self.s2w(e.x, e.y)
                 if abs(e.x - p[0]) > 10 and abs(e.y - p[1]) > 10:
                     self.select_region((min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])),
-                                       "드래그 영역")
+                                       "드래그 영역", ask=True)
                 else:
                     self.redraw()
             else:
@@ -2226,7 +2262,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
                 hits = [r for r in self.plans if r[0] <= x <= r[2] and r[1] <= y <= r[3]]
                 if hits:
                     r = min(hits, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
-                    self.select_region(r, f"평면 {self.plans.index(r) + 1}")
+                    self.select_region(r, f"평면 {self.plans.index(r) + 1}", ask=True)
             return
         if self._mv:
             mv, self._mv = self._mv, None
@@ -2258,7 +2294,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
             return
         x, y = self.s2w(e.x, e.y)
         if not any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in self.plans):
-            self.select_region(self.dd.extents, "도면 전체")
+            self.select_region(self.dd.extents, "도면 전체", ask=True)
 
     def _finish_node_drop(self, nid):
         res = self.res
@@ -2759,6 +2795,13 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin):
         R["레이어"].set(m.layer)
         R["이름 근거"].set(SRC_KO.get(m.name_source, ""))
         R["도면 표기"].set(", ".join(dict.fromkeys(m.labels)) or "-")
+        dz = getattr(m, "design", None) or {}
+        if dz:
+            from . import schedlist as SL
+            R["일람표"].set(f"{dz.get('code', '')}  {SL.size_text(dz)}\n" +
+                           SL.rebar_text({"kind": m.kind, "pos": dz.get("pos", [])}))
+        else:
+            R["일람표"].set("-")
         R["현장조사"].set(SV.member_summary(self.res.surveys, m, self.P))
         R["비고"].set("\n".join(m.notes) or "-")
 

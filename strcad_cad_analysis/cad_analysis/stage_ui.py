@@ -549,7 +549,8 @@ class StageMixin:
             self._st_saved = st
             self._stage_close()
             self._set_result(res, keep_cs=True)
-            self.db_id, self.db_name = None, ""
+            # 영역 이름 = 저장할 도면(층) 이름 (Ctrl+S 때 그대로, 같은 이름이 있으면 덮어쓸지 물음)
+            self.db_id, self.db_name = None, (self.region_name if getattr(self, "_region_named", False) else "")
             self._set_dirty(True)
             self.log("③ 노드·중심선 생성 완료 — 슬래브는 후처리 › ▦ 슬래브 인식. 부재를 클릭하면 끝점(□)을 끌어 노드 이동. "
                      "Ctrl+S로 저장.")

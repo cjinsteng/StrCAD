@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS members (
     PRIMARY KEY (analysis_id, member_id)
 );
 CREATE INDEX IF NOT EXISTS ix_members_name ON members(analysis_id, kind, name);
+CREATE TABLE IF NOT EXISTS project_info (
+    project TEXT PRIMARY KEY,
+    data TEXT,
+    updated TEXT
+);
 CREATE TABLE IF NOT EXISTS surveys (
     analysis_id INTEGER NOT NULL REFERENCES analyses(id) ON DELETE CASCADE,
     survey_id INTEGER, label TEXT, type TEXT, member_id INTEGER,
@@ -241,4 +246,28 @@ def reorder(ids, path=None):
     with con:
         for k, aid in enumerate(ids, 1):
             con.execute("UPDATE analyses SET seq=? WHERE id=?", (k, aid))
+    con.close()
+
+
+# ---------------------------------------------------------------- 프로젝트 단위 정보 (층 Story · 일람표)
+def project_info(project: str, path=None) -> dict:
+    """→ {"ground": m, "stories": [{name, level, height, diaphragm, drawing, drawing_name, grid}],
+          "schedule": {파일이름: [일람표 항목]}}"""
+    con = connect(path)
+    r = con.execute("SELECT data FROM project_info WHERE project=?", (project or "",)).fetchone()
+    con.close()
+    d = json.loads(r[0]) if r and r[0] else {}
+    d.setdefault("ground", 0.0)
+    d.setdefault("stories", [])
+    d.setdefault("schedule", {})
+    return d
+
+
+def save_project_info(project: str, data: dict, path=None):
+    now = datetime.now().isoformat(timespec="seconds")
+    con = connect(path)
+    with con:
+        con.execute("INSERT INTO project_info (project, data, updated) VALUES (?,?,?) "
+                    "ON CONFLICT(project) DO UPDATE SET data=excluded.data, updated=excluded.updated",
+                    (project or "", json.dumps(data, ensure_ascii=False), now))
     con.close()

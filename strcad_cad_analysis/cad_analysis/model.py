@@ -139,6 +139,7 @@ class Member:
     auto: bool = False              # member type decided from shape (not layer)
     user: bool = False              # added / moved by user
     survey: dict = field(default_factory=dict)   # 현장조사 기록
+    design: dict = field(default_factory=dict)   # 일람표 매칭 {code, story, b, h, pos:[{pos, top, bot, stir | main, hoop}], src}
 
     # ------------------------------------------------------------------
     def size_text(self) -> str:
