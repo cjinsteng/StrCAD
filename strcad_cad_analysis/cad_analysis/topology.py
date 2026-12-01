@@ -94,10 +94,20 @@ def sync_all(res: AnalysisResult):
         for m in res.members:
             if m.kind in LINEAR and m.n1 in nodes and m.n2 in nodes:
                 m.p1, m.p2 = nodes[m.n1].xy, nodes[m.n2].xy
-                for nid, t in m.inner:
-                    if nid in nodes:
-                        nodes[nid].x = m.p1[0] + (m.p2[0] - m.p1[0]) * t
-                        nodes[nid].y = m.p1[1] + (m.p2[1] - m.p1[1]) * t
+                dx, dy = m.p2[0] - m.p1[0], m.p2[1] - m.p1[1]
+                L2 = dx * dx + dy * dy
+                for it in m.inner:
+                    nid = it[0]
+                    if nid not in nodes or L2 < 1e-9:
+                        continue
+                    # 붙은 절점(T접합)은 제자리에서 새 중심선 위로 수직 투영 (끝이 옮겨져도 따라 미끄러지지 않게)
+                    nd = nodes[nid]
+                    t = ((nd.x - m.p1[0]) * dx + (nd.y - m.p1[1]) * dy) / L2
+                    t = min(max(t, 0.001), 0.999)
+                    if isinstance(it, list):
+                        it[1] = t
+                    nd.x = m.p1[0] + dx * t
+                    nd.y = m.p1[1] + dy * t
     # 2) members
     for m in res.members:
         if m.kind == "column":
@@ -200,6 +210,10 @@ def build_topology(res: AnalysisResult, log=None):
                 best = (d, c)
         if best:
             setattr(m, "n1" if k == 1 else "n2", best[1].node)
+            if k == 1:                      # 끝을 미리 기둥 중심으로 — T접합 위치(t)를 옮겨진 선 기준으로 계산
+                m.p1 = best[1].center
+            else:
+                m.p2 = best[1].center
             n_col += 1
         else:
             free.append(e)
@@ -240,7 +254,11 @@ def build_topology(res: AnalysisResult, log=None):
     for cl in clusters.values():
         xs = [e[2][0] for e in cl]
         ys = [e[2][1] for e in cl]
-        x, y = sum(xs) / len(xs), sum(ys) / len(ys)
+        wts = [10.0 if e[0].kind in ("girder", "beam") else 1.0 for e in cl]     # 보·거더 끝이 기준, 벽 끝이 따라감
+        x = sum(w * v for w, v in zip(wts, xs)) / sum(wts)
+        y = sum(w * v for w, v in zip(wts, ys)) / sum(wts)
+        if len(cl) > 1:                    # 방향이 다른 선들이 모이면 평균점 대신 선들의 교점 (보가 꺾이지 않게)
+            x, y = _lines_meet(cl, x, y)
         mem = {id(e[0]) for e in cl}
         wmax = max(e[0].width for e in cl)
         best = None
@@ -284,6 +302,31 @@ def build_topology(res: AnalysisResult, log=None):
     _gc_nodes(res)
     log(f"절점 공유: 절점 {len(res.nodes)}개 (기둥접합 {n_col}, 부재끼리 {n_merge}, T접합 {n_t}, 연장접합 {n_ext}"
         + (f", 길이0 부재 {len(bad)}개 제거" if bad else "") + ")")
+
+
+def _lines_meet(cl, x0, y0):
+    """끝점 무리 → 각 부재 중심선(무한 직선)에 가장 가까운 점. 한 방향뿐이면 평균점 그대로."""
+    a11 = a12 = a22 = b1 = b2 = 0.0
+    for m, _k, (px, py) in cl:
+        if m.curved:
+            continue
+        ux, uy, L = _dir(m)
+        if L < 1e-6:
+            continue
+        nx, ny = -uy, ux
+        c = nx * px + ny * py
+        w = 10.0 if m.kind in ("girder", "beam") else 1.0
+        a11 += w * nx * nx; a12 += w * nx * ny; a22 += w * ny * ny
+        b1 += w * nx * c; b2 += w * ny * c
+    det = a11 * a22 - a12 * a12
+    if det < 0.05 * max(a11 + a22, 1.0) ** 2 / 4:      # 모두 거의 나란함
+        return x0, y0
+    x = (b1 * a22 - b2 * a12) / det
+    y = (a11 * b2 - a12 * b1) / det
+    tol = max(300.0, max(m.width for m, _k, _p in cl))
+    if math.hypot(x - x0, y - y0) > tol:
+        return x0, y0
+    return x, y
 
 
 EXTEND_MAX = 1200.0

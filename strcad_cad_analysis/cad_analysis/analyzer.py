@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 
 from .classifier import classify_labels
 from .dxf_loader import DrawingData
-from .geometry import (Params, extract_members, extract_columns, dist_point_seg, point_in_poly, split_wall_like,
+from .geometry import (Params, extract_members, extract_columns, auto_columns, dist_point_seg, point_in_poly, split_wall_like,
                        columns_in_wall_network, pair_edges, _edges)
 from .topology import build_topology
 from .postprocess import remove_wall_girders
@@ -84,6 +84,15 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
     # shape first: wall-shaped outlines on a column layer are walls (thickness), compact ones columns (size)
     col_marks = [(t.x, t.y) for t, kind, *_ in items if kind == "column"]
     cols, wsegs, nconv = split_wall_like(cols, params, col_marks)
+    # 기둥 선이 긴 보·벽 선과 이어져 그려져 닫힌 고리가 안 되는 기둥 → 선으로 둘러싸인 사각형도 기둥 (v2.36)
+    if geo["column"]["lines"]:
+        extra = auto_columns({"polygons": [], "lines": geo["column"]["lines"], "circles": []}, cols, params)
+        for c in extra:
+            c["auto"] = False
+            c["note"] = "기둥 레이어 선으로 둘러싸인 사각형"
+        if extra:
+            cols += extra
+            L(f"기둥 레이어 선으로 둘러싸인 사각형 기둥 {len(extra)}개 추가")
     loose = [sg for sg in rejected if sg.length >= 300]
     if nconv or loose:
         geo["wall"]["segments"] += wsegs + loose
@@ -122,7 +131,9 @@ def analyze(dd: DrawingData, roles: dict, client=None, params: Params | None = N
             promoted += net
             L(f"벽선 사이에 그려진 기둥 {len(net)}개 (벽 두께 {wt:.0f}보다 두꺼운 사각형)")
     geo["column"]["precomputed"] = cols + promoted
+    geo["pure_wall"] = {n for n in dd.layers if role_parts(roles.get(n, "ignore")) in (["wall"], ["masonry"])}
     if auto["segments"] or auto["polygons"] or auto["circles"]:
+        auto["marks"] = col_marks
         geo["auto"] = auto
 
     # ---- 3. geometry → members -------------------------------------------
@@ -249,10 +260,12 @@ def match_names(members, items, log=print, kinds=None):
             continue
         best = _match(t, kind, by_kind)
         cross = False
-        if best is None and kind in ("girder", "beam"):
+        if kind in ("girder", "beam") and (best is None or (best[0].auto and best[0].kind != kind)):
+            # 형상으로만 정한 다른 종류(벽 등)보다 그려진 보·거더를 먼저 (거더 표기 ↔ 보 레이어 보)
             other = "beam" if kind == "girder" else "girder"
-            best = _match(t, other, by_kind)
-            cross = best is not None
+            alt = _match(t, other, {other: [x for x in by_kind.get(other, []) if not x.auto]})
+            if alt is not None:
+                best, cross = alt, True
         if best is None and kind == "wall":
             best = _match(t, "masonry", by_kind)
         if best is None:
@@ -311,7 +324,7 @@ def _match(t: TextItem, kind: str, by_kind):
     cands = list(by_kind.get(kind, []))
     for k in ("girder", "beam", "wall", "masonry"):      # shape-recognised members: label may fix the type
         if k != kind:
-            cands += [x for x in by_kind.get(k, []) if x.auto]
+            cands += [x for x in by_kind.get(k, []) if x.auto and not getattr(x, "_under", False)]
     for m in cands:
         if m.curved:
             a = m.arc
@@ -324,7 +337,9 @@ def _match(t: TextItem, kind: str, by_kind):
             d = abs(rr - a["r"])
         else:
             d, tt = dist_point_seg(t.x, t.y, *m.c1, *m.c2)
-            if tt < -0.05 or tt > 1.05:
+            L = max(math.dist(m.c1, m.c2), 1.0)
+            slack = max(0.05, 2.0 * (t.height or 0) / L)     # 표기가 T접합 바로 위에 있어도 (글자 높이 2배까지)
+            if tt < -slack or tt > 1 + slack:
                 continue
             if _ang_diff_deg(t.rot, m.angle) > 10:
                 d += 800.0     # labels are normally written along the member
