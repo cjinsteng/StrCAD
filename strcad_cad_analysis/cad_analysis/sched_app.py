@@ -327,9 +327,9 @@ class ScheduleMixin:
                         self._set_result(st["res"])
                         self._set_dirty(False)
             if fixed:
-                tot = {k: sum(v.get(k, 0) for v in fixed.values()) for k in ("snap", "merge", "split", "col", "horz")}
+                tot = {k: sum(v.get(k, 0) for v in fixed.values()) for k in ("snap", "merge", "join", "split", "col", "horz")}
                 self.log(f"층별 맞춤 저장: 층 {len(fixed)}개 — 절점 맞춤 {tot['snap']} · 합침 {tot['merge']} · "
-                         f"벽 나눔 {tot['split']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
+                         f"보 끝 이음 {tot['join']} · 나눔 {tot['split']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
             rows, _ax = BD.check(stories, up=self.cfg.get("story_up", True), log=self.log)
             self.check_rows, self.check_cur = rows, None
             if self.mode == "result":
@@ -343,7 +343,69 @@ class ScheduleMixin:
         return BD.build(stories, ax, self.sched_entries(), up=opts.get("up", True), copy_down=opts.get("copy_down", True),
                         log=self.log)
 
+    # ---------------------------------------------------------------- 2D / 3D 작업환경 탭 (MIDAS Gen NX 처럼)
+    def _build_view_tabs(self, parent):
+        """도면 화면 위 탭: 📐 2D 도면 | 🧊 3D 모델"""
+        self.view_mode = "2d"
+        self.v3d = None
+        self._v2d_slaves = None
+        bar = tk.Frame(parent, bg="#d9dee7", height=26)
+        bar.pack(fill="x", side="top")
+        self.view_tabbar = bar
+        self._vtabs = {}
+        for key, txt, cmd in (("2d", "  📐 2D 도면  ", self.show_2d), ("3d", "  🧊 3D 모델  ", self.show_3d)):
+            lb = tk.Label(bar, text=txt, bg="#d9dee7", fg="#334155", font=(TH_FAM, 9, "bold"), cursor="hand2",
+                          padx=6, pady=3)
+            lb.pack(side="left", padx=(4 if key == "2d" else 0, 0), pady=(3, 0))
+            lb.bind("<Button-1>", lambda e, c=cmd: c())
+            self._vtabs[key] = lb
+        self._paint_tabs()
+
+    def _paint_tabs(self):
+        for k, lb in getattr(self, "_vtabs", {}).items():
+            on = k == self.view_mode
+            lb.config(bg="white" if on else "#d9dee7", fg="#0f172a" if on else "#475569")
+
+    def _ensure_2d(self):
+        """2D 작업(도면 열기·분석·편집)을 시작하면 2D 탭으로"""
+        if getattr(self, "view_mode", "2d") == "3d":
+            self.show_2d()
+
+    def show_2d(self):
+        if getattr(self, "view_mode", "2d") == "2d":
+            return
+        left = self.view_tabbar.master
+        if self.v3d is not None:
+            self.v3d.pack_forget()
+        for w, info in self._v2d_slaves or []:
+            try:
+                info = {k: v for k, v in info.items() if k != "in"}
+                w.pack(in_=left, **info)
+            except tk.TclError:
+                pass
+        self.view_mode = "2d"
+        self._paint_tabs()
+        self._works_fill()
+        self.redraw()
+
+    def show_3d(self, build=True):
+        if self.v3d is None:
+            if build:
+                self.view_3d()
+            return
+        if self.view_mode == "3d":
+            return
+        left = self.view_tabbar.master
+        self._v2d_slaves = [(w, w.pack_info()) for w in left.pack_slaves() if w is not self.view_tabbar and w is not self.v3d]
+        for w, _i in self._v2d_slaves:
+            w.pack_forget()
+        self.v3d.pack(in_=left, fill="both", expand=True)
+        self.view_mode = "3d"
+        self._paint_tabs()
+        self._works_fill()
+
     def view_3d(self, issues=None):
+        """🧊 3D 모델 — 층별 도면으로 3D 를 만들어 '3D 모델' 탭에 보여줌"""
         from .building_ui import View3D
         if issues is None:
             issues = getattr(self, "check_rows", None) or []
@@ -356,8 +418,80 @@ class ScheduleMixin:
                 self._save_cfg()
                 return self._build3d(stories, o)
             md = self._build3d(stories, opts)
-            View3D(self.root, self, md, stories, rebuild, lambda m: self._save_gen(m, stories), opts, issues=issues)
+            if self.v3d is None:
+                self.v3d = View3D(self.view_tabbar.master, self, md, stories, rebuild,
+                                  lambda m: self._save_gen(m, stories), opts, issues=issues)
+            else:
+                self.v3d.rebuild = rebuild
+                self.v3d.export = lambda m: self._save_gen(m, stories)
+                self.v3d.set_model(md, stories, issues)
+            self.v3d_stories = stories
+            if self.view_mode == "3d":
+                self._works_fill()
+            else:
+                self.show_3d(build=False)
         self._stories_bg(then, "층별 도면 불러오는 중 (3D)…")
+
+    def _v3d_selected(self, v):
+        """3D 에서 선택이 바뀜 → 상태줄"""
+        try:
+            self.status.config(text=f"3D 선택: 요소 {len(v.sel_e)} · 절점 {len(v.sel_n)}")
+        except Exception:       # noqa: BLE001
+            pass
+
+    def _works_rows_3d(self, add):
+        """3D 탭일 때 Works 목록 (MIDAS Gen 처럼 Stories · Nodes · Elements · Properties)"""
+        md = self.v3d.md
+        alle = list(range(len(md.elems)))
+        add("", "W", "Works", info="3D 모델", data={"elems": alle})
+        add("W", "W3:st", "Stories", n=len(md.levels))
+        sid = {s["name"]: s.get("sheet_id") for s in getattr(self, "v3d_stories", []) or []}
+        by_st = {}
+        for k, e in enumerate(md.elems):
+            by_st.setdefault(e["story"], []).append(k)
+        for name, lv in reversed(md.levels):
+            add("W3:st", f"ST3:{name}", f"Base:{name}", None, f"{lv:+.2f} m", len(by_st.get(name, [])),
+                {"elems": by_st.get(name, []), "story": name, "sheet_id": sid.get(name)})
+        add("W", "W3:node", "Nodes", n=len(md.nodes), data={"nodes": list(range(len(md.nodes)))})
+        add("W", "W3:elem", "Elements", n=len(md.elems), data={"elems": alle})
+        groups = (("Beam (거더·보)", "#2563eb", lambda e: e["type"] == "BEAM" and e["kind"] != "column"),
+                  ("Column (기둥)", "#dc2626", lambda e: e["kind"] == "column"),
+                  ("Wall (벽)", "#6b7280", lambda e: e["type"] == "WALL"))
+        for k, (t, c, f) in enumerate(groups):
+            es = [i for i, e in enumerate(md.elems) if f(e)]
+            if es:
+                add("W3:elem", f"EL3:{k}", t, c, n=len(es), data={"elems": es})
+        add("W", "W3:prop", "Properties")
+        add("W3:prop", "W3:sec", "Section", n=len(md.secs))
+        by_sec, by_thk = {}, {}
+        for i, e in enumerate(md.elems):
+            if e["type"] == "BEAM":
+                by_sec.setdefault(e["sec"], []).append(i)
+            else:
+                by_thk.setdefault(e["thk"], []).append(i)
+        for sc in sorted(md.secs.values(), key=lambda s: s["id"]):
+            add("W3:sec", f"SEC3:{sc['id']}", f"{sc['id']} : {sc['name']}", "#16a34a",
+                f"{sc['b']:.0f}×{sc['h']:.0f}", len(by_sec.get(sc["id"], [])), {"elems": by_sec.get(sc["id"], [])})
+        if md.thks:
+            add("W3:prop", "W3:thk", "Thickness", n=len(md.thks))
+            for t in sorted(md.thks):
+                add("W3:thk", f"THK3:{t}", f"{t} : {t} mm", "#6b7280", "", len(by_thk.get(t, [])),
+                    {"elems": by_thk.get(t, [])})
+
+    def _works_stories_2d(self, add, parent="W"):
+        """2D Works 의 Stories — 더블클릭 = 그 층 도면 열기"""
+        try:
+            sts = self._pinfo().get("stories", []) if self.project else []
+        except Exception:       # noqa: BLE001
+            sts = []
+        if not sts:
+            return
+        add(parent, "W:story", "Stories", n=len(sts))
+        for r in sorted(sts, key=lambda r: -float(r.get("level") or 0)):
+            cur = r.get("drawing") is not None and r.get("drawing") == self.db_id
+            add("W:story", f"ST:{r.get('name')}", ("▶ " if cur else "") + f"Base:{r.get('name')}", None,
+                f"{float(r.get('level') or 0):+.2f} m" + ("" if r.get("drawing") is not None else " · 도면 없음"), "",
+                {"story": r.get("name"), "sheet_id": r.get("drawing")})
 
     def export_gen(self):
         """파일 › 내보내기 › GEN(txt): 층별 도면 → 3D → MIDAS Gen 텍스트"""
@@ -390,6 +524,8 @@ class ScheduleMixin:
     def goto_story_member(self, sheet_id, member_ids):
         if sheet_id is None:
             return
+        if getattr(self, "view_mode", "2d") == "3d":
+            self.show_2d()
         if sheet_id != self.db_id:
             if not self._confirm_discard():
                 return
@@ -400,6 +536,7 @@ class ScheduleMixin:
         ms = [m for m in self.res.members if m.id in ids]
         if ms:
             self.select_members(ms)
+        self._works_fill()
 
     # ---------------------------------------------------------------- 층별 일괄 분석
     def open_batch(self):

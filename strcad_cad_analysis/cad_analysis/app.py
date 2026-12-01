@@ -138,10 +138,17 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
   - 검토 전에 '층별 맞춤' 먼저 (맞춘 층은 자동 저장, 부재 비고 '층별 맞춤: …'):
     · 위층 절점(보 끝·벽 끝·기둥) → 아래층 기둥·벽 절점에 맞춤 (300mm 안, 기둥끼리 100mm) · 그 자리에 절점이 있으면 합침
     · 위·아래층 벽 나눔을 같게 (한쪽만 중간에서 나뉘어 있으면 다른 쪽도 같은 자리에서 나눔)
+    · 모든 부재를 절점에서 나눔 (기둥을 지나는 벽은 기둥 절점에서), 지지 안 된 보 끝 → 아래층 기둥·벽까지 늘리거나 줄여 이음
     · 위·아래층엔 있는데 이 층에 없는 기둥·보 → 그 층 DXF 의 그 자리 선으로 다시 인식해 추가
 · ⊕ 기준점 찍기: 층마다 같은 자리(예: X1-Y1 교차 기둥)를 클릭 → 3D·층별 검토가 그 점끼리 층을 맞춤
   (기준점이 없으면 같은 이름 축 → 기둥 위치 겹치기 → 축 범위 순으로 자동 맞춤)
-· 🧊 3D 모델: 층 레벨로 쌓은 3D (왼쪽 끌기 = 끈 방향으로 돌리기 · 오른쪽 끌기 = 옮기기 · 휠 = 확대), 도면의 기둥·벽 = 그 층 → 위층 (MIDAS Story, 옵션 '아래층'),
+· 🧊 3D 모델 = 도면 화면 위 '🧊 3D 모델' 탭 (📐 2D 도면 탭과 오가기, MIDAS Gen NX 처럼)
+  - 왼쪽 끌기 = 돌리기 · 오른쪽 끌기 = 옮기기 · 휠 = 마우스 자리 기준 확대·축소
+  - 클릭 = 요소·절점 선택, Ctrl+클릭 = 더하기, Shift+끌기 = 상자 선택, Esc = 해제, 오른쪽 클릭 = 2D 도면에서 보기
+  - 절점·요소 번호(= MGT 번호) 표시, 위 연두색 칸에 번호 입력 (예: 724 725 3252, 10to20) → 선택·확대
+  - 3D 탭에서 Works = Stories · Nodes · Elements · Section · Thickness (고르면 3D 에서 선택)
+· Works › Stories: 프로젝트 층 목록, 더블클릭 = 그 층 도면 열기 (▶ = 지금 도면)
+  3D 모델:, 도면의 기둥·벽 = 그 층 → 위층 (MIDAS Story, 옵션 '아래층'),
   도면 없는 아래층은 위 도면 기둥·벽을 이어 내림 → 📄 GEN(txt) 내보내기 = MIDAS Gen MGT
   (*NODE *ELEMENT *SECTION *THICKNESS *STORY *REBAR-BEAM *REBAR-COLUMN, 단위 KN·M, 원점 = 축 가장 왼쪽·아래 교점)
 
@@ -390,6 +397,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         pw.add(left, weight=4)
         pw.add(right, weight=1)
 
+        self._build_view_tabs(left)                         # 📐 2D 도면 | 🧊 3D 모델 탭
         self.cv = tk.Canvas(left, bg=BG, highlightthickness=0, cursor="crosshair")
         self.cv.pack(fill="both", expand=True)
         bar = ttk.Frame(left)
@@ -997,6 +1005,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.load_path(path)
 
     def load_path(self, path):
+        self._ensure_2d()
         self.log_txt.delete("1.0", "end")
         self.log(f"열기: {path}")
 
@@ -1029,6 +1038,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._run_bg(work, done, "도면 읽는 중…")
 
     def back_to_preview(self):
+        self._ensure_2d()
         if self.mode == "preview":
             return
         if self.mode == "stage":
@@ -1082,6 +1092,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         return "layer_memory_arch" if (kind or self.analysis_kind) == "arch" else "layer_memory"
 
     def start_analysis(self, kind):
+        self._ensure_2d()
         if self.busy:
             return
         if self.dd is None:
@@ -1314,6 +1325,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._run_bg(work, done, ("건축도면" if kind == "arch" else "구조도면") + " 1차 분석 중…")
 
     def _set_result(self, res, keep_cs=False):
+        self._ensure_2d()
         self._stage_close()
         self.res = res
         self.analysis_kind = getattr(res, "kind", "struct") or "struct"
@@ -1621,6 +1633,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         DbDialog(self.root, self._open_db_id)
 
     def _open_db_id(self, aid):
+        self._ensure_2d()
         try:
             name, res, cs = db.load(aid)
         except Exception as e:      # noqa: BLE001
@@ -2170,6 +2183,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         return bool(self.member_mode.get()) and self.mode == "result" and self._tab_key() in ("struct", "arch")
 
     def toggle_member(self, on=None):
+        self._ensure_2d()
         on = (not self.member_mode.get()) if on is None else on
         if on and self.mode != "result":
             messagebox.showinfo("Member", "분석이 끝난 결과(③ 노드·중심선 생성 후)나 DB에서 불러온 도면에서 편집합니다.",

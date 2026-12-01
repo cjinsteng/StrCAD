@@ -653,6 +653,44 @@ def _seg_x(a1, a2, b1, b2):
     return t, u, a1[0] + dx1 * t, a1[1] + dy1 * t
 
 
+def cols_on_walls(res: AnalysisResult, tol=30.0, end_gap=150.0, log=None):
+    """벽 중심선이 기둥 중심을 지나가면 그 기둥 절점을 벽에 걸어 둠(m.inner) → split_all 에서 기둥마다 벽이 나뉨.
+    (기둥이 벽 중심에서 tol 넘게 벗어나 있으면 건드리지 않음 — 기둥 위치를 옮기지 않게)"""
+    cols = [m for m in res.members if m.kind == "column" and m.node in res.nodes]
+    n = 0
+    for w in res.members:
+        if w.kind not in ("wall", "masonry") or w.curved or w.n1 not in res.nodes or w.n2 not in res.nodes:
+            continue
+        a, b = res.nodes[w.n1].xy, res.nodes[w.n2].xy
+        L = math.dist(a, b)
+        if L < 2 * end_gap:
+            continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        have = {w.n1, w.n2} | {i[0] for i in w.inner}
+        x0, x1 = min(a[0], b[0]) - tol, max(a[0], b[0]) + tol
+        y0, y1 = min(a[1], b[1]) - tol, max(a[1], b[1]) + tol
+        for c in cols:
+            if c.node in have:
+                continue
+            p = res.nodes[c.node].xy
+            if not (x0 <= p[0] <= x1 and y0 <= p[1] <= y1):
+                continue
+            t = (p[0] - a[0]) * ux + (p[1] - a[1]) * uy
+            if t < end_gap or t > L - end_gap or abs((p[0] - a[0]) * uy - (p[1] - a[1]) * ux) > tol:
+                continue
+            if host_of(res, c.node)[0] is not None:
+                continue
+            w.inner.append([c.node, t / L])
+            have.add(c.node)
+            n += 1
+        w.inner.sort(key=lambda i: i[1])
+    if n:
+        sync_all(res)
+    if log and n:
+        log(f"기둥 위를 지나는 벽: 기둥 절점 {n}곳에서 나눔")
+    return n
+
+
 def split_all(res: AnalysisResult, log=None, tol=50.0):
     """선부재가 지나가는 모든 절점에서 부재를 나눔.
     1) 서로 가로지르는 선부재(X자, 절점 없음) → 교점에 절점을 만들고 양쪽에 걸어 둠

@@ -1371,6 +1371,7 @@ class StageMixin:
         self.load_path(path)
 
     def open_blank(self):
+        self._ensure_2d()
         self.new_field_sheet(mode="blank", struct=True)
 
     def open_pdf(self):

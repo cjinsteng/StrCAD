@@ -82,6 +82,10 @@ class WorksMixin:
         def add(parent, iid, text, color=None, info="", n="", data=None):
             rows.append((parent, iid, text, color, (info, n), data))
 
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None and self.v3d.md:
+            self._works_rows_3d(add)
+            return rows
+
         if self.mode == "stage" and self.st:
             pools = self._st_pools()
             items = {}
@@ -108,6 +112,7 @@ class WorksMixin:
         if self.mode == "result" and self.res:
             ms = list(self.members)
             add("", "W", "Works", info=self.res.kind == "arch" and "건축" or "구조", data={"members": ms})
+            self._works_stories_2d(add)
             add("W", "W:node", "절점 Nodes", n=len(self.res.nodes))
             add("W", "W:elem", "부재 Elements", n=len(ms), data={"members": ms})
             items = {}
@@ -128,6 +133,11 @@ class WorksMixin:
                             f"{sl['area']:.1f}㎡")
             self._works_axes(add, getattr(self.res, "axes", []))
             self._works_sections(add, items, KINDS)
+        if not rows and getattr(self, "project", None):
+            add("", "W", "Works", info="프로젝트")
+            self._works_stories_2d(add)
+            if len(rows) == 1:
+                rows.clear()
         return rows
 
     def _works_kinds(self, add, items, order):
@@ -220,8 +230,21 @@ class WorksMixin:
                     out.append(m)
         return out
 
+    def _works_3d_sel(self, tv):
+        es, ns = [], []
+        for iid in tv.selection():
+            d = self._wmap.get(iid) or {}
+            es += d.get("elems", [])
+            ns += d.get("nodes", [])
+        return es, ns
+
     def _works_select(self, tv, focus=False):
         if self._wsync or time.time() < getattr(self, "_wskip_until", 0):
+            return
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None:
+            es, ns = self._works_3d_sel(tv)
+            if es or ns or not tv.selection():
+                self.v3d.select(es, ns if len(ns) < 20000 else [], add=False, focus=focus)
             return
         ms = self._works_members(tv)
         if self.mode == "stage" and self.st:
@@ -301,6 +324,16 @@ class WorksMixin:
         if iid and iid not in tv.selection():
             tv.selection_set(iid)
         d = self._wmap.get(iid) or {}
+        if "story" in d:                       # Stories › 층 더블클릭 = 그 층 도면 열기
+            if d.get("sheet_id") is None:
+                self.status.config(text=f"층 {d['story']}: 연결된 도면이 없습니다 — 층 정보(Story) › Tracing Drawing")
+            else:
+                self.goto_story_member(d["sheet_id"], [])
+                self._works_fill()
+            return "break"
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None:
+            self._works_select(tv, focus=True)
+            return "break"
         if d.get("axes"):
             a = d["axes"][0]
             W, H = self.cv.winfo_width(), self.cv.winfo_height()
