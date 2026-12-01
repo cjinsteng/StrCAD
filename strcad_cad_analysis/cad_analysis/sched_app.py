@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
 
 from . import db
@@ -245,8 +246,8 @@ class ScheduleMixin:
             MatchWindow(self.root, self, rows, SL.unused(es, rows, story), story, self.db_name)
 
     # ---------------------------------------------------------------- 층별 부재검토 · 3D · GEN
-    def _stories_bg(self, then, msg):
-        """층별 도면을 불러와(백그라운드) then(stories) 호출"""
+    def _stories_bg(self, then, msg, extra=None):
+        """층별 도면을 불러와(백그라운드) then(stories) 호출 — extra(stories) 가 있으면 백그라운드에서 이어서 실행"""
         from . import building as BD
         if not self.project:
             messagebox.showinfo("층별", "프로젝트와 층 정보(Story)가 필요합니다 — 🏢 층 정보에서 층과 Tracing Drawing 을 정하세요.",
@@ -259,11 +260,15 @@ class ScheduleMixin:
             return
         if self.res is not None and self.db_id is None and self.mode == "result":
             self.log("지금 도면은 저장 전이라 층별 검토에 들어가지 않습니다 (Ctrl+S 후 Story 에서 연결).")
-        cur = (self.db_id, self.res) if self.res is not None and self.mode == "result" else None
+        import copy as _copy
+        cur = (self.db_id, _copy.deepcopy(self.res)) if self.res is not None and self.mode == "result" else None
         logs = []
 
         def work():
-            return BD.load_stories(self.project, info, current=cur, log=logs.append)
+            st = BD.load_stories(self.project, info, current=cur, log=logs.append)
+            if extra is not None:
+                extra(st, logs.append)
+            return st
 
         def done(stories):
             for m in logs:
@@ -271,21 +276,65 @@ class ScheduleMixin:
             then(stories)
         self._run_bg(work, done, msg)
 
-    def story_check(self):
+    def _sub_loader(self):
+        """층 도면의 원본 DXF 영역 불러오기 (층별 맞춤에서 빠진 부재 다시 찾기용, 파일별 캐시)"""
+        from .dxf_loader import load_drawing
+        from .region import crop
+        cache = {}
+        cur_path = getattr(self.dd, "path", None) if self.dd is not None else None
+        cur_dd = self.dd
+
+        def load(res):
+            path, rect = getattr(res, "source_file", None), getattr(res, "region", None)
+            if not path or not rect or not os.path.exists(path) or not path.lower().endswith(".dxf"):
+                return None
+            try:
+                if path == cur_path and cur_dd is not None:
+                    dd = cur_dd
+                else:
+                    if path not in cache:
+                        cache[path] = load_drawing(path, progress=lambda *a: None)
+                    dd = cache[path]
+                return crop(dd, tuple(rect))
+            except Exception:       # noqa: BLE001
+                return None
+        return load
+
+    def story_check(self, fix=None):
+        """층별 부재검토 — 먼저 층별 맞춤(위·아래층과 비교해 각 층 도면에 맞춰 추가 분석) → 맞춘 층은 저장 → 검토"""
         from . import building as BD
         from .building_ui import StoryCheckWindow
+        if fix is None:
+            fix = self.cfg.get("story_fix", True)
+        loader = self._sub_loader()
+        fixed = {}
+
+        def extra(stories, log):
+            ax = BD.align(stories, log=log)
+            if fix:
+                fixed.update(BD.reconcile(stories, ax, load_sub=loader, log=log))
 
         def then(stories):
             if not any(s["res"] is not None for s in stories):
                 messagebox.showinfo("층별 부재검토", "층에 연결된 도면이 없습니다 — Story 의 Tracing Drawing 을 고르세요.",
                                     parent=self.root)
                 return
+            for st in stories:                     # 맞춘 층 도면 저장
+                if st["res"] is not None and st["sheet_id"] in fixed:
+                    db.save(st["res"], None, st["sheet_name"] or f"{st['name']} 구조평면도", st["sheet_id"],
+                            project=self.project)
+                    if st["sheet_id"] == self.db_id and self.mode == "result":
+                        self._set_result(st["res"])
+                        self._set_dirty(False)
+            if fixed:
+                tot = {k: sum(v[k] for v in fixed.values()) for k in ("snap", "col", "horz")}
+                self.log(f"층별 맞춤 저장: 층 {len(fixed)}개 — 기둥 위치 {tot['snap']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
             rows, _ax = BD.check(stories, up=self.cfg.get("story_up", True), log=self.log)
             self.check_rows, self.check_cur = rows, None
             if self.mode == "result":
                 self.redraw()
-            StoryCheckWindow(self.root, self, rows, stories, self.story_check)
-        self._stories_bg(then, "층별 도면 불러오는 중…")
+            StoryCheckWindow(self.root, self, rows, stories, self.story_check, fixed=fixed)
+        self._stories_bg(then, "층별 맞춤 + 부재검토 중…", extra=extra)
 
     def _build3d(self, stories, opts):
         from . import building as BD
@@ -478,6 +527,81 @@ class ScheduleMixin:
             cv.create_text(p[0] + 8, p[1] + 13, anchor="w", text=f"🏢 {st}", fill="white", font=(TH_FAM, 11, "bold"))
 
     # ---------------------------------------------------------------- 층별 검토 오류 — 도면(2D) 위 표시
+    # ------------------------------------------------------------------ 층 기준점
+    def pick_ref_point(self):
+        """⊕ 기준점 찍기 — 지금 층 도면에서 층마다 같은 자리(예: X1-Y1 기둥 중심)를 찍으면 3D·층별 검토에서 그 점끼리 맞춤"""
+        if self.mode != "result" or self.res is None:
+            messagebox.showinfo("기준점", "층 도면(분석 결과)을 먼저 여세요.", parent=self.root)
+            return
+        if self.db_id is None:
+            messagebox.showinfo("기준점", "도면을 먼저 저장(Ctrl+S)한 뒤 기준점을 찍으세요.", parent=self.root)
+            return
+        self._pick_ref = True
+        self.cv.config(cursor="crosshair")
+        self.status.config(text="⊕ 기준점: 층마다 같은 자리(예: X1-Y1 교차 기둥)를 클릭 — 가까운 절점에 붙음 · Esc 취소")
+        self.root.bind("<Escape>", lambda e: self._ref_done(), add="+")
+
+    def _ref_done(self):
+        self._pick_ref = False
+        try:
+            self.cv.config(cursor="")
+        except tk.TclError:
+            pass
+
+    def _ref_click(self, e):
+        """_b1_down 에서 부름 — 클릭 자리(가까운 절점) → project_info['ref_points'][sheet_id]"""
+        from . import topology as TP
+        x, y = self.s2w(e.x, e.y)
+        tol = 25.0 / max(self.s, 1e-9)
+        nid = TP.find_node(self.res, x, y, max(tol, 50.0))
+        if nid is not None:
+            n = self.res.nodes[nid]
+            x, y = n.x, n.y
+        self._ref_done()
+        self._ref_cache = {}
+        info = self._pinfo()
+        info.setdefault("ref_points", {})[str(self.db_id)] = [round(x, 1), round(y, 1)]
+        self._pinfo_save(info)
+        nm = self._story_name_of(self.db_id)
+        self.log(f"⊕ 기준점 저장: {nm or self.db_name} ({x:,.0f}, {y:,.0f}) — 다른 층에서도 같은 자리를 찍으세요")
+        self.status.config(text=f"기준점 저장 ({x:,.0f}, {y:,.0f}) — 층마다 같은 자리를 찍으면 3D·층별 검토가 그 점으로 맞춰짐")
+        self.redraw()
+
+    def clear_ref_point(self):
+        if self.db_id is None:
+            return
+        info = self._pinfo()
+        if (info.get("ref_points") or {}).pop(str(self.db_id), None) is not None:
+            self._pinfo_save(info)
+            self._ref_cache = {}
+            self.log("기준점 지움")
+            self.redraw()
+
+    def _story_name_of(self, sheet_id):
+        try:
+            for r in self._pinfo().get("stories", []):
+                if r.get("drawing") == sheet_id:
+                    return r.get("name")
+        except Exception:       # noqa: BLE001
+            pass
+        return None
+
+    def _draw_ref_point(self):
+        if self.db_id is None or self.mode != "result":
+            return
+        pt = (getattr(self, "_ref_cache", {}) or {}).get(self.db_id, "?")
+        if pt == "?":
+            pt = (self._pinfo().get("ref_points") or {}).get(str(self.db_id))
+            self._ref_cache = {self.db_id: pt}
+        if not pt:
+            return
+        sx, sy = self.w2s(pt[0], pt[1])
+        cv, c = self.cv, "#db2777"
+        cv.create_line(sx - 22, sy, sx + 22, sy, fill=c, width=2, tags=("ref",))
+        cv.create_line(sx, sy - 22, sx, sy + 22, fill=c, width=2, tags=("ref",))
+        cv.create_oval(sx - 9, sy - 9, sx + 9, sy + 9, outline=c, width=2, tags=("ref",))
+        cv.create_text(sx + 12, sy - 14, text="⊕ 기준점", anchor="w", fill=c, font=(TH_FAM, 9, "bold"), tags=("ref",))
+
     def _draw_check_marks(self):
         """지금 도면(층)의 층별 검토 오류를 도면 위에 동그라미로 (빨강 = 오류, 주황 = 주의, 회색 = 참고)"""
         rows = getattr(self, "check_rows", None)

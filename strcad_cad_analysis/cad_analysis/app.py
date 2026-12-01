@@ -133,7 +133,11 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
 · 🔍 층별 부재검토 (층 정보 창 · 일람표 분석 탭): 층별 도면을 축 이름으로 맞춰 위치를 'L-2', 'I (3~4)' 처럼 표시
   - 아래층 기둥·벽 없음(불연속, 벽/보 위 기둥) · 위 기둥이 더 큼 · 기둥 중심 어긋남 · 아래 벽이 덜 받침 · 지지 안 된 보 끝 · _Listcheck · 이름 없음 · 축 간격 차이
   - 더블클릭 = 그 층 도면을 열고 부재 선택 → 고친 뒤 Ctrl+S → ↻ 다시 검토
-· 🧊 3D 모델: 층 레벨로 쌓은 3D (돌리기·옮기기·확대), 도면의 기둥·벽 = 그 층 → 위층 (MIDAS Story, 옵션 '아래층'),
+  - 검토 전에 '층별 맞춤' 먼저: 위·아래층과 살짝 어긋난 기둥 → 위·아래층 위치로, 위·아래층엔 있는데 이 층에 없는 기둥·보
+    → 그 층 DXF 의 그 자리 선으로 다시 인식해 추가 (맞춘 층은 자동 저장, 부재 비고 '층별 맞춤: …')
+· ⊕ 기준점 찍기: 층마다 같은 자리(예: X1-Y1 교차 기둥)를 클릭 → 3D·층별 검토가 그 점끼리 층을 맞춤
+  (기준점이 없으면 같은 이름 축 → 기둥 위치 겹치기 → 축 범위 순으로 자동 맞춤)
+· 🧊 3D 모델: 층 레벨로 쌓은 3D (왼쪽 끌기 = 끈 방향으로 돌리기 · 오른쪽 끌기 = 옮기기 · 휠 = 확대), 도면의 기둥·벽 = 그 층 → 위층 (MIDAS Story, 옵션 '아래층'),
   도면 없는 아래층은 위 도면 기둥·벽을 이어 내림 → 📄 GEN(txt) 내보내기 = MIDAS Gen MGT
   (*NODE *ELEMENT *SECTION *THICKNESS *STORY *REBAR-BEAM *REBAR-COLUMN, 단위 KN·M, 원점 = 축 가장 왼쪽·아래 교점)
 
@@ -586,7 +590,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "📥\n일람표\n가져오기", self.import_schedule, 7, accent=True)
         g = self._grp(p, "층")
         self._big(g, "⏩\n층별\n일괄 분석", self.open_batch, 7, accent=True)
-        self._big(g, "🧊\n3D", self.view_3d, 4)
+        sm = ttk.Frame(g)                                  # 좁은 화면에서도 보이게 작은 버튼 세로로
+        sm.pack(side="left", padx=2, fill="y")
+        for t, c in (("⊕ 기준점 찍기", self.pick_ref_point), ("🔍 층별 부재검토", self.story_check), ("🧊 3D 모델", self.view_3d)):
+            ttk.Button(sm, text=t, command=c, width=13).pack(fill="x", pady=1)
         g = self._grp(p, "AI 검토 모델")
         self._big(g, "🤖\nAI 검토\n실행", self.ai_review, 7)
         opt = ttk.Frame(g)
@@ -656,6 +663,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         g = self._grp(p, "층")
         self._big(g, "🏢\n층 정보\n(Story)", self.open_story, 8)
         self._big(g, "⏩\n층별\n일괄 분석", self.open_batch, 7, accent=True)
+        self._big(g, "⊕\n기준점\n찍기", self.pick_ref_point, 6)
         self._big(g, "🔍\n층별\n부재검토", self.story_check, 7)
         self._big(g, "🧊\n3D\n모델", self.view_3d, 6)
         g = self._grp(p, "안내")
@@ -1869,6 +1877,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             cv.create_text(sx + 46 * math.cos(r), sy - 46 * math.sin(r), text="X", fill="#e11d48")
             cv.create_text(sx - 46 * math.sin(r), sy - 46 * math.cos(r), text="Y", fill="#16a34a")
         self._draw_check_marks()
+        self._draw_ref_point()
         self._draw_selection()
         self._draw_snap()
 
@@ -2185,6 +2194,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         if self.mode != "result":
             return
+        if getattr(self, "_pick_ref", False):              # ⊕ 기준점 찍기
+            self._press = None
+            self._ref_swallow = True
+            self._ref_click(e)
+            return
         if self._active_tool() == "select" and not self._survey_tab():
             nid = None if e.state & 0x1 else self._grip_hit(e.x, e.y)   # 끝점(□) 잡기 = 노드 이동 (Shift = 상자 빼기)
             if nid is not None:
@@ -2277,6 +2291,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         p = self._press
         self._press = None
+        if getattr(self, "_ref_swallow", False):            # 기준점 찍은 클릭은 선택으로 안 넘김
+            self._ref_swallow = False
+            return
         if self._box:
             if self._res_box_finish(e):
                 return

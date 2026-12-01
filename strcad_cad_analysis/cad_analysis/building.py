@@ -25,7 +25,8 @@ def load_stories(project, info, current=None, log=print):
     out = []
     for r in info.get("stories", []):
         st = {"name": r.get("name", ""), "level": float(r.get("level") or 0.0), "diaphragm": r.get("diaphragm", True),
-              "sheet_id": r.get("drawing"), "sheet_name": r.get("drawing_name", ""), "res": None}
+              "sheet_id": r.get("drawing"), "sheet_name": r.get("drawing_name", ""), "res": None,
+              "ref_pt": (info.get("ref_points") or {}).get(str(r.get("drawing")))}
         if st["sheet_id"] is not None:
             if current and current[0] == st["sheet_id"] and current[1] is not None:
                 st["res"] = current[1]
@@ -56,28 +57,101 @@ def _axes_pos(res):
     return vx, hy
 
 
+def _cloud(st):
+    """맞춤용 점 — 기둥 중심 (기둥이 적으면 절점도)"""
+    res = st["res"]
+    pts = [m.center for m in res.members if m.kind == "column"]
+    if len(pts) < 8:
+        pts += [n.xy for n in list(res.nodes.values())[:400]]
+    return pts
+
+
+def _score(ref_pts, pts, dx, dy, tol=300.0):
+    """평행이동 (dx, dy) 했을 때 기준 점과 맞는 점 수"""
+    grid = defaultdict(list)
+    for x, y in ref_pts:
+        grid[(int(x // 1000), int(y // 1000))].append((x, y))
+    n = 0
+    for x, y in pts:
+        x, y = x + dx, y + dy
+        gx, gy = int(x // 1000), int(y // 1000)
+        hit = False
+        for i in (-1, 0, 1):
+            for j in (-1, 0, 1):
+                for q in grid.get((gx + i, gy + j), ()):
+                    if abs(q[0] - x) <= tol and abs(q[1] - y) <= tol:
+                        hit = True
+                        break
+                if hit:
+                    break
+            if hit:
+                break
+        n += hit
+    return n
+
+
+def _vote(ref_pts, pts):
+    """점 구름끼리 가장 많이 겹치는 평행이동 (50mm 칸 투표)"""
+    if not ref_pts or not pts:
+        return None
+    import random
+    rnd = random.Random(7)
+    a = pts if len(pts) <= 120 else rnd.sample(pts, 120)
+    b = ref_pts if len(ref_pts) <= 600 else rnd.sample(ref_pts, 600)
+    votes = defaultdict(int)
+    for x, y in a:
+        for qx, qy in b:
+            votes[(round((qx - x) / 50), round((qy - y) / 50))] += 1
+    (kx, ky), _n = max(votes.items(), key=lambda kv: kv[1])
+    return kx * 50.0, ky * 50.0
+
+
 def align(stories, log=print):
-    """기준 도면(축이 가장 많은 도면)에 맞춘 평행이동 (dx, dy) 를 st["shift"] 에, 기준 축을 반환."""
+    """층 도면들을 한 좌표로 맞춤 → st["shift"] = (dx, dy), 기준 축 반환.
+    후보: ① 사용자가 찍은 기준점 ② 같은 이름 축 ③ 기둥 점 구름 맞추기 ④ 축 범위 왼쪽 아래 — 기둥이 가장 많이 맞는 것 (①은 항상 우선)"""
     have = [s for s in stories if s["res"] is not None]
     if not have:
         return None
-    ref = max(have, key=lambda s: len(getattr(s["res"], "axes", None) or []))
+    ref = max(have, key=lambda s: (s.get("ref_pt") is not None,
+                                   sum(1 for m in s["res"].members if m.kind == "column")))
     rvx, rhy = _axes_pos(ref["res"])
+    rpts = _cloud(ref)
     for s in have:
         if s is ref:
             s["shift"] = (0.0, 0.0)
-            s["shift_note"] = "기준 도면"
+            s["shift_note"] = "기준 도면" + (" (기준점)" if s.get("ref_pt") else "")
             continue
+        pts = _cloud(s)
+        cands = []
+        if s.get("ref_pt") and ref.get("ref_pt"):
+            cands.append(("기준점", ref["ref_pt"][0] - s["ref_pt"][0], ref["ref_pt"][1] - s["ref_pt"][1]))
         vx, hy = _axes_pos(s["res"])
         dxs = sorted(rvx[n] - vx[n] for n in vx if n in rvx)
         dys = sorted(rhy[n] - hy[n] for n in hy if n in rhy)
-        dx = dxs[len(dxs) // 2] if dxs else 0.0
-        dy = dys[len(dys) // 2] if dys else 0.0
+        v = _vote(rpts, pts)
+        if dxs or dys:
+            cands.append(("같은 이름 축", dxs[len(dxs) // 2] if dxs else (v[0] if v else 0.0),
+                          dys[len(dys) // 2] if dys else (v[1] if v else 0.0)))
+        if v:
+            # 투표 결과를 맞은 점들 평균으로 다듬기
+            cands.append(("기둥 위치 맞추기", v[0], v[1]))
+        if rvx and rhy and vx and hy:
+            cands.append(("축 범위", min(rvx.values()) - min(vx.values()), min(rhy.values()) - min(hy.values())))
+        if not cands:
+            cands.append(("그대로", 0.0, 0.0))
+        scored = [(_score(rpts, pts, dx, dy), how, dx, dy) for how, dx, dy in cands]
+        if cands[0][0] == "기준점":
+            best = scored[0]
+        else:
+            best = max(scored, key=lambda t: (t[0], t[1] == "같은 이름 축"))
+        n, how, dx, dy = best
         s["shift"] = (dx, dy)
-        s["shift_note"] = (f"축 {len(dxs)}+{len(dys)}개로 맞춤 (dx {dx:,.0f}, dy {dy:,.0f})" if dxs or dys
-                           else "같은 이름 축이 없어 그대로 겹침")
-        if not (dxs or dys):
-            log(f"층 {s['name']}: 기준 도면과 같은 이름의 축이 없습니다 — 좌표 그대로 겹쳐 봅니다.")
+        s["shift_match"] = (n, len(pts))
+        last = how[-1]
+        ro = "으로" if ("가" <= last <= "힣" and (ord(last) - 0xAC00) % 28 not in (0, 8)) else "로"
+        s["shift_note"] = f"{how}{ro} 맞춤 (dx {dx:,.0f}, dy {dy:,.0f}) · 기둥 {n}/{len(pts)}개 겹침"
+        if n < 0.3 * max(len(pts), 1) and how != "기준점":
+            log(f"층 {s['name']}: 다른 층과 겹치는 기둥이 적습니다 ({n}/{len(pts)}) — '📍 기준점 찍기' 로 층마다 같은 점을 찍어 주세요.")
     return {"ref": ref, "vx": rvx, "hy": rhy}
 
 
@@ -277,6 +351,107 @@ def check(stories, up=True, log=print):
     log(f"층별 부재검토: 층 {len(stories)}개 (도면 {len(have)}개) — 오류 {sum(r['level'] == '오류' for r in rows)} · "
         f"주의 {sum(r['level'] == '주의' for r in rows)} · 참고 {sum(r['level'] == '참고' for r in rows)}")
     return rows, ax
+
+
+def reconcile(stories, ax, load_sub=None, snap_tol=60.0, log=print):
+    """층별 맞춤 (층별 검토 전에) — 이미 분석된 층들을 서로 비교해 각 층 도면에 맞춰 추가 분석.
+    ① 위·아래층 기둥과 snap_tol 안으로 살짝 어긋난 기둥 → 위·아래층 위치로 맞춤
+    ② 위·아래층에는 있는데 이 층에 없는 기둥·보 → 이 층 DXF 의 그 자리 선만으로 다시 인식, 찾으면 추가
+    load_sub(res) → 그 층 DXF 영역 (DrawingData) 또는 None.   → {sheet_id: {"snap": n, "col": n, "horz": n}}"""
+    from . import staged as ST
+    from . import topology as TP
+    have = [s for s in stories if s["res"] is not None]
+    out = {}
+    for k, s in enumerate(have):
+        res = s["res"]
+        nb = ([have[k - 1]] if k > 0 else []) + ([have[k + 1]] if k + 1 < len(have) else [])
+        if not nb:
+            continue
+        dx, dy = s.get("shift", (0.0, 0.0))
+        cnt = {"snap": 0, "col": 0, "horz": 0}
+        # ① 기둥 위치 맞춤
+        nb_cols = [[T(o, m.center) for m in o["res"].members if m.kind == "column"] for o in nb]
+        for m in [m for m in res.members if m.kind == "column" and m.node is not None]:
+            c = T(s, m.center)
+            tg = []
+            for pts in nb_cols:
+                q = min(pts, key=lambda q: math.dist(q, c), default=None)
+                if q is not None and math.dist(q, c) <= 150:
+                    tg.append(q)
+            if len(tg) != len(nb) or (len(tg) == 2 and math.dist(tg[0], tg[1]) > snap_tol):
+                continue
+            tx, ty = sum(q[0] for q in tg) / len(tg), sum(q[1] for q in tg) / len(tg)
+            d = math.dist((tx, ty), c)
+            if 5.0 < d <= snap_tol:
+                TP.move_node(res, m.node, tx - dx, ty - dy)
+                m.notes.append(f"층별 맞춤: 위·아래층 기둥 위치로 {d:.0f}mm 옮김")
+                cnt["snap"] += 1
+        # ② 위·아래층에는 있는데 이 층에 없는 부재 → 다시 인식
+        if 0 < k < len(have) - 1 and load_sub is not None:
+            lo, hi = have[k - 1], have[k + 1]
+            cl = [T(lo, m.center) for m in lo["res"].members if m.kind == "column"]
+            cs = [T(s, m.center) for m in res.members if m.kind == "column"]
+            miss_c = []
+            for m in hi["res"].members:
+                if m.kind != "column":
+                    continue
+                c = T(hi, m.center)
+                tol = max(300.0, max(m.b, m.h) / 2)
+                if any(math.dist(c, q) <= tol for q in cl) and not any(math.dist(c, q) <= tol for q in cs):
+                    miss_c.append((c, m))
+            ih, il, isx = _hz_index(hi), _hz_index(lo), _hz_index(s)
+            miss_h = [(o, off, t0, t1, mb) for lst in il.values() for (o, off, t0, t1, mb) in lst
+                      if _hz_has(ih, o, off, t0, t1) and not _hz_has(isx, o, off, t0, t1)]
+            if miss_c or miss_h:
+                sub = load_sub(res)
+                if sub is None:
+                    log(f"층 {s['name']}: DXF(원본)를 찾지 못해 빠진 부재 다시 찾기를 건너뜀")
+                else:
+                    roles = dict(getattr(res, "layer_roles", None) or {})
+                    style = getattr(res, "src_type", "") or "dxf"
+                    quiet = lambda *a: None   # noqa: E731
+                    for c, mh in miss_c:
+                        x, y = c[0] - dx, c[1] - dy
+                        r = max(mh.b, mh.h) / 2 + 500
+                        got = ST.rerecognize(sub, roles, (x - r, y - r, x + r, y + r), ["column"], style, log=quiet)
+                        got = [g for g in got if g.kind == "column" and math.dist(g.center, (x, y)) <= 400]
+                        if not got:
+                            continue
+                        g = min(got, key=lambda g: math.dist(g.center, (x, y)))
+                        nm = TP.add_column(res, g.center[0], g.center[1], g.b, g.h, g.angle, 300.0,
+                                           name=(mh.name or "").replace(SL.LC, ""))
+                        if nm is not None:
+                            nm.notes.append(f"층별 맞춤: 위·아래층({hi['name']}·{lo['name']})에 있는 기둥 자리에서 다시 찾음")
+                            cnt["col"] += 1
+                    verts = [m for m in res.members if m.kind in VERT]
+                    horz = [m for m in res.members if m.kind in HORZ]
+                    for (o, off, t0, t1, mb) in miss_h:
+                        w = max(mb.width, 300.0)
+                        if o == "h":
+                            area = (t0 - dx, off - dy - w - 300, t1 - dx, off - dy + w + 300)
+                            a, b = (t0 - dx, off - dy), (t1 - dx, off - dy)
+                        else:
+                            area = (off - dx - w - 300, t0 - dy, off - dx + w + 300, t1 - dy)
+                            a, b = (off - dx, t0 - dy), (off - dx, t1 - dy)
+                        got = ST.rerecognize(sub, roles, area, ["girder", "beam"], style, log=quiet,
+                                             horizontal_ctx={"verts": verts, "horz": horz})
+                        L = math.dist(a, b)
+                        ok = [g for g in got if g.kind in HORZ and not g.curved and
+                              _near_seg(a, b, ((g.p1[0] + g.p2[0]) / 2, (g.p1[1] + g.p2[1]) / 2), w) and
+                              g.length_cc >= 0.3 * L]
+                        if not ok:
+                            continue
+                        width = max(ok, key=lambda g: g.length_cc).width
+                        n1 = TP.resolve_point(res, a[0], a[1], 300.0)
+                        n2 = TP.resolve_point(res, b[0], b[1], 300.0)
+                        nm = TP.add_linear(res, mb.kind, n1, n2, width, name=(mb.name or "").replace(SL.LC, ""))
+                        if nm is not None:
+                            nm.notes.append(f"층별 맞춤: 위·아래층에 있는 {SL.KO.get(mb.kind, '보')} 자리에서 다시 찾음")
+                            cnt["horz"] += 1
+        if any(cnt.values()):
+            out[s["sheet_id"]] = cnt
+            log(f"층 {s['name']} 맞춤: 기둥 위치 {cnt['snap']}개 · 다시 찾은 기둥 {cnt['col']}개 · 보 {cnt['horz']}개")
+    return out
 
 
 def _hz_index(st):

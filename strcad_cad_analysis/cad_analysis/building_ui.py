@@ -15,7 +15,7 @@ class StoryCheckWindow(tk.Toplevel):
     COLS = (("story", "층", 60), ("level", "구분", 50), ("loc", "위치 (축)", 230), ("kind", "종류", 50),
             ("n", "개수", 45), ("msg", "내용", 560))
 
-    def __init__(self, master, app, rows, stories, rerun):
+    def __init__(self, master, app, rows, stories, rerun, fixed=None):
         super().__init__(master)
         self.app, self.rows, self.rerun = app, rows, rerun
         self.title("층별 부재검토 — 중심축 기준")
@@ -39,7 +39,10 @@ class StoryCheckWindow(tk.Toplevel):
         ttk.Button(top, text="🧊 3D에서 오류 보기", command=lambda: app.view_3d(issues=self.rows)).pack(side="left")
         self.mark = tk.BooleanVar(value=app.cfg.get("show_check", True))
         ttk.Checkbutton(top, text="도면(2D)에 오류 표시", variable=self.mark, command=self._mark).pack(side="left", padx=8)
-        ttk.Label(top, text="클릭 = 지금 도면이면 그 자리로 · 더블클릭 = 그 층 도면 열기 (고친 뒤 Ctrl+S → 다시 검토)",
+        self.fix = tk.BooleanVar(value=app.cfg.get("story_fix", True))
+        ttk.Checkbutton(top, text="검토 전 층별 맞춤(추가 분석)", variable=self.fix, command=self._fix).pack(side="left")
+        ttk.Button(top, text="⊕ 기준점 찍기", command=self._ref).pack(side="left", padx=6)
+        ttk.Label(top, text="클릭 = 그 자리로 · 더블클릭 = 그 층 도면 열기",
                   foreground=TH.MUTED).pack(side="right")
         frm = ttk.Frame(self, padding=(8, 0, 8, 8))
         frm.pack(fill="both", expand=True)
@@ -56,8 +59,12 @@ class StoryCheckWindow(tk.Toplevel):
         self.tv.bind("<Double-1>", self._dbl)
         self.tv.bind("<<TreeviewSelect>>", self._sel)
         self._map = {}
-        info = ttk.Label(self, foreground=TH.MUTED, padding=(8, 0, 8, 6), justify="left", wraplength=1040,
-                         text="  ".join(f"[{s['name']}] {s.get('shift_note', '')}" for s in stories if s.get("res") is not None))
+        txt = "  ".join(f"[{s['name']}] {s.get('shift_note', '')}" for s in stories if s.get("res") is not None)
+        if fixed:
+            nm = {s["sheet_id"]: s["name"] for s in stories}
+            txt = ("층별 맞춤(저장됨): " + " · ".join(
+                f"{nm.get(k, k)} 기둥위치 {v['snap']}/기둥 +{v['col']}/보 +{v['horz']}" for k, v in fixed.items()) + "\n" + txt)
+        info = ttk.Label(self, foreground=TH.MUTED, padding=(8, 0, 8, 6), justify="left", wraplength=1040, text=txt)
         info.pack(fill="x")
         self.fill()
 
@@ -91,6 +98,13 @@ class StoryCheckWindow(tk.Toplevel):
         self.app._save_cfg()
         if self.app.mode == "result":
             self.app.redraw()
+
+    def _fix(self):
+        self.app.cfg["story_fix"] = self.fix.get()
+        self.app._save_cfg()
+
+    def _ref(self):
+        self.app.pick_ref_point()
 
     def _rerun(self):
         self.destroy()
@@ -239,7 +253,7 @@ class View3D(tk.Toplevel):
             return
         mode, x0, y0, yaw, pit, pan = self._drag
         if mode == "rot":
-            self.yaw = yaw + (e.x - x0) * 0.4
+            self.yaw = yaw - (e.x - x0) * 0.4          # 왼쪽으로 끌면 왼쪽으로 돈다
             self.pitch = max(-89.9, min(89.9, pit + (e.y - y0) * 0.4))
         else:
             self.pan = [pan[0] + (e.x - x0), pan[1] + (e.y - y0)]
