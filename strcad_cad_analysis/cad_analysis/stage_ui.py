@@ -44,11 +44,18 @@ def bind_list_drag(app, tv, payload_fn, drop_fn):
     """Treeview 줄을 끌어 도면(캔버스)에 놓기. payload_fn(iid) → dict|None, drop_fn(payload, sx, sy)."""
     st = {"iid": None, "x": 0, "y": 0, "on": False, "prev": None}
 
+    def is3d():
+        return getattr(app, "view_mode", "2d") == "3d" and getattr(app, "v3d", None) is not None
+
+    def target():
+        return app.v3d.cv if is3d() else app.cv
+
     def down(e):
         # 줄을 누르면 목록 선택이 그 줄로 바뀌기 전에 지금 선택(도면 부재)을 기억 → 끌기 시작하면 되돌림
         st.update(iid=tv.identify_row(e.y), x=e.x_root, y=e.y_root, on=False,
                   prev=(list(getattr(app, "msel", []) or []), getattr(app, "sel", None),
-                        list(getattr(app, "st_msel", []) or []), getattr(app, "st_sel", None), tv.selection()))
+                        list(getattr(app, "st_msel", []) or []), getattr(app, "st_sel", None), tv.selection()),
+                  prev3=(set(app.v3d.sel_e), set(app.v3d.sel_n)) if is3d() else None)
 
     def restore():
         msel, sel, smsel, ssel, tsel = st["prev"]
@@ -57,6 +64,11 @@ def bind_list_drag(app, tv, payload_fn, drop_fn):
             tv.selection_set(tsel)
         except tk.TclError:
             pass
+        if is3d() and st.get("prev3") is not None:
+            app.v3d.sel_e, app.v3d.sel_n = set(st["prev3"][0]), set(st["prev3"][1])
+            app.v3d._sel_changed()
+            app.v3d.redraw()
+            return len(app.v3d.sel_e)
         if app.mode == "stage":
             app.st_msel, app.st_sel = smsel, ssel
             app.redraw()
@@ -76,27 +88,31 @@ def bind_list_drag(app, tv, payload_fn, drop_fn):
             st["on"] = True
             st["n"] = restore() if st["prev"] is not None else 0
             tv.config(cursor="hand2")
-            app.cv.config(cursor="hand2")
+            target().config(cursor="hand2")
         if st["on"]:
             w = app.root.winfo_containing(e.x_root, e.y_root)
             n = st.get("n", 0)
             app.status.config(text=(f"놓으면 선택한 부재 {n}개가 이 단면으로 바뀝니다" if n else
-                                    "놓을 곳: 놓은 자리의 부재가 바뀝니다 (먼저 부재를 고르면 고른 부재가 바뀜)") if w is app.cv
+                                    "놓을 곳: 놓은 자리의 부재가 바뀝니다 (먼저 부재를 고르면 고른 부재가 바뀜)") if w is target()
                               else "도면 위로 끌어다 놓으세요")
 
     def up(e):
         on, iid = st["on"], st["iid"]
         st.update(iid=None, on=False)
         tv.config(cursor="")
-        app._tool_changed() if hasattr(app, "_tool_changed") else app.cv.config(cursor="")
+        if is3d():
+            app.v3d.cv.config(cursor="arrow")
+        else:
+            app._tool_changed() if hasattr(app, "_tool_changed") else app.cv.config(cursor="")
         if not on or not iid:
             return
-        if app.root.winfo_containing(e.x_root, e.y_root) is not app.cv:
+        cv = target()
+        if app.root.winfo_containing(e.x_root, e.y_root) is not cv:
             app.status.config(text="취소 (도면 밖에 놓음)")
             return
         p = payload_fn(iid)
         if p is not None:
-            drop_fn(p, e.x_root - app.cv.winfo_rootx(), e.y_root - app.cv.winfo_rooty())
+            drop_fn(p, e.x_root - cv.winfo_rootx(), e.y_root - cv.winfo_rooty())
     tv.bind("<ButtonPress-1>", down, add="+")
     tv.bind("<B1-Motion>", move, add="+")
     tv.bind("<ButtonRelease-1>", up, add="+")

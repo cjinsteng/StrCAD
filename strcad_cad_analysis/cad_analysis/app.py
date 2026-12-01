@@ -139,12 +139,15 @@ HELP_USAGE = """[메뉴 구성 (v2.32)]
     · 위층 절점(보 끝·벽 끝·기둥) → 아래층 기둥·벽 절점에 맞춤 (300mm 안, 기둥끼리 100mm) · 그 자리에 절점이 있으면 합침
     · 위·아래층 벽 나눔을 같게 (한쪽만 중간에서 나뉘어 있으면 다른 쪽도 같은 자리에서 나눔)
     · 모든 부재를 절점에서 나눔 (기둥을 지나는 벽은 기둥 절점에서), 지지 안 된 보 끝 → 아래층 기둥·벽까지 늘리거나 줄여 이음
+    · 보와 벽이 겹치면 보 중심선이 기준 → 벽을 보 중심선 위로 옮김(같은 선상), 보 위의 벽·기둥 절점에서 보도 나눔
     · 위·아래층엔 있는데 이 층에 없는 기둥·보 → 그 층 DXF 의 그 자리 선으로 다시 인식해 추가
 · ⊕ 기준점 찍기: 층마다 같은 자리(예: X1-Y1 교차 기둥)를 클릭 → 3D·층별 검토가 그 점끼리 층을 맞춤
   (기준점이 없으면 같은 이름 축 → 기둥 위치 겹치기 → 축 범위 순으로 자동 맞춤)
 · 🧊 3D 모델 = 도면 화면 위 '🧊 3D 모델' 탭 (📐 2D 도면 탭과 오가기, MIDAS Gen NX 처럼)
   - 왼쪽 끌기 = 돌리기 · 오른쪽 끌기 = 옮기기 · 휠 = 마우스 자리 기준 확대·축소
-  - 클릭 = 요소·절점 선택, Ctrl+클릭 = 더하기, Shift+끌기 = 상자 선택, Esc = 해제, 오른쪽 클릭 = 2D 도면에서 보기
+  - 클릭 = 요소·절점 선택, Ctrl+클릭 = 더하기, Shift+끌기 = 상자 선택, Esc = 해제, 오른쪽 클릭 = 메뉴(수정·종류·삭제·2D 도면에서 보기)
+  - 3D 에서 고치기: Del = 삭제, 더블클릭 = 이름·크기 수정, Works 의 Section/Thickness 줄을 3D 에 끌어 놓기 = 그 단면으로,
+    Ctrl+Z = 되돌리기 (고친 층 도면은 바로 저장)
   - 절점·요소 번호(= MGT 번호) 표시, 위 연두색 칸에 번호 입력 (예: 724 725 3252, 10to20) → 선택·확대
   - 3D 탭에서 Works = Stories · Nodes · Elements · Section · Thickness (고르면 3D 에서 선택)
 · Works › Stories: 프로젝트 층 목록, 더블클릭 = 그 층 도면 열기 (▶ = 지금 도면)
@@ -2682,6 +2685,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.select(m)
 
     def _esc(self, _e=None):
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None:
+            if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+                return
+            self.v3d.select([], [], add=False)
+            return
         if self.mode == "stage":
             self._stage_esc()
             return
@@ -2731,6 +2739,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._after_edit(select=self.sel, push=False)
 
     def undo(self):
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None:
+            if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+                return
+            self.v3d_undo()
+            return
         if self.mode == "stage":
             self._stage_undo()
             return
@@ -2765,6 +2778,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._works_show_member(self.sel)
 
     def delete_selected(self):
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None:
+            if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
+                return
+            self.v3d_delete()
+            return
         if self.mode == "stage":
             if isinstance(self.root.focus_get(), (tk.Entry, ttk.Entry, ttk.Spinbox)):
                 return

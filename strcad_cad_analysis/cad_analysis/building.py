@@ -446,6 +446,141 @@ def _near(g, p, r, cell=500.0):
     return out
 
 
+def _kinks(res, st, nid, q, tol=30.0):
+    """절점 nid 를 전체좌표 q 로 옮기면 거기 붙은 보·거더가 꺾이는지 (보 방향과 수직으로 tol 넘게 움직임)"""
+    if nid not in res.nodes:
+        return False
+    c = T(st, res.nodes[nid].xy)
+    for m in res.members:
+        if m.kind not in HORZ or nid not in (m.n1, m.n2) or m.n1 not in res.nodes or m.n2 not in res.nodes:
+            continue
+        o = res.nodes[m.n2 if nid == m.n1 else m.n1].xy
+        o = T(st, o)
+        L = math.dist(c, o)
+        if L < 1:
+            continue
+        ux, uy = (c[0] - o[0]) / L, (c[1] - o[1]) / L
+        if abs((q[0] - c[0]) * uy - (q[1] - c[1]) * ux) > tol:
+            return True
+    return False
+
+
+def align_walls_to_beams(sb, sw, log=None):
+    """보와 벽이 겹치면(나란하고 두께 안으로 어긋남) 보 중심선이 기준 — 벽을 보 중심선 위로 옮김 (같은 선상).
+    sb = 보가 있는 층, sw = 벽이 있는 층 (같은 층이어도 됨).  기둥 절점은 60mm 넘게는 안 옮김.  → 옮긴 벽 수"""
+    from . import topology as TP
+    rb, rw = sb["res"], sw["res"]
+    wdx, wdy = sw.get("shift", (0.0, 0.0))
+    beams = []
+    for m in rb.members:
+        if m.kind in HORZ and not m.curved and m.n1 in rb.nodes and m.n2 in rb.nodes:
+            a, b = T(sb, rb.nodes[m.n1].xy), T(sb, rb.nodes[m.n2].xy)
+            L = math.dist(a, b)
+            if L > 300:
+                beams.append((a, b, L, (b[0] - a[0]) / L, (b[1] - a[1]) / L, m.width))
+    if not beams:
+        return 0
+    g = defaultdict(list)
+    for k, (a, b, L, ux, uy, w) in enumerate(beams):
+        for t in range(0, int(L) + 1, 1000):
+            p = (a[0] + ux * t, a[1] + uy * t)
+            g[(int(p[0] // 2000), int(p[1] // 2000))].append(k)
+        g[(int(b[0] // 2000), int(b[1] // 2000))].append(k)
+    colnode = {m.node for m in rw.members if m.kind == "column"}
+    n = 0
+    for wm in [m for m in rw.members if m.kind in ("wall", "masonry") and not m.curved]:
+        if wm.n1 not in rw.nodes or wm.n2 not in rw.nodes:
+            continue
+        p1, p2 = T(sw, rw.nodes[wm.n1].xy), T(sw, rw.nodes[wm.n2].xy)
+        Lw = math.dist(p1, p2)
+        if Lw < 200:
+            continue
+        cand = set()
+        for t in range(0, int(Lw) + 1, 1000):
+            p = (p1[0] + (p2[0] - p1[0]) * t / Lw, p1[1] + (p2[1] - p1[1]) * t / Lw)
+            for i in range(-1, 2):
+                for j in range(-1, 2):
+                    cand.update(g.get((int(p[0] // 2000) + i, int(p[1] // 2000) + j), []))
+        wx, wy = (p2[0] - p1[0]) / Lw, (p2[1] - p1[1]) / Lw
+        best = None
+        for k in cand:
+            a, b, L, ux, uy, bw = beams[k]
+            if abs(ux * wy - uy * wx) > 0.05:
+                continue                                         # 나란한 것만
+            o1 = (p1[0] - a[0]) * uy - (p1[1] - a[1]) * ux
+            o2 = (p2[0] - a[0]) * uy - (p2[1] - a[1]) * ux
+            lim = max(wm.width, bw) / 2 + 50
+            if abs(o1) > lim or abs(o2) > lim:
+                continue
+            t1 = (p1[0] - a[0]) * ux + (p1[1] - a[1]) * uy
+            t2 = (p2[0] - a[0]) * ux + (p2[1] - a[1]) * uy
+            ov = min(max(t1, t2), L) - max(min(t1, t2), 0.0)
+            if ov < min(300.0, 0.5 * Lw):
+                continue
+            if best is None or ov > best[0]:
+                best = (ov, a, ux, uy, max(abs(o1), abs(o2)))
+        if best is None or best[4] <= 3.0:
+            continue
+        _ov, a, ux, uy, _o = best
+        moved = False
+        for nid in (wm.n1, wm.n2):
+            if nid not in rw.nodes or TP.locked_node(rw, nid):
+                continue
+            c = T(sw, rw.nodes[nid].xy)
+            t = (c[0] - a[0]) * ux + (c[1] - a[1]) * uy
+            q = (a[0] + ux * t, a[1] + uy * t)
+            if math.dist(q, c) <= 2.0:
+                continue
+            if nid in colnode and math.dist(q, c) > 60.0:
+                continue                                         # 기둥 중심은 크게 안 옮김
+            try:
+                TP.move_node(rw, nid, q[0] - wdx, q[1] - wdy)
+                moved = True
+            except Exception:       # noqa: BLE001
+                pass
+        if moved:
+            wm.notes.append(f"층별 맞춤: 겹치는 보({sb['name']}) 중심선에 맞춰 벽 위치 보정")
+            n += 1
+    return n
+
+
+def split_beams_at_walls(sb, sw):
+    """보 위(중심선 30mm 안)에 있는 벽·기둥 절점마다 보도 나눔 (같은 층이면 그 절점에 이어 붙임).  → 나눈 수"""
+    rb, rw = sb["res"], sw["res"]
+    same = sb is sw
+    bdx, bdy = sb.get("shift", (0.0, 0.0))
+    pts = _vert_nodes(sw)
+    g = _grid(pts, 1000.0)
+    n = 0
+    for m in [m for m in rb.members if m.kind in HORZ and not m.curved]:
+        if m.n1 not in rb.nodes or m.n2 not in rb.nodes:
+            continue
+        a, b = T(sb, rb.nodes[m.n1].xy), T(sb, rb.nodes[m.n2].xy)
+        L = math.dist(a, b)
+        if L < 400:
+            continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        seen, cuts = set(), []
+        for t in range(0, int(L) + 1000, 1000):
+            p = (a[0] + ux * min(t, L), a[1] + uy * min(t, L))
+            for q, nid, _kd in _near(g, p, 1000.0, 1000.0):
+                if (nid, q) in seen:
+                    continue
+                seen.add((nid, q))
+                tt = (q[0] - a[0]) * ux + (q[1] - a[1]) * uy
+                if 150 < tt < L - 150 and abs((q[0] - a[0]) * uy - (q[1] - a[1]) * ux) <= 30:
+                    if same:
+                        cuts.append((q[0] - bdx, q[1] - bdy, nid))
+                    else:
+                        cuts.append((q[0] - bdx, q[1] - bdy))
+        if cuts:
+            n += _split_member(rb, m, cuts, f"층별 맞춤: {'' if same else sw['name'] + ' '}벽·기둥 절점에서 분리", sync=False)
+    if n:
+        from . import topology as TP
+        TP.sync_all(rb)
+    return n
+
+
 def snap_to_lower(up, lo, tol=300.0, col_tol=100.0):
     """위층 도면 절점 → 아래층 기둥·벽 절점에 맞춤 (보 끝·벽 끝·기둥).  가까운 위층 절점이 이미 그 자리에 있으면 합침.
     → (옮긴 수, 합친 수)"""
@@ -471,6 +606,8 @@ def snap_to_lower(up, lo, tol=300.0, col_tol=100.0):
             d = math.dist(q, c)
             lim = (col_tol if kd == "column" else 150.0) if "column" in kinds else tol
             if d <= lim and (best is None or d < best[0]):
+                if "column" not in kinds and _kinks(res, up, nid, q):
+                    continue                    # 보가 꺾이게 되면 안 옮김 (보 중심선 우선 — 벽을 보에 맞춤)
                 best = (d, q)
         if best:
             prop.append((best[0], nid, best[1]))
@@ -665,14 +802,21 @@ def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
     out = {}
 
     def cnt_of(s):
-        return out.setdefault(s["sheet_id"], {"snap": 0, "merge": 0, "join": 0, "split": 0, "col": 0, "horz": 0})
+        return out.setdefault(s["sheet_id"], {"snap": 0, "merge": 0, "join": 0, "wall": 0, "split": 0, "col": 0, "horz": 0})
 
     for s in have:                                               # ⓪ 모든 부재를 절점에서 나눔 (기둥 지나는 벽 포함)
         n = split_at_nodes(s["res"])
+        nw = align_walls_to_beams(s, s)                          #    같은 층: 겹치는 벽 → 보 중심선
+        n += split_beams_at_walls(s, s)                          #    보 위 벽·기둥 절점에서 보도 나눔
         if n:
             cnt_of(s)["split"] += n
+        if nw:
+            cnt_of(s)["wall"] += nw
     for k in range(1, len(have)):                                # 아래층부터 위로: 위층을 아래층에 맞춤
         lo, up = have[k - 1], have[k]
+        nw = align_walls_to_beams(up, lo)                        # 아래층 벽 → 위층 보 중심선 (같은 선상)
+        if nw:
+            cnt_of(lo)["wall"] += nw
         mv, mg = snap_to_lower(up, lo, tol=snap_tol)
         if mv or mg:
             c = cnt_of(up)
@@ -683,6 +827,9 @@ def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
             cnt_of(up)["join"] += nj
         if ns:
             cnt_of(lo)["split"] += ns
+        nb = split_beams_at_walls(up, lo)                        # 아래층 벽·기둥 절점에서 위층 보 나눔
+        if nb:
+            cnt_of(up)["split"] += nb
         for sid, n in split_walls_alike(lo, up).items():
             cnt_of(lo if sid == lo["sheet_id"] else up)["split"] += n
     for k, s in enumerate(have):
@@ -754,7 +901,8 @@ def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
     for s in have:
         c = out.get(s["sheet_id"])
         if c and any(c.values()):
-            log(f"층 {s['name']} 맞춤: 절점 맞춤 {c['snap']} · 합침 {c['merge']} · 보 끝 이음 {c['join']} · 나눔 {c['split']} · "
+            log(f"층 {s['name']} 맞춤: 절점 맞춤 {c['snap']} · 합침 {c['merge']} · 보 끝 이음 {c['join']} · "
+                f"벽→보 중심선 {c['wall']} · 나눔 {c['split']} · "
                 f"다시 찾은 기둥 {c['col']} · 보 {c['horz']}")
     return {k: v for k, v in out.items() if any(v.values())}
 
@@ -880,7 +1028,8 @@ class Model3D:
         key = (m.kind if m.kind != "girder" else "beam", name, round(b), round(h), shape)
         s = self.secs.get(key)
         if s is None:
-            s = {"id": len(self.secs) + 1, "name": name, "kind": m.kind, "b": b, "h": h, "shape": shape, "design": dz}
+            s = {"id": len(self.secs) + 1, "name": name, "kind": m.kind, "b": b, "h": h, "shape": shape, "design": dz,
+                 "mname": m.name or ""}
             self.secs[key] = s
         return s["id"]
 

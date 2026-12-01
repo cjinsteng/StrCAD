@@ -327,9 +327,9 @@ class ScheduleMixin:
                         self._set_result(st["res"])
                         self._set_dirty(False)
             if fixed:
-                tot = {k: sum(v.get(k, 0) for v in fixed.values()) for k in ("snap", "merge", "join", "split", "col", "horz")}
+                tot = {k: sum(v.get(k, 0) for v in fixed.values()) for k in ("snap", "merge", "join", "wall", "split", "col", "horz")}
                 self.log(f"층별 맞춤 저장: 층 {len(fixed)}개 — 절점 맞춤 {tot['snap']} · 합침 {tot['merge']} · "
-                         f"보 끝 이음 {tot['join']} · 나눔 {tot['split']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
+                         f"보 끝 이음 {tot['join']} · 벽→보 중심선 {tot['wall']} · 나눔 {tot['split']} · 다시 찾은 기둥 {tot['col']} · 보 {tot['horz']}")
             rows, _ax = BD.check(stories, up=self.cfg.get("story_up", True), log=self.log)
             self.check_rows, self.check_cur = rows, None
             if self.mode == "result":
@@ -385,6 +385,9 @@ class ScheduleMixin:
                 pass
         self.view_mode = "2d"
         self._paint_tabs()
+        if getattr(self, "_reload_2d", False) and self.db_id is not None:     # 3D 에서 지금 도면을 고쳤으면 다시 읽기
+            self._reload_2d = False
+            self._open_db_id(self.db_id)
         self._works_fill()
         self.redraw()
 
@@ -439,6 +442,220 @@ class ScheduleMixin:
         except Exception:       # noqa: BLE001
             pass
 
+    # ---------------------------------------------------------------- 3D 에서 고치기 (삭제 · 종류 · 단면 · 크기 · 되돌리기)
+    def _v3d_targets(self, elems=None):
+        """선택한 3D 요소 → [(층 dict, 부재)] (부재가 들어 있는 층 도면 기준, 중복 없이)"""
+        v = self.v3d
+        es = sorted(v.sel_e) if elems is None else elems
+        sts = [s for s in (getattr(self, "v3d_stories", None) or []) if s.get("res") is not None]
+        out, seen = [], set()
+        for k in es:
+            m = v.md.elems[k].get("member")
+            if m is None or id(m) in seen:
+                continue
+            seen.add(id(m))
+            st = next((s for s in sts if any(x is m for x in s["res"].members)), None)
+            if st is not None:
+                out.append((st, m))
+        return out
+
+    def _v3d_begin(self, targets):
+        """고치기 전 — 되돌리기용으로 그 층 도면 복사"""
+        import copy as _copy
+        snap = {}
+        for st, _m in targets:
+            if st["sheet_id"] not in snap:
+                snap[st["sheet_id"]] = _copy.deepcopy(st["res"])
+        self._v3d_undo_stack = (getattr(self, "_v3d_undo_stack", None) or [])[-19:] + [snap]
+
+    def _v3d_commit(self, sts, keep=(), msg=""):
+        """고친 층 도면 저장 → 3D 다시 만들기 → 같은 부재 다시 선택"""
+        from . import topology as TP
+        v = self.v3d
+        for st in sts:
+            TP.sync_all(st["res"])
+            if st.get("sheet_id") is not None:
+                db.save(st["res"], None, st.get("sheet_name") or f"{st['name']} 구조평면도", st["sheet_id"], project=self.project)
+                if st["sheet_id"] == self.db_id:
+                    self._reload_2d = True
+        opts = {"up": v.up.get(), "copy_down": v.copy.get()}
+        md = self._build3d(self.v3d_stories, opts)
+        v.set_model(md, self.v3d_stories, v.issues)
+        keep = set(keep)
+        if keep:
+            v.select([k for k, e in enumerate(md.elems) if id(e.get("member")) in keep], [], add=False)
+        self._works_fill()
+        if msg:
+            self.log(msg)
+            self.status.config(text=msg + " — 저장됨 (Ctrl+Z 되돌리기)")
+
+    def v3d_delete(self):
+        from . import topology as TP
+        tg = self._v3d_targets()
+        if not tg:
+            self.status.config(text="3D: 지울 부재를 먼저 고르세요")
+            return
+        if not messagebox.askyesno("3D 삭제", f"선택한 부재 {len(tg)}개를 지울까요?\n(그 층 도면에서 지워지고 저장됩니다 · Ctrl+Z 로 되돌리기)",
+                                   parent=self.root):
+            return
+        self._v3d_begin(tg)
+        sts = []
+        for st, m in tg:
+            if m in st["res"].members:
+                TP.delete_member(st["res"], m)
+            if st not in sts:
+                sts.append(st)
+        self._v3d_commit(sts, msg=f"3D: 부재 {len(tg)}개 삭제")
+
+    def v3d_kind(self, kind):
+        from . import topology as TP
+        tg = self._v3d_targets()
+        if not tg:
+            return
+        self._v3d_begin(tg)
+        sts, keep, n = [], [], 0
+        for st, m in tg:
+            if m.kind == kind or (kind == "column") != (m.kind == "column"):
+                continue                    # 기둥 ↔ 선부재는 3D 에서 안 바꿈 (모양이 달라서)
+            TP.change_kind(st["res"], m, kind)
+            m.notes.append(f"3D에서 종류 변경 → {KIND_KO.get(kind, kind)}")
+            n += 1
+            keep.append(id(m))
+            if st not in sts:
+                sts.append(st)
+        if n:
+            self._v3d_commit(sts, keep, f"3D: {n}개 → {KIND_KO.get(kind, kind)}")
+
+    def v3d_section(self, payload, sx=None, sy=None):
+        """Works 의 Section / Thickness 줄을 3D 에 끌어 놓음 → 선택한 부재(없으면 놓은 자리 부재)가 그 단면으로"""
+        from .stage_ui import ST as _ST
+        v = self.v3d
+        elems = sorted(v.sel_e)
+        if not elems and sx is not None:
+            hit = v._hit(sx, sy)
+            if hit and hit[0] == "e":
+                elems = [hit[1]]
+        tg = self._v3d_targets(elems)
+        if not tg:
+            self.status.config(text="3D: 바꿀 부재를 먼저 고르세요 (또는 부재 위에 놓기)")
+            return
+        self._v3d_begin(tg)
+        sts, keep, n = [], [], 0
+        sec, thk = payload.get("sec3"), payload.get("thk3")
+        for st, m in tg:
+            if thk is not None:
+                if m.kind not in ("wall", "masonry"):
+                    continue
+                m.width = float(thk)
+            elif sec is not None:
+                is_col = sec.get("kind") == "column"
+                if is_col != (m.kind == "column") or m.kind in ("wall", "masonry"):
+                    continue                # 기둥 단면은 기둥에만, 보 단면은 보·거더에만
+                if sec.get("mname"):
+                    m.name = sec["mname"]
+                    m.name_source = "user"
+                if m.kind == "column":
+                    m.b, m.h = max(sec["b"], sec["h"]), min(sec["b"], sec["h"])
+                    m.shape = "round" if sec.get("shape") == "SR" else "rect"
+                    if m.shape == "round":
+                        m.diameter = m.b
+                    else:
+                        m.polygon = _ST._rect(m.center, m.b, m.h, m.angle)
+                else:
+                    m.width, m.depth = float(sec["b"]), float(sec["h"])
+                    if sec.get("kind") in ("girder", "beam") and m.kind in ("girder", "beam") and m.kind != sec["kind"]:
+                        m.kind = sec["kind"]            # 거더 단면 → 거더, 보 단면 → 보 (2D 끌어 놓기와 같게)
+                if sec.get("design"):
+                    m.design = dict(sec["design"])
+            else:
+                continue
+            m.user = True
+            m.notes.append("3D에서 단면 변경 → " + (f"두께 {thk}" if thk is not None else sec.get("name", "")))
+            n += 1
+            keep.append(id(m))
+            if st not in sts:
+                sts.append(st)
+        if n:
+            self._v3d_commit(sts, keep, f"3D: {n}개 → " + (f"두께 {thk} mm" if thk is not None else f"단면 {sec.get('name')}"))
+        else:
+            self.status.config(text="3D: 바뀐 부재 없음 (기둥 단면은 기둥에, 보 단면은 보·거더에, 두께는 벽에)")
+
+    def v3d_edit(self):
+        """선택한 부재 이름·크기 고치기"""
+        tg = self._v3d_targets()
+        if not tg:
+            self.status.config(text="3D: 고칠 부재를 먼저 고르세요")
+            return
+        m0 = tg[0][1]
+        w = tk.Toplevel(self.root)
+        w.title(f"부재 수정 — {len(tg)}개")
+        w.transient(self.root)
+        w.geometry(f"+{self.root.winfo_pointerx() + 10}+{self.root.winfo_pointery() + 10}")
+        w.resizable(False, False)
+        f = tk.Frame(w, padx=12, pady=10)
+        f.pack()
+        is_col = m0.kind == "column"
+        fields = [("이름", "name", m0.name or "")]
+        if is_col:
+            fields += [("b (mm)", "b", f"{m0.b:.0f}"), ("h (mm)", "h", f"{m0.h:.0f}")]
+        elif m0.kind in ("wall", "masonry"):
+            fields += [("두께 (mm)", "width", f"{m0.width:.0f}")]
+        else:
+            fields += [("폭 b (mm)", "width", f"{m0.width:.0f}"), ("춤 h (mm)", "depth", f"{(m0.depth or 0):.0f}")]
+        vars_ = {}
+        for r, (t, k, val) in enumerate(fields):
+            tk.Label(f, text=t).grid(row=r, column=0, sticky="w", pady=2)
+            vars_[k] = tk.StringVar(value=val)
+            tk.Entry(f, textvariable=vars_[k], width=16).grid(row=r, column=1, pady=2)
+        tk.Label(f, text="빈 칸은 그대로 · 같은 종류만 바뀜", fg="#64748b").grid(row=len(fields), column=0, columnspan=2, sticky="w")
+
+        def ok():
+            from .stage_ui import ST as _ST
+            self._v3d_begin(tg)
+            sts, keep = [], []
+            for st, m in tg:
+                if (m.kind == "column") != is_col:
+                    continue
+                nm = vars_["name"].get().strip()
+                if nm:
+                    m.name, m.name_source = nm, "user"
+                for k in ("b", "h", "width", "depth"):
+                    if k in vars_:
+                        try:
+                            setattr(m, k, float(vars_[k].get()))
+                        except ValueError:
+                            pass
+                if is_col:
+                    m.b, m.h = max(m.b, m.h), min(m.b, m.h)
+                    if m.shape != "round":
+                        m.polygon = _ST._rect(m.center, m.b, m.h, m.angle)
+                m.user = True
+                m.notes.append("3D에서 수정")
+                keep.append(id(m))
+                if st not in sts:
+                    sts.append(st)
+            w.destroy()
+            if keep:
+                self._v3d_commit(sts, keep, f"3D: {len(keep)}개 수정")
+        b = tk.Frame(w, pady=6)
+        b.pack()
+        tk.Button(b, text="적용", width=10, command=ok).pack(side="left", padx=4)
+        tk.Button(b, text="취소", width=10, command=w.destroy).pack(side="left")
+        w.bind("<Return>", lambda e: ok())
+
+    def v3d_undo(self):
+        stack = getattr(self, "_v3d_undo_stack", None) or []
+        if not stack:
+            self.status.config(text="3D: 되돌릴 것이 없습니다")
+            return
+        snap = stack.pop()
+        sts = []
+        for st in self.v3d_stories:
+            if st.get("sheet_id") in snap:
+                st["res"] = snap[st["sheet_id"]]
+                sts.append(st)
+        self._v3d_commit(sts, msg="3D: 되돌리기")
+
     def _works_rows_3d(self, add):
         """3D 탭일 때 Works 목록 (MIDAS Gen 처럼 Stories · Nodes · Elements · Properties)"""
         md = self.v3d.md
@@ -471,12 +688,12 @@ class ScheduleMixin:
                 by_thk.setdefault(e["thk"], []).append(i)
         for sc in sorted(md.secs.values(), key=lambda s: s["id"]):
             add("W3:sec", f"SEC3:{sc['id']}", f"{sc['id']} : {sc['name']}", "#16a34a",
-                f"{sc['b']:.0f}×{sc['h']:.0f}", len(by_sec.get(sc["id"], [])), {"elems": by_sec.get(sc["id"], [])})
+                f"{sc['b']:.0f}×{sc['h']:.0f}", len(by_sec.get(sc["id"], [])), {"elems": by_sec.get(sc["id"], []), "sec3": sc})
         if md.thks:
             add("W3:prop", "W3:thk", "Thickness", n=len(md.thks))
             for t in sorted(md.thks):
                 add("W3:thk", f"THK3:{t}", f"{t} : {t} mm", "#6b7280", "", len(by_thk.get(t, [])),
-                    {"elems": by_thk.get(t, [])})
+                    {"elems": by_thk.get(t, []), "thk3": t})
 
     def _works_stories_2d(self, add, parent="W"):
         """2D Works 의 Stories — 더블클릭 = 그 층 도면 열기"""

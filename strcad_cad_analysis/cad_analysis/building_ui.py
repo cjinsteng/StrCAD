@@ -63,7 +63,7 @@ class StoryCheckWindow(tk.Toplevel):
         if fixed:
             nm = {s["sheet_id"]: s["name"] for s in stories}
             txt = ("층별 맞춤(저장됨): " + " · ".join(
-                f"{nm.get(k, k)} 절점 {v.get('snap', 0)}·합침 {v.get('merge', 0)}·보끝이음 {v.get('join', 0)}·나눔 {v.get('split', 0)}·기둥 +{v.get('col', 0)}·보 +{v.get('horz', 0)}"
+                f"{nm.get(k, k)} 절점 {v.get('snap', 0)}·합침 {v.get('merge', 0)}·보끝이음 {v.get('join', 0)}·벽→보 {v.get('wall', 0)}·나눔 {v.get('split', 0)}·기둥 +{v.get('col', 0)}·보 +{v.get('horz', 0)}"
                 for k, v in fixed.items()) + "\n" + txt)
         info = ttk.Label(self, foreground=TH.MUTED, padding=(8, 0, 8, 6), justify="left", wraplength=1040, text=txt)
         info.pack(fill="x")
@@ -280,7 +280,7 @@ class View3D(ttk.Frame):
         cv.bind("<MouseWheel>", lambda e: self._wheel(1 if e.delta > 0 else -1, e))
         cv.bind("<Button-4>", lambda e: self._wheel(1, e))
         cv.bind("<Button-5>", lambda e: self._wheel(-1, e))
-        cv.bind("<Escape>", lambda e: self.select([], [], add=False))
+        cv.bind("<Double-1>", self._dbl)
         self._pending = False
         self.set_model(md, stories, issues)
 
@@ -390,6 +390,13 @@ class View3D(ttk.Frame):
             self._box_select(min(x0, e.x), min(y0, e.y), max(x0, e.x), max(y0, e.y), add or True)
         elif not moved:
             self._click(e.x, e.y, add)
+
+    def _dbl(self, e):
+        hit = self._hit(e.x, e.y)
+        if hit and hit[0] == "e":
+            if hit[1] not in self.sel_e:
+                self.select([hit[1]], [], add=False)
+            self.app.v3d_edit()
 
     def _b3_up(self, e):
         d, self._drag = self._drag, None
@@ -533,7 +540,7 @@ class View3D(ttk.Frame):
             i = next(iter(self.sel_n))
             x, y, z = md.nodes[i]
             txt += f"   |   절점 {i + 1} · X {x:.3f} · Y {y:.3f} · Z {z:.3f} m"
-        self.sel_lbl.config(text="  " + txt + "      (클릭 = 선택 · Ctrl+클릭 = 더하기 · Shift+끌기 = 상자 · Esc = 해제)")
+        self.sel_lbl.config(text="  " + txt + "      (클릭 선택 · Ctrl+클릭 더하기 · Shift+끌기 상자 · Esc 해제 · Del 삭제 · 더블클릭 수정 · Works 단면 끌어 놓기)")
         cb = getattr(self.app, "_v3d_selected", None)
         if cb:
             cb(self)
@@ -549,6 +556,19 @@ class View3D(ttk.Frame):
             mn.add_command(label=f"요소 {k + 1} — 2D 도면에서 보기 ({el['story']})",
                            state="normal" if st and st.get("sheet_id") is not None and m is not None else "disabled",
                            command=lambda: self.app.goto_story_member(st["sheet_id"], [m.id]))
+            mn.add_separator()
+        if hit and hit[0] == "e" and hit[1] not in self.sel_e:
+            self.select([hit[1]], [], add=False)
+        n = len(self.sel_e)
+        if n:
+            ap = self.app
+            mn.add_command(label=f"✎ 선택한 부재 {n}개 수정 (이름·크기)…", command=ap.v3d_edit)
+            km = tk.Menu(mn, tearoff=0)
+            for k, t in (("girder", "거더"), ("beam", "보"), ("wall", "벽"), ("masonry", "조적벽")):
+                km.add_command(label=f"→ {t}", command=lambda k=k: ap.v3d_kind(k))
+            mn.add_cascade(label="종류 바꾸기 (선부재)", menu=km)
+            mn.add_command(label=f"🗑 삭제 ({n}개)   Del", command=ap.v3d_delete)
+            mn.add_command(label="↶ 되돌리기   Ctrl+Z", command=ap.v3d_undo)
             mn.add_separator()
         mn.add_command(label="선택 해제", command=lambda: self.select([], [], add=False))
         mn.add_command(label="선택한 부재로 확대", command=self.focus_sel)

@@ -356,12 +356,16 @@ class WorksMixin:
 
     def _works_payload(self, iid):
         d = self._wmap.get(iid)
+        if getattr(self, "view_mode", "2d") == "3d":
+            return d if d and ("sec3" in d or "thk3" in d) else None
         if not d or not d.get("kind"):
             return None
         return d
 
     def _works_drop(self, payload, sx, sy):
-        if self.mode == "stage":
+        if getattr(self, "view_mode", "2d") == "3d" and getattr(self, "v3d", None) is not None:
+            self.v3d_section(payload, sx, sy)
+        elif self.mode == "stage":
             self._st_drop(payload, sx, sy)
         elif self.mode == "result":
             self._res_drop(payload, sx, sy)
