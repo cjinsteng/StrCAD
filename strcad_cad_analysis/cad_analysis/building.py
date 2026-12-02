@@ -581,6 +581,117 @@ def split_beams_at_walls(sb, sw):
     return n
 
 
+def split_walls_at(lo, up):
+    """벽(lo 층)을 만나는 절점마다 나눔 — 절점에서 만나는 구간은 전부 분리.
+    · up 층의 절점(보 끝·기둥·벽 끝)이 벽 위(두께 안)에 있으면 그 자리
+    · up 층 보·거더가 벽 중심선을 가로지르면 그 교점 (보도 같이 나눔)
+    · lo 층 자기 기둥이 벽 두께 안에 있으면 그 자리
+    lo 와 up 이 같은 층이면 같은 절점으로 이어 붙임.  → (벽 나눔 수, 보 나눔 수)"""
+    from . import topology as TP
+    rl, ru = lo["res"], up["res"]
+    same = lo is up
+    ldx, ldy = lo.get("shift", (0.0, 0.0))
+    udx, udy = up.get("shift", (0.0, 0.0))
+    # up 절점 (전체좌표)
+    upts = {}
+    for m in ru.members:
+        if m.kind == "column":
+            ids = [m.node]
+        elif m.kind in HORZ + ("wall", "masonry"):
+            ids = [m.n1, m.n2] + [e[0] for e in m.inner]
+        else:
+            continue
+        for nid in ids:
+            if nid in ru.nodes and nid not in upts:
+                upts[nid] = T(up, ru.nodes[nid].xy)
+    cols_lo = [(T(lo, m.center), m.node) for m in rl.members if m.kind == "column" and m.node in rl.nodes]
+    g = _grid([(q, nid, "") for nid, q in upts.items()], 1000.0)
+    segs = []
+    for m in ru.members:
+        if m.kind in HORZ and not m.curved and m.n1 in ru.nodes and m.n2 in ru.nodes:
+            a, b = T(up, ru.nodes[m.n1].xy), T(up, ru.nodes[m.n2].xy)
+            segs.append((m, a, b, min(a[0], b[0]), max(a[0], b[0]), min(a[1], b[1]), max(a[1], b[1])))
+    wcut, bcut = defaultdict(list), defaultdict(list)
+    xnode = {}                                                    # 같은 층 교점 → 절점 id
+
+    def xnid(q):
+        key = (round(q[0]), round(q[1]))
+        if key not in xnode:
+            loc = (q[0] - ldx, q[1] - ldy)
+            nid = TP.find_node(rl, loc[0], loc[1], 30.0)
+            xnode[key] = nid if nid is not None else TP._new_node(rl, loc[0], loc[1])
+        return xnode[key]
+    walls = [m for m in rl.members if m.kind in ("wall", "masonry") and not m.curved
+             and m.n1 in rl.nodes and m.n2 in rl.nodes]
+    for wm in walls:
+        a, b = T(lo, rl.nodes[wm.n1].xy), T(lo, rl.nodes[wm.n2].xy)
+        L = math.dist(a, b)
+        if L < 400:
+            continue
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        tol = max(30.0, wm.width / 2)
+        own = {wm.n1, wm.n2} | {e[0] for e in wm.inner}
+        seen = set()
+        for t in range(0, int(L) + 1000, 1000):          # ① up 절점이 벽 위에
+            p = (a[0] + ux * min(t, L), a[1] + uy * min(t, L))
+            for q, nid, _k in _near(g, p, 1000.0, 1000.0):
+                if nid in seen or (same and nid in own):
+                    continue
+                seen.add(nid)
+                tt = (q[0] - a[0]) * ux + (q[1] - a[1]) * uy
+                if 150 < tt < L - 150 and abs((q[0] - a[0]) * uy - (q[1] - a[1]) * ux) <= tol:
+                    pr = (a[0] + ux * tt, a[1] + uy * tt)
+                    if same and abs((q[0] - a[0]) * uy - (q[1] - a[1]) * ux) <= 30:
+                        wcut[id(wm)].append((pr[0] - ldx, pr[1] - ldy, nid))
+                    else:
+                        wcut[id(wm)].append((pr[0] - ldx, pr[1] - ldy))
+        for c, cn in cols_lo:                              # ③ 자기 층 기둥이 벽 두께 안에
+            if cn in own:
+                continue
+            tt = (c[0] - a[0]) * ux + (c[1] - a[1]) * uy
+            if 150 < tt < L - 150 and abs((c[0] - a[0]) * uy - (c[1] - a[1]) * ux) <= tol:
+                pr = (a[0] + ux * tt, a[1] + uy * tt)
+                wcut[id(wm)].append((pr[0] - ldx, pr[1] - ldy))
+        x0, x1, y0, y1 = min(a[0], b[0]) - 10, max(a[0], b[0]) + 10, min(a[1], b[1]) - 10, max(a[1], b[1]) + 10
+        for m, p1, p2, bx0, bx1, by0, by1 in segs:         # ② 보가 벽을 가로지름
+            if bx1 < x0 or bx0 > x1 or by1 < y0 or by0 > y1:
+                continue
+            Lb = math.dist(p1, p2)
+            if Lb < 400:
+                continue
+            vx, vy = (p2[0] - p1[0]) / Lb, (p2[1] - p1[1]) / Lb
+            den = ux * vy - uy * vx
+            if abs(den) < 0.2:
+                continue
+            tw = ((p1[0] - a[0]) * vy - (p1[1] - a[1]) * vx) / den
+            sb = ((p1[0] - a[0]) * uy - (p1[1] - a[1]) * ux) / den
+            if not (150 < tw < L - 150 and 150 < sb < Lb - 150):
+                continue
+            q = (a[0] + ux * tw, a[1] + uy * tw)
+            if same:
+                nid = xnid(q)
+                wcut[id(wm)].append((q[0] - ldx, q[1] - ldy, nid))
+                bcut[id(m)].append((q[0] - udx, q[1] - udy, nid))
+            else:
+                wcut[id(wm)].append((q[0] - ldx, q[1] - ldy))
+                bcut[id(m)].append((q[0] - udx, q[1] - udy))
+    nw = nb = 0
+    note_w = "층별 맞춤: 만나는 절점에서 벽 분리" + ("" if same else f" ({up['name']})")
+    for wm in walls:
+        if wcut.get(id(wm)):
+            nw += _split_member(rl, wm, wcut[id(wm)], note_w, sync=False)
+    for m, *_r in segs:
+        if bcut.get(id(m)):
+            nb += _split_member(ru, m, bcut[id(m)], "층별 맞춤: 벽과 만나는 자리에서 보 분리", sync=False)
+    if nw:
+        TP.sync_all(rl)
+    if nb and not same:
+        TP.sync_all(ru)
+    elif nb:
+        TP.sync_all(ru)
+    return nw, nb
+
+
 def snap_to_lower(up, lo, tol=300.0, col_tol=100.0):
     """위층 도면 절점 → 아래층 기둥·벽 절점에 맞춤 (보 끝·벽 끝·기둥).  가까운 위층 절점이 이미 그 자리에 있으면 합침.
     → (옮긴 수, 합친 수)"""
@@ -808,6 +919,8 @@ def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
         n = split_at_nodes(s["res"])
         nw = align_walls_to_beams(s, s)                          #    같은 층: 겹치는 벽 → 보 중심선
         n += split_beams_at_walls(s, s)                          #    보 위 벽·기둥 절점에서 보도 나눔
+        a_, b_ = split_walls_at(s, s)                            #    벽을 만나는 절점·교점마다 벽 분리
+        n += a_ + b_
         if n:
             cnt_of(s)["split"] += n
         if nw:
@@ -830,6 +943,11 @@ def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
         nb = split_beams_at_walls(up, lo)                        # 아래층 벽·기둥 절점에서 위층 보 나눔
         if nb:
             cnt_of(up)["split"] += nb
+        a_, b_ = split_walls_at(lo, up)                          # 위층 절점·보가 만나는 자리에서 아래층 벽 나눔
+        if a_:
+            cnt_of(lo)["split"] += a_
+        if b_:
+            cnt_of(up)["split"] += b_
         for sid, n in split_walls_alike(lo, up).items():
             cnt_of(lo if sid == lo["sheet_id"] else up)["split"] += n
     for k, s in enumerate(have):

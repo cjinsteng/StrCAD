@@ -367,7 +367,7 @@ class View3D(ttk.Frame):
             return
         self._drag = (mode, x0, y0, yaw, pit, pan, True)
         if mode == "rot":
-            self.yaw = yaw - (e.x - x0) * 0.4          # 왼쪽으로 끌면 왼쪽으로 돈다
+            self.yaw = yaw + (e.x - x0) * 0.4          # 잡고 끄는 방향으로 돈다 (왼쪽으로 끌면 앞쪽이 왼쪽으로)
             self.pitch = max(-89.9, min(89.9, pit + (e.y - y0) * 0.4))
         elif mode == "pan":
             self.pan = [pan[0] + (e.x - x0), pan[1] + (e.y - y0)]
@@ -623,7 +623,8 @@ class View3D(ttk.Frame):
             x, y, z = x - cx, y - cy, z - cz
             xr = x * cyw - y * syw
             yr = x * syw + y * cyw
-            return ox + xr * sc, oy - (z * cp - yr * sp) * sc, yr * cp + z * sp
+            # 오른손 좌표 (평면 보기 = 2D 도면과 같은 방향: X 오른쪽, Y 위) · 깊이 = 화면 안쪽으로 클수록 멀다
+            return ox + xr * sc, oy - (z * cp + yr * sp) * sc, yr * cp - z * sp
         return P, on, ov, (xs, ys, cx, cy, cz, span, sc, cyw, syw, cp, sp, ox, oy)
 
     def _issue_pts(self, r):
@@ -756,7 +757,7 @@ class View3D(ttk.Frame):
                     continue
                 x, y, z = min(xs) - cx - span * 0.04, min(ys) - cy, lv - cz
                 xr, yr = x * cyw - y * syw, x * syw + y * cyw
-                sx, sy_ = ox + xr * sc, oy - (z * cp - yr * sp) * sc
+                sx, sy_ = ox + xr * sc, oy - (z * cp + yr * sp) * sc
                 cv.create_text(sx, sy_, text=f"{name}  {lv:+.2f}", fill=self.st_col.get(name, "#fbbf24"), anchor="e",
                                font=(TH.FAM, 9, "bold"))
         else:
@@ -766,7 +767,7 @@ class View3D(ttk.Frame):
         ax0 = (40, H - 40)
         for (vx, vy, vz), t, c in (((1, 0, 0), "X", "#f87171"), ((0, 1, 0), "Y", "#4ade80"), ((0, 0, 1), "Z", "#60a5fa")):
             xr, yr = vx * cyw - vy * syw, vx * syw + vy * cyw
-            ex, ey = ax0[0] + xr * 28, ax0[1] - (vz * cp - yr * sp) * 28
+            ex, ey = ax0[0] + xr * 28, ax0[1] - (vz * cp + yr * sp) * 28
             cv.create_line(*ax0, ex, ey, fill=c, width=2)
             cv.create_text(ex, ey, text=t, fill=c, font=(TH.FAM, 8, "bold"))
         self.info.config(text=f"절점 {len(md.nodes):,} · 요소 {len(md.elems):,} · 단면 {len(md.secs)} · 두께 {len(md.thks)}")
