@@ -593,6 +593,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "✎\n부재네임\n수정", self.name_editor, 8)
         self.member_btn = self._big(g, "🧱\nMember", lambda: self.toggle_member(), 7)
         self._big(g, "▦\n슬래브\n인식", self.recognize_slabs, 6)
+        self._big(g, "⟷\n일자로\n펴기", self.straighten_now, 6)
         self._big(g, "📥\n일람표\n가져오기", self.import_schedule, 7, accent=True)
         g = self._grp(p, "층")
         self._big(g, "⏩\n층별\n일괄 분석", self.open_batch, 7, accent=True)
@@ -610,6 +611,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         mn.add_command(label="📂  DXF 열기", command=self.open_dxf)
         mn.add_command(label="📄  PDF 열기", command=self.open_pdf)
         mn.add_command(label="📷  사진 열기", command=self.open_photo)
+        mn.add_separator()
+        mn.add_command(label="📑  PDF 시트 등록 (쪽마다 구조도면·일람표·건축도면 → Works › Sheets)", command=self.register_pdf)
         try:
             mn.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
         finally:

@@ -7,6 +7,7 @@ Story (MIDAS Story Data 와 같은 모양)
 from __future__ import annotations
 
 import re
+import os
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -52,6 +53,7 @@ class StoryDialog(tk.Toplevel):
         self.configure(bg=TH.PANEL)
         self.on_save = on_save
         self.sheets = list(sheets)                 # [(id, name)]
+        self.pdfs = [(d["key"], f"📄 {d['name']}") for d in info.get("pdf_sheets", []) if d.get("type") in ("struct", "arch")]
         self.rows = sort_stories([dict(r) for r in info.get("stories", [])])
         top = ttk.Frame(self, padding=(10, 8))
         top.pack(fill="x")
@@ -98,6 +100,10 @@ class StoryDialog(tk.Toplevel):
 
     # ------------------------------------------------------------------
     def _drawing_label(self, r):
+        if r.get("pdf_sheet"):
+            for k, n in getattr(self, "pdfs", []):
+                if k == r["pdf_sheet"]:
+                    return n
         did = r.get("drawing")
         for i, n in self.sheets:
             if i == did:
@@ -146,7 +152,8 @@ class StoryDialog(tk.Toplevel):
             ed = ttk.Combobox(self.tv, textvariable=var, values=DIAPH, state="readonly")
         elif key == "drawing":
             var = tk.StringVar(value=self._drawing_label(r))
-            ed = ttk.Combobox(self.tv, textvariable=var, values=[NONE] + [n for _i, n in self.sheets], state="readonly")
+            ed = ttk.Combobox(self.tv, textvariable=var, values=[NONE] + [n for _i, n in self.sheets]
+                              + [n for _k, n in getattr(self, "pdfs", [])], state="readonly")
         else:
             var = tk.StringVar(value=str(r.get(key if key != "level" else "level", "")) if key == "name"
                                else f"{float(r.get('level') or 0):.2f}")
@@ -171,8 +178,12 @@ class StoryDialog(tk.Toplevel):
             elif key == "diaph":
                 r["diaphragm"] = v == DIAPH[0]
             elif key == "drawing":
+                r.pop("pdf_sheet", None)
+                pk = next((k for k, n in getattr(self, "pdfs", []) if n == v), None)
                 if v == NONE:
                     r["drawing"], r["drawing_name"] = None, ""
+                elif pk is not None:                 # PDF 시트 → 이 층 도면으로 (층별 일괄 분석에서 분석)
+                    r["pdf_sheet"], r["drawing"], r["drawing_name"] = pk, None, ""
                 else:
                     for i, n in self.sheets:
                         if n == v:
@@ -454,3 +465,132 @@ class MatchWindow(tk.Toplevel):
         ms = [m for r in rs for m in (r.get("off") or r["members"])]   # 크기 다른 것이 있으면 그것만
         if ms:
             self.app.select_members(ms)
+
+
+SHEET_TYPES = (("struct", "구조도면"), ("sched", "일람표"), ("arch", "건축도면"), ("skip", "제외"))
+TYPE_KO = dict(SHEET_TYPES)
+
+
+def parse_pages(text, n):
+    """'3-10, 12' → [2..9, 11] (0부터)"""
+    out = []
+    for tok in text.replace(" ", "").split(","):
+        if not tok:
+            continue
+        a, _, b = tok.replace("~", "-").partition("-")
+        try:
+            a = int(a)
+            b = int(b) if b else a
+        except ValueError:
+            continue
+        for k in range(min(a, b), max(a, b) + 1):
+            if 1 <= k <= n:
+                out.append(k - 1)
+    return out
+
+
+class PdfSheetsDialog(tk.Toplevel):
+    """PDF 쪽을 구조도면 · 일람표 · 건축도면으로 지정해 프로젝트에 등록 → Works › Sheets › 미지정 Sheet
+    (층은 Story 의 Tracing Drawing 또는 Works 오른쪽 클릭 '층에 지정')"""
+
+    def __init__(self, master, app, path, n_pages):
+        super().__init__(master)
+        self.app, self.path, self.n = app, path, n_pages
+        self.title("PDF 시트 등록 — " + os.path.basename(path))
+        self.transient(master)
+        self.geometry("620x560")
+        info = app._pinfo()
+        old = {(d["file"], d["page"]): d for d in info.get("pdf_sheets", [])}
+        self.types = {k: (old.get((path, k)) or {}).get("type", "skip") for k in range(n_pages)}
+        self.names = {k: (old.get((path, k)) or {}).get("name", f"{os.path.splitext(os.path.basename(path))[0]} p.{k + 1}")
+                      for k in range(n_pages)}
+        top = ttk.Frame(self, padding=10)
+        top.pack(fill="x")
+        ttk.Label(top, text=f"{os.path.basename(path)}  ·  {n_pages}쪽", font=TH.FONT_B).grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(top, text="쪽 범위로 한 번에 (예: 3-10, 12)", foreground=TH.MUTED).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 2))
+        self.rng = {}
+        for r, (k, t) in enumerate(SHEET_TYPES[:3], 2):
+            ttk.Label(top, text=t, width=8).grid(row=r, column=0, sticky="w")
+            v = tk.StringVar()
+            self.rng[k] = v
+            ttk.Entry(top, textvariable=v, width=30).grid(row=r, column=1, sticky="w", pady=1)
+        ttk.Button(top, text="↓ 범위 적용", command=self.apply_ranges).grid(row=2, column=2, rowspan=3, padx=8)
+        sf = ttk.Frame(top)
+        sf.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Label(sf, text="도면 축척  1 /").pack(side="left")
+        old_sc = next((d.get("scale") for d in info.get("pdf_sheets", []) if d["file"] == path and d.get("scale")), None)
+        self.scale = tk.StringVar(value=str(int(old_sc or app.cfg.get("pdf_scale", 100))))
+        ttk.Combobox(sf, textvariable=self.scale, values=["50", "100", "150", "200", "300", "400", "500", "600"],
+                     width=6).pack(side="left", padx=4)
+        ttk.Label(sf, text="(용지에 찍힌 축척 — A1 기준이면 그 값, A3 축소 출력이면 2배)", foreground=TH.MUTED).pack(side="left")
+        frm = ttk.Frame(self, padding=(10, 0))
+        frm.pack(fill="both", expand=True)
+        self.tv = ttk.Treeview(frm, columns=("pg", "type", "name"), show="headings", selectmode="extended")
+        for k, t, w in (("pg", "쪽", 50), ("type", "종류", 90), ("name", "시트 이름 (더블클릭 = 고치기)", 400)):
+            self.tv.heading(k, text=t)
+            self.tv.column(k, width=w, anchor="center" if k != "name" else "w")
+        sb = ttk.Scrollbar(frm, orient="vertical", command=self.tv.yview)
+        self.tv.configure(yscrollcommand=sb.set)
+        self.tv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        self.tv.bind("<Double-1>", self._rename)
+        bb = ttk.Frame(self, padding=(10, 4))
+        bb.pack(fill="x")
+        ttk.Label(bb, text="고른 쪽 →").pack(side="left")
+        for k, t in SHEET_TYPES:
+            ttk.Button(bb, text=t, command=lambda k=k: self.set_type(k)).pack(side="left", padx=2)
+        bot = ttk.Frame(self, padding=10)
+        bot.pack(fill="x")
+        ttk.Button(bot, text="✔ 등록 (Works › Sheets)", command=self.save).pack(side="right")
+        ttk.Button(bot, text="닫기", command=self.destroy).pack(side="right", padx=6)
+        self.refresh()
+
+    def refresh(self):
+        sel = self.tv.selection()
+        self.tv.delete(*self.tv.get_children())
+        for k in range(self.n):
+            self.tv.insert("", "end", iid=str(k), values=(k + 1, TYPE_KO[self.types[k]], self.names[k]))
+        for i in sel:
+            if self.tv.exists(i):
+                self.tv.selection_add(i)
+
+    def apply_ranges(self):
+        for k, v in self.rng.items():
+            for pg in parse_pages(v.get(), self.n):
+                self.types[pg] = k
+        self.refresh()
+
+    def set_type(self, t):
+        for i in self.tv.selection():
+            self.types[int(i)] = t
+        self.refresh()
+
+    def _rename(self, e):
+        iid = self.tv.identify_row(e.y)
+        if not iid:
+            return
+        from tkinter import simpledialog
+        v = simpledialog.askstring("시트 이름", "이름", initialvalue=self.names[int(iid)], parent=self)
+        if v:
+            self.names[int(iid)] = v.strip()
+            self.refresh()
+
+    def save(self):
+        info = self.app._pinfo()
+        keep = [d for d in info.get("pdf_sheets", []) if d["file"] != self.path]
+        n = 0
+        try:
+            sc = float(self.scale.get())
+        except ValueError:
+            sc = 100.0
+        for k in range(self.n):
+            if self.types[k] == "skip":
+                continue
+            keep.append({"key": f"{self.path}#{k}", "file": self.path, "page": k, "type": self.types[k], "name": self.names[k],
+                         "scale": sc})
+            n += 1
+        info["pdf_sheets"] = keep
+        self.app._pinfo_save(info)
+        self.app.log(f"PDF 시트 등록: {os.path.basename(self.path)} — {n}장 (Works › Sheets)")
+        self.app._works_fill()
+        self.destroy()

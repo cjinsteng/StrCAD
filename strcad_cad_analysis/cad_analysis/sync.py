@@ -16,6 +16,7 @@ photos are written into the project photo folder.
 from __future__ import annotations
 
 import hashlib
+import math
 import json
 import shutil
 import re
@@ -160,6 +161,79 @@ def _sheet_from_package(con, sid, row, project, log):
     return aid, True
 
 
+PC_STAMP = "2000-01-01T00:00:00.000Z"          # PC 에서 보낸 그대로인 스케치 (휴대폰에서 고치면 updated 가 바뀜)
+SK_KIND = {"column": "column", "girder": "beam", "beam": "beam", "wall": "wall", "masonry": "wall"}
+
+
+def pc_sketches(aid, res):
+    """PC 분석의 부재·축 → 휴대폰 스케치 항목 (uid pcm-<도면>-<부재 id>, pcx-<도면>-<축 순번>, src='pc')"""
+    out = []
+    for m in res.members:
+        k = SK_KIND.get(m.kind)
+        if not k:
+            continue
+        d = {"uid": f"pcm-{aid}-{m.id}", "kind": k, "name": m.name or "", "src": "pc", "pck": m.kind, "mid": m.id,
+             "color": "#2563eb", "auto": False}
+        if k == "column":
+            cx, cy = m.center
+            b, h = (m.b, m.h) if abs(math.cos(math.radians(m.angle or 0))) >= 0.7 else (m.h, m.b)
+            d.update(b=round(m.b), h=round(m.h), pts=[round(cx - b / 2), round(cy - h / 2), round(cx + b / 2), round(cy + h / 2)])
+        else:
+            if m.curved or m.p1 is None or m.p2 is None:
+                continue
+            d["pts"] = [round(m.p1[0]), round(m.p1[1]), round(m.p2[0]), round(m.p2[1])]
+            if k == "wall":
+                d["t"] = round(m.width)
+            else:
+                d["w"] = round(m.width)
+                d["dbl"] = False
+        out.append(d)
+    for i, a in enumerate(getattr(res, "axes", []) or []):
+        try:
+            (x1, y1), (x2, y2) = a["p1"], a["p2"]
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append({"uid": f"pcx-{aid}-{i}", "kind": "axis", "text": a.get("name", ""), "src": "pc", "ax": i,
+                    "color": "#94a3b8", "pts": [round(x1), round(y1), round(x2), round(y2)]})
+    return out
+
+
+def _schedule_rows(project, sheet_ids):
+    """휴대폰 '일람표' 목록 — 프로젝트 일람표(PC 일람표 분석) + 도면 부재 단면(이름·크기)"""
+    rows = []
+    try:
+        info = db.project_info(project) if project else {}
+    except Exception:       # noqa: BLE001
+        info = {}
+    for es in (info.get("schedule") or {}).values():
+        for e in es:
+            r = {"src": "list", "code": e.get("code", ""), "name": e.get("name", ""), "story": e.get("story", ""),
+                 "kind": e.get("kind", ""), "b": e.get("b"), "h": e.get("h")}
+            pos = []
+            for p in e.get("pos") or []:
+                pos.append({k: p.get(k) for k in ("pos", "b", "h", "top", "bot", "stir", "main", "hoop") if p.get(k)})
+            if pos:
+                r["pos"] = pos
+            rows.append(r)
+    seen = set()
+    for aid in sheet_ids or []:
+        try:
+            _n, res, _c = db.load(aid)
+        except Exception:       # noqa: BLE001
+            continue
+        for m in res.members:
+            if not m.name or m.kind not in SK_KIND:
+                continue
+            b, h = (m.b, m.h) if m.kind == "column" else (m.width, m.depth or 0)
+            key = (m.kind, m.name, round(b), round(h))
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append({"src": "section", "name": m.name.replace("_Listcheck", ""), "kind": m.kind, "b": round(b),
+                         "h": round(h) or None})
+    return rows
+
+
 def export_package(path, project, cfg, sheet_ids=None, log=print):
     """Write all saved floors of `project` (or the given analysis ids) to a .strsv file."""
     if sheet_ids is None:
@@ -172,7 +246,9 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
     meta = {"format": FORMAT, "version": str(VERSION), "project": project,
             "exported": datetime.now().isoformat(timespec="seconds"), "app": "StrCAD CAD Analysis",
             "purposes": json.dumps(P, ensure_ascii=False),
-            "picklists": json.dumps(cfg.get("picklists", {}), ensure_ascii=False)}
+            "picklists": json.dumps(cfg.get("picklists", {}), ensure_ascii=False),
+            "schedule": json.dumps(_schedule_rows(project, sheet_ids), ensure_ascii=False, separators=(",", ":")),
+            "pc_sketch": "1"}
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
     for k, aid in enumerate(sheet_ids, 1):
@@ -211,6 +287,9 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
             con.execute("INSERT INTO surveys VALUES (?,?,?,?,?)",
                         (r["uid"], k, r.get("updated", ""), 0, json.dumps(rec, ensure_ascii=False)))
             n_rec += 1
+        for sk in pc_sketches(aid, res):                   # PC 부재·축 → 휴대폰 스케치(부재·축)로 (같이 고치고 다시 가져옴)
+            con.execute("INSERT OR REPLACE INTO sketches VALUES (?,?,?,?,?)",
+                        (sk["uid"], k, PC_STAMP, 0, json.dumps(sk, ensure_ascii=False, separators=(",", ":"))))
         for sk in getattr(res, "sketches", []):
             con.execute("INSERT OR REPLACE INTO sketches VALUES (?,?,?,?,?)",
                         (sk["uid"], k, sk.get("updated", ""), 1 if sk.get("deleted") else 0,
@@ -291,6 +370,8 @@ def merge_sketches(con, sid, res, report):
     have = {s.get("uid"): i for i, s in enumerate(res.sketches)}
     changed = False
     for uid, updated, deleted, data in rows:
+        if (uid or "").startswith(("pcm-", "pcx-")):
+            continue                                 # PC 부재·축 스케치 → link_sketches 에서
         i = have.get(uid)
         if i is not None and (res.sketches[i].get("updated") or "") >= (updated or ""):
             continue
@@ -310,6 +391,148 @@ def merge_sketches(con, sid, res, report):
         report["sketches"] += 1
         changed = True
     return changed
+
+
+def link_sketches(con, sid, aid, res, report, log=print):
+    """휴대폰 스케치 ↔ PC 부재·축 연동
+    · PC 에서 보낸 부재·축(pcm-/pcx-)을 휴대폰에서 고쳤으면 → PC 부재·축에 반영 (이름·크기·위치), 지웠으면 → 지움
+    · 휴대폰에서 새로 그린 보·기둥·벽체·축 → PC 부재·축으로 등록 (그 스케치는 '등록됨'으로 숨기고, 그 스케치에 단 검측 기록은 새 부재로)
+    → 바뀌었으면 True"""
+    from . import topology as TP
+    try:
+        rows = con.execute("SELECT uid, updated, deleted, data FROM sketches WHERE sheet_id=?", (sid,)).fetchall()
+    except sqlite3.OperationalError:
+        return False
+    by_id = {m.id: m for m in res.members}
+    changed = False
+    ax_del = []
+    for uid, updated, deleted, data in rows:
+        if not (uid or "").startswith(("pcm-", "pcx-")) or (updated or "") == PC_STAMP:
+            continue
+        try:
+            sk = json.loads(data)
+        except ValueError:
+            continue
+        if not uid.startswith(f"pcm-{aid}-") and not uid.startswith(f"pcx-{aid}-"):
+            continue
+        if uid.startswith("pcx-"):
+            i = sk.get("ax")
+            axes = getattr(res, "axes", None) or []
+            if i is None or not (0 <= int(i) < len(axes)):
+                continue
+            if deleted:
+                ax_del.append(int(i))
+            else:
+                p = sk.get("pts") or []
+                if len(p) >= 4:
+                    axes[int(i)]["p1"], axes[int(i)]["p2"] = (p[0], p[1]), (p[2], p[3])
+                if sk.get("text"):
+                    axes[int(i)]["name"] = sk["text"]
+            report["linked"] = report.get("linked", 0) + 1
+            changed = True
+            continue
+        m = by_id.get(sk.get("mid"))
+        if m is None:
+            continue
+        if deleted:
+            TP.delete_member(res, m)
+            report["linked"] = report.get("linked", 0) + 1
+            changed = True
+            continue
+        _apply_sk(res, m, sk)
+        m.notes.append("현장(휴대폰) 스케치에서 수정")
+        report["linked"] = report.get("linked", 0) + 1
+        changed = True
+    for i in sorted(set(ax_del), reverse=True):
+        del res.axes[i]
+    # 휴대폰에서 새로 그린 부재·축 → PC 로 등록
+    new_map = {}
+    for sk in list(getattr(res, "sketches", []) or []):
+        if sk.get("deleted") or sk.get("pc_mid") or sk.get("pc_ax"):
+            continue
+        k = sk.get("kind")
+        p = sk.get("pts") or []
+        if k == "axis" and len(p) >= 4:
+            res.axes = list(getattr(res, "axes", []) or [])
+            ang = math.degrees(math.atan2(p[3] - p[1], p[2] - p[0])) % 180.0
+            res.axes.append({"name": sk.get("text") or f"S{len(res.axes) + 1}", "p1": (p[0], p[1]), "p2": (p[2], p[3]),
+                             "ang": round(ang, 2), "grp": "v" if 45 <= ang < 135 else "h"})
+            sk["pc_ax"], sk["deleted"] = 1, 1
+            report["promoted"] = report.get("promoted", 0) + 1
+            changed = True
+        elif k in ("column", "beam", "wall") and len(p) >= 4:
+            m = _new_member_from_sk(res, sk)
+            if m is None:
+                continue
+            sk["pc_mid"], sk["deleted"] = m.id, 1
+            new_map[sk.get("uid")] = m.id
+            report["promoted"] = report.get("promoted", 0) + 1
+            changed = True
+    if new_map or any((r.get("skm") or "").startswith("pcm-") for r in res.surveys):
+        for r in res.surveys:                         # 스케치에 단 검측 기록 → 부재로
+            sk_uid = r.get("skm") or ""
+            if sk_uid in new_map:
+                r["member"] = new_map[sk_uid]
+                r.pop("skm", None)
+                changed = True
+            elif sk_uid.startswith(f"pcm-{aid}-"):
+                try:
+                    r["member"] = int(sk_uid.rsplit("-", 1)[1])
+                    r.pop("skm", None)
+                    changed = True
+                except ValueError:
+                    pass
+    if changed:
+        TP.sync_all(res)
+    return changed
+
+
+def _apply_sk(res, m, sk):
+    from . import topology as TP
+    from . import staged as ST
+    if sk.get("name") is not None:
+        m.name = sk["name"]
+        m.name_source = "user"
+    p = sk.get("pts") or []
+    if m.kind == "column":
+        if sk.get("b"):
+            m.b, m.h = float(sk["b"]), float(sk.get("h") or sk["b"])
+        if len(p) >= 4:
+            cx, cy = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+            if m.node in res.nodes and math.dist((cx, cy), res.nodes[m.node].xy) > 5:
+                TP.move_node(res, m.node, cx, cy)
+        m.polygon = ST._rect(res.nodes[m.node].xy if m.node in res.nodes else m.center, m.b, m.h, m.angle)
+    else:
+        if sk.get("t"):
+            m.width = float(sk["t"])
+        if sk.get("w"):
+            m.width = float(sk["w"])
+        if len(p) >= 4:
+            for nid, q in ((m.n1, (p[0], p[1])), (m.n2, (p[2], p[3]))):
+                if nid in res.nodes and math.dist(q, res.nodes[nid].xy) > 5:
+                    TP.move_node(res, nid, q[0], q[1])
+    m.user = True
+
+
+def _new_member_from_sk(res, sk):
+    from . import topology as TP
+    p = sk["pts"]
+    name = sk.get("name") or ""
+    if sk["kind"] == "column":
+        cx, cy = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+        b, h = float(sk.get("b") or abs(p[2] - p[0]) or 500), float(sk.get("h") or abs(p[3] - p[1]) or 500)
+        m = TP.add_column(res, cx, cy, max(b, h), min(b, h), 0.0 if b >= h else 90.0, 300.0, name=name)
+    else:
+        kind = "wall" if sk["kind"] == "wall" else ("beam" if name[:1].upper() == "B" else "girder")
+        n1 = TP.resolve_point(res, p[0], p[1], 300.0)
+        n2 = TP.resolve_point(res, p[2], p[3], 300.0)
+        if n1 == n2:
+            return None
+        m = TP.add_linear(res, kind, n1, n2, float(sk.get("t") or sk.get("w") or 200), name=name)
+    if m is not None:
+        m.notes.append("현장(휴대폰) 스케치에서 등록")
+        m.user = True
+    return m
 
 
 def import_package(path, cfg, log=print, originals_dir="auto"):
@@ -440,6 +663,8 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
             changed = True
         if merge_sketches(con, sid, res, report):
             changed = True
+        if link_sketches(con, sid, aid, res, report, log=log):
+            changed = True
         if changed:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)
@@ -450,6 +675,8 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
         + (f" (원본 {report['originals']}장)" if report["originals"] else "")
         + (f", 번호 변경 {report['renumbered']}" if report["renumbered"] else "")
         + (f", 스케치 {report['sketches']}건 반영" if report["sketches"] else "")
+        + (f", 부재·축 수정 {report['linked']}건" if report.get("linked") else "")
+        + (f", 스케치 → 부재·축 등록 {report['promoted']}건" if report.get("promoted") else "")
         + (f" · DB에 없는 도면: {', '.join(report['missing'])}" if report["missing"] else ""))
     return report
 

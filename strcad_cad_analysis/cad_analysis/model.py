@@ -197,6 +197,8 @@ class AnalysisResult:
     bg_image: str = ""                                    # 배경 이미지 파일 (사진·스캔 도면, 도면 없이 현장조사)
     bg_rect: Optional[tuple] = None                       # 배경 이미지가 놓이는 도면 좌표 (x0, y0, x1, y1)
     sheet_uid: str = ""                                   # 휴대폰에서 만든 도면과 PC 분석을 잇는 고유값
+    pdf_page: Optional[int] = None                        # PDF 도면이면 몇 번째 쪽 (0부터) — 층별 일괄·맞춤에서 다시 읽기
+    pdf_scale: Optional[float] = None                     # PDF 도면 축척 (1/값)
     slabs: list = field(default_factory=list)            # 슬래브 패널 [{id, name, polygon, center, area, t, src}]
     src_type: str = ""                                    # 인식 원본 종류 dxf / pdf / jpg (단계 인식 스타일)
     axes: list = field(default_factory=list)             # 중심선 축 [{name, p1, p2, ang, grp}] (현장조사 축과 같은 형식)

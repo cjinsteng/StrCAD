@@ -24,7 +24,7 @@ from .geometry import (Params, DEG, extract_columns, pair_edges, pair_arcs, grou
                        dist_point_seg, split_beam_pieces)
 from .model import Member, AnalysisResult, VERT_KINDS, HORZ_KINDS, KIND_KO, SRC_DEFAULT, role_parts
 from .region import crop
-from .topology import build_topology, split_all, cols_on_walls
+from .topology import build_topology, split_all, cols_on_walls, straighten_runs
 from .axes import read_axes, snap_members, dedupe_linear
 from .postprocess import remove_wall_girders
 
@@ -814,6 +814,7 @@ def finalize(base: AnalysisResult, verts, horz, slabs=None, wall_girder=False, i
     if split:
         cols_on_walls(res, log=log)            # 기둥을 기준으로 벽도 나눔
         split_all(res, log=log)
+    straighten_runs(res, log=log)              # 한 줄인데 꺾인 벽·보 → 일자로
     res.slabs = list(slabs or [])          # 슬래브는 후처리 › ▦ 슬래브 인식에서 따로
     cnt = defaultdict(int)
     for m in res.members:

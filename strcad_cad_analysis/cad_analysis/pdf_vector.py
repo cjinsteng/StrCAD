@@ -42,9 +42,24 @@ def _hex(c):
     return "000000"
 
 
+MISSING_HINT = "명령 프롬프트에서  pip install pdfminer.six  (설치 파일 버전에는 들어 있음)"
+MISSING_MSG = "PDF 벡터 선을 읽는 모듈(pdfminer.six)이 설치되어 있지 않습니다.\n" + MISSING_HINT
+
+
+def available():
+    try:
+        import importlib.util
+        return importlib.util.find_spec("pdfminer") is not None
+    except Exception:       # noqa: BLE001
+        return False
+
+
 def load_pdf_vector(path, page=0, scale=100.0, log=print, min_paths=200):
     """PDF 한 쪽 → (DrawingData, 정보 dict) · 벡터 선이 min_paths 개보다 적으면 (None, 정보)."""
-    from pdfminer.high_level import extract_pages
+    try:
+        from pdfminer.high_level import extract_pages
+    except ImportError as e:
+        raise RuntimeError(MISSING_MSG) from e
     from pdfminer.layout import LAParams, LTCurve, LTChar
     k = PT_MM * float(scale)                    # mm per pt
     layers: dict[str, LayerData] = {}

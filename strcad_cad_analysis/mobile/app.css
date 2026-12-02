@@ -548,3 +548,12 @@ body.viewonly #skOps { display: none !important; }
 /* 그림 수정: 'A 글자' 옆 완료/취소 */
 #skTools .tf-btn { background: #fff7ed; color: var(--navy); font-weight: 700; }
 #skTools .tf-btn.ok { background: var(--orange); color: #fff; }
+
+/* 목록 탭: 조사목록 · 스케치목록 · 일람표 */
+.list-tabs { display: inline-flex; gap: 2px; background: #e2e8f0; border-radius: 8px; padding: 2px; margin-right: 6px; }
+.list-tabs button { border: 0; background: transparent; color: #475569; font-size: 12px; padding: 4px 9px; border-radius: 6px; font-weight: 600; }
+.list-tabs button.on { background: #1e3a8a; color: #fff; }
+.sched-kinds { display: flex; gap: 4px; flex-wrap: wrap; }
+.sched-kinds button { border: 1px solid #cbd5e1; background: #fff; border-radius: 12px; font-size: 11px; padding: 2px 8px; }
+.sched-kinds button.on { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
+td.small { font-size: 11px; color: #475569; }

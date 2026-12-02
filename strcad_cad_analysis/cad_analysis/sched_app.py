@@ -57,7 +57,17 @@ class ScheduleMixin:
 
         def save(ground, rows):
             info["ground"], info["stories"] = ground, rows
+            pa = info.setdefault("plan_assign", {})          # PDF 시트를 고른 층 → 층별 일괄 분석에 지정
+            byk = {d["key"]: d for d in info.get("pdf_sheets", [])}
+            for r in rows:
+                d = byk.get(r.get("pdf_sheet"))
+                if d:
+                    pa[r["name"]] = {"file": d["file"], "page": d["page"], "rect": None, "label": d["name"],
+                                     "scale": d.get("scale")}
+                elif (pa.get(r.get("name")) or {}).get("page") is not None and not r.get("pdf_sheet"):
+                    pa.pop(r["name"], None)
             self._pinfo_save(info)
+            self._works_fill()
             st = [f"{r['name']}({r['level']:+.2f})" for r in rows]
             self.log(f"층 정보 저장 [{self.project}]: " + (", ".join(st) or "(없음)"))
         StoryDialog(self.root, self.project, info, sheets, save,
@@ -71,9 +81,9 @@ class ScheduleMixin:
     def open_schedule_dxf(self):
         self.import_schedule()
 
-    def import_schedule(self):
+    def import_schedule(self, paths=None):
         """일람표 가져오기 (Auto Table 로 읽음) → 프로젝트에 넣고, 지금 도면이 있으면 매칭 + 안 맞는 부재 '_Listcheck'"""
-        paths = filedialog.askopenfilenames(
+        paths = paths or filedialog.askopenfilenames(
             parent=self.root, title="일람표 가져오기 (Auto Table 작업파일 · CAD DXF · 엑셀 · TXT · MIDAS) — 여러 개 가능",
             filetypes=[("일람표", "*.atbl *.dxf *.xlsx *.xlsm *.txt *.csv *.mgt *.pdf"), ("Auto Table 작업파일", "*.atbl"),
                        ("DXF", "*.dxf"), ("엑셀", "*.xlsx *.xlsm"), ("MIDAS·TXT", "*.mgt *.txt *.csv"), ("모든 파일", "*.*")],
@@ -286,9 +296,18 @@ class ScheduleMixin:
 
         def load(res):
             path, rect = getattr(res, "source_file", None), getattr(res, "region", None)
-            if not path or not rect or not os.path.exists(path) or not path.lower().endswith(".dxf"):
+            if not path or not rect or not os.path.exists(path):
                 return None
             try:
+                if path.lower().endswith(".pdf"):
+                    from . import pdf_vector as PV
+                    key = (path, getattr(res, "pdf_page", 0) or 0)
+                    if key not in cache:
+                        cache[key] = PV.load_pdf_vector(path, key[1], float(getattr(res, "pdf_scale", None) or self.cfg.get("pdf_scale", 100.0)),
+                                                        log=lambda *a: None)[0]
+                    return crop(cache[key], tuple(rect)) if cache[key] is not None else None
+                if not path.lower().endswith(".dxf"):
+                    return None
                 if path == cur_path and cur_dd is not None:
                     dd = cur_dd
                 else:
@@ -441,6 +460,125 @@ class ScheduleMixin:
             self.status.config(text=f"3D 선택: 요소 {len(v.sel_e)} · 절점 {len(v.sel_n)}")
         except Exception:       # noqa: BLE001
             pass
+
+    # ---------------------------------------------------------------- 일자로 펴기 · PDF 시트
+    def straighten_now(self):
+        """⟷ 일자로 펴기 — 한 줄인데 꺾인 벽·보를 지금 도면에서 바로 폄 (Ctrl+Z)"""
+        from . import topology as TP
+        if self.mode != "result" or self.res is None:
+            return
+        self._push_undo()
+        n = TP.straighten_runs(self.res, log=self.log)
+        if n:
+            self._after_edit()
+        else:
+            self.status.config(text="꺾인 벽·보가 없습니다")
+
+    def register_pdf(self, path=None):
+        """📑 PDF 시트 등록 — 쪽마다 구조도면·일람표·건축도면 지정 → Works › Sheets › 미지정 Sheet"""
+        from .story_ui import PdfSheetsDialog
+        from . import pdf_plan as PD
+        if not self.project:
+            name = simpledialog.askstring("PDF 시트 등록", "프로젝트(건물·과업) 이름 — 시트는 프로젝트에 등록됩니다", parent=self.root)
+            if not name:
+                return
+            self.project = name.strip()
+        if path is None:
+            path = filedialog.askopenfilename(parent=self.root, title="PDF 시트 등록", filetypes=[("PDF", "*.pdf")],
+                                              initialdir=self.cfg.get("last_dir") or None)
+        if not path:
+            return
+        try:
+            n = len(PD.page_sizes(path))
+        except Exception as e:      # noqa: BLE001
+            messagebox.showerror("PDF", f"쪽 수를 읽지 못했습니다: {e}", parent=self.root)
+            return
+        PdfSheetsDialog(self.root, self, path, n)
+
+    def _pdf_sheets(self):
+        try:
+            return self._pinfo().get("pdf_sheets", []) if self.project else []
+        except Exception:       # noqa: BLE001
+            return []
+
+    def _pdf_story(self, d, pa=None):
+        pa = pa if pa is not None else self._pinfo().get("plan_assign", {})
+        for st, a in pa.items():
+            if a.get("file") == d["file"] and a.get("page") == d["page"]:
+                return st
+        return None
+
+    def _works_sheets_2d(self, add):
+        """Works › Sheets — 등록한 PDF 쪽 (층 없는 것 = 미지정 Sheet)"""
+        sh = self._pdf_sheets()
+        if not sh:
+            return
+        from .story_ui import TYPE_KO
+        pa = self._pinfo().get("plan_assign", {})
+        free = [d for d in sh if not self._pdf_story(d, pa)]
+        add("W", "W:sheets", "Sheets", n=len(sh))
+        add("W:sheets", "W:sh_free", "미지정 Sheet", n=len(free))
+        for d in free:
+            add("W:sh_free", f"PDF:{d['key']}", f"📄 {d['name']}", None, TYPE_KO.get(d["type"], d["type"]), "", {"pdf": d})
+        done = [d for d in sh if d not in free]
+        if done:
+            add("W:sheets", "W:sh_set", "층 지정됨", n=len(done))
+            for d in done:
+                add("W:sh_set", f"PDF:{d['key']}", f"📄 {d['name']}", None,
+                    f"{TYPE_KO.get(d['type'], d['type'])} · 층 {self._pdf_story(d, pa)}", "", {"pdf": d})
+
+    def open_pdf_sheet(self, d):
+        """시트 더블클릭 — 구조·건축 = 그 쪽을 도면으로 열기, 일람표 = 일람표로 가져오기"""
+        if not os.path.exists(d["file"]):
+            messagebox.showwarning("PDF 시트", f"파일이 없습니다:\n{d['file']}", parent=self.root)
+            return
+        if d["type"] == "sched":
+            self.import_schedule(paths=[d["file"]])
+            return
+        if not self._confirm_discard():
+            return
+        self._ensure_2d()
+        self.analysis_kind = "arch" if d["type"] == "arch" else "struct"
+        self._open_pdf_go({"path": d["file"], "page": d["page"], "scale": float(d.get("scale") or self.cfg.get("pdf_scale", 100.0)),
+                           "how": "auto"})
+
+    def assign_pdf_sheet(self, d, story):
+        """시트 → 층 (층별 일괄 분석에 지정 · Story 의 Tracing Drawing 에도 보임)"""
+        info = self._pinfo()
+        pa = info.setdefault("plan_assign", {})
+        for st in [k for k, a in pa.items() if a.get("file") == d["file"] and a.get("page") == d["page"]]:
+            pa.pop(st, None)
+        for r in info.get("stories", []):
+            if r.get("pdf_sheet") == d["key"]:
+                r.pop("pdf_sheet", None)
+        if story:
+            pa[story] = {"file": d["file"], "page": d["page"], "rect": None, "label": d["name"], "scale": d.get("scale")}
+            for r in info.get("stories", []):
+                if r.get("name") == story:
+                    r["pdf_sheet"] = d["key"]
+        self._pinfo_save(info)
+        self.log(f"PDF 시트 '{d['name']}' → " + (f"층 {story}" if story else "미지정"))
+        self._works_fill()
+
+    def _works_pdf_menu(self, mn, d):
+        stories = [r.get("name") for r in sorted(self._pinfo().get("stories", []), key=lambda r: -float(r.get("level") or 0))]
+        mn.add_command(label="📄 열기", command=lambda: self.open_pdf_sheet(d))
+        sub = tk.Menu(mn, tearoff=0)
+        for st in stories:
+            sub.add_command(label=st, command=lambda st=st: self.assign_pdf_sheet(d, st))
+        if not stories:
+            sub.add_command(label="(층 없음 — Story 에서 층을 먼저 만드세요)", state="disabled")
+        mn.add_cascade(label="층에 지정", menu=sub)
+        mn.add_command(label="지정 해제 (미지정으로)", command=lambda: self.assign_pdf_sheet(d, None))
+        mn.add_command(label="목록에서 빼기", command=lambda: self._pdf_remove(d))
+        mn.add_separator()
+
+    def _pdf_remove(self, d):
+        self.assign_pdf_sheet(d, None)
+        info = self._pinfo()
+        info["pdf_sheets"] = [x for x in info.get("pdf_sheets", []) if x["key"] != d["key"]]
+        self._pinfo_save(info)
+        self._works_fill()
 
     # ---------------------------------------------------------------- 3D 에서 고치기 (삭제 · 종류 · 단면 · 크기 · 되돌리기)
     def _v3d_targets(self, elems=None):
@@ -704,11 +842,19 @@ class ScheduleMixin:
         if not sts:
             return
         add(parent, "W:story", "Stories", n=len(sts))
+        pa = self._pinfo().get("plan_assign", {})
+        byk = {d["key"]: d for d in self._pdf_sheets()}
         for r in sorted(sts, key=lambda r: -float(r.get("level") or 0)):
             cur = r.get("drawing") is not None and r.get("drawing") == self.db_id
             add("W:story", f"ST:{r.get('name')}", ("▶ " if cur else "") + f"Base:{r.get('name')}", None,
                 f"{float(r.get('level') or 0):+.2f} m" + ("" if r.get("drawing") is not None else " · 도면 없음"), "",
                 {"story": r.get("name"), "sheet_id": r.get("drawing")})
+            a = pa.get(r.get("name")) or {}
+            d = next((x for x in byk.values() if x["file"] == a.get("file") and x["page"] == a.get("page")), None)
+            if d:
+                add(f"ST:{r.get('name')}", f"STP:{r.get('name')}", f"📄 {d['name']}", None,
+                    "PDF 시트" + (" (분석됨 — 다시 하려면 층별 일괄)" if r.get("drawing") is not None else " (층별 일괄 분석 예정)"),
+                    "", {"pdf": d})
 
     def export_gen(self):
         """파일 › 내보내기 › GEN(txt): 층별 도면 → 3D → MIDAS Gen 텍스트"""
@@ -783,7 +929,17 @@ class ScheduleMixin:
         logs = self.log
         cache = {}
 
-        def get_dd(path):
+        def get_dd(path, page=None, scale=None):
+            if path.lower().endswith(".pdf"):                   # PDF 시트 (벡터 PDF 한 쪽)
+                key = (path, page or 0)
+                if key not in cache:
+                    from . import pdf_vector as PV
+                    dd, _info = PV.load_pdf_vector(path, page or 0, float(scale or self.cfg.get("pdf_scale", 100.0)),
+                                                   log=lambda *a: None)
+                    if dd is None:
+                        raise RuntimeError("벡터 선이 거의 없는 PDF(스캔본) — 일괄 분석은 벡터 PDF 만 (그 쪽을 열어 따로 분석하세요)")
+                    cache[key] = dd
+                return cache[key]
             if path == cur_path and cur_dd is not None:
                 return cur_dd
             if path not in cache:
@@ -798,6 +954,8 @@ class ScheduleMixin:
                     if path is None:                      # 저장된 도면 다시 분석 → 원래 DXF·영역
                         _n, old, _cs = db.load(j["sheet"])
                         path, rect = old.source_file, old.region
+                        j["page"] = getattr(old, "pdf_page", None)
+                        j["scale"] = getattr(old, "pdf_scale", None)
                         if not path or not os.path.exists(path) or not rect:
                             out.append((j, None, "원래 DXF 파일·영역을 찾지 못함"))
                             continue
@@ -805,22 +963,31 @@ class ScheduleMixin:
                         out.append((j, None, f"파일 없음: {path}"))
                         continue
                     logs(f"[일괄 {k}/{len(jobs)}] 층 {j['story']} — {os.path.basename(path)} {j.get('label', '')}")
-                    dd = get_dd(path)
+                    page = j.get("page")
+                    if page is None and path is not None and path.lower().endswith(".pdf"):
+                        page = 0
+                    dd = get_dd(path, page, j.get("scale"))
+                    if rect is None:
+                        rect = tuple(dd.extents)
                     sub = crop(dd, rect)
+                    style = "pdf" if path.lower().endswith(".pdf") else stc["style"]
                     if cur_roles and path == cur_path:
                         roles = {n: (v[0] if isinstance(v, tuple) else v) for n, v in cur_roles.items()}
                     else:
                         roles = {n: v[0] for n, v in self._classify_roles(sub, "struct", ctx).items()}
-                    base, verts, _others, items = ST.vertical(sub, roles, stc["style"], stc["client"], stc["infer"],
+                    base, verts, _others, items = ST.vertical(sub, roles, style, stc["client"], stc["infer"],
                                                               log=lambda *a: None, snap=snap, min_wall=mw, min_col=mc)
                     nxt = max([m.id for m in verts] + [0]) + 1000
-                    horz, _ = ST.horizontal(sub, roles, verts, stc["style"], items, stc["infer"], log=lambda *a: None,
+                    horz, _ = ST.horizontal(sub, roles, verts, style, items, stc["infer"], log=lambda *a: None,
                                             start_id=nxt, axes=getattr(base, "axes", []), snap=snap)
                     res = ST.finalize(base, verts, horz, None, wall_girder=False, infer=stc["infer"], log=lambda *a: None,
                                       dd=sub, snap=snap, split=True)
-                    res.kind, res.src_type = "struct", stc["style"]
+                    res.kind, res.src_type = "struct", style
                     res.layer_roles = dict(roles)
                     res.region, res.source_file = tuple(rect), path
+                    if page is not None:
+                        res.pdf_page = page
+                        res.pdf_scale = j.get("scale")
                     cnt = {}
                     for m in res.members:
                         cnt[m.kind] = cnt.get(m.kind, 0) + 1

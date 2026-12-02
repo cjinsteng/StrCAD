@@ -113,6 +113,7 @@ class WorksMixin:
             ms = list(self.members)
             add("", "W", "Works", info=self.res.kind == "arch" and "건축" or "구조", data={"members": ms})
             self._works_stories_2d(add)
+            self._works_sheets_2d(add)
             add("W", "W:node", "절점 Nodes", n=len(self.res.nodes))
             add("W", "W:elem", "부재 Elements", n=len(ms), data={"members": ms})
             items = {}
@@ -136,6 +137,7 @@ class WorksMixin:
         if not rows and getattr(self, "project", None):
             add("", "W", "Works", info="프로젝트")
             self._works_stories_2d(add)
+            self._works_sheets_2d(add)
             if len(rows) == 1:
                 rows.clear()
         return rows
@@ -324,6 +326,9 @@ class WorksMixin:
         if iid and iid not in tv.selection():
             tv.selection_set(iid)
         d = self._wmap.get(iid) or {}
+        if "pdf" in d:                         # Sheets › PDF 시트 더블클릭 = 열기
+            self.open_pdf_sheet(d["pdf"])
+            return "break"
         if "story" in d:                       # Stories › 층 더블클릭 = 그 층 도면 열기
             if d.get("sheet_id") is None:
                 self.status.config(text=f"층 {d['story']}: 연결된 도면이 없습니다 — 층 정보(Story) › Tracing Drawing")
@@ -395,6 +400,9 @@ class WorksMixin:
             self._works_select(tv)
         ms = self._works_members(tv)
         mn = tk.Menu(self.root, tearoff=0)
+        d0 = self._wmap.get(iid) or {}
+        if "pdf" in d0:
+            self._works_pdf_menu(mn, d0["pdf"])
         mn.add_command(label="Property (부재 정보)…", state="normal" if ms else "disabled",
                        command=lambda: self.prop_open(ms[0] if ms else None, len(ms)))
         mn.add_command(label="도면에 표시", state="normal" if ms else "disabled",

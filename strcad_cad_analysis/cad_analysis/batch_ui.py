@@ -90,7 +90,8 @@ class BatchDialog(tk.Toplevel):
             n = r.get("name", "")
             a = self.assign.get(n)
             if a:
-                src, tag, state = f"{os.path.basename(a['file'])} · {a.get('label', '')}", "set", "분석 예정"
+                pg = f" · {a['page'] + 1}쪽" if a.get("page") is not None else ""
+                src, tag, state = f"{os.path.basename(a['file'])}{pg} · {a.get('label', '')}", "set", "분석 예정"
             elif r.get("drawing") is not None:
                 src = f"저장된 도면: {r.get('drawing_name', '')}"
                 tag, state = "old", ("다시 분석" if self.redo.get() else "그대로 사용")
@@ -160,7 +161,8 @@ class BatchDialog(tk.Toplevel):
             n = r.get("name", "")
             a = self.assign.get(n)
             if a:
-                jobs.append({"story": n, "file": a["file"], "rect": tuple(a["rect"]), "label": a.get("label", ""),
+                jobs.append({"story": n, "file": a["file"], "rect": tuple(a["rect"]) if a.get("rect") else None,
+                             "page": a.get("page"), "scale": a.get("scale"), "label": a.get("label", ""),
                              "sheet": r.get("drawing"), "sheet_name": r.get("drawing_name", "")})
             elif self.redo.get() and r.get("drawing") is not None:
                 jobs.append({"story": n, "file": None, "rect": None, "label": "", "sheet": r.get("drawing"),

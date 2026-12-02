@@ -13,3 +13,6 @@ olefile
 pywin32; sys_platform == "win32"
 # Information (건물정보 분석): KDS 지도 PDF 쪽 열기 (없으면 캡처 이미지로도 가능)
 pymupdf
+# PDF 도면: 벡터 선 읽기 (pdfminer.six) · 쪽 그림/쪽 수 (pypdfium2)
+pdfminer.six
+pypdfium2

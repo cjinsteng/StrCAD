@@ -178,6 +178,7 @@ async function openBytes(bytes, name) {
   for (const k of Object.keys(DEFAULT_PURPOSES)) S.purposes[k] = Object.assign({}, S.purposes[k], { fields: DEFAULT_PURPOSES[k].fields,
     area: !!DEFAULT_PURPOSES[k].area, crack: !!DEFAULT_PURPOSES[k].crack });
   S.picklists = JSON.parse(meta.picklists || "{}");
+  try { S.sched = JSON.parse(meta.schedule || "[]"); } catch (e) { S.sched = []; }      // PC 일람표 분석 · 단면 목록
   S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id");
   run("CREATE TABLE IF NOT EXISTS orig (uid TEXT PRIMARY KEY, path TEXT, dir TEXT, size INTEGER, sent INTEGER DEFAULT 0)");
   run("CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, updated TEXT, deleted INTEGER DEFAULT 0, data TEXT)");
@@ -555,7 +556,8 @@ function draw() {
   ctx.strokeStyle = "#dcdcdc"; ctx.beginPath();
   for (let i = 0; i < sh.bg.length; i += 4) line(sh.bg, i);
   ctx.stroke();
-  for (const k of ["w", "g", "b"]) {
+  const pcSk = window.SK && SK.hasPc && SK.hasPc();          // PC 부재가 스케치로 들어와 있으면 스케치로만 그림 (겹치지 않게)
+  for (const k of pcSk ? [] : ["w", "g", "b"]) {
     ctx.strokeStyle = KIND_COL[k]; ctx.lineWidth = k === "w" ? 3 : 2; ctx.beginPath();
     for (const m of sh.members) if (m.k === k) {
       for (let i = 0; i + 3 < m.l.length; i += 2) line(m.l, i);
@@ -563,7 +565,7 @@ function draw() {
     ctx.stroke();
   }
   ctx.fillStyle = KIND_COL.c;
-  for (const m of sh.members) if (m.k === "c") {
+  for (const m of pcSk ? [] : sh.members) if (m.k === "c") {
     const [x, y] = w2s(...m.c);
     if (!onScreen(x, y, VM + m.b * S.view.s)) continue;
     if (m.p.length && m.b * S.view.s > 6) { ctx.strokeStyle = "#f4a3a3"; ctx.lineWidth = 1; ctx.beginPath();
@@ -574,7 +576,7 @@ function draw() {
   // member names when zoomed in
   if (S.view.s * 300 > 6) {
     ctx.font = "11px sans-serif"; ctx.textAlign = "center";
-    for (const m of sh.members) if (m.k !== "c" && m.n && m.L * S.view.s > 60) {
+    for (const m of pcSk ? [] : sh.members) if (m.k !== "c" && m.n && m.L * S.view.s > 60) {
       const [p1, p2] = memEnds(m); const c = clipSeg(...w2s(...p1), ...w2s(...p2)); if (!c) continue;
       const a = [c[0], c[1]], b = [c[2], c[3]];
       ctx.fillStyle = KIND_COL[m.k]; ctx.fillText(m.n, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 6);
@@ -1471,6 +1473,9 @@ function renderForm() {
   if (P.size) row("치수", vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
   if (P.length) row("길이", vbtn("length"));
   if (P.rebar) row("철근", el("button", { class: "val" + (editing ? "" : " dim"), onclick: rebarGrid }, Object.values(rec.rebar || {}).some(Boolean) ? "입력됨." : "선택"));
+  if (rec.design) row("설계(일람표)", el("div", { class: "val dim", style: "white-space:normal;font-size:12px" },
+    `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
+  else if (P.size && editing && (S.sched || []).length) row("설계(일람표)", el("button", { class: "val dim", onclick: () => { setListTab("sched"); toast("일람표에서 부재를 누르면 이 기록에 설계값이 연결됩니다"); } }, "일람표에서 고르기"));
   if (P.exist) row("부재\n유무", vbtn("exist"));
   const ctT = P.crack ? CRACK_BY[(rec.fields || {}).ctype] : null;
   for (const [k, lab, unit, ch] of P.fields || []) {
@@ -1881,7 +1886,7 @@ function setMode(m) {
   document.body.classList.toggle("sketching", m === "sketch");
   $("#purposeSeg").classList.add("hidden"); $("#filters").classList.toggle("hidden", m === "sketch");   // 용도는 검측점을 놓은 뒤 고름
   if (m === "sketch") { S.leadAct = null; S.areaPending = null; }
-  $("#listTitle").textContent = m === "sketch" ? "스케치 목록" : "조사 목록";
+  S.listTab = null; paintListTabs();
   if (window.SK) SK.mode(m === "sketch");
   if (m === "span") { hint("구간: 보·거더·벽 위 시작점과 끝점을 누르세요"); setTimeout(() => hint(""), 2000); }
   buildPointOpts(); renderList(); draw();
@@ -1919,8 +1924,63 @@ function listValue(r, k) {
   if (k === "dl" || k === "ll") { if (!r.area) return ""; const L = loadCalc(r.fields || {}); const v = k === "dl" ? L.dl : L.ll; return v == null ? "" : (+v).toFixed(2); }
   if (k.startsWith("f:")) return (r.fields || {})[k.slice(2)] || ""; return r[k] ?? "";
 }
+// ---- 목록 탭: 조사목록 · 스케치목록 · 일람표 (기본 = 지금 모드에 맞춰)
+function listTab() { return S.listTab || (S.mode === "sketch" ? "sk" : "rec"); }
+function paintListTabs() {
+  const box = $("#listTabs"); if (!box) return;
+  for (const b of box.children) b.classList.toggle("on", b.dataset.t === listTab());
+  const t = listTab();
+  $("#listTitle").textContent = t === "sk" ? "스케치 목록" : t === "sched" ? "일람표" : "조사 목록";
+  $("#filters").classList.toggle("hidden", t !== "rec" || S.mode === "sketch");
+}
+function setListTab(t) { S.listTab = t; S.rowMenu = null; paintListTabs(); renderList(); }
+const SCHED_KIND = { column: "기둥", girder: "거더", beam: "보", wall: "벽", masonry: "벽", slab: "슬래브", footing: "기초" };
+function schedRebar(e) {
+  const out = [];
+  for (const p of e.pos || []) {
+    const v = e.kind === "column" ? [p.main, p.hoop] : [p.top && "상 " + p.top, p.bot && "하 " + p.bot, p.stir];
+    const t = v.filter(Boolean).join(" · "); if (t) out.push((p.pos ? `[${p.pos}] ` : "") + t);
+  }
+  return out.join("  ");
+}
+function renderSchedList() {
+  const list = S.sched || [];
+  $("#listBody").classList.remove("memtbl", "hide-chk");
+  const kinds = ["전체", ...new Set(list.map((e) => SCHED_KIND[e.kind] || e.kind).filter(Boolean))];
+  S.schedKind = kinds.includes(S.schedKind) ? S.schedKind : "전체";
+  const rows = list.filter((e) => S.schedKind === "전체" || (SCHED_KIND[e.kind] || e.kind) === S.schedKind);
+  $("#listCount").textContent = `${rows.length}개`;
+  $("#lt-h").innerHTML = "";
+  $("#lt-h").append(el("tr", {}, el("th", { colspan: "4" }, el("div", { class: "sched-kinds" }, kinds.map((k) =>
+    el("button", { class: k === S.schedKind ? "on" : "", onclick: () => { S.schedKind = k; renderSchedList(); } }, k))))),
+    el("tr", {}, ["부호", "종류", "크기", "배근"].map((t) => el("th", {}, t))));
+  const tb = $("#lt-b"); tb.innerHTML = "";
+  if (!list.length) { tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" },
+    "PC 에서 일람표를 가져온 뒤(일람표 분석) 현장조사 파일을 다시 내보내면 여기에 나옵니다 — 도면 부재 단면도 같이 나옵니다"))); return; }
+  for (const e of rows) {
+    const sz = e.b ? `${e.b}${e.h ? "×" + e.h : ""}` : "";
+    const tr = el("tr", { class: e.src === "section" ? "sub" : "" },
+      el("td", {}, e.code || e.name || ""), el("td", {}, (SCHED_KIND[e.kind] || e.kind || "") + (e.src === "section" ? " (도면)" : "")),
+      el("td", {}, sz), el("td", { class: "small" }, schedRebar(e)));
+    tr.addEventListener("click", () => useSched(e));
+    tb.append(tr);
+  }
+}
+function useSched(e) {
+  if (S.edit) {                                     // 검측 기록을 고치는 중 → 부재명 + 설계값(일람표) 연결
+    if (guardEdit()) {
+      S.edit.name = S.edit.name || e.name || e.code || ""; if (!S.edit.name) S.edit.name = e.name;
+      S.edit.design = { code: e.code || e.name, kind: e.kind, b: e.b, h: e.h, pos: e.pos || [] };
+      renderForm(); toast(`설계값 연결: ${e.code || e.name} ${e.b ? e.b + (e.h ? "×" + e.h : "") : ""} — 저장하면 기록에 남음`);
+    }
+    return;
+  }
+  if (window.SK && SK.useSection) { SK.useSection(e); if (S.mode !== "sketch") toast("스케치 모드에서 부재를 그리면 이 단면으로 그려집니다"); }
+}
 function renderList() {
-  if (S.mode === "sketch" && window.SK) { SK.renderList(); return; }
+  paintListTabs();
+  if (listTab() === "sched") { renderSchedList(); return; }
+  if (listTab() === "sk" && window.SK) { SK.renderList(); return; }
   if ((S.purposes[S.filter] || {}).crack) { renderCrackList(); return; }
   $("#listBody").classList.remove("memtbl", "hide-chk");
   if ((S.purposes[S.filter] || {}).size) { renderMemList(); return; }

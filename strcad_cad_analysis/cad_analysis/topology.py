@@ -653,6 +653,137 @@ def _seg_x(a1, a2, b1, b2):
     return t, u, a1[0] + dx1 * t, a1[1] + dy1 * t
 
 
+def straighten_runs(res: AnalysisResult, max_dev=None, ang_tol=8.0, log=None):
+    """평면에서 한 줄(직선)인데 조각 사이 절점이 들쭉날쭉해 꺾인 벽·보 → 일자로 폄.
+    같은 종류 묶음(벽·조적 / 거더·보)끼리 거의 같은 방향(ang_tol°)으로 이어진 조각들을 한 줄로 묶고,
+    양 끝 절점을 잇는 선에서 max_dev(기본: 두께의 1.2배, 최소 250mm) 안으로 벗어난 중간 절점을 그 선 위로 옮김.
+    중간 절점이 다른 직선 부재(가로지르는 보 등) 위에 있으면 그 부재 선을 따라 옮김(교점).  기둥 절점은 줄의 끝으로 봄(안 옮김).
+    → 옮긴 절점 수"""
+    nodes = res.nodes
+    grp = {"wall": "W", "masonry": "W", "girder": "B", "beam": "B"}
+    colnode = {m.node for m in res.members if m.kind == "column" and m.node is not None}
+    ends = defaultdict(list)                       # nid → [members ending here]
+    lin = [m for m in res.members if m.kind in grp and not m.curved and m.n1 in nodes and m.n2 in nodes]
+    for m in lin:
+        ends[m.n1].append(m)
+        ends[m.n2].append(m)
+
+    def other(m, nid):
+        return m.n2 if m.n1 == nid else m.n1
+
+    def udir(m, frm):
+        a, b = nodes[frm].xy, nodes[other(m, frm)].xy
+        L = math.dist(a, b)
+        return ((b[0] - a[0]) / L, (b[1] - a[1]) / L) if L > 1e-6 else (1.0, 0.0)
+
+    cos_t = math.cos(math.radians(ang_tol))
+
+    def cont(m, nid):
+        """nid 에서 m 과 같은 묶음·거의 일직선으로 이어지는 부재 하나 (없거나 여럿이면 None)"""
+        if nid in colnode:
+            return None
+        u = udir(m, nid)                           # nid → m 의 반대 끝
+        best = []
+        for o in ends[nid]:
+            if o is m or grp[o.kind] != grp[m.kind]:
+                continue
+            v = udir(o, nid)
+            if -(u[0] * v[0] + u[1] * v[1]) >= cos_t:     # 반대 방향 = 일직선으로 이어짐
+                best.append(o)
+        return best[0] if len(best) == 1 else None
+
+    done = set()
+    moved = 0
+    for m0 in lin:
+        if id(m0) in done:
+            continue
+        # 줄 만들기: m0 에서 양쪽으로
+        chain_n, chain_m = [m0.n1, m0.n2], [m0]
+        done.add(id(m0))
+        for side in (0, 1):
+            while True:
+                if side == 0:
+                    nid, last = chain_n[0], chain_m[0]
+                else:
+                    nid, last = chain_n[-1], chain_m[-1]
+                o = cont(last, nid)
+                if o is None or id(o) in done or cont(o, nid) is not last:
+                    break
+                done.add(id(o))
+                nxt = other(o, nid)
+                if nxt in chain_n:
+                    break
+                if side == 0:
+                    chain_n.insert(0, nxt)
+                    chain_m.insert(0, o)
+                else:
+                    chain_n.append(nxt)
+                    chain_m.append(o)
+        if len(chain_m) < 2:
+            continue
+        A, B = nodes[chain_n[0]].xy, nodes[chain_n[-1]].xy
+        L = math.dist(A, B)
+        if L < 500:
+            continue
+        ux, uy = (B[0] - A[0]) / L, (B[1] - A[1]) / L
+        lim = max_dev if max_dev is not None else max(250.0, 1.2 * max(mm.width for mm in chain_m))
+        mids = chain_n[1:-1]
+        devs = [abs((nodes[n].x - A[0]) * uy - (nodes[n].y - A[1]) * ux) for n in mids]
+        if max(devs) <= 2.0 or max(devs) > lim:
+            continue                               # 이미 곧음 / 너무 벗어남(실제로 꺾인 것)
+        m_before = moved
+        for n in mids:
+            if n in colnode or locked_node(res, n):
+                continue
+            c = nodes[n].xy
+            t = (c[0] - A[0]) * ux + (c[1] - A[1]) * uy
+            q = (A[0] + ux * t, A[1] + uy * t)
+            if math.dist(q, c) <= 1.0:
+                continue
+            # 가로지르는 직선 부재가 있으면 그 선과의 교점으로
+            h, _e = host_of(res, n)
+            cross = None
+            if h is None:
+                xs = [o for o in ends[n] if o not in chain_m]
+                for o1 in xs:
+                    for o2 in xs:
+                        if o1 is o2:
+                            continue
+                        v1, v2 = udir(o1, n), udir(o2, n)
+                        if v1[0] * v2[0] + v1[1] * v2[1] < -cos_t:      # o1·o2 가 n 을 지나 일직선
+                            cross = (nodes[other(o1, n)].xy, nodes[other(o2, n)].xy)
+                            break
+                    if cross:
+                        break
+            if cross:
+                p1, p2 = cross
+                vx, vy = p2[0] - p1[0], p2[1] - p1[1]
+                den = ux * vy - uy * vx
+                if abs(den) > 0.2:
+                    s_ = ((p1[0] - A[0]) * vy - (p1[1] - A[1]) * vx) / den
+                    q = (A[0] + ux * s_, A[1] + uy * s_)
+            if h is not None:
+                hu = _dir(h)
+                den = ux * hu[1] - uy * hu[0]
+                if abs(den) > 0.2:
+                    s_ = ((h.p1[0] - A[0]) * hu[1] - (h.p1[1] - A[1]) * hu[0]) / den
+                    q = (A[0] + ux * s_, A[1] + uy * s_)
+                tt = ((q[0] - h.p1[0]) * hu[0] + (q[1] - h.p1[1]) * hu[1]) / max(hu[2], 1e-9)
+                _e[1] = min(0.99, max(0.01, tt))
+            else:
+                nodes[n].x, nodes[n].y = q
+            moved += 1
+        if moved > m_before:
+            for mm in chain_m:
+                if "일자로 폄 (한 줄로 이어진 조각들)" not in mm.notes:
+                    mm.notes.append("일자로 폄 (한 줄로 이어진 조각들)")
+    if moved:
+        sync_all(res)
+        if log:
+            log(f"한 줄인데 꺾인 벽·보 → 일자로 폄: 절점 {moved}곳")
+    return moved
+
+
 def cols_on_walls(res: AnalysisResult, tol=30.0, end_gap=150.0, log=None):
     """벽 중심선이 기둥 중심을 지나가면 그 기둥 절점을 벽에 걸어 둠(m.inner) → split_all 에서 기둥마다 벽이 나뉨.
     (기둥이 벽 중심에서 tol 넘게 벗어나 있으면 건드리지 않음 — 기둥 위치를 옮기지 않게)"""

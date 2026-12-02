@@ -209,7 +209,33 @@ const SK = (() => {
     const used = st.list.filter((o) => o.uid !== sk.uid && o.kind === sk.kind).map((o) => (re.exec(o.name || "") || [])[1]).filter(Boolean).map(Number);
     return pre + (Math.max(0, ...used) + 1);
   }
-  function applyAuto(sk) { if (st.autoName && PREFIX[sk.kind]) { sk.auto = true; sk.name = autoNameFor(sk); } }
+  function applyAuto(sk) {
+    if (st.preset && st.preset.kind === sk.kind && st.preset.name) { sk.name = st.preset.name; sk.auto = false; return; }   // 일람표에서 고른 단면
+    if (st.autoName && PREFIX[sk.kind]) { sk.auto = true; sk.name = autoNameFor(sk); } }
+  // ---- 일람표(PC 일람표 분석·단면) 쓰기: 고른 스케치 부재가 있으면 그 단면으로, 없으면 다음에 그릴 부재의 단면으로
+  const SEC_KIND = { column: "column", girder: "beam", beam: "beam", wall: "wall", masonry: "wall" };
+  function useSection(e) {
+    const kind = SEC_KIND[e.kind]; if (!kind) { toast("기둥·보·벽 단면만 쓸 수 있습니다"); return; }
+    const b = +e.b || 0, h = +e.h || 0;
+    const sel = st.list.find((o) => o.uid === st.sel);
+    if (sel && MEMBER_KINDS.includes(sel.kind)) {
+      if (sel.kind !== kind) { toast(`고른 스케치는 ${KIND_NM[sel.kind]} — ${KIND_NM[kind]} 단면은 못 씀`); return; }
+      if (!mineSk(sel)) { roToast(sel); return; }
+      const prev = clone(sel);
+      sel.name = e.name || sel.name; sel.auto = false;
+      if (kind === "column" && b) { const c = colCenter(sel); sel.b = b; sel.h = h || b; sel.pts = colPts(c[0], c[1], sel.b, sel.h); }
+      if (kind === "beam" && b) sel.w = b;
+      if (kind === "wall" && b) sel.t = b;
+      modify(sel, prev); toast(`${KIND_NM[kind]} ${sel.name} ← 일람표 ${e.code || e.name} ${b ? b + (h ? "×" + h : "") : ""}`); return;
+    }
+    st.tool = "member"; st.mem = kind; st.preset = { kind, name: e.name || "" };
+    if (kind === "column" && b) { st.colB = b; st.colH = h || b; }
+    if (kind === "beam" && b) st.beamW = b;
+    if (kind === "wall" && b) st.wallT = b;
+    saveOpts(); if (typeof buildSub === "function") try { buildSub(); } catch (er) { /* ignore */ }
+    toast(`다음에 그릴 ${KIND_NM[kind]} = ${e.name || ""} ${b ? b + (h ? "×" + h : "") : ""} (일람표)${S.mode === "sketch" ? "" : " — 스케치 모드에서 그리세요"}`);
+  }
+  const hasPc = () => st.list.some((o) => o.src === "pc");     // PC 부재·축이 스케치로 들어와 있음 → 도면 부재는 따로 안 그림
 
   // ------------------------------------------------------------------ pointer (app.js 에서 호출)
   function down(sx, sy) {
@@ -988,7 +1014,7 @@ const SK = (() => {
       String(a.name || a.text || "").localeCompare(String(b.name || b.text || ""), "ko", { numeric: true }));
   }
   function renderList() {
-    if (S.mode !== "sketch" || typeof $ !== "function" || !$("#lt-b")) return;
+    if ((S.mode !== "sketch" && S.listTab !== "sk") || typeof $ !== "function" || !$("#lt-b")) return;
     const ms = members();
     $("#listCount").textContent = `스케치 ${ms.length}개`;
     $("#lt-h").innerHTML = ""; $("#lt-h").append(el("tr", {}, ["이름", "종류", "크기", "길이(m)", "작성자"].map((t) => el("th", {}, t))));
@@ -1173,7 +1199,8 @@ const SK = (() => {
   function buildSub() {
     const box = $("#skSub"); if (!box) return; box.innerHTML = "";
     box.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis");
-    const set = (k, v) => { st[k] = v; saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1600); };
+    const set = (k, v) => { st[k] = v; if (["mem", "beamW", "colB", "wallT", "autoName"].includes(k)) st.preset = null;     // 직접 바꾸면 일람표 단면 해제
+      saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1600); };
     if (st.tool === "axis") {
       box.append(chip("━ 가로", st.axisMode === "h", () => set("axisMode", "h")), chip("┃ 세로", st.axisMode === "v", () => set("axisMode", "v")),
         chip("╱ 자유", st.axisMode === "free", () => set("axisMode", "free")));
@@ -1188,6 +1215,7 @@ const SK = (() => {
     const fix = el("div", { class: "sub-fix" }, chip("━ 보", st.mem === "beam", () => set("mem", "beam")), chip("■ 기둥", st.mem === "column", () => set("mem", "column")),
       chip("▬ 벽체", st.mem === "wall", () => set("mem", "wall")));
     const sc = el("div", { class: "sub-scroll" });
+    if (st.preset && st.preset.kind === st.mem) sc.append(chip(`📋 ${st.preset.name} ✕`, true, () => { st.preset = null; buildSub(); toast("일람표 단면 해제 — 자동네임으로"); }, "val"));
     if (st.mem === "beam") sc.append(chip(`폭 ${st.beamW}`, false, () => pickNum("보 폭 (mm)", st.beamW, [200, 250, 300, 350, 400, 450, 500, 600, 700], (v) => set("beamW", v)), "val"),
       chip("단선", !st.dbl, () => set("dbl", false)), chip("복선", !!st.dbl, () => set("dbl", true)));
     if (st.mem === "column") sc.append(chip(`${st.colB}×${st.colH}`, false, () => pickNum("기본 기둥 크기 (정사각, mm)", st.colB, [300, 400, 450, 500, 600, 700, 800], (v) => { st.colH = v; set("colB", v); }), "val"),
@@ -1295,7 +1323,7 @@ const SK = (() => {
   function centerOf(sk) { const p = sk.pts; return sk.kind === "column" ? colCenter(sk) : [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2]; }
   function focusUid(u) { const sk = st.list.find((o) => o.uid === u); if (sk) { focus(sk); window.renderList(); } }
   function clearSel() { if (st.sel || st.selSet) { st.sel = null; st.selSet = null; draw(); } }
-  return { clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, renderList, dimAt, calibrateWith, snapPoint,
+  return { useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, renderList, dimAt, calibrateWith, snapPoint,
     get list() { return st.list; }, get busy() { return !!(st.pend || st.cur); }, COLORS };
 })();
 window.SK = SK;

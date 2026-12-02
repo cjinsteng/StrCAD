@@ -497,6 +497,9 @@ class StageMixin:
             base, verts, others, items = r
             base.region = self.region
             base.source_file = self.dd.path if self.dd else sub.path
+            if str(base.source_file or "").lower().endswith(".pdf"):
+                base.pdf_page = getattr(self, "_pdf_page", None)
+                base.pdf_scale = getattr(self, "_pdf_scale", None)
             base.kind = "struct"
             base.src_type = ctx["style"]
             self._st_area_clear()
@@ -1394,7 +1397,12 @@ class StageMixin:
         if self.busy or not self._confirm_discard():
             return
         from . import pdf_plan as PD
+        from . import pdf_vector as PV
+        if not PV.available() and not self._offer_install("pdfminer.six", "PDF 벡터 선 읽기"):
+            pass                                      # 설치 안 하면 그림(스캔)으로만 인식
         ok, why = PD.available()
+        if not ok and not self._offer_install("pypdfium2", "PDF 쪽 그림 만들기"):
+            messagebox.showwarning("PDF", why, parent=self.root)
         path = filedialog.askopenfilename(parent=self.root, title="구조평면도 PDF 열기",
                                           initialdir=self.cfg.get("last_dir") or None,
                                           filetypes=[("PDF 도면", "*.pdf"), ("모든 파일", "*.*")])
@@ -1412,10 +1420,16 @@ class StageMixin:
     def _open_pdf_go(self, o):
         from . import pdf_vector as PV
         path, page, scale, how = o["path"], o["page"], o["scale"], o["how"]
+        self._pdf_page, self._pdf_scale = page, scale
+        if how in ("auto", "vector") and not PV.available():
+            if how == "vector":
+                messagebox.showwarning("PDF", PV.MISSING_MSG, parent=self.root)
+                return
+            self.log("PDF 벡터 읽기 모듈(pdfminer.six)이 없어 그림으로 인식합니다 — " + PV.MISSING_HINT)
 
         def work():
             dd = None
-            if how in ("auto", "vector"):
+            if how in ("auto", "vector") and PV.available():
                 dd, info = PV.load_pdf_vector(path, page, scale, log=self.log,
                                               min_paths=1 if how == "vector" else 200)
                 if dd is not None:
@@ -1427,6 +1441,34 @@ class StageMixin:
             dd, bg, style = r
             self._after_source(dd, bg, style)
         self._run_bg(work, done, "PDF 읽는 중…")
+
+    def _offer_install(self, pkg, what):
+        """모듈이 없을 때 — 소스로 실행 중이면 지금 pip 설치를 제안 (설치 파일 버전엔 들어 있음) → 설치됐으면 True"""
+        import sys
+        import importlib
+        if getattr(sys, "frozen", False):
+            messagebox.showwarning("PDF", f"{what} 모듈({pkg})이 이 설치본에 없습니다 — 최신 설치 파일로 다시 설치하세요.",
+                                   parent=self.root)
+            return False
+        if not messagebox.askyesno("PDF", f"{what}에 필요한 모듈 '{pkg}' 이(가) 설치되어 있지 않습니다.\n"
+                                          f"지금 설치할까요? (pip install {pkg})", parent=self.root):
+            return False
+        import subprocess
+        self.status.config(text=f"{pkg} 설치 중… (잠시 기다리세요)")
+        self.root.update_idletasks()
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", pkg], capture_output=True, text=True, timeout=600)
+        except Exception as e:      # noqa: BLE001
+            messagebox.showerror("PDF", f"설치 실패: {e}\n명령 프롬프트에서: pip install {pkg}", parent=self.root)
+            return False
+        if r.returncode != 0:
+            self.log((r.stdout or "")[-800:] + (r.stderr or "")[-800:])
+            messagebox.showerror("PDF", f"설치 실패 — 명령 프롬프트에서 직접: pip install {pkg}", parent=self.root)
+            return False
+        importlib.invalidate_caches()
+        self.log(f"{pkg} 설치 완료")
+        self.status.config(text=f"{pkg} 설치 완료")
+        return True
 
     def _pdf_raster(self, path, page, scale):
         from . import pdf_plan as PD

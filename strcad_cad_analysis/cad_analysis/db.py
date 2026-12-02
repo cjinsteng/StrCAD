@@ -88,6 +88,8 @@ def result_to_dict(res: AnalysisResult, cs: CoordSystem | None):
         "bg_image": getattr(res, "bg_image", ""),
         "bg_rect": getattr(res, "bg_rect", None),
         "sheet_uid": getattr(res, "sheet_uid", ""),
+        "pdf_page": getattr(res, "pdf_page", None),
+        "pdf_scale": getattr(res, "pdf_scale", None),
         "schedule": getattr(res, "schedule", []),
         "slabs": getattr(res, "slabs", []),
         "src_type": getattr(res, "src_type", ""),
@@ -119,6 +121,8 @@ def result_from_dict(d):
     res.bg_image = d.get("bg_image", "") or ""
     res.bg_rect = _tup(d.get("bg_rect"))
     res.sheet_uid = d.get("sheet_uid", "") or ""
+    res.pdf_page = d.get("pdf_page")
+    res.pdf_scale = d.get("pdf_scale")
     res.slabs = list(d.get("slabs", []) or [])
     for sl in res.slabs:
         sl["polygon"] = [tuple(q) for q in sl.get("polygon", [])]

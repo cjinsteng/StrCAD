@@ -71,7 +71,8 @@
 
   <section id="list">
     <div class="list-head" id="listHead">
-      <b id="listTitle">조사 목록</b> <span id="listCount"></span>
+      <div id="listTabs" class="list-tabs"><button data-t="rec" onclick="setListTab('rec')">조사목록</button><button data-t="sk" onclick="setListTab('sk')">스케치목록</button><button data-t="sched" onclick="setListTab('sched')">일람표</button></div>
+      <b id="listTitle" class="hidden">조사 목록</b> <span id="listCount"></span>
       <div id="filters"></div>
       <button class="icon" id="listDock" title="목록 위치">⇆</button>
       <button class="icon" id="listToggle">▾</button>

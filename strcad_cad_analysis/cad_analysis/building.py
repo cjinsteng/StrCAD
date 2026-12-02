@@ -916,6 +916,7 @@ def reconcile(stories, ax, load_sub=None, snap_tol=300.0, log=print):
         return out.setdefault(s["sheet_id"], {"snap": 0, "merge": 0, "join": 0, "wall": 0, "split": 0, "col": 0, "horz": 0})
 
     for s in have:                                               # ⓪ 모든 부재를 절점에서 나눔 (기둥 지나는 벽 포함)
+        TP.straighten_runs(s["res"])                             #    한 줄인데 꺾인 벽·보 → 일자로
         n = split_at_nodes(s["res"])
         nw = align_walls_to_beams(s, s)                          #    같은 층: 겹치는 벽 → 보 중심선
         n += split_beams_at_walls(s, s)                          #    보 위 벽·기둥 절점에서 보도 나눔
