@@ -37,9 +37,14 @@ MODULES = {                          # 런처 모듈 id → 표시 이름
     "auto_table": "Auto Table",
     "basic_design": "Basic Design",
     "report_design": "Report Design",
+    "bdoi": "BDOI Manager",
+    "csi": "CSI Manager",
+    "spe": "SPE Manager",
 }
 # 이름이 바뀐 모듈: 예전에 발급된 키(mods 에 옛 id)도 그대로 인정
-MODULE_ALIASES = {"report_design": ("detail_design",), "information": ("3d_design",)}  # 3D Design 자리 → Information
+MODULE_ALIASES = {"report_design": ("detail_design",), "information": ("3d_design",),
+                  # 새 관리 모듈 — CAD Analysis 키로도 사용 (현장조사 기반)
+                  "bdoi": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",)}  # 3D Design 자리 → Information
 EDITIONS = {"trial": "체험판", "standard": "Standard", "pro": "Professional", "site": "사이트(다중 PC)"}
 
 DIR = os.path.join(os.path.expanduser("~"), ".strcad")

@@ -1,0 +1,803 @@
+"""BDOI Manager — 프로젝트 현장조사 화면 (CAD Analysis 기능 그대로 + 현장조사 중심 리본·목록)
+
+리본: 도면 종류(구조평면도·건축평면도·일람표 + 층) · 도면(새 조사 도면 DXF·PDF·JPG/PNG, 불러오기, 축척, 부재리스트)
+      · 분석(부재 전체 분석 = CAD Analysis 구조도면 분석, 축만 읽기) · 현장조사 현황(작업자별 분야 상태·진행률)
+      · 수정(검측별 부재검측·균열검토·하중조사 / 스케치 부재·자유선·메모 / 직교·되돌리기·스냅·삭제 — 휴대폰 앱과 같은 방식) · 도움말
+왼쪽 Works 2: 부재 Elements · 단면 Section · 부재검토(균열검토 › 종류 › 번호·크기) · 스케치
+"""
+from __future__ import annotations
+
+import math
+import uuid
+import tkinter as tk
+from datetime import datetime, timezone
+from tkinter import ttk, messagebox, simpledialog
+
+from . import theme as TH
+from . import db
+from . import survey as SV
+from . import bdoi_store as BS
+from .app import CadAnalysisApp
+from .model import KIND_KO
+
+TYPES = ("구조평면도", "건축평면도", "일람표")
+SK_PREFIX = {"beam": "G", "column": "C", "wall": "W"}
+SK_KO = {"beam": "보", "column": "기둥", "wall": "벽체"}
+SWATCH = "#F5A524"
+SK_COLOR = "#2563eb"
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class BdoiApp(CadAnalysisApp):
+    def __init__(self, root, store, task, proj, user, on_close=None):
+        self.bd_store, self.bd_task, self.bd_proj, self.bd_user = store, task, proj, user
+        self.bd_project = proj.get("cad_project") or f"[{task['name']}] {proj['name']}"
+        self.bd_on_close = on_close
+        self.sk_tool = None              # None / member / free / text / erase
+        self._sk_start = None
+        self._sk_pts = None
+        self._sk_hl = set()
+        super().__init__(root)
+        self.project = self.bd_project
+        root.title(f"StrCAD BDOI Manager — {task['name']} / {proj['name']}  ({user})")
+        self.status.config(text="새 조사 도면(DXF·PDF·사진)을 만들거나 불러오세요 — 저장하면 위 '도면 종류·층'으로 이 프로젝트에 들어갑니다.")
+        self.root.after(150, self._bd_start)
+
+    # ------------------------------------------------------------------ 머리글 · 리본
+    def _build_header(self):
+        from . import __version__
+        hd = tk.Frame(self.root, bg=TH.NAVY, height=52)
+        hd.pack(fill="x")
+        hd.pack_propagate(False)
+        logo = TH.image("icon_32.png")
+        if logo is not None:
+            tk.Label(hd, image=logo, bg=TH.NAVY).pack(side="left", padx=(14, 8))
+        tf = tk.Frame(hd, bg=TH.NAVY)
+        tf.pack(side="left")
+        r1 = tk.Frame(tf, bg=TH.NAVY)
+        r1.pack(anchor="w")
+        tk.Label(r1, text="StrCAD", bg=TH.NAVY, fg="white", font=(TH.FAM, 14, "bold")).pack(side="left")
+        tk.Label(r1, text="BDOI Manager", bg=TH.NAVY, fg=TH.ORANGE, font=(TH.FAM, 11, "bold")).pack(side="left", padx=(8, 0))
+        tk.Label(tf, text="Building Diagnosis On-site Inspection Management", bg=TH.NAVY, fg=TH.NAVY_L,
+                 font=(TH.FAM, 7)).pack(anchor="w")
+        tk.Frame(hd, bg=TH.NAVY_3, width=1).pack(side="left", fill="y", padx=16, pady=10)
+        mf = tk.Frame(hd, bg=TH.NAVY)
+        mf.pack(side="left")
+        tk.Label(mf, text=f"과업명 : {self.bd_task['name']}", bg=TH.NAVY, fg="white", font=TH.FONT_B).pack(anchor="w")
+        tk.Label(mf, text=f"프로젝트명 : {self.bd_proj['name']}", bg=TH.NAVY, fg="white", font=TH.FONT_B).pack(anchor="w")
+        self.hd_doc = tk.Label(hd, text="", bg=TH.NAVY, fg="#C9D3E4", font=TH.FONT)
+        self.hd_doc.pack(side="left", padx=16)
+        tk.Label(hd, text=f"v{__version__}", bg=TH.NAVY, fg=TH.NAVY_L, font=TH.FONT_S).pack(side="right", padx=(6, 14))
+        self.hd_ai = tk.Label(hd, text="● AI 확인 중", bg=TH.NAVY, fg=TH.NAVY_L, font=TH.FONT)
+        self.hd_ai.pack(side="right", padx=6)
+        tk.Label(hd, text=f"👤 {self.bd_user}", bg=TH.NAVY, fg="white", font=TH.FONT_B).pack(side="right", padx=8)
+        self.hd_lic = tk.Label(hd, text="", bg=TH.NAVY, fg=TH.NAVY_L, font=TH.FONT, cursor="hand2")
+        self.hd_lic.pack(side="right", padx=10)
+        self.hd_lic.bind("<Button-1>", lambda e: self.help_license())
+        self.root.after(200, self._show_license)
+
+    def _build(self):
+        super()._build()
+        # CAD Analysis 탭 리본은 숨김(상태·기능은 그대로 사용) → BDOI 리본
+        self.bd_rb = ttk.Frame(self.root, padding=(6, 6))
+        self.bd_rb.pack(fill="x", before=self.rb)
+        self.rb.pack_forget()
+        self._bd_ribbon(self.bd_rb)
+        if str(self.left_dock) not in [str(p) for p in self.pw.panes()]:
+            self.pw.insert(0, self.left_dock, weight=1)
+        self.list_dock.set("both")
+
+    def _bd_ribbon(self, p):
+        # ① 도면 종류
+        g = self._grp(p, "도면 종류")
+        self.bd_type = tk.StringVar(value=TYPES[0])
+        self.bd_story = tk.StringVar(value="")
+        ttk.Label(g, text="도면 종류 :").grid(row=0, column=0, sticky="w")
+        self.bd_type_cb = ttk.Combobox(g, textvariable=self.bd_type, state="readonly", width=10,
+                                       values=list(TYPES) + list(self.cfg.get("bdoi_types", [])))
+        self.bd_type_cb.grid(row=0, column=1, padx=3, pady=2)
+        ttk.Button(g, text="추가", width=4, command=self.bd_add_type).grid(row=0, column=2)
+        ttk.Label(g, text="층 / 종류 :").grid(row=1, column=0, sticky="w")
+        self.bd_story_cb = ttk.Combobox(g, textvariable=self.bd_story, state="readonly", width=10)
+        self.bd_story_cb.grid(row=1, column=1, padx=3, pady=2)
+        ttk.Button(g, text="추가", width=4, command=self.bd_add_story).grid(row=1, column=2)
+        for cb in (self.bd_type_cb, self.bd_story_cb):
+            cb.bind("<<ComboboxSelected>>", lambda e: self.bd_goto())
+        # ② 도면
+        g = self._grp(p, "도면")
+        b = self._big(g, "📂\n새 조사\n도면 ▾", None, 6)
+        b.config(command=lambda b=b: self._bd_menu(b, (("📐  DXF (구조·건축 도면)", self.open_dxf),
+                                                      ("📄  PDF", self.open_pdf),
+                                                      ("📷  JPG · PNG (사진·스캔)", self.open_photo),
+                                                      ("⬜  빈 도면 (격자)", lambda: self.new_field_sheet(mode="blank")))))
+        b = self._big(g, "📥\n불러\n오기 ▾", None, 6)
+        b.config(command=lambda b=b: self._bd_menu(b, (("📱  어플 작성자료 불러오기 (.strsv)", self.mobile_import),
+                                                      ("🔍  CAD Analysis 자료 불러오기", self.bd_import_cad),
+                                                      ("📂  이 프로젝트 도면 열기", self.open_db),
+                                                      ("📑  PDF 시트 등록", self.register_pdf))))
+        self._big(g, "📏\n축척\n맞추기", self.calibrate_scale, 6)
+        b = self._big(g, "📋\n부재\n리스트 ▾", None, 6)
+        b.config(command=lambda b=b: self._bd_menu(b, (("📂  불러오기 (Auto Table 에서 저장한 리스트)", self.import_schedule),
+                                                      ("✏  새로작성 (Auto Table)", self.edit_in_autotable),
+                                                      ("📋  리스트 보기", self.show_schedule_list))))
+        # ③ 분석
+        g = self._grp(p, "분석")
+        self._big(g, "▶\n부재 전체\n분석", self.bd_analyze, 7, accent=True)
+        self._big(g, "#\n축만\n읽기", self.bd_axes_only, 5)
+        self._big(g, "🧱\n부재\n편집", lambda: self.toggle_member(), 5)
+        # ④ 현장조사 현황 (작업자별)
+        g = self._grp(p, f"현장조사 현황 ({self.bd_user})")
+        mine = self.bd_store.my_progress(self.bd_proj["id"], self.bd_user)
+        self.bd_prog = {}
+        for r, c in enumerate(BS.CATS):
+            st, pc = mine[c]
+            sv, pv = tk.StringVar(value=st), tk.StringVar(value=f"{pc}%")
+            ttk.Label(g, text=f"{c} :").grid(row=r, column=0, sticky="w")
+            cb1 = ttk.Combobox(g, textvariable=sv, values=list(BS.STATES), state="readonly", width=7)
+            cb1.grid(row=r, column=1, padx=2, pady=1)
+            cb2 = ttk.Combobox(g, textvariable=pv, values=[f"{k}%" for k in range(0, 101, 10)], width=4)
+            cb2.grid(row=r, column=2, padx=2, pady=1)
+            for cb in (cb1, cb2):
+                cb.bind("<<ComboboxSelected>>", lambda e, c=c: self.bd_set_progress(c))
+            cb2.bind("<Return>", lambda e, c=c: self.bd_set_progress(c))
+            cb2.bind("<FocusOut>", lambda e, c=c: self.bd_set_progress(c, quiet=True))
+            self.bd_prog[c] = (sv, pv)
+        # ⑤ 수정 (휴대폰 앱과 같은 방식)
+        g = self._grp(p, "수정")
+        self.bd_tool = tk.StringVar(value="select")
+        ttk.Label(g, text="검측별 :").grid(row=0, column=0, sticky="w")
+        for k, (v, t) in enumerate((("sv:부재검측", "부재검측"), ("sv:균열검토", "균열검토"), ("sv:하중조사", "하중조사"))):
+            ttk.Radiobutton(g, text=t, value=v, variable=self.bd_tool, style="Toolbutton",
+                            command=self.bd_tool_changed).grid(row=0, column=1 + k, sticky="ew", padx=1, pady=1)
+        ttk.Label(g, text="스케치 :").grid(row=1, column=0, sticky="w")
+        for k, (v, t) in enumerate((("sk:member", "부재"), ("sk:free", "자유선"), ("sk:text", "메모"))):
+            ttk.Radiobutton(g, text=t, value=v, variable=self.bd_tool, style="Toolbutton",
+                            command=self.bd_tool_changed).grid(row=1, column=1 + k, sticky="ew", padx=1, pady=1)
+        self.sk_mem = tk.StringVar(value="보")
+        self.sk_size = tk.StringVar(value="400")
+        ttk.Label(g, text="부재 :").grid(row=2, column=0, sticky="w")
+        cbm = ttk.Combobox(g, textvariable=self.sk_mem, values=["보", "기둥", "벽체"], state="readonly", width=6)
+        cbm.grid(row=2, column=1, padx=1)
+        cbm.bind("<<ComboboxSelected>>", lambda e: self.sk_size.set({"보": "400", "기둥": "500×500", "벽체": "200"}[self.sk_mem.get()]))
+        ttk.Entry(g, textvariable=self.sk_size, width=9).grid(row=2, column=2, padx=1)
+        ttk.Label(g, text="mm", foreground=TH.MUTED).grid(row=2, column=3, sticky="w")
+        ttk.Separator(g, orient="vertical").grid(row=0, column=4, rowspan=3, sticky="ns", padx=6)
+        self.bd_ortho = tk.BooleanVar(value=False)
+        ttk.Checkbutton(g, text="직교켜기", variable=self.bd_ortho, style="Toolbutton").grid(row=0, column=5, sticky="ew", padx=1)
+        ttk.Button(g, text="되돌리기", command=self.undo).grid(row=0, column=6, sticky="ew", padx=1)
+        ttk.Checkbutton(g, text="스냅켜기", variable=self.os_on, style="Toolbutton",
+                        command=self._os_status).grid(row=1, column=5, sticky="ew", padx=1)
+        ttk.Radiobutton(g, text="삭제", value="erase", variable=self.bd_tool, style="Toolbutton",
+                        command=self.bd_tool_changed).grid(row=1, column=6, sticky="ew", padx=1)
+        ttk.Radiobutton(g, text="선택", value="select", variable=self.bd_tool, style="Toolbutton",
+                        command=self.bd_tool_changed).grid(row=2, column=5, columnspan=2, sticky="ew", padx=1)
+        # ⑥ 도움말
+        g = self._grp(p, "도움말")
+        ttk.Button(g, text="설정", width=7, command=self.analysis_settings).grid(row=0, column=0, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="AI 설정", width=7, command=self.ai_settings).grid(row=0, column=1, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="단축키", width=7, command=self.help_keys).grid(row=1, column=0, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="정보", width=7, command=self.help_about).grid(row=1, column=1, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="모바일로", width=7, command=self.mobile_export).grid(row=2, column=0, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="저장", width=7, command=lambda: self._ctrl_s()).grid(row=2, column=1, sticky="ew", padx=1, pady=1)
+
+    def _bd_menu(self, btn, items):
+        mn = tk.Menu(self.root, tearoff=0)
+        for t, c in items:
+            mn.add_command(label=t, command=c)
+        try:
+            mn.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
+        finally:
+            mn.grab_release()
+
+    def toggle_member(self, on=None):
+        """BDOI: 숨긴 탭 리본 대신 BDOI 리본 아래에 Member 도구줄"""
+        self._ensure_2d()
+        on = (not self.member_mode.get()) if on is None else on
+        if on and self.mode != "result":
+            messagebox.showinfo("부재 편집", "분석이 끝난 도면(부재 전체 분석 후)이나 불러온 도면에서 편집합니다.", parent=self.root)
+            return
+        self.member_mode.set(on)
+        if on:
+            self.sk_tool = None
+            self.bd_tool.set("select")
+            if self._tab_key() not in ("struct", "arch"):
+                self.rb.select(self.tabs["arch" if self.analysis_kind == "arch" else "struct"])
+            self.edit_bar.pack(fill="x", after=self.bd_rb)
+        else:
+            self.edit_bar.pack_forget()
+            self.tool.set("select")
+        self._tool_changed()
+        self.redraw()
+
+    # ------------------------------------------------------------------ 시작 · 저장 · 층/종류
+    def _bd_start(self):
+        self._bd_fill_stories()
+        try:
+            sheets = db.project_sheets(self.bd_project)
+        except Exception:       # noqa: BLE001
+            sheets = []
+        if sheets:
+            self._open_db_id(sheets[-1][0])
+        else:
+            self._works_fill()
+
+    def _bd_tags(self):
+        return self._pinfo().get("bdoi_sheets", {})
+
+    def _bd_fill_stories(self):
+        sts = sorted(self._pinfo().get("stories", []), key=lambda r: -float(r.get("level") or 0))
+        names = [r.get("name") for r in sts]
+        self.bd_story_cb.config(values=names)
+        if self.bd_story.get() not in names:
+            self.bd_story.set(names[-1] if names else "")
+
+    def bd_add_type(self):
+        v = simpledialog.askstring("도면 종류 추가", "도면 종류 이름 (예: 입면도, 단면도, 기초평면도)", parent=self.root)
+        if v and v.strip():
+            lst = self.cfg.setdefault("bdoi_types", [])
+            if v.strip() not in lst and v.strip() not in TYPES:
+                lst.append(v.strip())
+                self._save_cfg()
+            self.bd_type_cb.config(values=list(TYPES) + lst)
+            self.bd_type.set(v.strip())
+
+    def bd_add_story(self):
+        from .bdoi_main import _Form
+        d = _Form(self.root, "층 추가", [("층 이름 (예: B1, 1F, 2F, Roof)", ""), ("층 레벨 (m)", "0")])
+        if not d.result or not d.result[0].strip():
+            return
+        try:
+            lv = float(d.result[1] or 0)
+        except ValueError:
+            lv = 0.0
+        info = self._pinfo()
+        sts = info.setdefault("stories", [])
+        if not any(r.get("name") == d.result[0].strip() for r in sts):
+            sts.append({"name": d.result[0].strip(), "level": lv, "diaphragm": True, "drawing": None,
+                        "drawing_name": "", "grid": False})
+            self._pinfo_save(info)
+        self._bd_fill_stories()
+        self.bd_story.set(d.result[0].strip())
+        self._works_fill()
+
+    def bd_goto(self):
+        """도면 종류 · 층을 고르면 그 도면을 엶 (없으면 안내 — 만들어 저장하면 이 종류·층으로 들어감)"""
+        t, st = self.bd_type.get(), self.bd_story.get()
+        if t == "일람표":
+            self.show_schedule_list()
+            return
+        tags = self._bd_tags()
+        hit = next((int(k) for k, v in tags.items() if v.get("type") == t and v.get("story") == st), None)
+        if hit is None:
+            self.status.config(text=f"{st or '-'} · {t}: 도면이 없습니다 — 새 조사 도면/불러오기로 만들어 저장하면 이 층·종류로 들어갑니다.")
+            return
+        if hit != self.db_id and self._confirm_discard():
+            self._open_db_id(hit)
+
+    def _open_db_id(self, aid):
+        super()._open_db_id(aid)
+        tag = self._bd_tags().get(str(aid))
+        if tag:
+            if tag.get("type"):
+                self.bd_type.set(tag["type"])
+            if tag.get("story"):
+                self.bd_story.set(tag["story"])
+        self._works_fill()
+
+    def save_db(self, as_new=False):
+        """BDOI: 늘 이 프로젝트에, 위 '도면 종류 · 층' 으로 저장"""
+        if not self.res:
+            messagebox.showinfo("저장", "저장할 도면이 없습니다.", parent=self.root)
+            return False
+        self.project = self.bd_project
+        aid = None if as_new else self.db_id
+        name = self.db_name
+        if aid is None:
+            name = simpledialog.askstring("저장", f"도면 이름  ({self.bd_story.get() or '-'} · {self.bd_type.get()})",
+                                          initialvalue=f"{self.bd_story.get()} {self.bd_type.get()}".strip(), parent=self.root)
+            if not name:
+                return False
+        cs = None if self.cs.is_identity() else self.cs
+        try:
+            self.db_id = db.save(self.res, cs, name, aid, project=self.bd_project)
+        except Exception as e:      # noqa: BLE001
+            messagebox.showerror("저장", str(e), parent=self.root)
+            return False
+        self.db_name = name
+        info = self._pinfo()
+        tags = info.setdefault("bdoi_sheets", {})
+        tags[str(self.db_id)] = {"type": self.bd_type.get(), "story": self.bd_story.get()}
+        if self.bd_type.get() == "구조평면도" and self.bd_story.get():      # 층별 검토·3D 용 층 도면
+            for r in info.get("stories", []):
+                if r.get("name") == self.bd_story.get():
+                    r["drawing"], r["drawing_name"] = self.db_id, name
+        self._pinfo_save(info)
+        self.bd_store.touch(self.bd_proj["id"])
+        self._set_dirty(False)
+        self._sv_refresh_pager()
+        self.log(f"저장: {self.bd_task['name']} / {self.bd_proj['name']} — '{name}' ({self.bd_story.get() or '-'} · {self.bd_type.get()})")
+        self._works_fill()
+        return True
+
+    def _ns_finish(self, res, o, what):
+        o = dict(o, project=self.bd_project)
+        super()._ns_finish(res, o, what)
+        self.project = self.bd_project
+
+    def bd_import_cad(self):
+        """CAD Analysis 에서 분석·저장한 도면을 이 프로젝트로 가져옴 (저장하면 복사본이 이 프로젝트에)"""
+        if self.busy or not self._confirm_discard():
+            return
+        from .dialogs import DbDialog
+
+        def go(aid):
+            self._open_db_id(aid)
+            mt = db.meta(aid)
+            if mt and (mt[1] or "") != self.bd_project:
+                self.db_id = None
+                self.project = self.bd_project
+                self._set_dirty(True)
+                self.log(f"CAD Analysis 자료 가져옴: [{mt[1] or '-'}] {self.db_name} — 저장(Ctrl+S)하면 이 프로젝트 도면으로 들어갑니다")
+        DbDialog(self.root, go)
+
+    def _on_close(self):
+        if not self._confirm_discard():
+            return
+        self.root.destroy()
+        if self.bd_on_close:
+            self.bd_on_close()
+
+    # ------------------------------------------------------------------ 분석
+    def bd_analyze(self):
+        """부재 전체 분석 = CAD Analysis 구조도면 분석 (단계 인식)"""
+        if self.mode == "preview" and self.dd is not None:
+            self.start_analysis("arch" if self.bd_type.get() == "건축평면도" else "struct")
+        elif self.mode == "result" and self.res is not None and self.res.source_file and \
+                self.res.source_file.lower().endswith((".dxf", ".dwg")):
+            if messagebox.askyesno("부재 전체 분석", "지금 도면을 원래 DXF 로 다시 분석할까요?", parent=self.root):
+                self.reanalyze()
+        else:
+            messagebox.showinfo("부재 전체 분석", "새 조사 도면 ▾ › DXF(또는 벡터 PDF)를 연 뒤 분석할 영역을 고르고 누르세요.",
+                                parent=self.root)
+
+    def bd_axes_only(self):
+        """축만 읽기 — 도면의 중심축(그리드)만 인식해 조사 도면으로 (부재 분석 없이 검측·스케치)"""
+        from .region import crop
+        from .axes import read_axes
+        from .model import AnalysisResult
+        from . import sheets as SH
+        if self.mode != "preview" or self.dd is None:
+            messagebox.showinfo("축만 읽기", "새 조사 도면 ▾ › DXF 를 열고 (영역을 고른 뒤) 누르세요.", parent=self.root)
+            return
+        rect = tuple(self.region) if self.region else tuple(self.dd.extents)
+        ctx = self._roles_ctx("struct")
+
+        def work():
+            sub = crop(self.dd, rect)
+            roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
+            axes = read_axes(sub, roles, log=lambda *a: None)
+            return sub, roles, axes
+
+        def done(r):
+            sub, roles, axes = r
+            res = AnalysisResult(extents=tuple(sub.extents), source_file=getattr(self.dd, "path", "") or "", kind="struct")
+            res.region, res.axes, res.layer_roles = rect, axes, dict(roles)
+            res.sheet_uid = SH.new_uid()
+            self.sub = sub
+            self._set_result(res)
+            self.db_id, self.db_name = None, ""
+            self.project = self.bd_project
+            self._set_dirty(True)
+            self.rb.select(self.tabs["survey"])
+            self.log(f"축만 읽기: 축 {len(axes)}개 — 검측·스케치를 한 뒤 저장하세요" + ("" if axes else
+                     " (축 레이어를 못 찾았습니다 — 레이어 역할에서 '축(그리드)' 를 지정하세요)"))
+        self._run_bg(work, done, "축 읽는 중…")
+
+    # ------------------------------------------------------------------ 현장조사 현황
+    def bd_set_progress(self, cat, quiet=False):
+        sv, pv = self.bd_prog[cat]
+        try:
+            pct = int(str(pv.get()).replace("%", "").strip() or 0)
+        except ValueError:
+            pct = 0
+        pct = max(0, min(100, pct))
+        st = sv.get()
+        if st == "완료":
+            pct = 100
+        elif st == "작업전" and pct:
+            st = "진행중"
+            sv.set(st)
+        elif st == "진행중" and pct >= 100:
+            pct = 90
+        pv.set(f"{pct}%")
+        self.bd_store.set_progress(self.bd_proj["id"], self.bd_user, cat, st, pct)
+        if not quiet:
+            self.status.config(text=f"현장조사 현황 저장: {cat} {st} {pct}% ({self.bd_user}) — 메인 화면은 작업자 평균")
+
+    # ------------------------------------------------------------------ 수정 도구
+    def bd_tool_changed(self):
+        v = self.bd_tool.get()
+        self._sk_start, self._sk_pts = None, None
+        self.cv.delete("skprev")
+        if self.member_mode.get():
+            self.toggle_member(False)
+            self.bd_tool.set(v)
+        if v == "select":
+            self.sk_tool = None
+            if self._survey_tab():
+                self.sv_tool.set("select")
+                self._sv_tool_changed()
+            return
+        if self.mode != "result" or self.res is None:
+            self.status.config(text="도면을 먼저 열거나 만드세요 (새 조사 도면 ▾ / 불러오기 ▾)")
+        if self._tab_key() != "survey":
+            self.rb.select(self.tabs["survey"])
+        if v.startswith("sv:"):
+            self.sk_tool = None
+            self.sv_purpose.set(v[3:])
+            self.sv_tool.set("point")
+            self._sv_tool_changed()
+            self.status.config(text=f"{v[3:]}: 도면에서 위치를 찍으세요 (부재 위 = 그 부재 검측)")
+        else:
+            self.sk_tool = "erase" if v == "erase" else v[3:]
+            self.sv_tool.set("select")
+            self._sv_tool_changed()
+            self.status.config(text={
+                "member": "스케치 부재: 보·벽체 = 두 점, 기둥 = 한 점 (크기는 리본 '부재' 칸) · 스냅·직교 적용",
+                "free": "자유선: 누른 채 끌어서 그리기",
+                "text": "메모: 글자를 놓을 곳을 누르세요",
+                "erase": "삭제: 지울 스케치나 검측위치를 누르세요"}[self.sk_tool])
+
+    def _sk_active(self):
+        return bool(self.sk_tool) and self.mode == "result" and self.res is not None and self._survey_tab()
+
+    def _sk_point(self, e, ref=None):
+        x, y = self.s2w(e.x, e.y)
+        if self.os_on.get():
+            sn = self._snap_point(x, y)
+            x, y = sn[2]
+        if ref is not None and self.bd_ortho.get():
+            r = math.radians(self.cs.rot)
+            ux, uy = math.cos(r), math.sin(r)
+            a = (x - ref[0]) * ux + (y - ref[1]) * uy
+            b = -(x - ref[0]) * uy + (y - ref[1]) * ux
+            x, y = (ref[0] + ux * a, ref[1] + uy * a) if abs(a) >= abs(b) else (ref[0] - uy * b, ref[1] + ux * b)
+        return (round(x), round(y))
+
+    def _sk_kind(self):
+        return {"보": "beam", "기둥": "column", "벽체": "wall"}[self.sk_mem.get()]
+
+    def _sk_add(self, sk):
+        self._push_undo()
+        sk.setdefault("uid", "pc" + uuid.uuid4().hex[:12])
+        sk["updated"] = _now_iso()
+        sk.setdefault("color", SK_COLOR)
+        sk["inspector"] = self.bd_user
+        self.res.sketches = list(getattr(self.res, "sketches", []) or []) + [sk]
+        self._set_dirty(True)
+        self._works_fill()
+        self.redraw()
+
+    def _sk_name(self, kind):
+        pre = SK_PREFIX.get(kind, "")
+        used = set()
+        for o in self.res.sketches:
+            n = str(o.get("name") or "")
+            if o.get("kind") == kind and n.startswith(pre) and n[len(pre):].isdigit():
+                used.add(int(n[len(pre):]))
+        k = 1
+        while k in used:
+            k += 1
+        return f"{pre}{k}"
+
+    def _b1_down(self, e):
+        if not self._sk_active():
+            return super()._b1_down(e)
+        self._press = None
+        t = self.sk_tool
+        if t == "erase":
+            self._sk_erase(e)
+            return
+        if t == "text":
+            p = self._sk_point(e)
+            v = simpledialog.askstring("메모", "글자", parent=self.root)
+            if v:
+                self._sk_add({"kind": "text", "pts": [p[0], p[1]], "text": v.strip()})
+            return
+        if t == "free":
+            self._sk_pts = [self._sk_point(e)]
+            return
+        if t == "member":
+            kind = self._sk_kind()
+            if kind == "column":
+                p = self._sk_point(e)
+                sz = str(self.sk_size.get()).lower().replace("x", "×").split("×")
+                try:
+                    b = float(sz[0])
+                    h = float(sz[1]) if len(sz) > 1 else b
+                except ValueError:
+                    b = h = 500.0
+                self._sk_add({"kind": "column", "b": round(b), "h": round(h), "name": self._sk_name("column"),
+                              "pts": [round(p[0] - b / 2), round(p[1] - h / 2), round(p[0] + b / 2), round(p[1] + h / 2)]})
+                return
+            if self._sk_start is None:
+                self._sk_start = self._sk_point(e)
+                self.status.config(text=f"{SK_KO[kind]}: 끝점을 누르세요 (Esc 취소)")
+                return
+            p = self._sk_point(e, self._sk_start)
+            a, self._sk_start = self._sk_start, None
+            self.cv.delete("skprev")
+            if math.dist(a, p) < 50:
+                return
+            try:
+                w = float(str(self.sk_size.get()).split("×")[0].split("x")[0])
+            except ValueError:
+                w = 400.0 if kind == "beam" else 200.0
+            sk = {"kind": kind, "pts": [a[0], a[1], p[0], p[1]], "name": self._sk_name(kind)}
+            sk["w" if kind == "beam" else "t"] = round(w)
+            if kind == "beam":
+                sk["dbl"] = False
+            self._sk_add(sk)
+
+    def _b1_move(self, e):
+        if not self._sk_active():
+            return super()._b1_move(e)
+        if self.sk_tool == "free" and self._sk_pts:
+            p = self._sk_point(e)
+            if math.dist(p, self._sk_pts[-1]) * self.s >= 3:
+                self._sk_pts.append(p)
+                a, b = self.w2s(*self._sk_pts[-2]), self.w2s(*p)
+                self.cv.create_line(*a, *b, fill=SK_COLOR, width=2.5, capstyle="round", tags="skprev")
+
+    def _b1_up(self, e):
+        if not self._sk_active():
+            return super()._b1_up(e)
+        if self.sk_tool == "free" and self._sk_pts:
+            pts, self._sk_pts = self._sk_pts, None
+            self.cv.delete("skprev")
+            if len(pts) >= 2:
+                self._sk_add({"kind": "free", "pts": [c for q in pts for c in q]})
+
+    def _motion(self, e):
+        super()._motion(e)
+        if self._sk_active() and self.sk_tool == "member" and self._sk_start is not None:
+            p = self._sk_point(e, self._sk_start)
+            self.cv.delete("skprev")
+            a, b = self.w2s(*self._sk_start), self.w2s(*p)
+            self.cv.create_line(*a, *b, fill=SK_COLOR, width=3, dash=(6, 3), tags="skprev")
+            self.cv.create_text(b[0] + 8, b[1] - 8, anchor="sw", fill=SK_COLOR, font=TH.FONT_B, tags="skprev",
+                                text=f"{math.dist(self._sk_start, p):,.0f}")
+
+    def _esc(self, _e=None):
+        if self._sk_start is not None or self._sk_pts:
+            self._sk_start, self._sk_pts = None, None
+            self.cv.delete("skprev")
+            return
+        return super()._esc(_e)
+
+    def _sk_hit(self, x, y):
+        tol = 10 / max(self.s, 1e-9)
+        best = None
+        for sk in getattr(self.res, "sketches", []) or []:
+            if sk.get("deleted"):
+                continue
+            p = sk.get("pts") or []
+            k = sk.get("kind")
+            d = None
+            if k == "column" and len(p) >= 4:
+                x0, x1 = sorted((p[0], p[2]))
+                y0, y1 = sorted((p[1], p[3]))
+                d = 0.0 if (x0 <= x <= x1 and y0 <= y <= y1) else min(abs(x - x0), abs(x - x1), abs(y - y0), abs(y - y1)) + tol
+            elif k in ("text",) and len(p) >= 2:
+                d = math.dist((x, y), (p[0], p[1]))
+            elif len(p) >= 4:
+                d = min(_dseg(x, y, p[i], p[i + 1], p[i + 2], p[i + 3]) for i in range(0, len(p) - 3, 2))
+            if d is not None and d <= tol * 1.5 and (best is None or d < best[0]):
+                best = (d, sk)
+        return best[1] if best else None
+
+    def _sk_erase(self, e):
+        x, y = self.s2w(e.x, e.y)
+        sk = self._sk_hit(x, y)
+        if sk is not None:
+            self._push_undo()
+            sk["deleted"], sk["updated"] = 1, _now_iso()
+            self._set_dirty(True)
+            self.log(f"스케치 삭제: {SK_KO.get(sk.get('kind'), sk.get('kind'))} {sk.get('name') or sk.get('text') or ''}")
+            self._works_fill()
+            self.redraw()
+            return
+        rec = self._sv_hit(x, y)
+        if rec is not None:
+            if messagebox.askyesno("삭제", f"검측위치 #{rec.get('no')} 를 지울까요?", parent=self.root):
+                self._sv_delete(rec)
+        else:
+            self.status.config(text="그 자리에 지울 스케치·검측위치가 없습니다")
+
+    # ------------------------------------------------------------------ 왼쪽 Works 2
+    def _bd_rows(self):
+        rows = []
+
+        def add(parent, iid, text, color=None, info="", n="", data=None):
+            rows.append((parent, "B2:" + iid if iid else iid, text, color, (info, n), data))
+
+        def P(x):
+            return "B2:" + x if x else ""
+        res = self.res if self.mode == "result" else None
+        add("", "W", "Works", info=f"{self.bd_story.get() or '-'} · {self.bd_type.get()}")
+        ms = list(res.members) if res else []
+        rows[-1] = (rows[-1][0], rows[-1][1], rows[-1][2], rows[-1][3], rows[-1][4], {"members": ms})
+        add(P("W"), "E", "부재 Elements", n=len(ms), data={"members": ms})
+        by = {}
+        for m in ms:
+            by.setdefault(m.kind, []).append(m)
+        for k in ("girder", "beam", "column", "wall", "masonry"):
+            lst = by.get(k, [])
+            if k == "masonry" and not lst:
+                continue
+            add(P("E"), f"E:{k}", KIND_KO[k], SWATCH, "", len(lst), {"kind": k, "members": lst})
+        slabs = (getattr(res, "slabs", None) or []) if res else []
+        add(P("E"), "E:slab", "슬래브", SWATCH, "", len(slabs))
+        # 단면 Section (종류별 묶음)
+        from .result_sel import dims_of
+        add("", "S", "단면 Section")
+        for k in ("girder", "beam", "column", "wall", "masonry"):
+            lst = by.get(k, [])
+            if not lst:
+                continue
+            add(P("S"), f"S:{k}", KIND_KO[k], None, "", "")
+            g = {}
+            for m in lst:
+                g.setdefault((m.name or "", m.size_text()), []).append(m)
+            for (name, size), mm in sorted(g.items(), key=lambda kv: (kv[0][0] == "", kv[0][0], kv[0][1])):
+                add(P(f"S:{k}"), f"S:{k}:{name}:{size}", name or "(미표기)", SWATCH, size, len(mm),
+                    {"kind": k, "name": name, "dims": dims_of(mm[0]), "members": mm})
+        # 부재검토 (현장조사 기록)
+        add("", "R", "부재검토")
+        recs = [r for r in (res.surveys if res else []) if SV.is_placed(r) or r.get("purpose") == "균열검토"]
+        byp = {}
+        for r in recs:
+            byp.setdefault(r.get("purpose") or "기타", []).append(r)
+        for pur, lst in byp.items():
+            add(P("R"), f"R:{pur}", pur, None, "", len(lst), {"svs": [r["id"] for r in lst]})
+            if pur == "균열검토":
+                byt = {}
+                for r in lst:
+                    byt.setdefault((r.get("fields") or {}).get("ctype") or "기타", []).append(r)
+                for ct, rl in byt.items():
+                    add(P(f"R:{pur}"), f"R:{pur}:{ct}", ct, None, "", len(rl), {"svs": [r["id"] for r in rl]})
+                    bysz = {}
+                    for r in rl:
+                        bysz.setdefault(SV.crack_size(r.get("fields") or {}).replace("mm", "").replace("m", "").replace(" ", ""),
+                                        []).append(r)
+                    code = SV.CRACK_CODE.get(ct, "ET")
+                    for i, (sz, sl) in enumerate(sorted(bysz.items()), 1):
+                        add(P(f"R:{pur}:{ct}"), f"R:{pur}:{ct}:{sz}", f"{code}{i}", SWATCH, sz.replace("×", " × "), len(sl),
+                            {"svs": [r["id"] for r in sl]})
+            else:
+                byn = {}
+                for r in lst:
+                    key = (r.get("fields") or {}).get("use") if pur == "하중조사" else (r.get("name") or "(부재 없음)")
+                    byn.setdefault(key or "(미기입)", []).append(r)
+                for nm, rl in sorted(byn.items(), key=lambda kv: str(kv[0])):
+                    add(P(f"R:{pur}"), f"R:{pur}:{nm}", str(nm), SWATCH, "", len(rl), {"svs": [r["id"] for r in rl]})
+        # 스케치
+        sks = [s for s in ((getattr(res, "sketches", None) or []) if res else []) if not s.get("deleted")]
+        if sks:
+            add("", "K", "스케치", n=len(sks), data={"sks": [s.get("uid") for s in sks]})
+            byk = {}
+            for s in sks:
+                byk.setdefault(s.get("kind"), []).append(s)
+            for k, sl in byk.items():
+                nm = {"beam": "보", "column": "기둥", "wall": "벽체", "free": "자유선", "text": "메모", "axis": "축",
+                      "dim": "치수"}.get(k, k)
+                add(P("K"), f"K:{k}", nm, SK_COLOR, "", len(sl), {"sks": [s.get("uid") for s in sl]})
+        return rows
+
+    def _works_fill(self):
+        super()._works_fill()
+        if len(self.trees) < 2 or not hasattr(self, "bd_type"):
+            return
+        self._bd_wrows = self._bd_rows()
+        for r in self._bd_wrows:
+            self._wmap[r[1]] = r[5]
+        tv = self.trees[1]
+        self._works_fill_tv(tv, self._bd_wrows)
+        for iid in ("B2:W", "B2:E", "B2:S", "B2:R"):
+            if tv.exists(iid) and not getattr(self, "_bd_opened", False):
+                tv.item(iid, open=True)
+        self._bd_opened = True
+
+    def _works_fill_tv(self, tv, rows):
+        if len(self.trees) > 1 and tv is self.trees[1] and rows is getattr(self, "_wrows", None):
+            rows = getattr(self, "_bd_wrows", rows)          # 왼쪽 거르기(검색)도 BDOI 목록으로
+        return super()._works_fill_tv(tv, rows)
+
+    def _works_select(self, tv, focus=False):
+        if self._wsync:
+            return
+        svs, sks = [], []
+        for iid in tv.selection():
+            d = self._wmap.get(iid) or {}
+            svs += d.get("svs", [])
+            sks += d.get("sks", [])
+        if svs or sks:
+            self._sk_hl = set(sks)
+            if svs and self.res:
+                self.sel_sv = svs[0]
+                if self._tab_key() != "survey":
+                    self.rb.select(self.tabs["survey"])
+                self._sv_fill_form()
+                self._sv_refresh_list()
+                if focus:
+                    self._bd_focus_recs(svs)
+            self.status.config(text=(f"검측 {len(svs)}건" if svs else "") + (f"  스케치 {len(sks)}개" if sks else ""))
+            self.redraw()
+            return
+        self._sk_hl = set()
+        return super()._works_select(tv, focus)
+
+    def _works_dbl(self, tv, e):
+        iid = tv.identify_row(e.y)
+        d = self._wmap.get(iid) or {}
+        if d.get("svs") or d.get("sks"):
+            if iid not in tv.selection():
+                tv.selection_set(iid)
+            self._works_select(tv, focus=True)
+            return "break"
+        return super()._works_dbl(tv, e)
+
+    def _bd_focus_recs(self, ids):
+        byid = self.res.by_id()
+        pts = []
+        for r in self.res.surveys:
+            if r["id"] in ids and SV.is_placed(r):
+                pts.append(SV.bubble(r, byid))
+        if not pts:
+            return
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+        W, H = max(self.cv.winfo_width(), 50), max(self.cv.winfo_height(), 50)
+        bw, bh = max(x1 - x0, 6000.0), max(y1 - y0, 4000.0)
+        self.s = min(W / (bw * 1.3), H / (bh * 1.3))
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        self.ox, self.oy = cx - W / 2 / self.s, cy + H / 2 / self.s
+        self.redraw()
+
+    def _draw_sketches(self):
+        super()._draw_sketches()
+        if not self._sk_hl:
+            return
+        for sk in self.res.sketches:
+            if sk.get("uid") in self._sk_hl and not sk.get("deleted"):
+                p = sk.get("pts") or []
+                if len(p) >= 2:
+                    xs, ys = p[0::2], p[1::2]
+                    a, b = self.w2s(min(xs), max(ys)), self.w2s(max(xs), min(ys))
+                    self.cv.create_rectangle(a[0] - 6, a[1] - 6, b[0] + 6, b[1] + 6, outline=TH.ORANGE, width=2,
+                                             dash=(4, 2), tags=("sketch",))
+
+
+def _dseg(px, py, x1, y1, x2, y2):
+    L2 = (x2 - x1) ** 2 + (y2 - y1) ** 2
+    if L2 < 1e-9:
+        return math.hypot(px - x1, py - y1)
+    t = max(0.0, min(1.0, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / L2))
+    return math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)))
+
+
+def open_project(master, store, task, proj, user, on_close=None):
+    """BDOI 메인 화면 [접속] → 프로젝트 현장조사 화면 (Toplevel)"""
+    win = tk.Toplevel(master)
+    try:
+        app = BdoiApp(win, store, task, proj, user, on_close=on_close)
+    except Exception:
+        win.destroy()
+        raise
+    win.minsize(1100, 680)
+    win.lift()
+    win.focus_force()
+    return app

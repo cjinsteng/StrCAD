@@ -1,11 +1,12 @@
 """
 STR Design & Check  —  런처 메인 화면
 · 헤더: 타이틀 / 로그인 상태 / [로그인] 버튼
-· 2×3 모듈 카드 그리드 (로그인 전 잠금)
+· 3×3 모듈 카드 그리드 (로그인 전 잠금)
 · CAD Analysis → DXF 분석기 창 실행
 · Basic Design → 재료·부재 선택 후 부재별 기본 설계 (basic_design/)
 · Report Design → 진단·검토 보고서 작성 도우미 (report_design/)
 · Information → 건물정보 분석 — 주소·시설물·높이로 풍하중·지진하중·설하중 산정 (information/)
+· BDOI Manager → 건축물 진단 현장조사 관리 (과업·프로젝트·작업자별 진행 → 현장조사 화면) · CSI · SPE Manager (준비 중)
 · 하단 ver. 1.0.0
 기본 계정: 1234 / 1234   |   user1 / pass1234   ·   회원가입한 계정 (accounts.py, ~/.strcad/users.json)
 """
@@ -256,11 +257,14 @@ class Launcher(tk.Tk):
         ("cad_analysis","CAD Analysis", "DXF 구조도면 분석",  "🔍",None,  1,0),
         ("auto_table",  "Auto Table",   "보·기둥·슬래브·벽\n배근표 자동 작성", "📊","NEW", 1,1),
         ("report_design","Report Design","진단·검토 보고서\n작성 도우미", "📝","NEW", 1,2),
+        ("bdoi",        "BDOI Manager", "건축물 진단 현장조사 관리\nBuilding Diagnosis On-site Inspection", "🏗","NEW", 2,0),
+        ("csi",         "CSI Manager",  "건설안전점검 관리\nConstruction Safety Inspection", "🦺","준비중", 2,1),
+        ("spe",         "SPE Manager",  "내진성능평가 관리\nSeismic Performance Evaluation", "🌐","준비중", 2,2),
     ]
     def __init__(self):
         super().__init__()
         self.title("STR Design & Check")
-        self.geometry("920x590"); self.minsize(800,520)
+        self.geometry("960x780"); self.minsize(820,680)
         self.configure(bg=BG); self.resizable(True,True)
         self._user = ""; self._cards = {}; self._lic = None
         self._build(); self._center()
@@ -302,7 +306,7 @@ class Launcher(tk.Tk):
     def _build_grid(self):
         outer = tk.Frame(self, bg=BG); outer.pack(fill="both", expand=True, padx=32, pady=24)
         for c in range(3): outer.columnconfigure(c, weight=1, uniform="c")
-        for r in range(2): outer.rowconfigure(r, weight=1, uniform="r")
+        for r in range(3): outer.rowconfigure(r, weight=1, uniform="r")
         for mid,title,sub,icon,badge,row,col in self._MODS:
             card = ModCard(outer, title=title or "─", subtitle=sub, icon=icon,
                            badge=badge, locked=True,
@@ -397,6 +401,8 @@ class Launcher(tk.Tk):
             elif mid == "information":   self._open_information()
             elif mid == "auto_table":    self._open_auto_table()
             elif mid == "report_design": self._open_report()
+            elif mid == "bdoi":          self._open_bdoi()
+            elif mid in ("csi", "spe"):  messagebox.showinfo("준비 중", f"{dict((m[0], m[1]) for m in self._MODS)[mid]} 은(는) 준비 중입니다.\n먼저 BDOI Manager 부터 사용하세요.", parent=self)
             else:                        messagebox.showinfo("준비 중","해당 모듈 준비 중입니다.", parent=self)
         return _h
 
@@ -443,6 +449,22 @@ class Launcher(tk.Tk):
         except Exception as e:
             import traceback
             messagebox.showerror("CAD Analysis 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
+
+    def _open_bdoi(self):
+        """BDOI Manager (건축물 진단 현장조사 관리) — 메인 화면 → 프로젝트 [접속] = 현장조사 화면 (CAD Analysis 기반)"""
+        try:
+            from cad_analysis.bdoi_main import open_window as _bdoi
+        except ImportError as e:
+            messagebox.showerror("BDOI Manager", f"BDOI Manager 를 불러오지 못했습니다.\n({e})\n\n"
+                                 "터미널에서  pip install -r requirements.txt  실행 후 다시 시도하세요.", parent=self)
+            return
+        try:
+            nm = (getattr(self, "_uinfo", None) or {}).get("name") or self._user
+            app = _bdoi(self, nm)
+            app.root.lift(); app.root.focus_force()
+        except Exception as e:
+            import traceback
+            messagebox.showerror("BDOI Manager 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
 
     def _pip_install(self):
         req = BASE_DIR / "requirements.txt"

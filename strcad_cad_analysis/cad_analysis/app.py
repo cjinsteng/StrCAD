@@ -2725,7 +2725,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
     def _snapshot(self):
         return (copy.deepcopy(self.res.members), copy.deepcopy(self.res.nodes), copy.deepcopy(self.res.surveys),
-                copy.deepcopy(getattr(self.res, "schedule", []) or []), copy.deepcopy(getattr(self.res, "slabs", []) or []))
+                copy.deepcopy(getattr(self.res, "schedule", []) or []), copy.deepcopy(getattr(self.res, "slabs", []) or []),
+                copy.deepcopy(getattr(self.res, "sketches", []) or []))
 
     def _restore(self, snap):
         self._sv_edit = None
@@ -2735,6 +2736,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self.res.schedule = snap[3]
         if len(snap) > 4:
             self.res.slabs = snap[4]
+        if len(snap) > 5:
+            self.res.sketches = snap[5]
         if self.sched_box.winfo_ismapped():
             self.sched_box.refresh()
         self.members = self.res.members
