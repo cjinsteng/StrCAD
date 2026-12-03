@@ -426,7 +426,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         cv.bind("<Button-4>", lambda e: self._zoom_at(e.x, e.y, 1.2))
         cv.bind("<Button-5>", lambda e: self._zoom_at(e.x, e.y, 1 / 1.2))
         cv.bind("<Motion>", self._motion)
-        cv.bind("<Configure>", lambda e: self.redraw())
+        cv.bind("<Configure>", lambda e: self.redraw_soon())       # 창 크기 변화가 여러 번 와도 한 번만 그림
 
         self.info_box = ttk.Frame(right)
         self.info_box.pack(fill="both", expand=True)
@@ -1692,6 +1692,16 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         x1, y0 = self.s2w(W, H)
         return x0, y0, x1, y1
 
+    def redraw_soon(self):
+        """곧(쉬는 틈에) 한 번만 다시 그림 — 마우스 이동 같은 잦은 호출을 모아서"""
+        if not getattr(self, "_rd_pending", False):
+            self._rd_pending = True
+            self.root.after_idle(self._redraw_now)
+
+    def _redraw_now(self):
+        self._rd_pending = False
+        self.redraw()
+
     def redraw(self):
         self.cv.delete("all")
         if self.mode is None:
@@ -2240,7 +2250,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self.sched_box.pack_forget()
             self.sv_strip.pack_forget()
             self.info_box.pack(fill="both", expand=True)
-        self.redraw()
+        self.redraw_soon()
 
     def _tool_changed(self):
         t = self._active_tool()
@@ -2319,7 +2329,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         if self._sv_drag:
             if not self._sv_drag["pushed"]:
-                self._push_undo()
+                self._push_undo(light=True)
                 self._sv_drag["pushed"] = True
             rec = self._sv_drag["rec"]
             rec = next((r for r in self.res.surveys if r["id"] == rec["id"]), rec)
@@ -2327,7 +2337,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             ax, ay = SV.anchor(rec, self.res.by_id())
             x, y = self.s2w(e.x, e.y)
             rec["bx"], rec["by"] = x - ax, y - ay
-            self.redraw()
+            self.redraw_soon()                   # 끄는 동안 움직임이 쌓이면 한 번만 다시 그림
             return
         if self.mode == "preview":
             self.cv.delete("rubber")
@@ -2353,7 +2363,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 lx, ly = self._mv["last"]
                 T.translate_member(self.res, self._mv["m"], x - lx, y - ly)
                 self._mv["last"] = (x, y)
-            self.redraw()
+            self.redraw_soon()
             return
         # pan
         self.cv.move("all", e.x - p[2], e.y - p[3])
@@ -2715,21 +2725,36 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self.status.config(text="취소")
 
     # ======================================================================= editing infra
-    def _push_undo(self):
+    def _push_undo(self, light=False):
+        """light=True — 현장조사 기록·스케치만 바꾸는 동작 (부재·절점 2천 개를 통째로 복사하지 않아 빠름)"""
         if not self.res:
             return
-        self.undo_stack.append(self._snapshot())
+        self.undo_stack.append(self._snapshot(light))
         if len(self.undo_stack) > 60:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
 
-    def _snapshot(self):
+    def _snapshot(self, light=False):
+        if light:
+            return ("L", copy.deepcopy(self.res.surveys), copy.deepcopy(getattr(self.res, "schedule", []) or []),
+                    copy.deepcopy(getattr(self.res, "sketches", []) or []))
         return (copy.deepcopy(self.res.members), copy.deepcopy(self.res.nodes), copy.deepcopy(self.res.surveys),
                 copy.deepcopy(getattr(self.res, "schedule", []) or []), copy.deepcopy(getattr(self.res, "slabs", []) or []),
                 copy.deepcopy(getattr(self.res, "sketches", []) or []))
 
     def _restore(self, snap):
         self._sv_edit = None
+        if snap and snap[0] == "L":                  # 현장조사·스케치만
+            self.res.surveys, self.res.schedule, self.res.sketches = snap[1], snap[2], snap[3]
+            if self.sched_box.winfo_ismapped():
+                self.sched_box.refresh()
+            if self.sel_sv is not None and not any(r["id"] == self.sel_sv for r in self.res.surveys):
+                self.sel_sv = None
+            self._sv_refresh_list()
+            self._sv_fill_form()
+            self._works_fill()
+            self.redraw()
+            return
         sel_id = self.sel.id if self.sel else None
         self.res.members, self.res.nodes, self.res.surveys = snap[:3]
         if len(snap) > 3:
@@ -2755,15 +2780,17 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         if not self.undo_stack or not self.res:
             return
-        self.redo_stack.append(self._snapshot())
-        self._restore(self.undo_stack.pop())
+        snap = self.undo_stack.pop()
+        self.redo_stack.append(self._snapshot(light=bool(snap) and snap[0] == "L"))
+        self._restore(snap)
         self.log("되돌리기")
 
     def redo(self):
         if not self.redo_stack or not self.res:
             return
-        self.undo_stack.append(self._snapshot())
-        self._restore(self.redo_stack.pop())
+        snap = self.redo_stack.pop()
+        self.undo_stack.append(self._snapshot(light=bool(snap) and snap[0] == "L"))
+        self._restore(snap)
         self.log("다시실행")
 
     def _after_edit(self, select=None, push=True):
@@ -3212,7 +3239,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         rec["inspector"] = self.cfg.get("inspector", "")
         if dxy:
             rec["dx"], rec["dy"] = dxy
-        self._push_undo()
+        self._push_undo(light=True)
         self.res.surveys.append(rec)
         self.log(f"검측위치 #{rec['no']} 추가 ({purpose}) — {SV.position_text(rec, self.res.by_id())}")
         if m is None:
@@ -3229,7 +3256,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                             bubble=(-14 / self.s, 14 / self.s))
         rec["area"] = [round(v, 1) for v in r]
         rec["inspector"] = self.cfg.get("inspector", "")
-        self._push_undo()
+        self._push_undo(light=True)
         self.res.surveys.append(rec)
         self.log(f"하중조사 영역 #{rec['no']} 추가 — {SV.position_text(rec, {})}")
         self._set_dirty(True)
@@ -3351,7 +3378,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         if self._sv_edit is not None and self._sv_edit.get("id") == rec["id"]:
             self._sv_edit = None
-        self._push_undo()
+        self._push_undo(light=True)
         self.res.surveys = [s for s in self.res.surveys if s["id"] != rec["id"]]
         if self.sel_sv == rec["id"]:
             self.sel_sv = None
@@ -3595,7 +3622,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         e = self._sv_edit
         if e is None:
             return
-        self._push_undo()
+        self._push_undo(light=True)
         e["updated"] = SV.now_iso()
         if not e.get("inspector"):
             e["inspector"] = self.cfg.get("inspector", "")

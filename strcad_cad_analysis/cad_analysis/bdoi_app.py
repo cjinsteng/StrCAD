@@ -42,6 +42,9 @@ class BdoiApp(CadAnalysisApp):
         self._sk_hl = set()
         super().__init__(root)
         self.project = self.bd_project
+        self.cfg["inspector"] = user                 # 검측자 = 로그인 작업자 (아래 검토자 칸은 BDOI 에서 숨김)
+        if hasattr(self, "sv_insp"):
+            self.sv_insp.set(user)
         root.title(f"StrCAD BDOI Manager — {task['name']} / {proj['name']}  ({user})")
         self.status.config(text="새 조사 도면(DXF·PDF·사진)을 만들거나 불러오세요 — 저장하면 위 '도면 종류·층'으로 이 프로젝트에 들어갑니다.")
         self.root.after(150, self._bd_start)
@@ -85,6 +88,9 @@ class BdoiApp(CadAnalysisApp):
         self.bd_rb = ttk.Frame(self.root, padding=(6, 6))
         self.bd_rb.pack(fill="x", before=self.rb)
         self.rb.pack_forget()
+        # 아래 도면 이동 막대·조사 목록(sv_strip)은 BDOI 에서 안 씀 → 아예 붙지 않게 (붙였다 떼면 화면이 두 번 그려짐)
+        self.sv_strip.pack_forget()
+        self.sv_strip.pack = lambda *a, **k: None
         self._bd_ribbon(self.bd_rb)
         if str(self.left_dock) not in [str(p) for p in self.pw.panes()]:
             self.pw.insert(0, self.left_dock, weight=1)
@@ -104,18 +110,18 @@ class BdoiApp(CadAnalysisApp):
         self.bd_story_cb = ttk.Combobox(g, textvariable=self.bd_story, state="readonly", width=10)
         self.bd_story_cb.grid(row=1, column=1, padx=3, pady=2)
         ttk.Button(g, text="추가", width=4, command=self.bd_add_story).grid(row=1, column=2)
-        for cb in (self.bd_type_cb, self.bd_story_cb):
-            cb.bind("<<ComboboxSelected>>", lambda e: self.bd_goto())
+        self.bd_type_cb.bind("<<ComboboxSelected>>", lambda e: self._bd_fill_stories())      # 층/종류는 도면 종류별 목록
+        ttk.Button(g, text="열기", command=self.bd_goto).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(2, 0))
         # ② 도면
         g = self._grp(p, "도면")
         b = self._big(g, "📂\n새 조사\n도면 ▾", None, 6)
-        b.config(command=lambda b=b: self._bd_menu(b, (("📐  DXF (구조·건축 도면)", self.open_dxf),
-                                                      ("📄  PDF", self.open_pdf),
-                                                      ("📷  JPG · PNG (사진·스캔)", self.open_photo),
-                                                      ("⬜  빈 도면 (격자)", lambda: self.new_field_sheet(mode="blank")))))
+        b.config(command=lambda b=b: self._bd_menu(b, (("📐  DXF (구조·건축 도면)", lambda: self._bd_pick(self.open_dxf)),
+                                                      ("📄  PDF", lambda: self._bd_pick(self.open_pdf)),
+                                                      ("📷  JPG · PNG (사진·스캔)", lambda: self._bd_pick(self.open_photo)),
+                                                      ("⬜  빈 도면 (격자)", lambda: self._bd_pick(lambda: self.new_field_sheet(mode="blank"))))))
         b = self._big(g, "📥\n불러\n오기 ▾", None, 6)
         b.config(command=lambda b=b: self._bd_menu(b, (("📱  어플 작성자료 불러오기 (.strsv)", self.mobile_import),
-                                                      ("🔍  CAD Analysis 자료 불러오기", self.bd_import_cad),
+                                                      ("🔍  CAD Analysis 자료 불러오기", lambda: self._bd_pick(self.bd_import_cad)),
                                                       ("📂  이 프로젝트 도면 열기", self.open_db),
                                                       ("📑  PDF 시트 등록", self.register_pdf))))
         self._big(g, "📏\n축척\n맞추기", self.calibrate_scale, 6)
@@ -227,9 +233,18 @@ class BdoiApp(CadAnalysisApp):
     def _bd_tags(self):
         return self._pinfo().get("bdoi_sheets", {})
 
+    def _bd_levels(self, t=None, info=None):
+        """도면 종류별 층/종류 목록 — 구조평면도 = Story 층(레벨 순) + 추가한 것, 나머지 = 종류마다 따로"""
+        t = t or self.bd_type.get()
+        info = info if info is not None else self._pinfo()
+        own = list((info.get("bdoi_levels") or {}).get(t, []))
+        if t == "구조평면도":
+            sts = [r.get("name") for r in sorted(info.get("stories", []), key=lambda r: -float(r.get("level") or 0))]
+            return sts + [x for x in own if x not in sts]
+        return own
+
     def _bd_fill_stories(self):
-        sts = sorted(self._pinfo().get("stories", []), key=lambda r: -float(r.get("level") or 0))
-        names = [r.get("name") for r in sts]
+        names = self._bd_levels()
         self.bd_story_cb.config(values=names)
         if self.bd_story.get() not in names:
             self.bd_story.set(names[-1] if names else "")
@@ -244,24 +259,92 @@ class BdoiApp(CadAnalysisApp):
             self.bd_type_cb.config(values=list(TYPES) + lst)
             self.bd_type.set(v.strip())
 
-    def bd_add_story(self):
+    def bd_add_story(self, t=None, master=None):
+        """층/종류 추가 — 지금 도면 종류의 목록에 (구조평면도는 Story 층으로, 레벨 포함)"""
         from .bdoi_main import _Form
-        d = _Form(self.root, "층 추가", [("층 이름 (예: B1, 1F, 2F, Roof)", ""), ("층 레벨 (m)", "0")])
+        t = t or self.bd_type.get()
+        fields = [(f"층/종류 이름 — {t} (예: B1F, 1F, 2F, Roof, 북측 입면)", "")]
+        if t == "구조평면도":
+            fields.append(("층 레벨 (m)", "0"))
+        d = _Form(master or self.root, "층/종류 추가", fields)
         if not d.result or not d.result[0].strip():
-            return
-        try:
-            lv = float(d.result[1] or 0)
-        except ValueError:
-            lv = 0.0
+            return None
+        name = d.result[0].strip()
         info = self._pinfo()
-        sts = info.setdefault("stories", [])
-        if not any(r.get("name") == d.result[0].strip() for r in sts):
-            sts.append({"name": d.result[0].strip(), "level": lv, "diaphragm": True, "drawing": None,
-                        "drawing_name": "", "grid": False})
-            self._pinfo_save(info)
-        self._bd_fill_stories()
-        self.bd_story.set(d.result[0].strip())
+        if t == "구조평면도":
+            try:
+                lv = float(d.result[1] or 0)
+            except ValueError:
+                lv = 0.0
+            sts = info.setdefault("stories", [])
+            if not any(r.get("name") == name for r in sts):
+                sts.append({"name": name, "level": lv, "diaphragm": True, "drawing": None, "drawing_name": "", "grid": False})
+        else:
+            lv = info.setdefault("bdoi_levels", {}).setdefault(t, [])
+            if name not in lv:
+                lv.append(name)
+        self._pinfo_save(info)
+        if t == self.bd_type.get():
+            self._bd_fill_stories()
+            self.bd_story.set(name)
         self._works_fill()
+        return name
+
+    def _bd_pick(self, then):
+        """새 조사 도면 · 불러오기 전에 — 이 도면의 도면 종류와 층/종류를 고르거나 추가 (저장하면 그 도면/층으로)"""
+        w = tk.Toplevel(self.root)
+        w.title("도면 종류 · 층/종류")
+        w.transient(self.root)
+        w.resizable(False, False)
+        f = ttk.Frame(w, padding=14)
+        f.pack()
+        ttk.Label(f, text="이 도면을 어디에 넣을까요?", font=TH.FONT_B).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        tv, sv = tk.StringVar(value=self.bd_type.get()), tk.StringVar(value=self.bd_story.get())
+        ttk.Label(f, text="도면 종류 :").grid(row=1, column=0, sticky="w")
+        cbt = ttk.Combobox(f, textvariable=tv, state="readonly", width=16, values=list(self.bd_type_cb.cget("values")))
+        cbt.grid(row=1, column=1, padx=4, pady=3)
+        ttk.Label(f, text="층 / 종류 :").grid(row=2, column=0, sticky="w")
+        cbs = ttk.Combobox(f, textvariable=sv, state="readonly", width=16)
+        cbs.grid(row=2, column=1, padx=4, pady=3)
+
+        def fill(_e=None):
+            lv = self._bd_levels(tv.get())
+            cbs.config(values=lv)
+            if sv.get() not in lv:
+                sv.set(lv[-1] if lv else "")
+        cbt.bind("<<ComboboxSelected>>", fill)
+        fill()
+
+        def add_type():
+            self.bd_add_type()
+            cbt.config(values=list(self.bd_type_cb.cget("values")))
+            tv.set(self.bd_type.get())
+            fill()
+
+        def add_lv():
+            nm = self.bd_add_story(tv.get(), master=w)
+            if nm:
+                fill()
+                sv.set(nm)
+        ttk.Button(f, text="추가", width=5, command=add_type).grid(row=1, column=2)
+        ttk.Button(f, text="추가", width=5, command=add_lv).grid(row=2, column=2)
+        b = ttk.Frame(f)
+        b.grid(row=3, column=0, columnspan=3, sticky="e", pady=(10, 0))
+
+        def ok():
+            if not sv.get():
+                messagebox.showinfo("층/종류", "층/종류를 고르거나 추가하세요.", parent=w)
+                return
+            self.bd_type.set(tv.get())
+            self._bd_fill_stories()
+            self.bd_story.set(sv.get())
+            w.destroy()
+            self.root.after(10, then)
+        ttk.Button(b, text="확인", command=ok).pack(side="right")
+        ttk.Button(b, text="취소", command=w.destroy).pack(side="right", padx=6)
+        w.bind("<Return>", lambda e: ok())
+        w.geometry(f"+{self.root.winfo_rootx() + 260}+{self.root.winfo_rooty() + 160}")
+        w.grab_set()
 
     def bd_goto(self):
         """도면 종류 · 층을 고르면 그 도면을 엶 (없으면 안내 — 만들어 저장하면 이 종류·층으로 들어감)"""
@@ -272,10 +355,34 @@ class BdoiApp(CadAnalysisApp):
         tags = self._bd_tags()
         hit = next((int(k) for k, v in tags.items() if v.get("type") == t and v.get("story") == st), None)
         if hit is None:
-            self.status.config(text=f"{st or '-'} · {t}: 도면이 없습니다 — 새 조사 도면/불러오기로 만들어 저장하면 이 층·종류로 들어갑니다.")
+            self.bd_blank()
             return
         if hit != self.db_id and self._confirm_discard():
             self._open_db_id(hit)
+
+    def bd_blank(self):
+        """그 종류·층에 도면이 없음 → 빈 화면 (새 조사 도면·불러오기로 만들면 이 종류·층으로 들어감)"""
+        if not self._confirm_discard():
+            return
+        self._ensure_2d()
+        self.res, self.dd, self.sub = None, None, None
+        self.db_id, self.db_name = None, ""
+        self.mode = None
+        self.sel, self.sel_sv = None, None
+        self._set_dirty(False)
+        self._works_fill()
+        self.redraw()
+        self.status.config(text=f"{self.bd_story.get() or '-'} · {self.bd_type.get()}: 도면이 없습니다 — 새 조사 도면 ▾ 또는 불러오기 ▾")
+
+    def _draw_welcome(self):
+        if not hasattr(self, "bd_type"):
+            return super()._draw_welcome()
+        W, H = self.cv.winfo_width(), self.cv.winfo_height()
+        self.cv.configure(bg=TH.SURFACE)
+        self.cv.create_text(W / 2, H / 2 - 24, text=f"{self.bd_story.get() or '-'}  ·  {self.bd_type.get()}",
+                            font=(TH.FAM, 18, "bold"), fill=TH.NAVY)
+        self.cv.create_text(W / 2, H / 2 + 12, font=TH.FONT_M, fill=TH.MUTED,
+                            text="도면이 없습니다 — 리본 '새 조사 도면 ▾' 또는 '불러오기 ▾' 로 만들면 이 도면 종류·층으로 저장됩니다.")
 
     def _open_db_id(self, aid):
         super()._open_db_id(aid)
@@ -321,6 +428,23 @@ class BdoiApp(CadAnalysisApp):
         self.log(f"저장: {self.bd_task['name']} / {self.bd_proj['name']} — '{name}' ({self.bd_story.get() or '-'} · {self.bd_type.get()})")
         self._works_fill()
         return True
+
+    def _set_dirty(self, v=True):
+        super()._set_dirty(v)
+        name = self.db_name or (f"{self.bd_story.get()} {self.bd_type.get()}".strip() if hasattr(self, "bd_type") else "")
+        self.root.title(f"StrCAD BDOI Manager — {self.bd_task['name']} / {self.bd_proj['name']}"
+                        + (f" — {name}{' *' if v else ''}" if name else ""))
+
+    def _tab_changed(self, _e=None):
+        super()._tab_changed(_e)
+        if self.sv_strip.winfo_ismapped():
+            self.sv_strip.pack_forget()
+
+    def _sv_refresh_list(self, keep_sel=False):
+        return                                      # BDOI: 조사 목록 표는 없앰 (Works 2 부재검토로) — 채우지 않아 빠름
+
+    def _sv_refresh_pager(self):
+        return                                      # BDOI: 도면 이동 막대 없앰 (리본 '도면 종류'·Works 2 Story 로 이동)
 
     def _ns_finish(self, res, o, what):
         o = dict(o, project=self.bd_project)
@@ -471,7 +595,7 @@ class BdoiApp(CadAnalysisApp):
         return {"보": "beam", "기둥": "column", "벽체": "wall"}[self.sk_mem.get()]
 
     def _sk_add(self, sk):
-        self._push_undo()
+        self._push_undo(light=True)
         sk.setdefault("uid", "pc" + uuid.uuid4().hex[:12])
         sk["updated"] = _now_iso()
         sk.setdefault("color", SK_COLOR)
@@ -603,7 +727,7 @@ class BdoiApp(CadAnalysisApp):
         x, y = self.s2w(e.x, e.y)
         sk = self._sk_hit(x, y)
         if sk is not None:
-            self._push_undo()
+            self._push_undo(light=True)
             sk["deleted"], sk["updated"] = 1, _now_iso()
             self._set_dirty(True)
             self.log(f"스케치 삭제: {SK_KO.get(sk.get('kind'), sk.get('kind'))} {sk.get('name') or sk.get('text') or ''}")
@@ -630,6 +754,23 @@ class BdoiApp(CadAnalysisApp):
         add("", "W", "Works", info=f"{self.bd_story.get() or '-'} · {self.bd_type.get()}")
         ms = list(res.members) if res else []
         rows[-1] = (rows[-1][0], rows[-1][1], rows[-1][2], rows[-1][3], rows[-1][4], {"members": ms})
+        # Story — 도면 종류별 층/종류 (더블클릭 = 열기, 없으면 빈 화면)
+        info = self._pinfo()
+        tags = info.get("bdoi_sheets", {})
+        types = list(self.bd_type_cb.cget("values"))
+        nlv = sum(len(self._bd_levels(t, info)) for t in types)
+        add(P("W"), "ST", "Story", n=nlv)
+        for t in types:
+            lv = self._bd_levels(t, info)
+            if not lv and t not in TYPES:
+                continue
+            add(P("ST"), f"ST:{t}", t, None, "", len(lv))
+            for nm in lv:
+                has = any(v.get("type") == t and v.get("story") == nm for v in tags.values())
+                cur = t == self.bd_type.get() and nm == self.bd_story.get()
+                add(P(f"ST:{t}"), f"ST:{t}:{nm}", ("▶ " if cur else "") + nm, SWATCH if has else None,
+                    "도면 있음" if has else "도면 없음", "", {"bd_open": (t, nm)})
+            add(P(f"ST:{t}"), f"ST:{t}:+", "＋ 층/종류 추가", None, "", "", {"bd_add": t})
         add(P("W"), "E", "부재 Elements", n=len(ms), data={"members": ms})
         by = {}
         for m in ms:
@@ -701,12 +842,23 @@ class BdoiApp(CadAnalysisApp):
         super()._works_fill()
         if len(self.trees) < 2 or not hasattr(self, "bd_type"):
             return
+        if not getattr(self, "_bd_wpending", False):           # 왼쪽 목록은 쉬는 틈에 한 번만 (빠르게)
+            self._bd_wpending = True
+            self.root.after_idle(self._bd_fill_left)
+
+    def _bd_fill_left(self):
+        self._bd_wpending = False
+        try:
+            if not self.root.winfo_exists():
+                return
+        except tk.TclError:
+            return
         self._bd_wrows = self._bd_rows()
         for r in self._bd_wrows:
             self._wmap[r[1]] = r[5]
         tv = self.trees[1]
         self._works_fill_tv(tv, self._bd_wrows)
-        for iid in ("B2:W", "B2:E", "B2:S", "B2:R"):
+        for iid in ("B2:W", "B2:ST", f"B2:ST:{self.bd_type.get()}", "B2:E", "B2:S", "B2:R"):
             if tv.exists(iid) and not getattr(self, "_bd_opened", False):
                 tv.item(iid, open=True)
         self._bd_opened = True
@@ -743,6 +895,15 @@ class BdoiApp(CadAnalysisApp):
     def _works_dbl(self, tv, e):
         iid = tv.identify_row(e.y)
         d = self._wmap.get(iid) or {}
+        if "bd_open" in d:                         # Story › 층 더블클릭 = 그 도면 열기 (없으면 빈 화면)
+            self.bd_type.set(d["bd_open"][0])
+            self._bd_fill_stories()
+            self.bd_story.set(d["bd_open"][1])
+            self.bd_goto()
+            return "break"
+        if "bd_add" in d:
+            self.bd_add_story(d["bd_add"])
+            return "break"
         if d.get("svs") or d.get("sks"):
             if iid not in tv.selection():
                 tv.selection_set(iid)

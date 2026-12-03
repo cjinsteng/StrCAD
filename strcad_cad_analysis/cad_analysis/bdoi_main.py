@@ -30,6 +30,22 @@ def _bar(parent, pct, w=420, h=10, bg=CARD):
     return cv
 
 
+
+def _short(txt, n):
+    """긴 이름은 … 로 줄임 (버튼·열이 밀리지 않게) — n = 영문 글자 폭 기준 (한글·전각은 2칸)"""
+    import unicodedata
+    txt = str(txt or "")
+    wd = lambda ch: 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    if sum(wd(c) for c in txt) <= n:
+        return txt
+    out, w = "", 0
+    for c in txt:
+        if w + wd(c) > n - 2:
+            break
+        out += c
+        w += wd(c)
+    return out + "…"
+
 def _dot(parent, status, bg=CARD, text=True):
     """칸 가운데에 ■ 상태 (outer 는 칸을 채우고, 글자는 inner 에)"""
     f = tk.Frame(parent, bg=bg)
@@ -185,7 +201,7 @@ class BdoiMain:
             w.destroy()
         n = len(projs)
         done = sum(1 for p in projs if self.psum[p["id"]]["done"])
-        pct = round(done * 100 / n) if n else 0
+        pct = round(sum(self.psum[p["id"]]["pct"] for p in projs) / n) if n else 0      # 프로젝트 진행률 평균
         tk.Label(self.sum_l, text="전체 진행률", bg=CARD, fg=TH.MUTED, font=TH.FONT_B).pack(anchor="w")
         tk.Label(self.sum_l, text=f"{pct}%", bg=CARD, fg=TH.INK, font=(TH.FAM, 34, "bold")).pack(anchor="w")
         b = _bar(self.sum_l, pct, w=460, h=12)
@@ -245,7 +261,7 @@ class BdoiMain:
                         if w not in ws:
                             ws.append(w)
                 upd = max([t.get("updated") or ""] + [self.psum[p["id"]]["updated"] for p in ps])
-                pct = round(done * 100 / len(ps)) if ps else 0
+                pct = round(sum(self.psum[p["id"]]["pct"] for p in ps) / len(ps)) if ps else 0   # 프로젝트 진행률 평균 (완료 수가 아니라)
                 rows.append((t["name"], pct, f"{done}/{len(ps)} 도면", ws, upd, f"준공 {t['due']}" if t.get("due") else ""))
         else:                                            # 과업 안 프로젝트별
             self.mid_title.config(text=f"프로젝트별 진행률 — {st['name']}" + (f"  (준공 {st['due']})" if st.get("due") else ""))
@@ -261,7 +277,7 @@ class BdoiMain:
         for name, pct, frac, ws, upd, due in rows:
             f = tk.Frame(self.mid_rows, bg=CARD)
             f.pack(fill="x", pady=2)
-            tk.Label(f, text=name, bg=CARD, fg=TH.INK, font=TH.FONT_B, width=22, anchor="w").pack(side="left")
+            tk.Label(f, text=_short(name, 26), bg=CARD, fg=TH.INK, font=TH.FONT_B, width=22, anchor="w").pack(side="left")
             tk.Label(f, text=due, bg=CARD, fg=TH.MUTED, font=TH.FONT_S, width=14, anchor="w").pack(side="left")
             _bar(f, pct, w=380, h=10).pack(side="left", padx=8)
             tk.Label(f, text=f"{pct}%", bg=CARD, fg=TH.INK, font=TH.FONT_B, width=5, anchor="e").pack(side="left")
@@ -303,14 +319,16 @@ class BdoiMain:
         bg = "#F8FAFC"
         opened = t["id"] in self.open_t or self.mine.get()
         f = tk.Frame(self.trows, bg=bg)
-        tg = tk.Label(f, text=("▼ " if opened else "▶ ") + t["name"], bg=bg, fg=TH.NAVY, font=TH.FONT_B, cursor="hand2")
+        # 추가/삭제 버튼을 먼저 오른쪽에 고정 → 과업 이름이 길어도 항상 보임 (긴 이름은 … 로 줄임)
+        ttk.Button(f, text="삭제", width=5, command=lambda t=t: self.del_dialog(t)).pack(side="right", padx=2)
+        ttk.Button(f, text="추가", width=5, command=lambda t=t: self.add_project(t)).pack(side="right", padx=2)
+        tg = tk.Label(f, text=("▼ " if opened else "▶ ") + _short(t["name"], 34), bg=bg, fg=TH.NAVY, font=TH.FONT_B,
+                      cursor="hand2", anchor="w")
         tg.pack(side="left", padx=6)
         tg.bind("<Button-1>", lambda e, t=t: self.toggle(t["id"]))
         tg.bind("<Double-Button-1>", lambda e, t=t: self.edit_task(t))
         if t.get("due"):
             tk.Label(f, text=f"준공 {t['due']}", bg=bg, fg=TH.MUTED, font=TH.FONT_S).pack(side="left", padx=4)
-        ttk.Button(f, text="삭제", width=5, command=lambda t=t: self.del_dialog(t)).pack(side="right", padx=2)
-        ttk.Button(f, text="추가", width=5, command=lambda t=t: self.add_project(t)).pack(side="right", padx=2)
         self._cell(r, 0, f, bg)
         sums = [self.psum[p["id"]] for p in ps]
         for k, c in enumerate(BS.CATS, 1):
@@ -330,7 +348,7 @@ class BdoiMain:
         bg = CARD
         s = self.psum[p["id"]]
         f = tk.Frame(self.trows, bg=bg)
-        lb = tk.Label(f, text=f"      - {p['name']}", bg=bg, fg=TH.INK, font=TH.FONT, cursor="hand2")
+        lb = tk.Label(f, text=f"      - {_short(p['name'], 40)}", bg=bg, fg=TH.INK, font=TH.FONT, cursor="hand2")
         lb.pack(side="left")
         lb.bind("<Double-Button-1>", lambda e, p=p: self.edit_project(p))
         if s["done"]:
