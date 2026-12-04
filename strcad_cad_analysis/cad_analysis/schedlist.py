@@ -257,6 +257,8 @@ def parse_dxf(path, log=print):
             cell = [t for t in texts if x0 <= t[1] <= x1 and yb + hmed * 0.1 < t[2] < y_top and t[0] != hd["text"]]
             ent = _read_cell(hd, cell, [d for d in dims if x0 <= d[0] <= x1 and yb < d[1] < y_top], x0, x1, hmed)
             ent["file"] = fname
+            ent["path"] = os.path.abspath(path)
+            ent["box"] = [round(x0), round(yb + hmed * 1.2), round(x1), round(y_top)]   # 이 부재 칸 범위 (아래 줄 부호 글자는 빼고, 휴대폰 '일람표 도면 보기')
             entries.append(ent)
     nk = defaultdict(int)
     for e in entries:

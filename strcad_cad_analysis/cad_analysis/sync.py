@@ -214,6 +214,16 @@ def _schedule_rows(project, sheet_ids):
                 pos.append({k: p.get(k) for k in ("pos", "b", "h", "top", "bot", "stir", "main", "hoop") if p.get(k)})
             if pos:
                 r["pos"] = pos
+            if e.get("box") and e.get("path"):           # 휴대폰 '일람표 도면 보기' — 그 부재 칸의 선·글자
+                try:
+                    from . import sched_dwg
+                    dw = sched_dwg.crop(e["path"], e["box"])
+                except Exception:       # noqa: BLE001
+                    dw = None
+                if dw:
+                    r["dwg"] = dw
+            if e.get("file"):
+                r["file"] = e["file"]
             rows.append(r)
     seen = set()
     for aid in sheet_ids or []:
@@ -523,7 +533,9 @@ def _new_member_from_sk(res, sk):
         b, h = float(sk.get("b") or abs(p[2] - p[0]) or 500), float(sk.get("h") or abs(p[3] - p[1]) or 500)
         m = TP.add_column(res, cx, cy, max(b, h), min(b, h), 0.0 if b >= h else 90.0, 300.0, name=name)
     else:
-        kind = "wall" if sk["kind"] == "wall" else ("beam" if name[:1].upper() == "B" else "girder")
+        mm = re.match(r"^[^A-Z]*([A-Z]+)\d", name.upper())          # RB1 · B1 → 보, G1 · -1G1 → 거더 (이름 없으면 휴대폰의 거더/보 선택)
+        is_b = mm.group(1)[-1] == "B" if mm else sk.get("bk") == "B"
+        kind = "wall" if sk["kind"] == "wall" else ("beam" if is_b else "girder")
         n1 = TP.resolve_point(res, p[0], p[1], 300.0)
         n2 = TP.resolve_point(res, p[2], p[3], 300.0)
         if n1 == n2:

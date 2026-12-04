@@ -233,7 +233,7 @@ function loadSheet(i) {
   loadRecs();
   if (window.SK) SK.load();
   $("#pgLbl").textContent = `${S.sheetIdx + 1}/${S.sheets.length}`;
-  $("#floorBtn").textContent = sh.name;
+  $("#floorBtn").textContent = sheetLabel(sh.name);
   closePanel(); fit(); renderList();
 }
 
@@ -548,14 +548,14 @@ function draw() {
   ctx.clearRect(0, 0, r.width, r.height);
   if (!S.sheet) return;
   const sh = S.sheet;
-  drawSheetImage(sh);
+  if (!S.noOrig) drawSheetImage(sh);                   // 원본(PDF·사진) — 위 '원본' 버튼으로 켜고 끔
   ctx.lineWidth = 1;
   ctx.strokeStyle = "#a5d8e6"; ctx.setLineDash([6, 3]); ctx.beginPath();
   for (let i = 0; i < sh.grid.length; i += 4) line(sh.grid, i);
   ctx.stroke(); ctx.setLineDash([]);
-  ctx.strokeStyle = "#dcdcdc"; ctx.beginPath();
-  for (let i = 0; i < sh.bg.length; i += 4) line(sh.bg, i);
-  ctx.stroke();
+  if (!S.noOrig) { ctx.strokeStyle = "#dcdcdc"; ctx.beginPath();        // 원본 캐드 도면선
+    for (let i = 0; i < sh.bg.length; i += 4) line(sh.bg, i);
+    ctx.stroke(); }
   const pcSk = window.SK && SK.hasPc && SK.hasPc();          // PC 부재가 스케치로 들어와 있으면 스케치로만 그림 (겹치지 않게)
   for (const k of pcSk ? [] : ["w", "g", "b"]) {
     ctx.strokeStyle = KIND_COL[k]; ctx.lineWidth = k === "w" ? 3 : 2; ctx.beginPath();
@@ -586,6 +586,10 @@ function draw() {
   const cur = S.edit || S.sel;
   if (cur) { const m = sh.byId.get(cur.member); if (m && m.k !== "c") { ctx.strokeStyle = "#f59e0bcc"; ctx.lineWidth = 7; ctx.beginPath();
     for (let i = 0; i + 3 < m.l.length; i += 2) line(m.l, i); ctx.stroke(); } }
+  if (S.hlMem && S.hlMem.size) { ctx.strokeStyle = "#f59e0bcc"; ctx.lineWidth = 6; ctx.beginPath();      // 목록 단면 → 같은 부재 (도면 부재)
+    for (const m of sh.members) if (S.hlMem.has(m.i)) { if (m.k === "c") { const [x, y] = w2s(...m.c); ctx.moveTo(x + 9, y); ctx.arc(x, y, 9, 0, 7); }
+      else for (let i = 0; i + 3 < m.l.length; i += 2) line(m.l, i); }
+    ctx.stroke(); }
   if (window.SK) SK.draw();
   // survey bubbles
   for (const rec of S.recs) if (purposeVisible(rec.purpose) && ownerVisible(rec) && isPlaced(cur && rec.uid === cur.uid ? (S.edit || rec) : rec)) drawRec(rec, cur && rec.uid === cur.uid ? (S.edit || rec) : rec, cur && rec.uid === cur.uid);
@@ -1874,7 +1878,7 @@ function buildPointOpts() {
     box.append(el("button", { onclick: () => { S.areaPending = null; S.polyDraft = null; hint(""); buildPointOpts(); draw(); } }, "✕ 취소"));
   } else {
     const sp = Object.keys(S.purposes).find((k) => S.purposes[k].size);
-    if (sp) box.append(el("button", { class: S.mode === "span" ? "on" : "", onclick: () => { S.purpose = sp; setMode(S.mode === "span" ? "point" : "span"); } }, S.mode === "span" ? "↔ 구간 끝" : `↔ 구간 (${sp})`));
+    if (sp) box.append(el("button", { class: S.mode === "span" ? "on" : "", onclick: () => { S.purpose = sp; setMode(S.mode === "span" ? "point" : "span"); } }, S.mode === "span" ? "↔ 구간 끝" : narrow() ? "↔ 구간" : `↔ 구간 (${sp})`));
   }
   box.classList.toggle("hidden", !box.children.length);
 }
@@ -1923,6 +1927,15 @@ function listValue(r, k) {
   if (k === "areaM2") return r.area ? areaOf(r).toFixed(1) : "";
   if (k === "dl" || k === "ll") { if (!r.area) return ""; const L = loadCalc(r.fields || {}); const v = k === "dl" ? L.dl : L.ll; return v == null ? "" : (+v).toFixed(2); }
   if (k.startsWith("f:")) return (r.fields || {})[k.slice(2)] || ""; return r[k] ?? "";
+}
+// ---- 위 도면 버튼 이름: '구조평면도 – 1F' (도면 종류 – 층)
+const SHEET_TYPES = ["구조평면도", "건축평면도", "일람표", "구조도면", "건축도면", "입면도", "단면도", "평면도"];
+function sheetLabel(name) {
+  const n = String(name || "").trim(); if (!n) return "도면";
+  const t = SHEET_TYPES.find((x) => n.includes(x));
+  if (!t) return n;
+  const rest = n.replace(t, "").replace(/[\s·\-–_]+/g, " ").trim();
+  return rest ? `${t} – ${rest}` : t;
 }
 // ---- 목록 탭: 조사목록 · 스케치목록 · 일람표 (기본 = 지금 모드에 맞춰)
 function listTab() { return S.listTab || (S.mode === "sketch" ? "sk" : "rec"); }
@@ -1979,6 +1992,7 @@ function useSched(e) {
 }
 function renderList() {
   paintListTabs();
+  if (window.TR) { TR.render(listTab()); return; }          // 부재 SECTION 목록 (조사·스케치·일람표 공통) — tree.js
   if (listTab() === "sched") { renderSchedList(); return; }
   if (listTab() === "sk" && window.SK) { SK.renderList(); return; }
   if ((S.purposes[S.filter] || {}).crack) { renderCrackList(); return; }
@@ -2187,6 +2201,7 @@ function applyDock(d) {
   toggleIcon(); renderList(); setTimeout(resize, 0);
 }
 function setDock(d) { try { localStorage.setItem("listDock", d); } catch (e) { /* ignore */ } $("#list").classList.remove("collapsed", "auto"); applyDock(d); }
+$("#miDock").onclick = () => { $("#menu").classList.remove("show"); setTimeout(() => $("#listDock").click(), 0); };
 $("#listDock").onclick = () => sheet((b) => {
   const cur = listDock();
   b.append(el("h3", {}, "조사 목록 위치"),
@@ -2243,7 +2258,7 @@ function setSheetMeta(id, { name, cat }) {
   run("UPDATE sheets SET name=?, origin=? WHERE id=?", [name != null ? name : row.name, JSON.stringify(o), id]);
   if (window.CO) CO.mark("sheet", id);
   S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id");
-  if (S.sheet && S.sheet.id === id && name != null) { S.sheet.name = name; $("#floorBtn").textContent = name; }
+  if (S.sheet && S.sheet.id === id && name != null) { S.sheet.name = name; $("#floorBtn").textContent = sheetLabel(name); }
   persistSoon();
 }
 function showSheets() {
@@ -2343,6 +2358,12 @@ $("#miPurpose").onclick = () => { $("#menu").classList.remove("show"); if (S.db)
 $("#miSettings").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.settings(); };
 $("#miCsv").onclick = () => { $("#menu").classList.remove("show"); if (S.db) exportCsv(); };
 $("#btnLayers").onclick = () => showLayers();
+// ---- 원본 도면(DXF 선 · PDF/사진) 켜기/끄기 — 보기(👁)와 따로, 수시로 껐다 켰다
+try { S.noOrig = localStorage.getItem("noOrig") === "1"; } catch (e) { S.noOrig = false; }
+function paintOrig() { $("#btnOrig").classList.toggle("off", !!S.noOrig); $("#btnOrig").title = S.noOrig ? "원본 도면 켜기" : "원본 도면 끄기"; }
+$("#btnOrig").onclick = () => { S.noOrig = !S.noOrig; try { localStorage.setItem("noOrig", S.noOrig ? "1" : "0"); } catch (e) { /* ignore */ }
+  paintOrig(); draw(); toast(S.noOrig ? "원본 도면 끔 — 부재·검측·스케치만" : "원본 도면 켬", 1300); };
+paintOrig();
 $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.toggleHidden(); };
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;

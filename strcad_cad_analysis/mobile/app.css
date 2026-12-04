@@ -557,3 +557,83 @@ body.viewonly #skOps { display: none !important; }
 .sched-kinds button { border: 1px solid #cbd5e1; background: #fff; border-radius: 12px; font-size: 11px; padding: 2px 8px; }
 .sched-kinds button.on { background: #1e3a8a; color: #fff; border-color: #1e3a8a; }
 td.small { font-size: 11px; color: #475569; }
+
+/* v2.48 스케치 도구줄: 부재 펼침 (거더·보·기둥·벽체) */
+#skTools button.hidden { display: none; }
+#skTools .memk { background: #fff; color: var(--navy); white-space: nowrap; }
+#skTools .memk.on { background: #fff4e6; color: #c2410c; font-weight: 700; box-shadow: inset 0 -3px 0 var(--orange); }
+#skTools.mem-open [data-tool=member] { border-right: 1px solid var(--line); }
+
+/* ===== v2.48 목록 (조사·스케치·일람표 공통: 번호 | 부재명 | 내용 | EA) ===== */
+#filters { display: none !important; }
+#listToggle { margin-left: 0; flex: none; }
+.lt-filter { flex: 1 1 140px; min-width: 110px; max-width: 260px; height: 34px; border: 1px solid var(--line); border-radius: 8px;
+  padding: 0 10px; background: #fff; color: var(--navy); font-size: 14px; }
+#list.dock-left .lt-filter, #list.dock-right .lt-filter { order: 5; max-width: none; width: 100%; }
+#list.collapsed .lt-filter { display: none; }
+#listBody.trtbl table { table-layout: fixed; }
+#listBody.trtbl th.c-no, #listBody.trtbl td.c-no { width: 18%; }
+#listBody.trtbl th.c-nm, #listBody.trtbl td.c-nm { width: 34%; }
+#listBody.trtbl th.c-ct, #listBody.trtbl td.c-ct { width: 33%; }
+#listBody.trtbl th.c-ea, #listBody.trtbl td.c-ea { width: 15%; text-align: right; padding-right: 10px; }
+#listBody.trtbl th { text-align: center; }
+#listBody.trtbl td { overflow: hidden; text-overflow: ellipsis; font-size: 14px; vertical-align: middle; }
+#listBody.trtbl td.c-nm, #listBody.trtbl td.c-ct { padding-left: 14px; }
+#lt-b tr.tg td { font-weight: 700; color: var(--navy); padding: 9px 8px; cursor: pointer; border-top: 1px solid #e5e7eb; white-space: nowrap; }
+#lt-b tr.tg td small { font-weight: 400; color: var(--muted); margin-left: 8px; }
+#lt-b tr.tg-top td { background: #f1f5f9; }
+#lt-b tr.tg-kind td { background: #f8fafc; padding-left: 22px; }
+#lt-b tr.tr-sec td { background: #fff; }
+#lt-b tr.tr-sec td.c-nm { padding-left: 40px; }
+#lt-b tr.tr-sec td.c-no { color: var(--muted); font-size: 12px; }
+#lt-b tr.tr-sec.has-sched td.c-nm b::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #16a34a; margin-left: 5px; vertical-align: middle; }
+#lt-b tr.tr-rec td, #lt-b tr.tr-os td { background: #fbfcfe; }
+#lt-b tr.tr-rec td.c-no, #lt-b tr.tr-os td.c-no { padding-left: 22px; font-weight: 700; color: var(--navy); }
+#lt-b tr.tr-rec.sub td.c-nm { padding-left: 40px; }
+#lt-b tr.tr-os td.c-no { color: #7c3aed; }
+#lt-b tr.tr-os td.c-nm { padding-left: 40px; }
+#lt-b tr.tr-rec.unplaced td { color: #b45309; }
+#lt-b tr.tr-rec.others td { color: #64748b; font-style: italic; }
+#lt-b tr.tr-empty td { color: var(--muted); padding-left: 40px; font-size: 13px; }
+#lt-b tr.sel td, #lt-b tr.tr-sec.sel td, #lt-b tr.tr-rec.sel td, #lt-b tr.tr-os.sel td { background: var(--orange-l, #fdebd8); }
+#lt-b td .mini-add { margin-left: 4px; padding: 2px 5px; font-size: 12px; }
+/* 부재검측 배근표 — 일람표와 다르면 빨강 */
+#lt-b tr.rb-detail td { background: #fff; white-space: normal; padding: 8px 10px 10px 22px; }
+.rb-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+.rb-head small { color: var(--muted); }
+.rb-warn { background: #fee2e2; color: #dc2626; font-weight: 700; font-size: 12px; padding: 1px 6px; border-radius: 4px; }
+.rb-tbl { display: grid; border: 1px solid #e5e7eb; border-radius: 6px; overflow: hidden; font-size: 13px; }
+.rb-tbl > div { padding: 6px 4px; text-align: center; border-bottom: 1px solid #f1f5f9; border-right: 1px solid #f1f5f9; }
+.rb-tbl .h { background: #f8fafc; color: var(--muted); font-size: 12px; font-weight: 600; }
+.rb-tbl .r { background: #f8fafc; color: var(--navy); font-weight: 700; font-size: 12px; }
+.rb-tbl .v { color: #111827; font-weight: 600; }
+.rb-tbl .v.none { color: #cbd5e1; font-weight: 400; }
+.rb-tbl .v.diff { color: #dc2626; }
+.rb-tbl .v small { display: block; font-size: 10.5px; color: var(--muted); font-weight: 400; }
+.rb-info { display: block; margin-top: 6px; color: var(--muted); }
+/* 일람표: 길게 누르기 메뉴 · 배근보기 · 일람표 도면 */
+.sec-menu .bigbtn { margin: 8px 0; }
+.rebar-pop { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.rp-cell { text-align: center; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 4px; }
+.rp-cell canvas { width: 100%; max-width: 190px; height: auto; display: block; margin: 4px auto; }
+.rp-l { font-size: 13px; color: #111827; }
+.rp-l span { color: var(--muted); display: inline-block; min-width: 34px; }
+.rp-foot { white-space: pre-line; font-size: 12px; color: #475569; background: #f8fafc; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+.dwg-wrap { width: 100%; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; touch-action: none; background: #fff; }
+.dwg-wrap canvas { display: block; }
+/* 위 도면 버튼 (구조평면도 – 1F) · 원본 */
+.pill.sheetbtn { max-width: 230px; }
+#btnOrig { font-size: 12px; font-weight: 700; color: var(--navy); width: auto; min-width: 44px; padding: 0 8px; border-radius: 20px; order: 3; }
+#btnOrig.off { background: #e2e8f0; color: #94a3b8; text-decoration: line-through; }
+#btnLayers + #btnOrig { margin-left: 0; }
+#btnOrig + #btnFit { margin-left: 0; }
+#lt-b tr.tr-os td.c-no { font-size: 12px; padding-left: 8px; white-space: nowrap; overflow: visible; }
+@media (max-width: 520px) {
+  .list-tabs button { white-space: nowrap; padding: 6px 7px; font-size: 12.5px; }
+  .icon.round { width: 36px; height: 36px; }
+  #btnOrig { min-width: 36px; padding: 0 5px; font-size: 11px; }
+  #listBody.trtbl td { font-size: 13px; }
+  #listBody.trtbl td.c-nm, #listBody.trtbl td.c-ct { padding-left: 8px; }
+  #lt-b tr.tr-sec td.c-nm, #lt-b tr.tr-rec.sub td.c-nm, #lt-b tr.tr-os td.c-nm { padding-left: 22px; }
+}
+.list-tabs { flex: none; } .list-tabs button { white-space: nowrap; }

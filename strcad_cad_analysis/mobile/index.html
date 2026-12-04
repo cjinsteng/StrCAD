@@ -23,8 +23,8 @@
       <span id="pgLbl">-/-</span>
       <button class="icon" id="pgNext">›</button>
     </div>
-    <button class="pill" id="floorBtn">-</button>
-    <button class="pill" id="btnSheets">도면LIST</button>
+    <button class="pill sheetbtn ellipsis" id="floorBtn">-</button>
+    <button class="pill hidden" id="btnSheets">도면LIST</button>
     <button class="pill mode" id="btnEditMode">✎ 편집</button>
     <button class="pill pen" id="btnPen">🖊 펜</button>
     <button class="pill share hidden" id="btnShare">🔄 공유</button>
@@ -53,6 +53,7 @@
           <div class="seg" id="skSub"></div>
         </div>
         <button class="icon round" id="btnLayers" title="표시할 조사">👁</button>
+        <button class="icon round orig" id="btnOrig" title="원본 도면(DXF·PDF·사진) 켜기/끄기">원본</button>
         <button class="icon round" id="btnFit" title="전체보기">⛶</button>
       </div>
       <div id="hint"></div>
@@ -71,11 +72,12 @@
 
   <section id="list">
     <div class="list-head" id="listHead">
+      <button class="icon" id="listToggle" title="목록 숨기기">▾</button>
       <div id="listTabs" class="list-tabs"><button data-t="rec" onclick="setListTab('rec')">조사목록</button><button data-t="sk" onclick="setListTab('sk')">스케치목록</button><button data-t="sched" onclick="setListTab('sched')">일람표</button></div>
       <b id="listTitle" class="hidden">조사 목록</b> <span id="listCount"></span>
-      <div id="filters"></div>
-      <button class="icon" id="listDock" title="목록 위치">⇆</button>
-      <button class="icon" id="listToggle">▾</button>
+      <div id="filters" class="hidden"></div>
+      <select id="ltFilter" class="lt-filter"></select>
+      <button class="icon hidden" id="listDock" title="목록 위치">⇆</button>
     </div>
     <div id="listBody"><table><thead id="lt-h"></thead><tbody id="lt-b"></tbody></table></div>
   </section>
@@ -109,6 +111,7 @@
     <button class="mi" id="miCalib">📏 축척 맞추기</button>
     <button class="mi" id="miCollab">👥 협업</button>
     <button class="mi" id="miSettings">⚙ 설정 — 스케치 격자 · 기타</button>
+    <button class="mi" id="miDock">⇆ 목록 위치 — 아래 · 왼쪽 · 오른쪽</button>
     <button class="mi" id="miLogin">🔑 로그아웃</button>
     <div hidden>
       <button class="mi pc hidden" id="miPcGet">🖥 PC에서 받기</button>
@@ -132,6 +135,7 @@
 <script src="app.js"></script>
 <script src="detail.js"></script>
 <script src="sketch.js"></script>
+<script src="tree.js"></script>
 <script src="newsheet.js"></script>
 <script src="collab.js"></script>
 </body>

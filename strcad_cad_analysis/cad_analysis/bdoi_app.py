@@ -154,14 +154,19 @@ class BdoiApp(CadAnalysisApp):
         # ⑤ 수정 (휴대폰 앱과 같은 방식)
         g = self._grp(p, "수정")
         self.bd_tool = tk.StringVar(value="select")
+        self._bd_cur = self._bd_prev = "select"
+
+        def _trk(*_a):                       # 바로 전 값 기억 (같은 버튼을 한 번 더 누르면 취소하려고)
+            self._bd_prev, self._bd_cur = self._bd_cur, self.bd_tool.get()
+        self.bd_tool.trace_add("write", _trk)
         ttk.Label(g, text="검측별 :").grid(row=0, column=0, sticky="w")
         for k, (v, t) in enumerate((("sv:부재검측", "부재검측"), ("sv:균열검토", "균열검토"), ("sv:하중조사", "하중조사"))):
             ttk.Radiobutton(g, text=t, value=v, variable=self.bd_tool, style="Toolbutton",
-                            command=self.bd_tool_changed).grid(row=0, column=1 + k, sticky="ew", padx=1, pady=1)
+                            command=self._bd_tool_click).grid(row=0, column=1 + k, sticky="ew", padx=1, pady=1)
         ttk.Label(g, text="스케치 :").grid(row=1, column=0, sticky="w")
         for k, (v, t) in enumerate((("sk:member", "부재"), ("sk:free", "자유선"), ("sk:text", "메모"))):
             ttk.Radiobutton(g, text=t, value=v, variable=self.bd_tool, style="Toolbutton",
-                            command=self.bd_tool_changed).grid(row=1, column=1 + k, sticky="ew", padx=1, pady=1)
+                            command=self._bd_tool_click).grid(row=1, column=1 + k, sticky="ew", padx=1, pady=1)
         self.sk_mem = tk.StringVar(value="보")
         self.sk_size = tk.StringVar(value="400")
         ttk.Label(g, text="부재 :").grid(row=2, column=0, sticky="w")
@@ -177,9 +182,9 @@ class BdoiApp(CadAnalysisApp):
         ttk.Checkbutton(g, text="스냅켜기", variable=self.os_on, style="Toolbutton",
                         command=self._os_status).grid(row=1, column=5, sticky="ew", padx=1)
         ttk.Radiobutton(g, text="삭제", value="erase", variable=self.bd_tool, style="Toolbutton",
-                        command=self.bd_tool_changed).grid(row=1, column=6, sticky="ew", padx=1)
+                        command=self._bd_tool_click).grid(row=1, column=6, sticky="ew", padx=1)
         ttk.Radiobutton(g, text="선택", value="select", variable=self.bd_tool, style="Toolbutton",
-                        command=self.bd_tool_changed).grid(row=2, column=5, columnspan=2, sticky="ew", padx=1)
+                        command=self._bd_tool_click).grid(row=2, column=5, columnspan=2, sticky="ew", padx=1)
         # ⑥ 도움말
         g = self._grp(p, "도움말")
         ttk.Button(g, text="설정", width=7, command=self.analysis_settings).grid(row=0, column=0, sticky="ew", padx=1, pady=1)
@@ -352,13 +357,21 @@ class BdoiApp(CadAnalysisApp):
         if t == "일람표":
             self.show_schedule_list()
             return
-        tags = self._bd_tags()
-        hit = next((int(k) for k, v in tags.items() if v.get("type") == t and v.get("story") == st), None)
+        hit = self._bd_sheet_of(t, st)
         if hit is None:
             self.bd_blank()
             return
         if hit != self.db_id and self._confirm_discard():
             self._open_db_id(hit)
+
+    def _bd_sheet_of(self, t, st, info=None):
+        """도면 종류·층 → 저장된 도면 id (BDOI 표시 → 없으면 구조평면도는 Story 층에 연결된 도면)"""
+        info = info if info is not None else self._pinfo()
+        tags = info.get("bdoi_sheets", {})
+        hit = next((int(k) for k, v in tags.items() if v.get("type") == t and v.get("story") == st), None)
+        if hit is None and t == "구조평면도":
+            hit = next((r.get("drawing") for r in info.get("stories", []) if r.get("name") == st and r.get("drawing")), None)
+        return hit
 
     def bd_blank(self):
         """그 종류·층에 도면이 없음 → 빈 화면 (새 조사 도면·불러오기로 만들면 이 종류·층으로 들어감)"""
@@ -542,6 +555,13 @@ class BdoiApp(CadAnalysisApp):
             self.status.config(text=f"현장조사 현황 저장: {cat} {st} {pct}% ({self.bd_user}) — 메인 화면은 작업자 평균")
 
     # ------------------------------------------------------------------ 수정 도구
+    def _bd_tool_click(self):
+        """리본 수정 버튼 — 이미 켜진 도구를 한 번 더 누르면 취소(선택으로)"""
+        v = self.bd_tool.get()
+        if v != "select" and v == self._bd_prev:
+            self.bd_tool.set("select")
+        self.bd_tool_changed()
+
     def bd_tool_changed(self):
         v = self.bd_tool.get()
         self._sk_start, self._sk_pts = None, None
@@ -756,7 +776,6 @@ class BdoiApp(CadAnalysisApp):
         rows[-1] = (rows[-1][0], rows[-1][1], rows[-1][2], rows[-1][3], rows[-1][4], {"members": ms})
         # Story — 도면 종류별 층/종류 (더블클릭 = 열기, 없으면 빈 화면)
         info = self._pinfo()
-        tags = info.get("bdoi_sheets", {})
         types = list(self.bd_type_cb.cget("values"))
         nlv = sum(len(self._bd_levels(t, info)) for t in types)
         add(P("W"), "ST", "Story", n=nlv)
@@ -766,7 +785,7 @@ class BdoiApp(CadAnalysisApp):
                 continue
             add(P("ST"), f"ST:{t}", t, None, "", len(lv))
             for nm in lv:
-                has = any(v.get("type") == t and v.get("story") == nm for v in tags.values())
+                has = self._bd_sheet_of(t, nm, info) is not None
                 cur = t == self.bd_type.get() and nm == self.bd_story.get()
                 add(P(f"ST:{t}"), f"ST:{t}:{nm}", ("▶ " if cur else "") + nm, SWATCH if has else None,
                     "도면 있음" if has else "도면 없음", "", {"bd_open": (t, nm)})

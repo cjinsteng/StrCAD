@@ -142,9 +142,11 @@ def refresh_entry(e):
     ne = row_to_entry(at.get("type", "beam"), at.get("row") or {}, e.get("file", ""))
     if ne:
         f = e.get("file", "")
+        keep = {k: e[k] for k in ("path", "box") if e.get(k)}       # 원본 파일·칸 범위는 그대로
         e.clear()
         e.update(ne)
         e["file"] = f
+        e.update(keep)
     return e
 
 
@@ -174,6 +176,8 @@ def import_file(path, log=print):
                 entries.append(e)
     if ext == ".dxf":
         entries = _merge_dxf(entries, SL.parse_dxf(path, log=lambda *a: None), fname)
+    for e in entries:
+        e.setdefault("path", os.path.abspath(path))
     nk = {}
     for e in entries:
         nk[e["kind"]] = nk.get(e["kind"], 0) + 1
@@ -246,6 +250,9 @@ def _merge_dxf(at_entries, sl_entries, fname):
             cr.update({"name": a["code"], "main": main, "hoop_m": hoop,
                        "b": f"{s['b']:.0f}" if s.get("b") else "", "h": f"{s['h']:.0f}" if s.get("h") else ""})
             a = row_to_entry("column", cr, fname)
+        for k in ("path", "box"):
+            if s.get(k):
+                a[k] = s[k]
         r = a["at"]["row"]
         if s.get("b") and not _num(r.get("b")):
             r["b"] = f"{s['b']:.0f}"

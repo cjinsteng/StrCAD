@@ -526,7 +526,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         mn.add_command(label="📐 좌표계…", command=self.coord_dialog)
         mn.add_separator()
         mn.add_command(label="범례: 실선 = 도면 표기 이름 · 점선 = 추정/미표기 · ◆ = 형상판별", state="disabled")
-        mb.pack(side="left", padx=(4, 8))
+        mb.pack(side="left", padx=(4, 2))
+        # 원본(캐드 도면선 · PDF/사진 배경)만 바로 켜고 끄는 버튼 — 보기 메뉴와 따로 (수시로 껐다 켰다)
+        self.show_orig = tk.BooleanVar(value=True)
+        ttk.Checkbutton(bar, text="📄 원본", variable=self.show_orig, style="Toolbutton",
+                        command=self.toggle_original).pack(side="left", padx=(0, 8))
         ttk.Button(bar, text="⛶", width=3, command=self.fit).pack(side="left")
         self.sel_mode_lbl = tk.Label(bar, text="☝ 클릭 선택 (Ctrl+Shift+S)", fg="#1d4ed8", bg=TH.PANEL, cursor="hand2",
                                      font=(TH.FAM, 9, "bold"))
@@ -1815,6 +1819,15 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 bx, by = px + ux * r * sg, py + uy * r * sg
                 cv.create_oval(bx - r, by - r, bx + r, by + r, outline="#e11d48", fill="white", width=1.5 if on else 1)
                 cv.create_text(bx, by, text=a["name"], fill="#be123c", font=(TH.FAM, 8, "bold"))
+
+    def toggle_original(self, on=None):
+        """원본 도면(DXF 선 · PDF/사진 배경) 켜기/끄기 — 분석 부재·검측·스케치는 그대로"""
+        on = self.show_orig.get() if on is None else on
+        self.show_orig.set(on)
+        self.show_bg.set(on)
+        self.show_photo.set(on)
+        self.status.config(text="원본 도면 " + ("켬" if on else "끔 (분석 부재·검측·스케치만)"))
+        self.redraw()
 
     def toggle_cad(self):
         self.show_bg.set(not self.show_bg.get())
@@ -3397,6 +3410,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.sv_pos_lbl = tk.Label(box, text="", bg=SV_BG, fg="#555", font=FONT, justify="left", wraplength=360,
                                    anchor="w")
         self.sv_pos_lbl.pack(fill="x", padx=8)
+        # 아래 고정 버튼줄 (위치 삭제 · 편집/저장 · 닫기) — 입력 칸이 길어도 항상 보이게 먼저 아래에 붙임
+        self.sv_act = tk.Frame(box, bg=SV_BG)
+        self.sv_act.pack(fill="x", side="bottom", padx=8, pady=(4, 8))
         self.sv_form = tk.Frame(box, bg=SV_BG)
         self.sv_form.pack(fill="both", expand=True, padx=8, pady=4)
         self._sv_edit = None          # working copy while editing
@@ -3489,6 +3505,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         for w in f.winfo_children():
             w.destroy()
+        act = getattr(self, "sv_act", None)
+        if act is not None:
+            for w in act.winfo_children():
+                w.destroy()
         rec = self._sv_rec()
         f.columnconfigure(1, weight=1)
         f.columnconfigure(3, weight=1)
@@ -3597,9 +3617,13 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         tk.Button(dr, text=rec.get("date", "") or "-", relief="flat", bg="white",
                   command=lambda: self._sv_pick("date", choices=[SV.date.today().isoformat()])).pack(side="left", padx=4)
         r += 1
-        bf = tk.Frame(f, bg=SV_BG)
-        bf.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        if act is not None:
+            bf = act
+        else:
+            bf = tk.Frame(f, bg=SV_BG)
+            bf.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         ttk.Button(bf, text="위치 삭제", command=lambda: self._sv_delete(self._sv_current())).pack(side="left")
+        ttk.Button(bf, text="닫기", command=self._sv_close).pack(side="right", padx=(6, 0))
         if editing:
             tk.Button(bf, text="💾 저장", bg=TH.ORANGE, fg="white", activebackground=TH.ORANGE_D, relief="flat", font=(TH.FAM, 11, "bold"),
                       padx=14, command=self._sv_save_edit).pack(side="right")
@@ -3643,6 +3667,14 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._sv_fill_form()
         self._sv_refresh_list(keep_sel=True)
         self._show_info(self.sel)
+
+    def _sv_close(self):
+        """입력 창 닫기 — 선택 풀기 (편집 중이면 저장할지 물어봄)"""
+        if not self._sv_guard():
+            return
+        self.sel_sv = None
+        self._sv_fill_form()
+        self.redraw()
 
     def _sv_cancel_edit(self):
         self._sv_edit = None
