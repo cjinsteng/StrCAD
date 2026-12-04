@@ -555,7 +555,19 @@ function draw() {
   ctx.stroke(); ctx.setLineDash([]);
   if (!S.noOrig) { ctx.strokeStyle = "#dcdcdc"; ctx.beginPath();        // 원본 캐드 도면선
     for (let i = 0; i < sh.bg.length; i += 4) line(sh.bg, i);
-    ctx.stroke(); }
+    ctx.stroke();
+    const bt = sh.origin && sh.origin.bgt;                                // 원본 DXF 글자 (확대하면)
+    if (bt && bt.length && S.view.s * 250 >= 4) {
+      ctx.save(); ctx.fillStyle = "#9ca3af"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      for (const [t, x, y, h, rot] of bt) {
+        const px = h * S.view.s; if (px < 5) continue;
+        const [sx, sy] = w2s(x, y); if (sx < -200 || sy < -50 || sx > VW + 200 || sy > VH + 50) continue;
+        ctx.font = `${Math.min(40, px * 0.8).toFixed(1)}px sans-serif`;
+        const r = rot <= 90 || rot >= 270 ? rot : rot - 180;
+        if (r) { ctx.save(); ctx.translate(sx, sy); ctx.rotate(-r * Math.PI / 180); ctx.fillText(t, 0, 0); ctx.restore(); } else ctx.fillText(t, sx, sy);
+      }
+      ctx.restore();
+    } }
   const pcSk = window.SK && SK.hasPc && SK.hasPc();          // PC 부재가 스케치로 들어와 있으면 스케치로만 그림 (겹치지 않게)
   for (const k of pcSk ? [] : ["w", "g", "b"]) {
     ctx.strokeStyle = KIND_COL[k]; ctx.lineWidth = k === "w" ? 3 : 2; ctx.beginPath();
@@ -1199,9 +1211,12 @@ function showLayers() {
           on ? hid.add(p) : hid.delete(p); try { localStorage.setItem("hidePurposes", JSON.stringify([...hid])); } catch (e) { /* ignore */ }
           render(); draw(); } }, el("i"), `${p}`, el("small", {}, `${n}건`)));
       }
-      if (window.SK) { const on = !SK.hidden();
+      if (window.SK) { const on = !SK.hidden(), npc = SK.list.filter((x) => x.src === "pc" && !x.deleted).length;
         box.append(el("button", { class: "lay" + (on ? " on" : ""), style: "--c:#e11d48", onclick: () => { SK.setHidden(on); render(); } },
-          el("i"), "✎ 스케치 전체", el("small", {}, `${SK.list.length}개`)));
+          el("i"), "✎ 스케치 전체 (휴대폰)", el("small", {}, `${SK.list.length - npc}개`)));
+        if (npc) { const pon = !SK.pcHidden();                  // PC 인식부재 (회색조) — 따로 켜고 끔
+          box.append(el("button", { class: "lay" + (pon ? " on" : ""), style: "--c:#475569", onclick: () => { SK.setPcHidden(pon); render(); } },
+            el("i"), "🖥 PC 인식부재", el("small", {}, `${npc}개`))); }
         const ls = SK.layerStats();
         if (ls.kinds.length) box.append(el("div", { class: "lay-sec" }, "스케치 — 종류별"), el("div", { class: "lay-grid" + (on ? "" : " dim") },
           ls.kinds.map((k) => el("button", { class: "lay sm" + (k.on ? " on" : ""), style: "--c:#2563eb", onclick: () => { SK.setLayer("kind", k.key, !k.on); render(); } },
@@ -1215,7 +1230,7 @@ function showLayers() {
     const box = el("div", { class: "lay-box" });
     b.append(el("h3", {}, "도면에 표시할 조사"), box,
       el("div", { class: "btns" },
-        el("button", { class: "b gray", onclick: () => { hid.clear(); try { localStorage.setItem("hidePurposes", "[]"); } catch (e) { /* ignore */ } if (window.SK) { SK.setHidden(false); SK.showAllLayers(); } render(); draw(); } }, "모두 보기"),
+        el("button", { class: "b gray", onclick: () => { hid.clear(); try { localStorage.setItem("hidePurposes", "[]"); } catch (e) { /* ignore */ } if (window.SK) { SK.setHidden(false); SK.setPcHidden(false); SK.showAllLayers(); } render(); draw(); } }, "모두 보기"),
         el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => $("#modal").classList.remove("show") }, "닫기")));
     render();
   });
@@ -2355,6 +2370,7 @@ function filteredBytes(keys) {      // 작업자 선택 저장: 고른 사람의
   const out = db2.export(); db2.close(); return out;
 }
 $("#miPurpose").onclick = () => { $("#menu").classList.remove("show"); if (S.db) addPurpose(); };
+$("#miAxes").onclick = () => { $("#menu").classList.remove("show"); if (window.NS && NS.recognizeAxes) NS.recognizeAxes(); };
 $("#miSettings").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.settings(); };
 $("#miCsv").onclick = () => { $("#menu").classList.remove("show"); if (S.db) exportCsv(); };
 $("#btnLayers").onclick = () => showLayers();

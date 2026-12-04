@@ -20,6 +20,9 @@ const SK = (() => {
   st.op = null;
   const saveOpts = () => { try { localStorage.setItem("skOpts", JSON.stringify(Object.fromEntries(Object.keys(DEF).map((k) => [k, st[k]])))); } catch (e) { /* ignore */ } };
   const clone = (o) => JSON.parse(JSON.stringify(o));
+  // PC 에서 인식한 부재(src pc)는 회색조 — 거더·보·기둥·벽체 농도를 달리 (휴대폰에서 그린 것과 구분)
+  const PC_COL = { girder: "#475569", beam: "#94a3b8", column: "#1e293b", wall: "#64748b", masonry: "#a8a29e" };
+  const colorOf = (sk) => (sk.src === "pc" && sk.kind !== "axis" ? PC_COL[sk.pck] || PC_COL[sk.kind] || "#6b7280" : sk.color || COLORS[0]);
   const colorFor = (kind) => (MEMBER_KINDS.includes(kind) ? st.memColor || "#2563eb" : st.color);      // 보·기둥·벽 기본 파랑
   const curColorKey = () => (st.tool === "member" ? "memColor" : "color");
 
@@ -179,6 +182,12 @@ const SK = (() => {
         if (Math.hypot(x - (p[0] - ux * R), y - (p[1] - uy * R)) < R * 1.3 || Math.hypot(x - (p[2] + ux * R), y - (p[3] + uy * R)) < R * 1.3) return sk;
       } else {
         for (let k = 0; k + 3 < p.length; k += 2) if (distSeg2(x, y, p[k], p[k + 1], p[k + 2], p[k + 3]) < lim) return sk;
+        if (sk.fill && p.length >= 6) {               // 다각형 안쪽
+          if (distSeg2(x, y, p[p.length - 2], p[p.length - 1], p[0], p[1]) < lim) return sk;
+          let inside = false;
+          for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+          if (inside) return sk;
+        }
       }
     }
     return null;
@@ -198,16 +207,18 @@ const SK = (() => {
     if (sk.kind === "beam") return `${sk.dbl ? "복선" : "단선"} B${Math.round(sk.w)}`;
     if (sk.kind === "dim") return `${Math.round(sk.val)} mm`;
     if (sk.kind === "axis") return "";
-    if (sk.kind === "free") return sk.pts.length === 4 ? "직선" : `곡선 ${sk.pts.length / 2}점`;
+    if (sk.kind === "free") return sk.fill ? `다각형 ${sk.pts.length / 2}점` : sk.pts.length === 4 ? "직선" : `곡선 ${sk.pts.length / 2}점`;
     return "";
   }
   const preOf = (sk) => (sk.kind === "beam" && sk.bk === "B" ? "B" : PREFIX[sk.kind]);     // 보는 B1~, 거더는 G1~
   function autoNameFor(sk) {
     const pre = preOf(sk); if (!pre) return "";
-    const key = sizeKey(sk), same = st.list.find((o) => o.uid !== sk.uid && o.kind === sk.kind && o.auto && o.name && sizeKey(o) === key && preOf(o) === pre);
-    if (same) return same.name;
+    // 자동네임 = 아직 없는 새 이름: 스케치 · 도면 부재(PC) · 일람표에 쓰인 번호 다음으로
     const re = new RegExp("^" + pre + "(\\d+)$");
-    const used = st.list.filter((o) => o.uid !== sk.uid && o.kind === sk.kind).map((o) => (re.exec(o.name || "") || [])[1]).filter(Boolean).map(Number);
+    const names = st.list.filter((o) => o.uid !== sk.uid).map((o) => o.name || "");
+    if (S.sheet && S.sheet.members) for (const m of S.sheet.members) names.push(m.n || "");
+    for (const e of S.sched || []) names.push(e.name || "", String(e.code || "").replace(/^(-?\d{1,2}F?|B\d{1,2}F?|PH\d?|R)(?=[A-Z])/, ""));
+    const used = names.map((n) => (re.exec(String(n).replace(/_Listcheck/i, "").trim().toUpperCase()) || [])[1]).filter(Boolean).map(Number);
     return pre + (Math.max(0, ...used) + 1);
   }
   function applyAuto(sk) {
@@ -269,7 +280,12 @@ const SK = (() => {
   function move(sx, sy) {
     const p = st.pend; if (!p) return;
     if (!p.moved && Math.hypot(sx - p.sx, sy - p.sy) < 8) return;
-    if (!p.moved) { p.moved = true; clearTimeout(st.lpT); if (!p.mode && st.op !== "erase") { p.mode = "draw"; beginDraw(p); } }
+    if (!p.moved) { p.moved = true; clearTimeout(st.lpT);
+      if (!p.mode && st.op !== "erase") {
+        if (!st.tool || tapDraft()) { p.mode = "pan"; p.v0 = { ox: S.view.ox, oy: S.view.oy }; }      // 도구 없음 · 연속직선/다각형 그리는 중: 끌면 화면 이동
+        else { p.mode = "draw"; beginDraw(p); }
+      } }
+    if (p.mode === "pan") { S.view.ox = p.v0.ox - (sx - p.sx) / S.view.s; S.view.oy = p.v0.oy + (sy - p.sy) / S.view.s; draw(); return; }
     const [x, y] = s2w(sx, sy);
     if (p.mode === "tf" || p.mode === "tfmove") { tfDrag(p, x, y); draw(); return; }
     if (p.mode === "tfnone") return;
@@ -283,6 +299,7 @@ const SK = (() => {
     if (p && (p.mode === "tf" || p.mode === "tfmove" || p.mode === "tfnone")) { if (cancelled && p.mode !== "tfnone") restore(p); hint(""); draw(); return; }
     if (!p || cancelled) { if (p && p.mode === "move") restore(p); fin(); return; }
     if (!p.moved) { fin(); if (p.mode === "move" || p.mode === "copy") { hint(`${p.mode === "move" ? "이동" : "복사"}: 끌어서 놓으세요`); st.act = { kind: p.mode, uid: p.orig.uid }; buildOps(); return; } tapAt(p); return; }
+    if (p.mode === "pan") { fin(); return; }
     if (p.mode === "draw") finishDraw();
     else if (p.mode === "move") finishMove(p);
     else if (p.mode === "copy") finishCopy(p);
@@ -295,10 +312,13 @@ const SK = (() => {
   function tapAt(p) {
     let { x, y, hit } = p;
     if (hit && hit.kind === "axis" && st.op !== "erase") hit = null;   // 축은 눌러도 반응 없음 (목록에서 선택 · 꾹 = 축 창)
+    if (tapDraft() && st.op !== "erase") hit = null;                    // 연속직선·다각형: 눌러서 점 찍기
     if (st.op === "erase") { if (hit) { remove(hit); toast(`${KIND_NM[hit.kind]} 삭제 — ↶ 되돌리기 가능`); } else hint("지울 스케치를 누르세요"); return; }
     if (hit) { toggleSel(hit); return; }                                // 한 번 = 선택, 또 한 번 = 해제 (길게 = 이동·복사·수정)
     if (st.op === "move") { hint("옮길 스케치를 끌거나, 길게 눌러 이동·복사·수정"); return; }
     if (st.sel || st.selSet) { st.sel = null; st.selSet = null; draw(); renderList(); }
+    if (!st.tool) { hint("위 도구(부재·축·자유선…)를 고르면 그립니다"); setTimeout(() => hint(""), 1400); return; }
+    if (tapDraft()) { draftTap(x, y); return; }
     if (st.tool === "text") { askText([x, y]); return; }
     if (st.tool === "member" && st.mem === "column") {
       const [cx, cy] = startPoint(x, y); st.snapMark = null;
@@ -308,6 +328,22 @@ const SK = (() => {
     if (st.tool === "axis" && st.axisMode !== "free") { const [ax, ay] = startPoint(x, y); st.snapMark = null; askAxis({ kind: "axis", color: colorFor("axis"), pts: axisSpan(ax, ay) }); return; }
     hint({ dim: "길이를 잴 두 점을 끌어서 이으세요", axis: "끌어서 축선을 그리세요", free: "끌어서 그리세요" }[st.tool] || "끌어서 그리세요");
     setTimeout(() => hint(""), 1400);
+  }
+  // ---- 연속직선 · 다각형: 눌러서 점을 찍고 '완료' (끌면 화면 이동)
+  function tapDraft() { return st.tool === "free" && (st.freeMode === "pline" || st.freeMode === "poly"); }
+  function draftTap(x, y) {
+    const d = st.draft || (st.draft = { kind: "free", color: colorFor("free"), pts: [], fill: st.freeMode === "poly" });
+    let q = d.pts.length ? endPoint(d.pts[d.pts.length - 2], d.pts[d.pts.length - 1], x, y) : startPoint(x, y);
+    st.snapMark = null;
+    if (d.fill && d.pts.length >= 6 && Math.hypot(q[0] - d.pts[0], q[1] - d.pts[1]) * S.view.s < 14) { draftFinish(); return; }   // 첫 점 다시 누르면 닫기
+    d.pts.push(q[0], q[1]); buildSub(); draw();
+    hint(d.fill ? "다각형: 점을 찍고 '완료' (첫 점을 누르면 닫힘)" : "연속직선: 점을 이어 찍고 '완료'"); setTimeout(() => hint(""), 1500);
+  }
+  function draftFinish() {
+    const d = st.draft; st.draft = null;
+    if (!d || d.pts.length < (d.fill ? 6 : 4)) { toast(d && d.fill ? "다각형은 점 3개 이상" : "점을 2개 이상 찍으세요"); buildSub(); draw(); return; }
+    if (!d.fill) delete d.fill;
+    add(d); buildSub(); toast(d.fill ? `다각형 ${d.pts.length / 2}점` : `연속직선 ${d.pts.length / 2}점`);
   }
   // 가로/세로 축: 도면 전체 폭·높이로
   function axisSpan(x, y) {
@@ -786,7 +822,7 @@ const SK = (() => {
   }
   function showSign() { try { return localStorage.getItem("skSign") !== "0"; } catch (e) { return true; } }
   function drawOne(sk, live, sel) {
-    const p = sk.pts, col = sk.color || COLORS[0];
+    const p = sk.pts, col = colorOf(sk);
     ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineCap = "round"; ctx.lineJoin = "round";
     if (live) ctx.setLineDash([8, 5]);
     const halo = (fn) => { if (!sel) return; ctx.save(); ctx.setLineDash([]); ctx.strokeStyle = "#f59e0bcc"; ctx.lineWidth = 9; ctx.lineCap = "round"; fn(); ctx.restore(); };
@@ -821,10 +857,10 @@ const SK = (() => {
       const bw = sk.b || Math.abs(p[2] - p[0]), bh = sk.h || Math.abs(p[3] - p[1]);
       if (live || w > 26) label((sk.name ? sk.name + " " : "") + `${Math.round(bw)}×${Math.round(bh)}`, x + w / 2, y - 9, col, 11);
     } else if (sk.kind === "free") {
-      halo(() => { ctx.beginPath(); for (let i = 0; i < p.length; i += 2) { const v = scr(p[i], p[i + 1]); i ? ctx.lineTo(...v) : ctx.moveTo(...v); } ctx.stroke(); });
-      ctx.lineWidth = 3; ctx.beginPath();
-      for (let i = 0; i < p.length; i += 2) { const v = scr(p[i], p[i + 1]); i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]); }
-      ctx.stroke();
+      const path = () => { ctx.beginPath(); for (let i = 0; i < p.length; i += 2) { const v = scr(p[i], p[i + 1]); i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]); } if (sk.fill) ctx.closePath(); };
+      halo(() => { path(); ctx.stroke(); });
+      if (sk.fill) { path(); ctx.globalAlpha = 0.28; ctx.fill(); ctx.globalAlpha = 1; }      // 다각형: 안쪽 반투명 채움 (도면이 비쳐 보이게)
+      ctx.lineWidth = sk.fill ? 2 : 3; path(); ctx.stroke();
     } else if (sk.kind === "axis") {
       const a = scr(p[0], p[1]), b = scr(p[2], p[3]), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, R = 13;
@@ -1001,11 +1037,15 @@ const SK = (() => {
   function drawAll() {
     if (!S.sheet) return;
     drawGrid();
-    if (hidden() && S.mode !== "sketch") return;
+    const skOff = hidden() && S.mode !== "sketch";       // 스케치 전체 끔 (PC 인식부재는 따로)
     drawAxisGaps();
-    for (const sk of st.list) { if (!shown(sk)) continue; drawOne(sk, false, sk.uid === st.sel || !!(st.selSet && st.selSet.has(sk.uid))); if (sk.kind !== "axis" && sk.kind !== "dim") signature(sk); }
+    for (const sk of st.list) { if (!shown(sk) || (skOff && sk.src !== "pc")) continue; drawOne(sk, false, sk.uid === st.sel || !!(st.selSet && st.selSet.has(sk.uid))); if (sk.kind !== "axis" && sk.kind !== "dim") signature(sk); }
     if (st.ghost) { ctx.save(); ctx.globalAlpha = 0.6; drawOne(st.ghost, true); ctx.restore(); }
     if (st.cur) drawOne(st.cur, true);
+    if (st.draft && st.draft.pts.length) {          // 연속직선·다각형 그리는 중: 찍은 점
+      const d = st.draft; if (d.pts.length >= 4) drawOne(Object.assign({}, d, { fill: d.fill && d.pts.length >= 6 }), true);
+      ctx.save(); ctx.fillStyle = d.color; for (let i = 0; i < d.pts.length; i += 2) { const v = w2s(d.pts[i], d.pts[i + 1]); ctx.beginPath(); ctx.arc(v[0], v[1], i ? 4 : 6, 0, 7); ctx.fill(); } ctx.restore();
+    }
     if (st.tf) tfDraw();
     drawSnap();
   }
@@ -1203,6 +1243,7 @@ const SK = (() => {
   function buildSub() {
     const box = $("#skSub"); if (!box) return; box.innerHTML = "";
     box.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis");
+    paintTools();
     const set = (k, v) => { st[k] = v; if (["mem", "beamW", "colB", "wallT", "autoName"].includes(k)) st.preset = null;     // 직접 바꾸면 일람표 단면 해제
       saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1600); };
     if (st.tool === "axis") {
@@ -1211,7 +1252,15 @@ const SK = (() => {
       return;
     }
     if (st.tool === "free") {
-      box.append(chip("〰 자유선", st.freeMode !== "line", () => set("freeMode", "free")), chip("╱ 직선", st.freeMode === "line", () => set("freeMode", "line")));
+      const fm = (m) => () => { st.draft = null; set("freeMode", m); draw(); };
+      box.append(chip("〰 자유선", !["line", "pline", "poly"].includes(st.freeMode), fm("free")), chip("╱ 직선", st.freeMode === "line", fm("line")),
+        chip("⟋ 연속직선", st.freeMode === "pline", fm("pline")), chip("⬠ 다각형", st.freeMode === "poly", fm("poly")));
+      if (tapDraft() && st.draft) {
+        const n = st.draft.pts.length / 2;
+        box.append(el("button", { class: "on", onclick: draftFinish }, `✔ 완료${n ? ` (${n}점)` : ""}`),
+          el("button", { onclick: () => { if (st.draft) { st.draft.pts.splice(-2); if (!st.draft.pts.length) st.draft = null; } buildSub(); draw(); } }, "↶ 점"),
+          el("button", { onclick: () => { st.draft = null; buildSub(); draw(); } }, "✕"));
+      }
       return;
     }
     if (st.tool !== "member") return;
@@ -1226,7 +1275,6 @@ const SK = (() => {
     sc.append(chip(`자동네임 ${st.autoName ? "유" : "무"}`, st.autoName, () => set("autoName", !st.autoName)));
     if (st.mem !== "column") sc.append(chip(st.split ? "분리" : "분리안함", !!st.split, () => set("split", !st.split)));      // 겹치는 곳에서 나누기
     box.append(sc);
-    paintTools();
   }
   // ---- 위 도구줄: '🏗 부재'를 누르면 축·자유선·치수·글자 대신 거더·보·기둥·벽체, 다시 누르면 원래대로
   const MEM_CHIPS = [["G", "━ 거더", "beam"], ["B", "─ 보", "beam"], ["C", "■ 기둥", "column"], ["W", "▬ 벽체", "wall"]];
@@ -1307,8 +1355,10 @@ const SK = (() => {
   $("#skTools").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b || !b.dataset.tool) return;     // 완료/취소(tf-btn)는 각자 처리
     if (st.tf) tfEnd(true);
-    if (b.dataset.tool === "member") st.memOpen = st.tool === "member" ? !st.memOpen : true;     // 부재: 한 번 = 펼침, 한 번 더 = 접기
-    st.tool = b.dataset.tool; st.op = null; saveOpts();
+    st.draft = null;
+    if (st.tool === b.dataset.tool) { st.tool = null; st.memOpen = false; }      // 켜진 도구를 한 번 더 = 끄기 (아래 입력창도 닫힘)
+    else { st.tool = b.dataset.tool; st.memOpen = st.tool === "member"; }
+    st.op = null; saveOpts();
     buildSub(); buildOps(); hint(hintFor()); setTimeout(() => hint(""), 1800);
   });
   if (!st.memColor) st.memColor = "#2563eb";
@@ -1318,7 +1368,12 @@ const SK = (() => {
   const lsSet = (k) => { try { return new Set(JSON.parse(localStorage.getItem(k) || "[]")); } catch (e) { return new Set(); } };
   const hideK = lsSet("skHideKinds"), hideC = lsSet("skHideColors");
   const colKey = (sk) => String(sk.color || COLORS[0]).toLowerCase();
-  function shown(sk) { return !hideK.has(sk.kind) && !hideC.has(colKey(sk)) && (!window.ownerVisible || ownerVisible(sk)); }
+  function shown(sk) {
+    if (sk.src === "pc") return !pcHidden() && !hideK.has(sk.kind);          // PC 인식부재: '도면에 표시할 조사'에서 따로 켜고 끔
+    return !hideK.has(sk.kind) && !hideC.has(colKey(sk)) && (!window.ownerVisible || ownerVisible(sk));
+  }
+  function pcHidden() { try { return localStorage.getItem("skHidePc") === "1"; } catch (e) { return false; } }
+  function setPcHidden(h) { try { localStorage.setItem("skHidePc", h ? "1" : "0"); } catch (e) { /* ignore */ } draw(); }
   function setLayer(type, key, show) {
     const set = type === "kind" ? hideK : hideC, k = type === "kind" ? key : String(key).toLowerCase();
     if (show) set.delete(k); else set.add(k);
@@ -1329,7 +1384,7 @@ const SK = (() => {
   function layerStats() {
     const kinds = [], colors = new Map();
     for (const k of Object.keys(KIND_NM)) { const n = st.list.filter((x) => x.kind === k).length; if (n) kinds.push({ key: k, name: KIND_NM[k], n, on: !hideK.has(k) }); }
-    for (const sk of st.list) { const c = colKey(sk); colors.set(c, (colors.get(c) || 0) + 1); }
+    for (const sk of st.list) { if (sk.src === "pc") continue; const c = colKey(sk); colors.set(c, (colors.get(c) || 0) + 1); }
     for (const c of hideC) if (!colors.has(c)) colors.set(c, 0);
     return { kinds, colors: [...colors].map(([c, n]) => ({ key: c, n, on: !hideC.has(c) })) };
   }
@@ -1346,8 +1401,9 @@ const SK = (() => {
   function centerOf(sk) { const p = sk.pts; return sk.kind === "column" ? colCenter(sk) : [(p[0] + p[2]) / 2, (p[1] + p[3]) / 2]; }
   function focusUid(u) { const sk = st.list.find((o) => o.uid === u); if (sk) { focus(sk); window.renderList(); } }
   function clearSel() { if (st.sel || st.selSet) { st.sel = null; st.selSet = null; draw(); } }
+  function addAxis(text, pts) { return add({ kind: "axis", color: colorFor("axis"), text, pts }); }      // PDF 축 인식
   function selectSet(uids) { st.sel = null; st.selSet = uids && uids.length ? new Set(uids) : null; draw(); }     // 목록 단면 → 도면에 같은 부재 모두 표시
-  return { selectSet, get selSet() { return st.selSet; }, editItem, remove, mineSk, sizeText, KIND_NM, colKey, preOf, useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, renderList, dimAt, calibrateWith, snapPoint,
+  return { addAxis, colorOf, pcHidden, setPcHidden, selectSet, get selSet() { return st.selSet; }, editItem, remove, mineSk, sizeText, KIND_NM, colKey, preOf, useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, renderList, dimAt, calibrateWith, snapPoint,
     get list() { return st.list; }, get busy() { return !!(st.pend || st.cur); }, COLORS };
 })();
 window.SK = SK;

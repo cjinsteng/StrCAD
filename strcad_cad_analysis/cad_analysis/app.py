@@ -1337,6 +1337,12 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
     def _set_result(self, res, keep_cs=False):
         self._ensure_2d()
         self._stage_close()
+        if not getattr(res, "orig", None) and self.sub is not None and str(res.source_file or "").lower().endswith((".dxf", ".dwg")):
+            try:                                   # 원본 DXF (영역 안 모든 선·글자) — 다시 열거나 휴대폰에서도 '원본'으로
+                from . import orig_dwg
+                res.orig = orig_dwg.capture(self.sub, getattr(self, "hidden_layers", ()))
+            except Exception as ex:     # noqa: BLE001
+                self.log(f"원본 도면 담기 실패: {ex}")
         self.res = res
         self.analysis_kind = getattr(res, "kind", "struct") or "struct"
         if not getattr(res, "schedule", None):
@@ -1871,6 +1877,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             if self.sub is not None and self.res.source_file in (getattr(self.sub, "path", None),
                                                                  getattr(self.dd, "path", None)):
                 self._draw_cad_layers(self.sub, "#dcdcdc")      # 방금 분석한 도면 = 캐드 레이어 전부
+            elif getattr(self.res, "orig", None):               # DB 에서 연 도면 = 담아 둔 원본 DXF
+                from . import orig_dwg
+                orig_dwg.draw(self, self.res.orig, "#dcdcdc")
             else:
                 for g in self.res.background:
                     if vis(g.x1, g.y1, g.x2, g.y2):
@@ -2038,6 +2047,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                     val = sk.get("val") or math.hypot(p[2] - p[0], p[3] - p[1])
                     cv.create_text((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 9,
                                    text=f"{float(val):,.0f}", angle=ang, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
+                elif kind == "free" and len(p) >= 6 and sk.get("fill"):     # 휴대폰 다각형: 반투명 채움
+                    cv.create_polygon(*[c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])],
+                                      fill=col, stipple="gray25", outline=col, width=2, tags=tag)
                 elif kind == "free" and len(p) >= 4:
                     cv.create_line(*[c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])],
                                    fill=col, width=2.5, capstyle="round", joinstyle="round", smooth=True, tags=tag)

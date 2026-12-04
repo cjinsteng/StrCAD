@@ -202,6 +202,7 @@ class AnalysisResult:
     slabs: list = field(default_factory=list)            # 슬래브 패널 [{id, name, polygon, center, area, t, src}]
     src_type: str = ""                                    # 인식 원본 종류 dxf / pdf / jpg (단계 인식 스타일)
     axes: list = field(default_factory=list)             # 중심선 축 [{name, p1, p2, ang, grp}] (현장조사 축과 같은 형식)
+    orig: dict = field(default_factory=dict)             # 원본 DXF (영역 안 모든 선·글자) — orig_dwg.capture
 
     def by_id(self) -> dict:
         return {m.id: m for m in self.members}

@@ -94,6 +94,7 @@ def result_to_dict(res: AnalysisResult, cs: CoordSystem | None):
         "slabs": getattr(res, "slabs", []),
         "src_type": getattr(res, "src_type", ""),
         "axes": getattr(res, "axes", []),
+        "orig": getattr(res, "orig", None) or {},
     }
 
 
@@ -123,6 +124,7 @@ def result_from_dict(d):
     res.sheet_uid = d.get("sheet_uid", "") or ""
     res.pdf_page = d.get("pdf_page")
     res.pdf_scale = d.get("pdf_scale")
+    res.orig = d.get("orig") or {}
     res.slabs = list(d.get("slabs", []) or [])
     for sl in res.slabs:
         sl["polygon"] = [tuple(q) for q in sl.get("polygon", [])]

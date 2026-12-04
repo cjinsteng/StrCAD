@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       img = new Uint8Array(await blob.arrayBuffer());
     }
     db.run("INSERT INTO sheets (id, analysis_id, seq, name, origin, extents, members, background, grid) VALUES (?,?,?,?,?,?,?,?,?)",
-      [id, null, seq, opts.name, JSON.stringify(Object.assign({ ox: 0, oy: 0 }, opts.cat ? { cat: opts.cat } : {})), JSON.stringify({ w, h }), "[]", JSON.stringify(bg), "[]"]);
+      [id, null, seq, opts.name, JSON.stringify(Object.assign({ ox: 0, oy: 0 }, opts.cat ? { cat: opts.cat } : {}, opts.pdfAx ? { pdfAxes: opts.pdfAx } : {})), JSON.stringify({ w, h }), "[]", JSON.stringify(bg), "[]"]);
     db.run("INSERT INTO sheet_ext (sheet_id, suid, kind, image, mime, iw, ih, rect) VALUES (?,?,?,?,?,?,?,?)",
       [id, suid, opts.kind, img, img ? "image/jpeg" : null, iw, ih, JSON.stringify([0, 0, w, h])]);
     return id;
@@ -172,6 +172,67 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     return new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.9));
   }
 
+  // ---------------------------------------------------------------- PDF 축 인식 (글자 위치로)
+  // 축 이름 글자(1, 2, 3 … / A, B, C … / X1, Y1 …)가 한 줄(가로) 또는 한 열(세로)로 3개 이상 늘어선 것을 찾아
+  // 가로로 늘어선 것 = 세로 축의 x 위치, 세로로 늘어선 것 = 가로 축의 y 위치.  → {v: [[이름, x비율]], h: [[이름, y비율(아래 0)]]}
+  async function pdfAxes(doc, n) {
+    const pg = await doc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
+    const RE = /^([A-Z]{1,2}|[XY]\d{1,2}|\d{1,2})'?$/i, it = [];
+    for (const t of tc.items) {
+      const str = String(t.str || "").trim(); if (!RE.test(str)) continue;
+      const tr = t.transform, hl = Math.hypot(tr[0], tr[1]) || 1, hgt = Math.hypot(tr[2], tr[3]) || t.height || 5, wdt = t.width || hgt * 0.6 * str.length;
+      const ux = tr[0] / hl, uy = tr[1] / hl;
+      const [vx, vy] = v.convertToViewportPoint(tr[4] + ux * wdt / 2 - uy * hgt * 0.35, tr[5] + uy * wdt / 2 + ux * hgt * 0.35);
+      it.push({ s: str.toUpperCase(), x: vx / v.width, y: 1 - vy / v.height, hh: hgt / Math.max(v.width, v.height), num: /^[XY]?\d/i.test(str) });
+    }
+    const pick = (key, along) => {                 // key = 같은 값으로 묶을 좌표, along = 축 위치
+      const srt = [...it].sort((a, b) => a[key] - b[key]), used = new Set(), groups = [];
+      for (let i = 0; i < srt.length; i++) {
+        if (used.has(i)) continue; const a = srt[i], g = [a]; used.add(i);
+        for (let j = i + 1; j < srt.length; j++) {
+          const b = srt[j]; if (b[key] - a[key] > Math.max(a.hh, 0.002) * 0.9) break;
+          if (!used.has(j) && b.num === a.num && Math.abs(b.hh - a.hh) < a.hh * 0.35) { g.push(b); used.add(j); }
+        }
+        const labs = new Set(g.map((x) => x.s)), span = Math.max(...g.map((x) => x[along])) - Math.min(...g.map((x) => x[along]));
+        if (labs.size >= 3 && labs.size >= g.length * 0.8 && span > 0.2) groups.push({ g, labs });
+      }
+      if (!groups.length) return [];
+      groups.sort((a, b) => b.labs.size - a.labs.size);
+      const best = groups[0], pos = new Map();
+      for (const gr of groups) {                     // 위·아래(좌·우) 양쪽 줄은 같은 축 → 평균
+        const ov = [...gr.labs].filter((l) => best.labs.has(l)).length;
+        if (gr !== best && ov < gr.labs.size * 0.7) continue;
+        for (const x of gr.g) { if (!pos.has(x.s)) pos.set(x.s, []); pos.get(x.s).push(x[along]); }
+      }
+      return [...pos.entries()].map(([l, a]) => [l, a.reduce((p, q) => p + q, 0) / a.length]).sort((a, b) => a[1] - b[1]);
+    };
+    return { v: pick("y", "x"), h: pick("x", "y") };
+  }
+  // 메뉴 › 축 인식: 저장해 둔 PDF 축 위치 (없으면 PDF 파일을 다시 골라서) → 축 스케치로
+  async function recognizeAxes() {
+    const sh = S.sheet; if (!sh) { toast("도면을 먼저 여세요"); return; }
+    let ax = sh.origin && sh.origin.pdfAxes;
+    if (!ax) {
+      const f = await new Promise((res) => { const i = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: "" }); document.body.append(i);
+        i.onchange = () => { res(i.files[0] || null); i.remove(); }; i.click(); });
+      if (!f) return;
+      const m = /-(\d+)$/.exec(sh.name || ""), pgDef = m ? +m[1] : 1;
+      const pn = parseInt(prompt("이 도면의 PDF 쪽 번호", String(pgDef)) || "0"); if (!(pn > 0)) return;
+      try { ax = await withBusy("축 인식 중…", async () => { const doc = await pdfOpen(f); return pdfAxes(doc, Math.min(pn, doc.numPages)); }, f.name); }
+      catch (e) { toast("PDF: " + (e.message || e), 4000); return; }
+      try { const row = q("SELECT origin FROM sheets WHERE id=?", [sh.id])[0], o = JSON.parse(row.origin || "{}"); o.pdfAxes = ax; sh.origin.pdfAxes = ax;
+        run("UPDATE sheets SET origin=? WHERE id=?", [JSON.stringify(o), sh.id]); } catch (e) { /* ignore */ }
+    }
+    if (!ax || (!ax.v.length && !ax.h.length)) { toast("축 이름(1, 2, 3 · A, B, C …)을 찾지 못했습니다 — 글자가 그림(외곽선)으로 된 PDF는 인식이 안 됩니다", 4200); return; }
+    const r = sh.imgRect || [0, 0, sh.ext.w, sh.ext.h], W = r[2] - r[0], H = r[3] - r[1], mx = W * 0.03, my = H * 0.03;
+    const have = new Set(SK.list.filter((o) => o.kind === "axis" && !o.deleted).map((o) => String(o.text || "").toUpperCase()));
+    let n = 0;
+    for (const [l, fx] of ax.v) if (!have.has(l)) { const x = r[0] + fx * W; SK.addAxis(l, [x, r[1] - my, x, r[3] + my]); n++; }
+    for (const [l, fy] of ax.h) if (!have.has(l)) { const y = r[1] + fy * H; SK.addAxis(l, [r[0] - mx, y, r[2] + mx, y]); n++; }
+    toast(n ? `축 ${n}개를 넣었습니다 (세로 ${ax.v.length} · 가로 ${ax.h.length}) — 틀린 축은 스케치목록에서 지우세요` : "인식한 축이 이미 모두 있습니다", 3500);
+    if (n && typeof persistSoon === "function") persistSoon();
+  }
+
   // ---------------------------------------------------------------- dialog
   function dialog(newProject) {
     const lab = (t) => el("div", { class: "ns-lab" }, t);
@@ -267,7 +328,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           if (newProject && !pj) { toast("프로젝트 이름을 입력하세요"); return; }
           const o = { name: nm, kind };
           if (kind === "blank") { o.w = +bw.value || 30; o.h = +bh.value || 20; }
-          else { if (!file) { toast("사진·PDF를 고르세요"); return; } o.file = file; o.widthM = +pw.value || 40; if (pdf) o.pdf = true; }
+          else { if (!file) { toast("사진·PDF를 고르세요"); return; } o.file = file; o.widthM = +pw.value || 40;
+            if (pdf) { o.pdf = true; try { o.pdfAx = await pdfAxes(pdf.doc, parseInt(pgIn.value) || 1); } catch (er) { o.pdfAx = null; } } }
           $("#modal").classList.remove("show");
           try {
             await withBusy(kind === "blank" ? "도면 만드는 중…" : "도면 올리는 중…", async () => {
@@ -290,7 +352,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           k++; b.set("PDF 도면 올리는 중…", `${base} ${n}쪽 (${k}/${total})`, (k - 1) / total); await paint();
           const inf = await pdfPageInfo(p.doc, n);
           const blob = await pdfRender(p.doc, n);
-          const id = await addSheet(db, { name: p.n > 1 ? `${base}-${n}` : base, kind: "photo", file: blob, widthM: inf.wmm * scale / 1000, pdf: true, cat: "미정" });
+          let ax = null; try { ax = await pdfAxes(p.doc, n); } catch (er) { ax = null; }
+          const id = await addSheet(db, { name: p.n > 1 ? `${base}-${n}` : base, kind: "photo", file: blob, widthM: inf.wmm * scale / 1000, pdf: true, cat: "미정", pdfAx: ax });
           if (first == null) first = id;
           if (!newProj && window.CO) CO.mark("sheet", id);
         }
@@ -383,6 +446,6 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   $("#miNew").onclick = () => { $("#menu").classList.remove("show"); dialog(!S.db); };
   $("#miCalib").onclick = () => { $("#menu").classList.remove("show"); startCalib(); };
 
-  return { dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
+  return { pdfAxes, recognizeAxes, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
 })();
 window.NS = NS;

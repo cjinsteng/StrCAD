@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import uuid
+import os
 import tkinter as tk
 from datetime import datetime, timezone
 from tkinter import ttk, messagebox, simpledialog
@@ -115,7 +116,7 @@ class BdoiApp(CadAnalysisApp):
         # ② 도면
         g = self._grp(p, "도면")
         b = self._big(g, "📂\n새 조사\n도면 ▾", None, 6)
-        b.config(command=lambda b=b: self._bd_menu(b, (("📐  DXF (구조·건축 도면)", lambda: self._bd_pick(self.open_dxf)),
+        b.config(command=lambda b=b: self._bd_menu(b, (("📐  DXF (구조·건축 도면)", self.open_dxf),
                                                       ("📄  PDF", lambda: self._bd_pick(self.open_pdf)),
                                                       ("📷  JPG · PNG (사진·스캔)", lambda: self._bd_pick(self.open_photo)),
                                                       ("⬜  빈 도면 (격자)", lambda: self._bd_pick(lambda: self.new_field_sheet(mode="blank"))))))
@@ -295,15 +296,17 @@ class BdoiApp(CadAnalysisApp):
         self._works_fill()
         return name
 
-    def _bd_pick(self, then):
-        """새 조사 도면 · 불러오기 전에 — 이 도면의 도면 종류와 층/종류를 고르거나 추가 (저장하면 그 도면/층으로)"""
+    def _bd_pick(self, then, title="이 도면을 어디에 넣을까요?", note=""):
+        """새 조사 도면 · 불러오기 전에(DXF 는 영역을 고른 뒤) — 도면 종류와 층/종류를 고르거나 추가 (저장하면 그 도면/층으로)"""
         w = tk.Toplevel(self.root)
         w.title("도면 종류 · 층/종류")
         w.transient(self.root)
         w.resizable(False, False)
         f = ttk.Frame(w, padding=14)
         f.pack()
-        ttk.Label(f, text="이 도면을 어디에 넣을까요?", font=TH.FONT_B).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        ttk.Label(f, text=title, font=TH.FONT_B).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 2 if note else 8))
+        if note:
+            ttk.Label(f, text=note, foreground=TH.MUTED, wraplength=320, justify="left").grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
         tv, sv = tk.StringVar(value=self.bd_type.get()), tk.StringVar(value=self.bd_story.get())
         ttk.Label(f, text="도면 종류 :").grid(row=1, column=0, sticky="w")
         cbt = ttk.Combobox(f, textvariable=tv, state="readonly", width=16, values=list(self.bd_type_cb.cget("values")))
@@ -398,6 +401,7 @@ class BdoiApp(CadAnalysisApp):
                             text="도면이 없습니다 — 리본 '새 조사 도면 ▾' 또는 '불러오기 ▾' 로 만들면 이 도면 종류·층으로 저장됩니다.")
 
     def _open_db_id(self, aid):
+        self._bd_carry = None
         super()._open_db_id(aid)
         tag = self._bd_tags().get(str(aid))
         if tag:
@@ -407,15 +411,15 @@ class BdoiApp(CadAnalysisApp):
                 self.bd_story.set(tag["story"])
         self._works_fill()
 
-    def save_db(self, as_new=False):
-        """BDOI: 늘 이 프로젝트에, 위 '도면 종류 · 층' 으로 저장"""
+    def save_db(self, as_new=False, name=None):
+        """BDOI: 늘 이 프로젝트에, 위 '도면 종류 · 층' 으로 저장 (name 을 주면 묻지 않음)"""
         if not self.res:
             messagebox.showinfo("저장", "저장할 도면이 없습니다.", parent=self.root)
             return False
         self.project = self.bd_project
         aid = None if as_new else self.db_id
-        name = self.db_name
-        if aid is None:
+        given, name = name, (name or self.db_name)
+        if aid is None and not given:
             name = simpledialog.askstring("저장", f"도면 이름  ({self.bd_story.get() or '-'} · {self.bd_type.get()})",
                                           initialvalue=f"{self.bd_story.get()} {self.bd_type.get()}".strip(), parent=self.root)
             if not name:
@@ -494,11 +498,118 @@ class BdoiApp(CadAnalysisApp):
             self.start_analysis("arch" if self.bd_type.get() == "건축평면도" else "struct")
         elif self.mode == "result" and self.res is not None and self.res.source_file and \
                 self.res.source_file.lower().endswith((".dxf", ".dwg")):
-            if messagebox.askyesno("부재 전체 분석", "지금 도면을 원래 DXF 로 다시 분석할까요?", parent=self.root):
-                self.reanalyze()
+            self.bd_analyze_placed()
         else:
             messagebox.showinfo("부재 전체 분석", "새 조사 도면 ▾ › DXF(또는 벡터 PDF)를 연 뒤 분석할 영역을 고르고 누르세요.",
                                 parent=self.root)
+
+    # ------------------------------------------------------------------ 분석 없이 도면만 넣기 · 나중에 분석
+    def select_region(self, rect, label="", quiet=False, ask=False):
+        """BDOI: 영역을 고르면(클릭·드래그) → 도면 종류·층 고르기 → 분석 없이 도면부터 넣음 (분석은 나중에)"""
+        super().select_region(rect, label, quiet, ask)
+        if ask and self.mode == "preview" and self.dd is not None and not getattr(self, "_bd_placing", False):
+            self.root.after(60, lambda: self._bd_pick(self.bd_place, title="이 영역을 어디에 넣을까요?",
+                                                      note="확인 = 분석 없이 도면부터 넣고 저장합니다 (검측·스케치 바로 가능). "
+                                                           "부재 분석은 나중에 리본 '부재 전체 분석'으로 — 검측·스케치는 그대로 남습니다."))
+
+    def _ask_region_name(self, rect, default):
+        return default                     # BDOI: 이름은 도면 종류·층으로 (따로 묻지 않음)
+
+    def bd_place(self):
+        """고른 영역을 분석 없이 조사 도면으로 넣고 저장 (원본 DXF 선·글자 + 축만 읽기)"""
+        from .region import crop
+        from .axes import read_axes
+        from .model import AnalysisResult
+        from . import sheets as SH, orig_dwg
+        if self.dd is None:
+            return
+        rect = tuple(self.region) if self.region else tuple(self.dd.extents)
+        ctx = self._roles_ctx("struct")
+        hidden = tuple(getattr(self, "hidden_layers", ()))
+
+        def work():
+            sub = crop(self.dd, rect)
+            try:
+                roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
+                axes = read_axes(sub, roles, log=lambda *a: None)
+            except Exception:       # noqa: BLE001
+                roles, axes = {}, []
+            return sub, roles, axes, orig_dwg.capture(sub, hidden)
+
+        def done(r):
+            sub, roles, axes, org = r
+            self._bd_carry = None
+            kind = "arch" if self.bd_type.get() == "건축평면도" else "struct"
+            res = AnalysisResult(extents=tuple(sub.extents), source_file=getattr(self.dd, "path", "") or "", kind=kind)
+            res.region, res.axes, res.layer_roles, res.orig = rect, axes, dict(roles), org
+            res.background = [g for name, ld in sub.layers.items() if name not in hidden for g in ld.segments]   # 스냅용
+            res.sheet_uid = SH.new_uid()
+            self.sub = sub
+            self._set_result(res)
+            self.db_id, self.db_name = None, ""
+            self.project = self.bd_project
+            self.rb.select(self.tabs["survey"])
+            name = f"{self.bd_story.get()} {self.bd_type.get()}".strip()
+            if self.save_db(name=name):
+                self.log(f"도면 넣기: '{name}' — 분석 없이 저장했습니다 (원본 선 {len(org.get('l', [])) // 4:,}개 · 축 {len(axes)}개). "
+                         "검측·스케치를 바로 하세요 — 부재 분석은 나중에 '부재 전체 분석'")
+        self._run_bg(work, done, "도면 넣는 중…")
+
+    def bd_analyze_placed(self):
+        """넣어 둔(또는 분석했던) 도면을 원래 DXF 로 분석 — 검측·스케치·이름은 그대로 옮김"""
+        res = self.res
+        path = res.source_file
+        if not os.path.exists(path):
+            messagebox.showinfo("부재 전체 분석", f"원본 DXF 를 찾을 수 없습니다:\n{path}\n\n새 조사 도면 ▾ › DXF 로 다시 열어 주세요.",
+                                parent=self.root)
+            return
+        if res.members and not messagebox.askyesno("부재 전체 분석", "이 도면을 원래 DXF 로 다시 분석할까요?\n"
+                                                   "(부재는 새로 인식 · 검측·스케치는 그대로 옮겨짐)", parent=self.root):
+            return
+        if not res.region:
+            messagebox.showinfo("부재 전체 분석", "분석 영역 정보가 없습니다 — DXF 를 다시 열어 영역을 고르세요.", parent=self.root)
+            return
+        self._bd_carry = {"db_id": self.db_id, "db_name": self.db_name, "surveys": list(res.surveys), "sketches": list(res.sketches),
+                          "sheet_uid": getattr(res, "sheet_uid", ""), "region": tuple(res.region), "orig": getattr(res, "orig", None)}
+        region = tuple(res.region)
+
+        def work():
+            from .dxf_loader import load_drawing
+            from .region import detect_plans
+            dd = load_drawing(path, progress=self.log)
+            return dd, detect_plans(dd)
+
+        def done(r):
+            self.dd, self.plans = r
+            self.region, self.region_label, self._region_named = region, f"{self.db_name or '도면'}", False
+            self.dirty = False
+            self.undo_stack.clear()
+            self.start_analysis("arch" if self.bd_type.get() == "건축평면도" else "struct")
+        self._run_bg(work, done, "원본 DXF 읽는 중…")
+
+    def _set_result(self, res, keep_cs=False):
+        super()._set_result(res, keep_cs)
+        c = getattr(self, "_bd_carry", None)
+        if c and res is self.res and res.members:              # 나중 분석 끝 → 검측·스케치·도면 이름 옮기기
+            self._bd_carry = None
+            have = {r.get("id") for r in res.surveys}
+            res.surveys += [r for r in c["surveys"] if r.get("id") not in have]
+            res.sketches = list(c["sketches"]) + [k for k in res.sketches if k.get("uid") not in {x.get("uid") for x in c["sketches"]}]
+            res.sheet_uid = c["sheet_uid"] or getattr(res, "sheet_uid", "")
+            res.region = res.region or c["region"]
+            if not getattr(res, "orig", None) and c.get("orig"):
+                res.orig = c["orig"]
+            self.db_id, self.db_name = c["db_id"], c["db_name"]
+            self._set_dirty(True)
+
+            def _keep():                          # 분석 쪽이 끝에 도면 id 를 비우므로 다시 (같은 도면에 덮어쓰기)
+                self.db_id, self.db_name = c["db_id"], c["db_name"]
+                self._set_dirty(True)
+            self.root.after(1, _keep)
+            self._sv_fill_form()
+            self._works_fill()
+            self.redraw()
+            self.log(f"분석 완료 — 검측 {len(c['surveys'])}건 · 스케치 {len(c['sketches'])}개를 옮겼습니다. 저장하면 같은 도면에 덮어씁니다.")
 
     def bd_axes_only(self):
         """축만 읽기 — 도면의 중심축(그리드)만 인식해 조사 도면으로 (부재 분석 없이 검측·스케치)"""

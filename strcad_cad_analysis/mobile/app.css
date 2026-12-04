@@ -637,3 +637,12 @@ td.small { font-size: 11px; color: #475569; }
   #lt-b tr.tr-sec td.c-nm, #lt-b tr.tr-rec.sub td.c-nm, #lt-b tr.tr-os td.c-nm { padding-left: 22px; }
 }
 .list-tabs { flex: none; } .list-tabs button { white-space: nowrap; }
+/* v2.49 목록: 번호·부재명은 안 잘리게, 내용은 남는 폭에서 … (한 줄) / 배근표만 좌우로 밀기 */
+#listBody.trtbl table { table-layout: auto; }
+#listBody.trtbl th.c-no, #listBody.trtbl td.c-no, #listBody.trtbl th.c-nm, #listBody.trtbl td.c-nm,
+#listBody.trtbl th.c-ea, #listBody.trtbl td.c-ea { width: 1%; white-space: nowrap; overflow: visible; text-overflow: clip; }
+#listBody.trtbl th.c-ct, #listBody.trtbl td.c-ct { width: auto; max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#lt-b tr.rb-detail > td { max-width: 0; overflow: hidden; }
+.rb-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+.rb-scroll .rb-tbl { min-width: max-content; }
+.rb-tbl .v { white-space: nowrap; }

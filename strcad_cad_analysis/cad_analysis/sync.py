@@ -82,9 +82,17 @@ def _sheet_geometry(res):
             if m.curved:
                 d["cv"] = 1
         mem.append(d)
-    bg = [v for s in res.background for v in (*P(s.x1, s.y1), *P(s.x2, s.y2))]
+    org = getattr(res, "orig", None) or {}
+    if org.get("l"):                                  # 원본 DXF 선 (휴대폰 '원본' 버튼)
+        L = org["l"]
+        bg = [L[i] - (ox if i % 2 == 0 else oy) for i in range(len(L))]
+    else:
+        bg = [v for s in res.background for v in (*P(s.x1, s.y1), *P(s.x2, s.y2))]
     gr = [v for s in res.grid for v in (*P(s.x1, s.y1), *P(s.x2, s.y2))]
-    return {"ox": ox, "oy": oy}, {"w": round(x1 - x0), "h": round(y1 - y0)}, mem, bg, gr
+    origin = {"ox": ox, "oy": oy}
+    if org.get("t"):                                  # 원본 글자 (확대하면 보임)
+        origin["bgt"] = [[t[0], t[1] - ox, t[2] - oy, t[3], t[4]] for t in org["t"]]
+    return origin, {"w": round(x1 - x0), "h": round(y1 - y0)}, mem, bg, gr
 
 
 def _write_sheet_ext(con, k, res):
