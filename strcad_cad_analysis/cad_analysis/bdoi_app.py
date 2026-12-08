@@ -302,7 +302,7 @@ class BdoiApp(CadAnalysisApp):
         self._works_fill()
         return name
 
-    def _bd_pick(self, then, title="이 도면을 어디에 넣을까요?", note=""):
+    def _bd_pick(self, then, title="이 도면을 어디에 넣을까요?", note="", then2=None, label1="확인", label2=""):
         """새 조사 도면 · 불러오기 전에(DXF 는 영역을 고른 뒤) — 도면 종류와 층/종류를 고르거나 추가 (저장하면 그 도면/층으로)"""
         w = tk.Toplevel(self.root)
         w.title("도면 종류 · 층/종류")
@@ -345,7 +345,7 @@ class BdoiApp(CadAnalysisApp):
         b = ttk.Frame(f)
         b.grid(row=3, column=0, columnspan=3, sticky="e", pady=(10, 0))
 
-        def ok():
+        def ok(fn=then):
             if not sv.get():
                 messagebox.showinfo("층/종류", "층/종류를 고르거나 추가하세요.", parent=w)
                 return
@@ -353,8 +353,10 @@ class BdoiApp(CadAnalysisApp):
             self._bd_fill_stories()
             self.bd_story.set(sv.get())
             w.destroy()
-            self.root.after(10, then)
-        ttk.Button(b, text="확인", command=ok).pack(side="right")
+            self.root.after(10, fn)
+        ttk.Button(b, text=label1, command=ok).pack(side="right")
+        if then2:
+            ttk.Button(b, text=label2, command=lambda: ok(then2)).pack(side="right", padx=(6, 0))
         ttk.Button(b, text="취소", command=w.destroy).pack(side="right", padx=6)
         w.bind("<Return>", lambda e: ok())
         w.geometry(f"+{self.root.winfo_rootx() + 260}+{self.root.winfo_rooty() + 160}")
@@ -437,20 +439,60 @@ class BdoiApp(CadAnalysisApp):
             messagebox.showerror("저장", str(e), parent=self.root)
             return False
         self.db_name = name
-        info = self._pinfo()
-        tags = info.setdefault("bdoi_sheets", {})
-        tags[str(self.db_id)] = {"type": self.bd_type.get(), "story": self.bd_story.get()}
-        if self.bd_type.get() == "구조평면도" and self.bd_story.get():      # 층별 검토·3D 용 층 도면
-            for r in info.get("stories", []):
-                if r.get("name") == self.bd_story.get():
-                    r["drawing"], r["drawing_name"] = self.db_id, name
-        self._pinfo_save(info)
-        self.bd_store.touch(self.bd_proj["id"])
+        self._bd_tag(self.db_id, name, self.bd_type.get(), self.bd_story.get())
         self._set_dirty(False)
         self._sv_refresh_pager()
         self.log(f"저장: {self.bd_task['name']} / {self.bd_proj['name']} — '{name}' ({self.bd_story.get() or '-'} · {self.bd_type.get()})")
         self._works_fill()
         return True
+
+    def _bd_tag(self, aid, name, typ, story):
+        """저장한 도면에 도면 종류·층 표시 (구조평면도면 Story 층 도면으로도)"""
+        info = self._pinfo()
+        info.setdefault("bdoi_sheets", {})[str(aid)] = {"type": typ, "story": story}
+        if typ == "구조평면도" and story:          # 층별 검토·3D 용 층 도면
+            for r in info.get("stories", []):
+                if r.get("name") == story:
+                    r["drawing"], r["drawing_name"] = aid, name
+        self._pinfo_save(info)
+        self.bd_store.touch(self.bd_proj["id"])
+
+    def _bd_save_new(self, res, name, typ, story):
+        """지금 화면과 상관없이 새 도면으로 저장 (여러 영역 넣기)"""
+        try:
+            aid = db.save(res, None, name, None, project=self.bd_project)
+        except Exception as e:      # noqa: BLE001
+            messagebox.showerror("저장", str(e), parent=self.root)
+            return None
+        self._bd_tag(aid, name, typ, story)
+        self._works_fill()
+        return aid
+
+    def _bd_placed_list(self, dd=None):
+        """이 DXF 에서 넣은 영역들 [(rect, 이름, id)] — 다른 DXF 를 열면 새로"""
+        dd = dd if dd is not None else self.dd
+        key = getattr(dd, "path", None)
+        cur = getattr(self, "_bd_placed", None)
+        if not cur or cur[0] != key:
+            cur = self._bd_placed = (key, [])
+        return cur[1]
+
+    def _draw_preview(self):
+        super()._draw_preview()
+        if not hasattr(self, "bd_type") or self.dd is None:
+            return
+        cv = self.cv
+        pl = self._bd_placed_list()
+        for rect, name, _aid in pl:                  # 넣은 영역 = 초록
+            a, b = self.w2s(rect[0], rect[3]), self.w2s(rect[2], rect[1])
+            cv.create_rectangle(*a, *b, outline="", fill="#16a34a", stipple="gray12")
+            cv.create_rectangle(*a, *b, outline="#16a34a", width=3)
+            cv.create_text(a[0] + 8, a[1] + 30, anchor="nw", text=f"✓ {name}", fill="#15803d", font=(TH.FAM, 12, "bold"))
+        W = cv.winfo_width()
+        cv.create_rectangle(0, 0, W, 28, fill="#ecfdf5" if pl else "#fff7e6", outline="")
+        cv.create_text(10, 14, anchor="w", fill="#111", font=(TH.FAM, 10, "bold"),
+                       text=(f"넣은 영역 {len(pl)}개 (초록) — 다음 영역을 클릭·드래그 → 도면 종류·층 → '넣고 계속 지정' · 다 넣었으면 Works 2 › Story 에서 열기"
+                             if pl else "영역(파란 박스)을 클릭하거나 드래그 → 도면 종류·층 선택 → 넣기 · 한 DXF 의 평면도·일람표 등을 여러 영역으로 차례로 넣을 수 있습니다"))
 
     def _set_dirty(self, v=True):
         super()._set_dirty(v)
@@ -514,27 +556,44 @@ class BdoiApp(CadAnalysisApp):
         """BDOI: 영역을 고르면(클릭·드래그) → 도면 종류·층 고르기 → 분석 없이 도면부터 넣음 (분석은 나중에)"""
         super().select_region(rect, label, quiet, ask)
         if ask and self.mode == "preview" and self.dd is not None and not getattr(self, "_bd_placing", False):
-            self.root.after(60, lambda: self._bd_pick(self.bd_place, title="이 영역을 어디에 넣을까요?",
-                                                      note="확인 = 분석 없이 도면부터 넣고 저장합니다 (검측·스케치 바로 가능). "
-                                                           "부재 분석은 나중에 리본 '부재 전체 분석'으로 — 검측·스케치는 그대로 남습니다."))
+            self.root.after(60, lambda: self._bd_pick(
+                lambda: self.bd_place(stay=True), title="이 영역을 어디에 넣을까요?",
+                note="한 DXF 에 평면도·일람표 등이 같이 있으면 영역을 하나씩 지정해 각각 넣으세요.\n"
+                     "· 넣고 계속 지정 = 저장하고 DXF 화면에 남아 다음 영역을 지정 (넣은 영역은 초록)\n"
+                     "· 넣고 열기 = 저장하고 그 도면을 바로 엶\n"
+                     "분석 없이 도면부터 넣습니다 — 부재 분석은 나중에 리본 '부재 전체 분석'으로.",
+                then2=lambda: self.bd_place(stay=False), label1="넣고 계속 지정", label2="넣고 열기"))
 
     def _ask_region_name(self, rect, default):
         return default                     # BDOI: 이름은 도면 종류·층으로 (따로 묻지 않음)
 
-    def bd_place(self):
-        """고른 영역을 분석 없이 조사 도면으로 넣고 저장 (원본 DXF 선·글자 + 축만 읽기)"""
+    def bd_place(self, stay=False):
+        """고른 영역을 분석 없이 조사 도면으로 넣고 저장 (원본 DXF 선·글자 + 축만 읽기)
+        stay=True → 저장만 하고 DXF 화면에 남음 (한 DXF 의 여러 영역: 평면도·일람표 … 를 차례로)"""
         from .region import crop
         from .axes import read_axes
         from .model import AnalysisResult
         from . import sheets as SH, orig_dwg
         if self.dd is None:
             return
+        if self.busy:                                 # 앞 영역을 넣는 중이면 끝난 뒤에
+            rect0, t0, s0 = self.region, self.bd_type.get(), self.bd_story.get()
+
+            def later():
+                self.region = rect0
+                self.bd_type.set(t0)
+                self.bd_story.set(s0)
+                self.bd_place(stay)
+            self.root.after(300, later)
+            return
         rect = tuple(self.region) if self.region else tuple(self.dd.extents)
+        typ, story = self.bd_type.get(), self.bd_story.get()
+        dd = self.dd
         ctx = self._roles_ctx("struct")
         hidden = tuple(getattr(self, "hidden_layers", ()))
 
         def work():
-            sub = crop(self.dd, rect)
+            sub = crop(dd, rect)
             try:
                 roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
                 axes = read_axes(sub, roles, log=lambda *a: None)
@@ -549,17 +608,32 @@ class BdoiApp(CadAnalysisApp):
 
         def done(r):
             sub, roles, axes, uid, path, brect, isz = r
-            self._bd_carry = None
-            kind = "arch" if self.bd_type.get() == "건축평면도" else "struct"
-            res = AnalysisResult(extents=tuple(rect), source_file=getattr(self.dd, "path", "") or "", kind=kind)
+            kind = "arch" if typ == "건축평면도" else "struct"
+            res = AnalysisResult(extents=tuple(rect), source_file=getattr(dd, "path", "") or "", kind=kind)
             res.region, res.axes, res.layer_roles = rect, axes, dict(roles)
             res.bg_image, res.bg_rect, res.sheet_uid = path, tuple(brect), uid
+            name = story if typ and typ in story else f"{story} {typ}".strip()      # '보 일람표' + '일람표' → 겹치지 않게
+            if stay:                               # 저장만 하고 DXF 화면 그대로 → 다음 영역
+                aid = self._bd_save_new(res, name, typ, story)
+                if aid is not None:
+                    pl = self._bd_placed_list(dd)
+                    pl.append((rect, name, aid))
+                    self.region = None
+                    self.redraw()
+                    msg = (f"넣음: '{name}' (축 {len(axes)}개) — 다음 영역을 클릭·드래그하세요 · "
+                           f"이 DXF 에서 넣은 도면 {len(pl)}개 (Works 2 › Story 에서 열기)")
+                    self.status.config(text=msg)
+                    self.log(msg)
+                return
+            self._bd_carry = None
             self.sub = None                        # 원본 선은 담지 않음 (이미지가 원본)
             self._set_result(res)
             self.db_id, self.db_name = None, ""
             self.project = self.bd_project
             self.rb.select(self.tabs["survey"])
-            name = f"{self.bd_story.get()} {self.bd_type.get()}".strip()
+            self.bd_type.set(typ)
+            self._bd_fill_stories()
+            self.bd_story.set(story)
             if self.save_db(name=name):
                 self.log(f"도면 넣기: '{name}' — 분석 없이 저장했습니다 (원본 DXF → 이미지 {isz[0]}×{isz[1]} · 축 {len(axes)}개). "
                          "검측·스케치를 바로 하세요 — 부재 분석은 나중에 '부재 전체 분석'")
