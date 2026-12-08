@@ -111,7 +111,7 @@ def _write_sheet_ext(con, k, res):
             from PIL import Image
             im = Image.open(p).convert("RGB")
             iw, ih = im.size
-            kk = min(1.0, 2400 / max(iw, ih))
+            kk = min(1.0, (4096 if p.lower().endswith(".png") else 2400) / max(iw, ih))     # DXF 를 이미지로 넣은 도면은 더 크게 (선이 보이게)
             if kk < 1:
                 im = im.resize((round(iw * kk), round(ih * kk)), Image.LANCZOS)
             buf = io.BytesIO()

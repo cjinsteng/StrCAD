@@ -84,3 +84,68 @@ def draw(app, o, color="#dcdcdc"):
             cv.create_text(sx, sy, text=s, fill="#9ca3af", angle=r, font=f)
         except Exception:       # noqa: BLE001
             cv.create_text(sx, sy, text=s, fill="#9ca3af", font=f)
+
+
+# ---------------------------------------------------------------------- DXF → 이미지 (가볍게 '도면만 넣기')
+_FONT_CAND = ("C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/gulim.ttc",
+              "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+              "/System/Library/Fonts/AppleSDGothicNeo.ttc")
+
+
+def _font_path():
+    import os
+    return next((p for p in _FONT_CAND if os.path.exists(p)), None)
+
+
+def rasterize(dd, rect, hidden=(), max_side=6000):
+    """분석 영역의 DXF(모든 선·호·원·글자)를 흑백 이미지로 → (PIL 이미지, bg_rect)
+
+    도면을 선(벡터)으로 들고 다니지 않아 저장·휴대폰 전송이 가볍다. 글자는 한글 글꼴이 있으면 같이 그림."""
+    from PIL import Image, ImageDraw, ImageFont
+    x0, y0, x1, y1 = rect
+    w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    k = max_side / max(w, h)
+    W, H = max(1, round(w * k)), max(1, round(h * k))
+    img = Image.new("L", (W, H), 255)
+    g = ImageDraw.Draw(img)
+    o = capture(dd, hidden)
+    L = o.get("l") or []
+    X = lambda x: (x - x0) * k            # noqa: E731
+    Y = lambda y: (y1 - y) * k            # noqa: E731
+    for i in range(0, len(L) - 3, 4):
+        a, b, c, d = L[i], L[i + 1], L[i + 2], L[i + 3]
+        if (a < x0 and c < x0) or (a > x1 and c > x1) or (b < y0 and d < y0) or (b > y1 and d > y1):
+            continue
+        g.line((X(a), Y(b), X(c), Y(d)), fill=70, width=1)
+    fp = _font_path()
+    if fp:
+        cache = {}
+        for s, x, y, hh, rot in o.get("t") or []:
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                continue
+            px = int(round(hh * k))
+            if px < 6:
+                continue
+            px = min(px, 200)
+            f = cache.get(px)
+            if f is None:
+                try:
+                    f = cache[px] = ImageFont.truetype(fp, px)
+                except Exception:       # noqa: BLE001
+                    break
+            r = rot % 360
+            if r > 90 and r < 270:
+                r -= 180
+            if abs(r) < 1:
+                g.text((X(x), Y(y)), s, fill=40, font=f, anchor="ls")
+            else:                          # 돌아간 글자: 따로 그려서 돌려 붙임
+                tw = int(f.getlength(s)) + 4
+                tim = Image.new("L", (tw, px + 6), 0)
+                ImageDraw.Draw(tim).text((2, px + 2), s, fill=255, font=f, anchor="ls")
+                rim = tim.rotate(r, expand=True, resample=Image.BICUBIC)
+                import math
+                ca, sa = math.cos(math.radians(r)), math.sin(math.radians(r))
+                cx = X(x) + (tw / 2) * ca - (px * 0.35) * sa       # 글자 가운데 (기준점 = 왼쪽 아래, 이미지 y 는 아래로)
+                cy = Y(y) - (tw / 2) * sa - (px * 0.35) * ca
+                img.paste(40, (int(cx - rim.size[0] / 2), int(cy - rim.size[1] / 2)), rim)
+    return img, (x0, y0, x1, y1)

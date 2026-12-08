@@ -2370,7 +2370,7 @@ function filteredBytes(keys) {      // 작업자 선택 저장: 고른 사람의
   const out = db2.export(); db2.close(); return out;
 }
 $("#miPurpose").onclick = () => { $("#menu").classList.remove("show"); if (S.db) addPurpose(); };
-$("#miAxes").onclick = () => { $("#menu").classList.remove("show"); if (window.NS && NS.recognizeAxes) NS.recognizeAxes(); };
+$("#miAxes").onclick = () => { $("#menu").classList.remove("show"); if (window.NS && NS.axesMenu) NS.axesMenu(); };
 $("#miSettings").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.settings(); };
 $("#miCsv").onclick = () => { $("#menu").classList.remove("show"); if (S.db) exportCsv(); };
 $("#btnLayers").onclick = () => showLayers();

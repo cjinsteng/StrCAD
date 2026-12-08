@@ -534,24 +534,28 @@ class BdoiApp(CadAnalysisApp):
                 axes = read_axes(sub, roles, log=lambda *a: None)
             except Exception:       # noqa: BLE001
                 roles, axes = {}, []
-            return sub, roles, axes, orig_dwg.capture(sub, hidden)
+            uid = SH.new_uid()
+            img, brect = orig_dwg.rasterize(sub, rect, hidden)          # DXF → 이미지 (선으로 안 들고 다녀서 가벼움)
+            os.makedirs(SH.SHEET_DIR, exist_ok=True)
+            path = os.path.join(SH.SHEET_DIR, f"{uid}.png")
+            img.save(path, optimize=True)
+            return sub, roles, axes, uid, path, brect, img.size
 
         def done(r):
-            sub, roles, axes, org = r
+            sub, roles, axes, uid, path, brect, isz = r
             self._bd_carry = None
             kind = "arch" if self.bd_type.get() == "건축평면도" else "struct"
-            res = AnalysisResult(extents=tuple(sub.extents), source_file=getattr(self.dd, "path", "") or "", kind=kind)
-            res.region, res.axes, res.layer_roles, res.orig = rect, axes, dict(roles), org
-            res.background = [g for name, ld in sub.layers.items() if name not in hidden for g in ld.segments]   # 스냅용
-            res.sheet_uid = SH.new_uid()
-            self.sub = sub
+            res = AnalysisResult(extents=tuple(rect), source_file=getattr(self.dd, "path", "") or "", kind=kind)
+            res.region, res.axes, res.layer_roles = rect, axes, dict(roles)
+            res.bg_image, res.bg_rect, res.sheet_uid = path, tuple(brect), uid
+            self.sub = None                        # 원본 선은 담지 않음 (이미지가 원본)
             self._set_result(res)
             self.db_id, self.db_name = None, ""
             self.project = self.bd_project
             self.rb.select(self.tabs["survey"])
             name = f"{self.bd_story.get()} {self.bd_type.get()}".strip()
             if self.save_db(name=name):
-                self.log(f"도면 넣기: '{name}' — 분석 없이 저장했습니다 (원본 선 {len(org.get('l', [])) // 4:,}개 · 축 {len(axes)}개). "
+                self.log(f"도면 넣기: '{name}' — 분석 없이 저장했습니다 (원본 DXF → 이미지 {isz[0]}×{isz[1]} · 축 {len(axes)}개). "
                          "검측·스케치를 바로 하세요 — 부재 분석은 나중에 '부재 전체 분석'")
         self._run_bg(work, done, "도면 넣는 중…")
 
@@ -570,7 +574,8 @@ class BdoiApp(CadAnalysisApp):
             messagebox.showinfo("부재 전체 분석", "분석 영역 정보가 없습니다 — DXF 를 다시 열어 영역을 고르세요.", parent=self.root)
             return
         self._bd_carry = {"db_id": self.db_id, "db_name": self.db_name, "surveys": list(res.surveys), "sketches": list(res.sketches),
-                          "sheet_uid": getattr(res, "sheet_uid", ""), "region": tuple(res.region), "orig": getattr(res, "orig", None)}
+                          "sheet_uid": getattr(res, "sheet_uid", ""), "region": tuple(res.region), "orig": getattr(res, "orig", None),
+                          "bg_image": getattr(res, "bg_image", ""), "bg_rect": getattr(res, "bg_rect", None), "axes": list(res.axes or [])}
         region = tuple(res.region)
 
         def work():
@@ -597,8 +602,12 @@ class BdoiApp(CadAnalysisApp):
             res.sketches = list(c["sketches"]) + [k for k in res.sketches if k.get("uid") not in {x.get("uid") for x in c["sketches"]}]
             res.sheet_uid = c["sheet_uid"] or getattr(res, "sheet_uid", "")
             res.region = res.region or c["region"]
-            if not getattr(res, "orig", None) and c.get("orig"):
+            if c.get("bg_image") and os.path.exists(c["bg_image"]):     # 넣을 때 만든 원본 이미지를 그대로 원본으로 (가볍게)
+                res.bg_image, res.bg_rect, res.orig = c["bg_image"], c["bg_rect"], {}
+            elif not getattr(res, "orig", None) and c.get("orig"):
                 res.orig = c["orig"]
+            if not res.axes and c.get("axes"):
+                res.axes = c["axes"]
             self.db_id, self.db_name = c["db_id"], c["db_name"]
             self._set_dirty(True)
 

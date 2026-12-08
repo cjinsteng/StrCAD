@@ -209,9 +209,29 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     return { v: pick("y", "x"), h: pick("x", "y") };
   }
   // 메뉴 › 축 인식: 저장해 둔 PDF 축 위치 (없으면 PDF 파일을 다시 골라서) → 축 스케치로
-  async function recognizeAxes() {
+  // 메뉴 › 축 인식: 처음 인식 · 다시 인식(전에 인식해 넣은 축을 지우고 새로) · PDF 다시 골라 인식
+  function axesMenu() {
     const sh = S.sheet; if (!sh) { toast("도면을 먼저 여세요"); return; }
-    let ax = sh.origin && sh.origin.pdfAxes;
+    const auto = SK.list.filter((o) => o.kind === "axis" && o.pdfax && !o.deleted).length, has = !!(sh.origin && sh.origin.pdfAxes);
+    sheet((b) => {
+      const close = () => $("#modal").classList.remove("show");
+      b.append(el("h3", {}, "⊕ 축 인식 (PDF 도면)"),
+        el("p", { class: "small" }, `PDF 의 축 이름 글자(1·2·3 / A·B·C / X1·Y1) 위치로 축을 넣습니다.${auto ? ` 지금 인식으로 넣은 축 ${auto}개.` : ""}`),
+        el("button", { class: "bigbtn", onclick: () => { close(); recognizeAxes(); } }, auto ? "＋ 빠진 축만 더 넣기" : "⊕ 축 인식"),
+        el("button", { class: "bigbtn", onclick: () => { close(); recognizeAxes({ again: true }); } }, "↻ 다시 인식 — 인식으로 넣은 축을 지우고 새로"),
+        el("button", { class: "bigbtn ghost", onclick: () => { close(); recognizeAxes({ again: true, repick: true }); } }, has ? "📄 PDF 다시 골라 인식" : "📄 PDF 골라 인식"),
+        el("button", { class: "bigbtn ghost", onclick: close }, "닫기"));
+    });
+  }
+  async function recognizeAxes(opt) {
+    opt = opt || {};
+    const sh = S.sheet; if (!sh) { toast("도면을 먼저 여세요"); return; }
+    let ax = opt.repick ? null : sh.origin && sh.origin.pdfAxes;
+    if (opt.again) {                                 // 인식으로 넣은 축 지우기 (손으로 그린 축 · PC 축은 그대로)
+      const old = SK.list.filter((o) => o.kind === "axis" && o.pdfax && !o.deleted);
+      for (const o of old) SK.remove(o, false);
+      if (old.length) toast(`인식했던 축 ${old.length}개를 지웠습니다`, 1200);
+    }
     if (!ax) {
       const f = await new Promise((res) => { const i = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: "" }); document.body.append(i);
         i.onchange = () => { res(i.files[0] || null); i.remove(); }; i.click(); });
@@ -446,6 +466,6 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   $("#miNew").onclick = () => { $("#menu").classList.remove("show"); dialog(!S.db); };
   $("#miCalib").onclick = () => { $("#menu").classList.remove("show"); startCalib(); };
 
-  return { pdfAxes, recognizeAxes, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
+  return { pdfAxes, recognizeAxes, axesMenu, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
 })();
 window.NS = NS;

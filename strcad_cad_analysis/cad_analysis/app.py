@@ -1037,6 +1037,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self._set_dirty(False)
             self._fill_tree(); self._show_info(None)
             self.mode = "preview"
+            self._pv_osnap_build()
             n = len(self.plans)
             if n == 1:
                 self.select_region(self.plans[0], "평면 1", quiet=True)
@@ -2301,7 +2302,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 self._sv_drag = {"rec": rec, "pushed": False}
                 return
         if self.mode == "preview":
-            self._region_drag = (e.x, e.y)
+            sx, sy = self._pv_snap_xy(e.x, e.y)             # 범위 지정도 도면 선에 스냅 (끝점·교차점·중간점)
+            self._press = [sx, sy, e.x, e.y, False]
+            self._region_drag = (sx, sy)
             return
         if self.mode != "result":
             return
@@ -2365,8 +2368,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self.redraw_soon()                   # 끄는 동안 움직임이 쌓이면 한 번만 다시 그림
             return
         if self.mode == "preview":
+            ex, ey = self._pv_snap_xy(e.x, e.y, mark=True)
             self.cv.delete("rubber")
-            self.cv.create_rectangle(p[0], p[1], e.x, e.y, outline="#f59e0b", width=2, dash=(4, 2), tags="rubber")
+            self.cv.create_rectangle(p[0], p[1], ex, ey, outline="#f59e0b", width=2, dash=(4, 2), tags="rubber")
             return
         if self._mv:
             x, y = self.s2w(e.x, e.y)
@@ -2416,10 +2420,12 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         if self.mode == "preview":
             self.cv.delete("rubber")
+            self.cv.delete("snap")
             if p and p[4]:
+                ex, ey = self._pv_snap_xy(e.x, e.y)
                 a = self.s2w(p[0], p[1])
-                b = self.s2w(e.x, e.y)
-                if abs(e.x - p[0]) > 10 and abs(e.y - p[1]) > 10:
+                b = self.s2w(ex, ey)
+                if abs(ex - p[0]) > 10 and abs(ey - p[1]) > 10:
                     self.select_region((min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1])),
                                        "드래그 영역", ask=True)
                 else:
@@ -2518,6 +2524,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             lx, ly = self.cs.to_local(x, y)
             txt += f"    (국부) x={lx:,.1f}  y={ly:,.1f}"
         self.coord_lbl.config(text=txt)
+        if self.mode == "preview":
+            self._pv_snap_xy(e.x, e.y, mark=True)
+            return
         t = self._active_tool()
         if self.mode == "result" and self._survey_tab() and self.sv_tool.get() in ("point", "span") and \
                 self.P.get(self.sv_purpose.get(), {}).get("area"):
@@ -2550,6 +2559,46 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             if t == "move" and sn[0] != "node":
                 self._snap = None
             self._draw_snap()
+
+    # ---- 미리보기(범위 지정)에서도 도면 선 스냅
+    def _pv_osnap_build(self):
+        """DXF 를 띄우면 모든 선으로 스냅 색인을 만듦 (뒤에서 — 화면은 바로 씀)"""
+        import threading
+        self._pv_osnap, dd = None, self.dd
+        if dd is None:
+            return
+
+        def work():
+            try:
+                segs = [g for ld in dd.layers.values() for g in ld.segments]
+                os_ = OSnap(segs)
+            except Exception:       # noqa: BLE001
+                return
+            if self.dd is dd:
+                self._pv_osnap = os_
+        threading.Thread(target=work, daemon=True).start()
+
+    def _pv_snap_xy(self, sx, sy, mark=False):
+        """화면 좌표 → 가까운 도면 끝점·교차점·중간점에 붙인 화면 좌표 (스냅 꺼짐·색인 없음이면 그대로)"""
+        os_ = getattr(self, "_pv_osnap", None)
+        if os_ is None or not self.os_on.get():
+            if mark:
+                self.cv.delete("snap")
+            return sx, sy
+        x, y = self.s2w(sx, sy)
+        md = {k: v.get() for k, v in self.os_modes.items()}
+        modes = {k for k in ("end", "int", "mid", "per") if md.get(k)}
+        hits = os_.query(x, y, self._tol(), modes) if modes else []
+        if not hits:
+            if mark:
+                self._snap = None
+                self._draw_snap()
+            return sx, sy
+        rk, d, k, p = hits[0]
+        if mark:
+            self._snap = (k, None, p)
+            self._draw_snap()
+        return self.w2s(*p)
 
     def _ortho(self, sn):
         x0, y0 = self._line_start[2]
