@@ -56,6 +56,46 @@
     if (/ROOF|지붕|(?:^|\s)RF?(?:\s|$)/.test(n)) return "R";
     m = /(?:^|\s)(\d{1,2})F?(?:\s|$)/.exec(n) || /(\d{1,2})\s*층/.exec(n); return m ? m[1] : "";
   }
+  // ---- 일람표 층: '-1'·'B1'·'B1F'·'지하1층' → '-1', '1'·'1F'·'1층' → '1', R·RF·지붕 → 'R', PH1. 범위 '1~3F', 'B2~1F', 여러 개 '1,2'
+  function stKey(t) {
+    t = String(t || "").trim().toUpperCase().replace(/\s/g, ""); if (!t) return "";
+    if (/^(R|RF|ROOF.*|지붕층?|옥상|옥탑)$/.test(t)) return "R";
+    let m = /^PH(\d*)/.exec(t); if (m) return "PH" + (m[1] || "1");
+    m = /^(?:B|-|지하)(\d{1,2})(?:F|층)?$/.exec(t); if (m) return "-" + (+m[1]);
+    m = /^(?:지상)?(\d{1,2})(?:F|층)?$/.exec(t); if (m) return String(+m[1]);
+    return t;
+  }
+  const stOrd = (k) => (k === "R" ? 1000 : /^PH/.test(k) ? 1000 + (+k.slice(2) || 1) : /^-?\d+$/.test(k) ? +k : NaN);
+  const stLab = (k) => (/^-\d+$/.test(k) ? "B" + k.slice(1) : /^\d+$/.test(k) ? k + "F" : k);
+  function storyList(st) {
+    const out = [];
+    for (const tok of String(st || "").split(/[,·/\s]+/).filter(Boolean)) {
+      const r = tok.split("~");
+      if (r.length === 2) {
+        let a = stKey(r[0]), b = stKey(r[1]);
+        const oa = stOrd(a), ob = stOrd(b);
+        if (!isNaN(oa) && !isNaN(ob) && oa < 1000 && ob < 1000) {
+          for (let i = Math.min(oa, ob); i <= Math.max(oa, ob); i++) if (i !== 0) out.push(String(i));
+          continue;
+        }
+        out.push(a, b);
+      } else out.push(stKey(tok));
+    }
+    return [...new Set(out.filter(Boolean))];
+  }
+  function schedScope() {
+    const cur = sheetStory();
+    if (!cur) return "all";
+    return S.schedScope || (() => { try { return localStorage.getItem("schedScope") || "story"; } catch (e) { return "story"; } })();
+  }
+  function setScope(v) { S.schedScope = v; try { localStorage.setItem("schedScope", v); } catch (e) { /* ignore */ } S.rowMenu = null; renderList(); }
+  function storyCell(s) {                       // 일람표 목록 마지막 칸 = 적용 층 (많으면 '다수층' → 눌러서 보기)
+    const L = s.stories || [];
+    if (!s.sched) return s.ms.length ? `도면 ${s.ms.length}` : "";
+    if (!L.length) return el("span", { class: "st-none" }, "미표기");
+    if (L.length <= 2) return L.map(stLab).join(",");
+    return el("button", { class: "st-many", onclick: (ev) => { ev.stopPropagation(); toast(`${s.code} 적용 층: ${L.map(stLab).join(", ")}`, 4000); } }, "다수층");
+  }
   function schedFor(code) {                        // 도면 기호(G1, RB1) → 일람표 항목 (층이 같은 것 먼저)
     const L = (S.sched || []).filter((e) => e.src !== "section");
     let c = L.filter((e) => String(e.code || "").toUpperCase() === code);
@@ -113,16 +153,16 @@
       for (const e of S.sched || []) {
         if (e.src === "section") continue;
         const code = String(e.code || e.name || "").toUpperCase(), kg = e.kind === "masonry" ? "wall" : (e.kind || kindOfCode(code));
-        const s = { key: "E|" + code, kg, code, ms: [], hl: [], recs: [], size: schedSize(e), sched: e };
+        const s = { key: "E|" + code, kg, code, ms: [], hl: [], recs: [], size: schedSize(e), sched: e, stories: storyList(e.story) };
         const ds = [...secs.values()].find((x) => x.sched === e);           // 이 도면에 같은 부재가 있으면 개수·조사
         if (ds) { s.ms = ds.ms; s.hl = ds.hl; s.mids = ds.mids; s.recs = ds.recs; used.add(ds.key); }
         if (!schedSecs.has(s.key)) schedSecs.set(s.key, s);
       }
-      for (const ds of secs.values()) if (!used.has(ds.key)) schedSecs.set(ds.key, ds);      // 일람표에 없는 도면 부재
+      for (const ds of secs.values()) if (!used.has(ds.key)) { ds.local = true; schedSecs.set(ds.key, ds); }      // 일람표에 없는 도면 부재
       for (const e of S.sched || []) if (e.src === "section") {                             // PC 도면 단면 (일람표 없음)
         const code = String(e.name || "").toUpperCase(), kg = e.kind === "masonry" ? "wall" : e.kind;
         if ([...schedSecs.values()].some((x) => x.kg === kg && (x.code === code || String((x.sched && x.sched.name) || "").toUpperCase() === code))) continue;
-        schedSecs.set(`S|${kg}|${code}`, { key: `S|${kg}|${code}`, kg, code, ms: [], hl: [], recs: [], size: schedSize(e), sched: e, fromSec: true });
+        schedSecs.set(`S|${kg}|${code}`, { key: `S|${kg}|${code}`, kg, code, ms: [], hl: [], recs: [], size: schedSize(e), sched: e, fromSec: true, local: true, stories: [] });
       }
     }
     return { secs: schedSecs || secs, os: [...osRows.values()], skl };
@@ -188,13 +228,14 @@
     S.hlMem = on || !s.mids ? null : new Set(s.mids);
     draw(); renderList();
   }
-  function secRow(s, tab, osRows) {
+  function secRow(s, tab, osRows, other) {
     const lab = secLabels(s);
     const nm = el("b", { style: s.hl.length && window.SK ? `color:${s.ms[0] ? SK.colorOf(s.ms[0]) : "#2563eb"}` : "" }, s.code);
     row("tr-sec" + (st.hl === s.key ? " sel" : "") + (s.sched ? " has-sched" : ""), [
-      s.fromSec ? "도면" : "", nm, tab === "sched" ? schedSize(s.sched) || s.size : s.size || schedSize(s.sched), s.ms.length ? String(s.ms.length) : ""],
+      s.fromSec ? "도면" : "", nm, tab === "sched" ? schedSize(s.sched) || s.size : s.size || schedSize(s.sched),
+      tab === "sched" ? storyCell(s) : s.ms.length ? String(s.ms.length) : ""],
     () => { if (tab === "sched" && s.sched) useSched(s.sched); hlSec(s); },
-    () => { if (tab === "sched") secMenu(s); else if (s.sched) secMenu(s); });
+    () => { if (other) otherMenu(s); else if (tab === "sched") secMenu(s); else if (s.sched) secMenu(s); });
     for (const r of [...s.recs].sort((a, b) => (+a.no || 0) - (+b.no || 0))) recRow(r, lab.get(r.uid), true);
     for (const o of osRows || []) osRow(o);
   }
@@ -217,24 +258,29 @@
       el("small", {}, sk.inspector ? `✍ ${sk.inspector}${sk.date ? " · " + sk.date : ""}` : "")));
   }
   function sectionTree(tab, data, kindFilter) {
-    const secs = [...data.secs.values()].filter((s) => tab === "sched" || s.ms.length || s.recs.length);
+    let secs = [...data.secs.values()].filter((s) => tab === "sched" || s.ms.length || s.recs.length);
+    const cur = sheetStory(), byStory = tab === "sched" && schedScope() === "story" && !!cur;
+    const others = byStory ? secs.filter((s) => s.sched && !s.local && !(s.stories || []).includes(cur)) : [];     // 다른 층 · 미표기
+    if (byStory) secs = secs.filter((s) => !others.includes(s));
     const kinds = KG.filter(([k]) => (!kindFilter || kindFilter === k) && (tab === "sched" || k !== "slab" || secs.some((s) => s.kg === "slab")));
     const totOf = (k) => (tab === "sched" ? secs.filter((s) => s.kg === k).length : secs.filter((s) => s.kg === k).reduce((a, s) => a + s.ms.length, 0));
     const osOf = (k) => (tab === "rec" ? [] : data.os.filter((o) => o.kg === k));
     const all = kinds.reduce((a, [k]) => a + totOf(k) + osOf(k).reduce((x, o) => x + o.sks.length, 0), 0);
-    const cur = curRec();
-    if (cur && st.auto !== cur.uid && (S.purposes[cur.purpose] || {}).size) { st.auto = cur.uid; st.open.add("SEC"); st.open.add("K:" + recKind(cur)); }
-    if (!grpRow("SEC", `부재 SECTION (총 ${all})`, "", "tg-top")) return;
+    const cr = curRec();
+    if (cr && st.auto !== cr.uid && (S.purposes[cr.purpose] || {}).size) { st.auto = cr.uid; st.open.add("SEC"); st.open.add("K:" + recKind(cr)); }
+    if (!grpRow("SEC", `부재 SECTION (총 ${all})`, byStory ? `${stLab(cur)} 일람` : "", "tg-top")) return;
     for (const [k, en] of kinds) {
       const ss = secs.filter((s) => s.kg === k).sort((a, b) => a.code.localeCompare(b.code, "ko", { numeric: true }));
-      const os = osOf(k);
+      const os = osOf(k), oth = others.filter((s) => s.kg === k).sort((a, b) => a.code.localeCompare(b.code, "ko", { numeric: true }));
       if (!ss.length && !os.length && tab !== "sched") continue;
       const nrec = ss.reduce((a, s) => a + s.recs.length, 0), nos = os.reduce((a, o) => a + o.sks.length, 0);
       if (!grpRow("K:" + k, `${en}(총 ${totOf(k) + nos} / 조사 ${nrec})`, "", "tg-kind")) continue;
-      if (!ss.length && !os.length) { tb.append(el("tr", { class: "tr-empty" }, el("td", { colspan: String(NC) }, "없음"))); continue; }
+      if (!ss.length && !os.length && !oth.length) { tb.append(el("tr", { class: "tr-empty" }, el("td", { colspan: String(NC) }, "없음"))); continue; }
+      if (!ss.length && byStory) tb.append(el("tr", { class: "tr-empty" }, el("td", { colspan: String(NC) }, `${stLab(cur)} 일람 없음`)));
       const byCode = new Map(); for (const o of os) { const c = o.code || ""; if (!byCode.has(c)) byCode.set(c, []); byCode.get(c).push(o); }
       for (const s of ss) { secRow(s, tab, byCode.get(s.code)); byCode.delete(s.code); }
       for (const lst of byCode.values()) lst.forEach(osRow);       // 도면에 없는 이름의 OS
+      if (oth.length && grpRow(`O:${k}`, `다른층 / 미표기 (${oth.length})`, "길게 눌러 이 층에 복사·바꾸기", "tg-other")) for (const s of oth) secRow(s, tab, null, true);
     }
   }
   // ---- 조사목록 · 용도별 묶음
@@ -316,7 +362,7 @@
     const lb = $("#listBody"); lb.classList.remove("memtbl", "hide-chk"); lb.classList.add("trtbl");
     paintFilter(tab);
     $("#lt-h").innerHTML = "";
-    $("#lt-h").append(el("tr", {}, ["번호", "부재명", "내용", "EA"].map((t, i) => el("th", { class: ["c-no", "c-nm", "c-ct", "c-ea"][i] }, t))));
+    $("#lt-h").append(el("tr", {}, ["번호", "부재명", "내용", tab === "sched" ? "층" : "EA"].map((t, i) => el("th", { class: ["c-no", "c-nm", "c-ct", "c-ea"][i] }, t))));
     tb.innerHTML = ""; shownDetail = false;
     if (!S.db || !S.sheet) { tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "조사 파일을 열면 목록이 나옵니다"))); return; }
     const data = build(tab), f = curFilter(tab);
@@ -333,7 +379,12 @@
       if (!data.skl.length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "부재·축·자유선을 그리면 여기에 나옵니다 (자동네임: 거더 G1~ · 보 B1~ · 기둥 C1~ · 벽 W1~)")));
     } else {
       sectionTree(tab, data, f === "전체" ? null : KO_KG[f]);
-      $("#listCount").textContent = `일람표 ${(S.sched || []).filter((e) => e.src !== "section").length}개`;
+      const cur = sheetStory(), sc = schedScope(), lc = $("#listCount");          // '일람표 N개' 자리에 전체 / 이 층 일람표 버튼
+      lc.textContent = "";
+      lc.append(el("span", { class: "sched-scope" },
+        el("button", { class: sc === "all" ? "on" : "", onclick: () => setScope("all") }, "전체 일람표"),
+        el("button", { class: sc === "story" ? "on" : "", disabled: cur ? null : "", title: cur ? "" : "도면 이름에서 층을 못 찾았습니다",
+          onclick: () => { if (cur) setScope("story"); } }, cur ? `${stLab(cur)} 일람표` : "층별 일람표")));
       if (!(S.sched || []).length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" },
         "PC 에서 일람표를 가져온 뒤(일람표 분석) 현장조사 파일을 다시 내보내면 여기에 나옵니다")));
     }
@@ -386,6 +437,36 @@
         anyDiff ? el("span", { class: "rb-warn" }, "일람표와 다름") : ""),
       any || d ? el("div", { class: "rb-scroll" }, g) : el("div", { class: "small" }, "철근 입력 없음 — 수정 › 철근에서 입력"),
       info ? el("small", { class: "rb-info" }, info) : ""));
+  }
+
+  // ------------------------------------------------------------------ 다른 층 일람 → 이 층에 복사 / 이 층으로 바꾸기
+  function otherMenu(s) {
+    const e = s.sched, cur = sheetStory(); if (!e || !cur) return;
+    const L = s.stories || [], nc = cur + String(e.name || codeOf(e.code)).toUpperCase();
+    sheet((b) => {
+      const close = () => $("#modal").classList.remove("show");
+      b.append(el("h3", {}, `${e.code || e.name} · ${KG_KO[s.kg] || ""}`),
+        el("p", { class: "small" }, `지금 적용 층: ${L.length ? L.map(stLab).join(", ") : "미표기"} → ${stLab(cur)} 일람 '${nc}'`),
+        el("button", { class: "bigbtn", onclick: () => { close(); schedEdit("copy", e, cur, nc); } }, `📋 ${stLab(cur)}에 일람 복사`),
+        el("button", { class: "bigbtn", onclick: () => { close(); schedEdit("move", e, cur, nc); } }, `↪ ${stLab(cur)}로 일람 바꾸기`),
+        el("div", { class: "btns" },
+          el("button", { class: "b gray", onclick: () => { close(); if ((e.pos || []).length) showRebar(e); } }, "🔩 배근보기"),
+          el("button", { class: "b gray", onclick: () => { close(); showDwg(e, s); } }, "📄 일람표 도면"),
+          el("span", { class: "sp" }), el("button", { class: "b ok", onclick: close }, "닫기")));
+    });
+  }
+  function schedEdit(op, e, cur, nc) {
+    const L = S.sched || [];
+    if (L.some((x) => x !== e && String(x.code || "").toUpperCase() === nc && x.src !== "section")) { toast(`${nc} 일람이 이미 있습니다`, 2500); return; }
+    const old = e.code;
+    if (op === "copy") { const ne = JSON.parse(JSON.stringify(e)); ne.code = nc; ne.story = cur; ne.copiedFrom = old; L.push(ne); }
+    else { e.code = nc; e.story = cur; }
+    let eds = []; try { eds = JSON.parse((S.meta && S.meta.sched_edits) || "[]"); } catch (er) { eds = []; }
+    eds.push({ op, code: old, name: e.name, kind: e.kind, story: cur, new: nc, by: typeof inspector === "function" ? inspector() : "", at: new Date().toISOString() });
+    saveMeta("sched_edits", JSON.stringify(eds));                // PC 로 들여오면 프로젝트 일람표에 반영 (sync.apply_sched_edits)
+    saveMeta("schedule", JSON.stringify(L));
+    toast(op === "copy" ? `${old} → ${nc} 복사 (${stLab(cur)})` : `${old} → ${nc} (${stLab(cur)}로 바꿈)`, 2200);
+    renderList();
   }
 
   // ------------------------------------------------------------------ 일람표: 길게 누르기 메뉴
@@ -502,6 +583,6 @@
     });
   }
 
-  window.TR = { render, build, codeOf, kindOfCode, schedFor, showRebar, showDwg, secMenu, st };
+  window.TR = { storyList, render, build, codeOf, kindOfCode, schedFor, showRebar, showDwg, secMenu, st };
   try { if (S.db) renderList(); } catch (e) { console.error(e); }
 })();

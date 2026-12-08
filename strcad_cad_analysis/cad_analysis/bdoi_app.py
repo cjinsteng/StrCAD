@@ -2,7 +2,8 @@
 
 리본: 도면 종류(구조평면도·건축평면도·일람표 + 층) · 도면(새 조사 도면 DXF·PDF·JPG/PNG, 불러오기, 축척, 부재리스트)
       · 분석(부재 전체 분석 = CAD Analysis 구조도면 분석, 축만 읽기) · 현장조사 현황(작업자별 분야 상태·진행률)
-      · 수정(검측별 부재검측·균열검토·하중조사 / 스케치 부재·자유선·메모 / 직교·되돌리기·스냅·삭제 — 휴대폰 앱과 같은 방식) · 도움말
+      · 수정(검측별 부재검측·균열검토·하중조사 / 스케치 부재·자유선·메모 / 직교·되돌리기·스냅·삭제 — 휴대폰 앱과 같은 방식)
+      · 내보내기(조사표 CSV · 검측·스케치 DXF · 손상물량표·사진첩) · 도움말
 왼쪽 Works 2: 부재 Elements · 단면 Section · 부재검토(균열검토 › 종류 › 번호·크기) · 스케치
 """
 from __future__ import annotations
@@ -186,7 +187,12 @@ class BdoiApp(CadAnalysisApp):
                         command=self._bd_tool_click).grid(row=1, column=6, sticky="ew", padx=1)
         ttk.Radiobutton(g, text="선택", value="select", variable=self.bd_tool, style="Toolbutton",
                         command=self._bd_tool_click).grid(row=2, column=5, columnspan=2, sticky="ew", padx=1)
-        # ⑥ 도움말
+        # ⑥ 내보내기 (CAD Analysis '현장조사 › 기록' 과 같은 기능)
+        g = self._grp(p, "내보내기")
+        for i, (t, c) in enumerate((("📤 조사표 CSV", self.survey_export), ("📐 검측·스케치 DXF", self.survey_dxf),
+                                    ("📑 손상물량표·사진첩", self.damage_report))):
+            ttk.Button(g, text=t, width=17, command=c).grid(row=i, column=0, sticky="ew", padx=1, pady=1)
+        # ⑦ 도움말
         g = self._grp(p, "도움말")
         ttk.Button(g, text="설정", width=7, command=self.analysis_settings).grid(row=0, column=0, sticky="ew", padx=1, pady=1)
         ttk.Button(g, text="AI 설정", width=7, command=self.ai_settings).grid(row=0, column=1, sticky="ew", padx=1, pady=1)

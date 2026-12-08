@@ -646,3 +646,12 @@ td.small { font-size: 11px; color: #475569; }
 .rb-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
 .rb-scroll .rb-tbl { min-width: max-content; }
 .rb-tbl .v { white-space: nowrap; }
+/* v2.51 일람표: 전체 / 이 층 일람표 · 적용 층 · 다른층/미표기 */
+.sched-scope { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; vertical-align: middle; }
+.sched-scope button { border: 0; background: #fff; color: var(--navy); font-size: 12.5px; font-weight: 600; padding: 6px 9px; white-space: nowrap; }
+.sched-scope button.on { background: var(--navy); color: #fff; }
+.sched-scope button[disabled] { color: #cbd5e1; }
+#listCount:has(.sched-scope) { color: inherit; }
+#lt-b td .st-many { border: 1px solid #f59e0b; background: #fff7ed; color: #c2410c; border-radius: 10px; padding: 1px 7px; font-size: 12px; font-weight: 700; }
+#lt-b td .st-none { color: #94a3b8; font-size: 12px; }
+#lt-b tr.tg-other td { background: #fff7ed; color: #9a3412; padding-left: 22px; font-weight: 600; }

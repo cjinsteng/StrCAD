@@ -555,6 +555,42 @@ def _new_member_from_sk(res, sk):
     return m
 
 
+def apply_sched_edits(project, edits, log=print):
+    """휴대폰에서 고친 일람표(다른 층 일람 → 이 층에 복사 / 이 층으로 바꾸기)를 프로젝트 일람표에 반영.
+    edits = [{"op": "copy"|"move", "code": 원래 부호, "name": "G1", "kind": .., "story": 새 층, "new": 새 부호}]
+    같은 파일을 여러 번 들여와도 한 번만 반영됨 (새 부호가 이미 있으면 건너뜀)."""
+    import copy as _copy
+    if not edits or not project:
+        return 0
+    info = db.project_info(project)
+    sched = info.get("schedule") or {}
+    n = 0
+    for ed in edits:
+        new, op = ed.get("new"), ed.get("op")
+        if not new or op not in ("copy", "move"):
+            continue
+        if any(e.get("code") == new for es in sched.values() for e in es):
+            continue                                    # 이미 반영
+        src = next(((f, e) for f, es in sched.items() for e in es
+                    if e.get("code") == ed.get("code") and e.get("name") == ed.get("name")
+                    and (not ed.get("kind") or e.get("kind") == ed.get("kind"))), None)
+        if not src:
+            continue
+        f, e = src
+        if op == "copy":
+            ne = _copy.deepcopy(e)
+            ne["code"], ne["story"] = new, ed.get("story", "")
+            sched[f].append(ne)
+        else:
+            e["code"], e["story"] = new, ed.get("story", "")
+        n += 1
+    if n:
+        info["schedule"] = sched
+        db.save_project_info(project, info)
+        log(f"휴대폰 일람표 수정 {n}건 반영 (다른 층 일람 → 복사·바꾸기)")
+    return n
+
+
 def import_package(path, cfg, log=print, originals_dir="auto"):
     """Merge a .strsv edited on the phone back into the local DB. Returns a report dict.
     originals_dir: 휴대폰 원본 사진을 찾을 폴더 ('auto' = .strsv 가 있는 폴더, None = 찾지 않음)"""
@@ -577,6 +613,10 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
         pass
     report = {"sheets": 0, "added": 0, "updated": 0, "deleted": 0, "kept": 0, "photos": 0, "renumbered": 0,
               "missing": [], "originals": 0, "sketches": 0}
+    try:                                    # 휴대폰 일람표 '이 층에 복사 · 이 층으로 바꾸기'
+        report["sched"] = apply_sched_edits(project, json.loads(meta.get("sched_edits") or "[]"), log)
+    except Exception as ex:     # noqa: BLE001
+        log(f"일람표 수정 반영 실패: {ex}")
     photos = {u: (n, d) for u, n, d in con.execute("SELECT uid, name, data FROM photos")}
     rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid FROM sheets ORDER BY seq").fetchall()
     for sid, aid, name, origin, extents, bgj, gridj in rows:
