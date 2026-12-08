@@ -62,13 +62,8 @@ def _bbox(e):
 
 def open_template(path, log=print):
     """템플릿 DXF → (doc, form, decor[시트1 표제란 엔티티])  나머지 모형공간 엔티티는 지움."""
-    import ezdxf
-    from .dxf_read import find_form
-    try:
-        doc = ezdxf.readfile(path)
-    except Exception:                         # noqa: BLE001
-        from ezdxf import recover
-        doc, _ = recover.readfile(path)
+    from .dxf_read import find_form, read_dxf
+    doc = read_dxf(path)
     form = find_form(doc)
     if not form:
         raise ValueError("시트 양식(도곽 블록)을 찾지 못했습니다.")

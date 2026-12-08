@@ -1743,8 +1743,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             if self.region and all(abs(u - v) < 1e-6 for u, v in zip(p, self.region)):
                 continue
             cv.create_rectangle(*a, *b, outline="#2563eb", dash=(6, 4), width=2, tags=("plan", f"plan{i}"))
-            cv.create_text(a[0] + 6, a[1] + 6, anchor="nw", text=f"평면 {i}", fill="#2563eb",
-                           font=(TH.FAM, 12, "bold"))
+            bw = abs(b[0] - a[0])                       # 작은 박스(합본 DXF 의 시트 여러 장)는 글자도 작게
+            if bw >= 24:
+                cv.create_text(a[0] + 4, a[1] + 4, anchor="nw", text=f"평면 {i}" if bw >= 70 else str(i), fill="#2563eb",
+                               font=(TH.FAM, int(max(7, min(12, bw / 9))), "bold"))
         W = self.cv.winfo_width()
         if self.region:
             a = self.w2s(self.region[0], self.region[3])

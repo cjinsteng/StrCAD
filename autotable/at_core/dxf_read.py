@@ -249,12 +249,7 @@ def read_meta(doc, form, items):
 
 def import_dxf(path, want="auto", log=print):
     """→ (rows_by_type, warnings, meta)"""
-    import ezdxf
-    try:
-        doc = ezdxf.readfile(path)
-    except Exception:                         # noqa: BLE001
-        from ezdxf import recover
-        doc, _aud = recover.readfile(path)
+    doc = read_dxf(path)
     items, dims, segs, forms, bars = collect(doc, log)
     log(f"글자 {len(items)}개, 치수 {len(dims)}개 읽음")
     res, warn = parse_any(items, dims, want, log)
@@ -284,3 +279,22 @@ def import_dxf(path, want="auto", log=print):
     meta["form"] = form
     meta["dxfversion"] = doc.dxfversion
     return res, warn, meta
+
+
+def read_dxf(path):
+    """DXF 읽기 — 실패하면 복구 읽기, 그래도 안 되면 StrCAD 의 고쳐 읽기(이름 없는 표 항목 등)"""
+    import ezdxf
+    try:
+        return ezdxf.readfile(path)
+    except Exception:                         # noqa: BLE001
+        pass
+    from ezdxf import recover
+    try:
+        doc, _aud = recover.readfile(path)
+        return doc
+    except Exception:                         # noqa: BLE001
+        try:
+            from cad_analysis.dxf_loader import read_doc
+        except ImportError:
+            raise
+        return read_doc(path)

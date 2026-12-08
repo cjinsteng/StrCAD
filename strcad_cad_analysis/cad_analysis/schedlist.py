@@ -194,12 +194,8 @@ def _cluster_rows(items, tol):
 
 def parse_dxf(path, log=print):
     """일람표 DXF → entries (보·거더·기둥)."""
-    import ezdxf
-    try:
-        doc = ezdxf.readfile(path)
-    except Exception:       # noqa: BLE001
-        from ezdxf import recover
-        doc, _aud = recover.readfile(path)
+    from .dxf_loader import read_doc
+    doc = read_doc(path)                 # 못 읽는 DXF(이름 없는 표 항목 등)도 고쳐서 읽음
     msp = doc.modelspace()
     texts = _texts(msp)
     dims = _dims(msp)

@@ -93,14 +93,111 @@ def dwg_to_dxf(path: str) -> str:
     return out
 
 
+def _sanitize_dxf(path: str):
+    """ezdxf 가 못 읽는 DXF 고치기 → 고친 임시 파일 경로 (고칠 것이 없으면 None)
+
+    · TABLES 의 이름(코드 2) 없는 항목(예: 이름 없는 BLOCK_RECORD) — 다른 CAD 프로그램이 만든 DXF 에 가끔 있음.
+      어디서도 쓰지 않는 항목이라 빼고 읽는다. (ezdxf: 'name has to be a string, got NoneType')"""
+    with open(path, "rb") as f:
+        lines = f.read().splitlines(keepends=True)
+    n = len(lines) - (len(lines) % 2)
+    out, i, in_tables, removed = [], 0, False, 0
+    while i < n:
+        c, v = lines[i].strip(), lines[i + 1].strip()
+        if c == b"0" and v == b"SECTION" and i + 3 < n and lines[i + 3].strip() == b"TABLES":
+            in_tables = True
+        elif c == b"0" and v == b"ENDSEC":
+            in_tables = False
+        if in_tables and c == b"0" and v not in (b"SECTION", b"TABLE", b"ENDTAB", b"ENDSEC"):
+            j = i + 2                               # 이 항목의 끝 (다음 0 코드)
+            while j < n and lines[j].strip() != b"0":
+                j += 2
+            if not any(lines[k].strip() == b"2" for k in range(i + 2, j, 2)):
+                removed += 1                        # 이름 없는 항목 → 뺌
+                i = j
+                continue
+            out.extend(lines[i:j])
+            i = j
+            continue
+        out.append(lines[i])
+        out.append(lines[i + 1])
+        i += 2
+    out.extend(lines[n:])
+    if not removed:
+        return None
+    fd, tmp = tempfile.mkstemp(prefix="strcad_fix_", suffix=".dxf")
+    with os.fdopen(fd, "wb") as f:
+        f.writelines(out)
+    return tmp
+
+
+def _needs_fix(path: str) -> bool:
+    """TABLES 부분만 빨리 훑어서 이름 없는 표 항목이 있는지 (큰 파일을 실패할 때까지 읽는 시간 절약)"""
+    try:
+        with open(path, "rb") as f:
+            it = iter(f)
+            in_tables, cur, has_name = False, None, True
+            for c in it:
+                v = next(it, b"").strip()
+                c = c.strip()
+                if c == b"0":
+                    if in_tables and cur is not None and not has_name:
+                        return True
+                    cur, has_name = None, True
+                    if v == b"ENDSEC" and in_tables:
+                        return False
+                    if in_tables and v not in (b"TABLE", b"ENDTAB"):
+                        cur, has_name = v, False
+                elif c == b"2":
+                    if v == b"TABLES":
+                        in_tables = True
+                    elif v in (b"BLOCKS", b"ENTITIES"):
+                        return False
+                    has_name = True
+    except OSError:
+        return False
+    return False
+
+
 def read_doc(path: str):
     if path.lower().endswith(".dwg"):
         path = dwg_to_dxf(path)
+    if path.lower().endswith(".dxf") and _needs_fix(path):       # 이름 없는 표 항목 → 고친 파일로 바로
+        fixed = _sanitize_dxf(path)
+        if fixed:
+            try:
+                try:
+                    return ezdxf.readfile(fixed)
+                except Exception:       # noqa: BLE001
+                    doc, _auditor = recover.readfile(fixed)
+                    return doc
+            finally:
+                try:
+                    os.remove(fixed)
+                except OSError:
+                    pass
     try:
-        doc = ezdxf.readfile(path)
-    except Exception:
+        return ezdxf.readfile(path)
+    except Exception:       # noqa: BLE001
+        pass
+    try:
         doc, _auditor = recover.readfile(path)
-    return doc
+        return doc
+    except Exception as first:      # noqa: BLE001
+        fixed = _sanitize_dxf(path)                 # 이름 없는 표 항목 등 → 고쳐서 다시
+        if not fixed:
+            raise first
+        try:
+            try:
+                return ezdxf.readfile(fixed)
+            except Exception:       # noqa: BLE001
+                doc, _auditor = recover.readfile(fixed)
+                return doc
+        finally:
+            try:
+                os.remove(fixed)
+            except OSError:
+                pass
 
 
 # ----------------------------------------------------------------------------

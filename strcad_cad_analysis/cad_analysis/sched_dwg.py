@@ -16,13 +16,8 @@ MAX_SEG = 6000       # 한 칸 최대 선 수 (너무 크면 자름)
 
 
 def _read(path):
-    import ezdxf
-    try:
-        return ezdxf.readfile(path)
-    except Exception:       # noqa: BLE001
-        from ezdxf import recover
-        doc, _a = recover.readfile(path)
-        return doc
+    from .dxf_loader import read_doc
+    return read_doc(path)
 
 
 def _clean(s):
