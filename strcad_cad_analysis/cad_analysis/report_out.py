@@ -1,7 +1,8 @@
 """현장조사 → 손상물량표(엑셀) · 현황조사 사진첩(한글)
 
 엑셀: 양식(손상물량표_양식.xlsx 또는 회사 양식)의 첫 시트를 도면마다 복사해
-      D~K 조사 내용 · O열부터 사진 이름(사진 수만큼) · L 손상물량 = 식 · G 단위 = 식 · M·N(보수방안·발생요인)은 비워 둠.
+      D~K 조사 내용 · O열부터 사진 이름(사진 수만큼) · L 손상물량 = 식 · G 단위 = 식 · M·N 보수방안·발생요인(손상 종류별 분류)
+      + '물량집계' 탭: 보수방안별 구조체 / 비구조체 / 합계 × 부위(도면) — 손상물량 · 소계.
 사진첩: 한 쪽에 6칸(2열×3행) — 칸마다 사진 · 위치 · 내용. 6개가 넘으면 같은 틀로 쪽 추가.
        Word(.docx)로 만들고, 한글이 설치된 PC면 한글 자동화로 .hwp 로 저장 (없으면 .docx — 한글에서 열어 저장).
 """
@@ -16,6 +17,50 @@ from . import survey as SV
 
 CRACKISH = ("보 미장균열", "기둥 미장균열", "벽 미장균열", "균열")
 MEMBER_FROM_TYPE = {"보 미장균열": "보", "기둥 미장균열": "기둥", "벽 미장균열": "벽체"}
+# 보수방안 · 발생요인 (손상 종류별) — 균열은 폭·구조체 여부로 나눔
+REPAIR = {
+    "누수": ("도장보수", "노후화, 우수유입"),
+    "백화": ("미장", "염화"),
+    "철근노출": ("녹제거/피복보수", "하중"),
+    "박리/박락": ("방청 후 도장보수", "노후화, 외기노출"),
+    "열화": ("도장보수", "노후화"),
+    "이질재이격": ("충전공법", "노후화"),
+    "도장박리": ("내화피복 보수", "노후화"),
+    "파손": ("단면복구", "노후화"),
+}
+CRACK_CAUSE = "재료수축팽창"
+# 구조체 부재 (나머지 = 비구조체: 바닥 마감·조적벽·미장 …)
+STRUCT_MEMBERS = ("기둥", "큰보", "작은보", "보", "거더", "슬래브", "내력벽", "벽체", "기초", "계단", "옹벽", "전이보", "지붕",
+                  "램프", "캔틸레버", "지하외벽", "코어벽")
+
+
+def is_struct(member):
+    m = str(member or "").replace(" ", "")
+    return bool(m) and any(k in m for k in STRUCT_MEMBERS) and "조적" not in m and "미장" not in m
+
+
+def classify(ct, member, width=None, kinds=""):
+    """손상 → (보수방안, 발생요인) — 균열: 0.3mm 미만 표면처리, 이상 주입(구조체)·충전(비구조체)"""
+    st = is_struct(member)
+    if ct in CRACKISH:
+        w = width if isinstance(width, (int, float)) else None
+        if w is not None and w >= 0.3:
+            return ("건식주입공법" if st else "충전공법"), CRACK_CAUSE
+        return ("표면처리공법(구)" if st else "표면처리공법(비)"), CRACK_CAUSE
+    if ct in REPAIR:
+        return REPAIR[ct]
+    for k, v in REPAIR.items():                          # 직접 추가한 종류: 이름에 들어 있으면 (예: '도장박리 및 박락')
+        if k and k in str(ct or ""):
+            return v
+    return (f"{ct} 보수" if ct else ""), ""                  # 직접 추가한 종류 (고정불량 …) — 엑셀에서 고쳐 쓰기
+
+
+def shape_text(shape):
+    """'수직,수평' → '수직 및 수평'"""
+    sh = [x.strip() for x in re.split(r"[,·/]", str(shape or "")) if x.strip()]
+    return " 및 ".join(sh)
+
+
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "templates", "손상물량표_양식.xlsx")
 
 
@@ -90,8 +135,12 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         fl = r.get("fields") or {}
         p = P.get(r.get("purpose"), {})
         ct = fl.get("ctype") if p.get("crack") else None
+        try:
+            ea = max(1, int(float(fl.get("ea") or 1)))        # 개소(EA): 한 위치에 여러 개가 뭉쳐 있을 때 (빈칸 = 1)
+        except (TypeError, ValueError):
+            ea = 1
         it = {"no": r.get("label") or SV.no_text(r), "seq": 0, "member": "", "desc": "", "E": None, "F": None, "H": None, "I": None,
-              "J": "m", "count": len([x for x in lst if SV.is_placed(x)]) or 1, "kind": "", "photos": [], "memo": r.get("memo", ""),
+              "J": "m", "count": (len([x for x in lst if SV.is_placed(x)]) or 1) * ea, "ea": ea, "kind": "", "photos": [], "memo": r.get("memo", ""),
               "sheet": sheet, "inspector": r.get("inspector", ""), "purpose": r.get("purpose"),
               "uids": [x["uid"] for x in lst], "key": f"{sheet}|" + "|".join(str(v) for v in (key if isinstance(key, tuple) else (key,)))}
         m = byid.get(r.get("member"))
@@ -99,8 +148,12 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         it["axis"] = axis_loc(res, *rec_point(placed, byid)) if placed else ""
         it["member"] = (fl.get("cmem") if ct else "") or r.get("name") or (m.name if m is not None and getattr(m, "name", "") else "") or MEMBER_FROM_TYPE.get(ct, "")
         if ct:
-            shape = fl.get("shape")
-            it["desc"] = ct.replace(" 미장균열", " 미장균열") + (f"({shape})" if shape else "")
+            shape = shape_text(fl.get("shape"))
+            kinds = " ".join(x.strip() for x in str(fl.get("ckind") or "").split(",") if x.strip())     # 종류: 미장 · 개구부 주변 · 이격 …
+            if ct == "균열":                                   # '수직 및 수평 균열' (형태 여러 개)
+                it["desc"] = " ".join(x for x in (kinds, f"{shape} 균열" if shape else "균열") if x)
+            else:
+                it["desc"] = " ".join(x for x in (kinds, ct, f"({shape})" if shape else "") if x)
             if ct in CRACKISH:
                 it.update(E="cw=", F=_num(fl.get("crack_w")), H="/", I=_num(fl.get("crack_l")), kind="crack")
             elif ct == "이질재이격":
@@ -113,8 +166,12 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
                 it.update(E="A=", F=_mm2m(fl.get("dmg_b")), H="x", I=_mm2m(fl.get("dmg_d")), kind="area")
             elif ct == "철근노출":
                 it.update(E="L=", F=_mm2m(fl.get("rebar_l")), H=None, I=None, J=None, kind="length")
+            elif fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):      # 직접 추가한 종류 (B × D mm)
+                mm = lambda v: (round(_num(v) / 1000, 6) if isinstance(_num(v), (int, float)) else _num(v))   # noqa: E731  작은 값도 0 이 안 되게
+                it.update(E="A=", F=mm(fl.get("cx_b")), H="x", I=mm(fl.get("cx_d")), kind="area")
             else:
                 it.update(J=None, kind="etc")
+            it["repair"], it["cause"] = classify(ct, it["member"], _num(fl.get("crack_w")), kinds)
             if fl.get("progress") and fl["progress"] != "없음":
                 it["desc"] += f" 진행성 {fl['progress']}"
         else:
@@ -132,6 +189,10 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
                         ph_loc[ph] = ax
         it["photos"] = seen
         it["photo_axis"] = ph_loc
+        it.setdefault("repair", "")
+        it.setdefault("cause", "")
+        it["struct"] = is_struct(it["member"])
+        it["qty"] = qty_of(it)
         out.append(it)
     for k, it in enumerate(out, 1):
         it["seq"] = k
@@ -151,7 +212,7 @@ def apply_pick(groups, off_uids=(), photo_off=()):
                 continue
             n = dict(it)
             if uids and len(on) < len(uids):
-                n["count"] = max(1, min(it["count"], len(on)))
+                n["count"] = max(1, len(on) * int(it.get("ea") or 1))
             n["photos"] = [p for p in it["photos"] if p not in photo_off]
             keep.append(n)
         for k, it in enumerate(keep, 1):
@@ -159,6 +220,19 @@ def apply_pick(groups, off_uids=(), photo_off=()):
         if keep:
             out.append((name, keep))
     return out
+
+
+def qty_of(it):
+    """손상물량 (엑셀 L열 식과 같게): 균열 = 길이×개소, 면적 = F×I×개소, 길이 = F×개소"""
+    n = lambda v: v if isinstance(v, (int, float)) else 0.0        # noqa: E731
+    c = it.get("count") or 1
+    if it["kind"] == "crack":
+        return n(it["I"]) * c
+    if it["kind"] == "area":
+        return n(it["F"]) * n(it["I"]) * c
+    if it["kind"] == "length":
+        return n(it["F"]) * c
+    return 0.0
 
 
 def size_text(it):
@@ -268,7 +342,8 @@ def write_excel(path, groups, template=None, log=print):
                 ws.row_dimensions[r].height = h2
             vals = {1: it["no"], 2: it["seq"], 3: it["member"], 4: it["desc"], 5: it["E"], 6: it["F"],
                     7: f'=IF(LEFT(E{r},1)="c","mm","m")' if it["E"] else None, 8: it["H"], 9: it["I"], 10: it["J"],
-                    11: it["count"] if it["count"] > 1 else None}
+                    11: it["count"] if it["count"] > 1 else None,
+                    13: it.get("repair") or None, 14: it.get("cause") or None}     # 보수방안 · 발생요인
             if it["kind"] == "crack":                       # 균열: 길이 × 개소 (양식과 같음)
                 vals[12] = f"=I{r}*IF(K{r}>0,K{r},1)"
             elif it["kind"] == "area":                      # 면적: F × I × 개소
@@ -282,6 +357,10 @@ def write_excel(path, groups, template=None, log=print):
         ws.print_area = f"B1:{CL(max(15, 14 + maxph))}{max(2, len(its) + 1)}"
         total += len(its)
         log(f"  엑셀 '{ws.title}': {len(its)}줄")
+    try:
+        write_summary(wb, groups)                                  # '물량집계' 탭
+    except Exception as ex:     # noqa: BLE001
+        log(f"  물량집계 만들기 실패: {ex}")
     for w in originals:
         wb.remove(w)
     wb.active = 0
@@ -293,6 +372,83 @@ def write_excel(path, groups, template=None, log=print):
             sv.tabSelected = i == 0
     wb.save(path)
     return total
+
+
+def summary_table(groups):
+    """→ (부위 목록, {구분: {보수방안: {부위: 물량}}})  구분 = '구조체' | '비구조체'"""
+    floors = [name for name, _its in groups]
+    tab = {"구조체": {}, "비구조체": {}}
+    for name, its in groups:
+        for it in its:
+            rp = it.get("repair") or ""
+            if not rp:
+                continue
+            cat = "구조체" if it.get("struct") else "비구조체"
+            d = tab[cat].setdefault(rp, {})
+            d[name] = d.get(name, 0.0) + float(qty_of(it) or 0.0)
+    return floors, tab
+
+
+def write_summary(wb, groups, title="물량집계"):
+    """보수방안별 물량집계 — [구조체 | 비구조체 | 합계] × (보수방안 · 부위 · 손상물량 · 소계)"""
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    floors, tab = summary_table(groups)
+    if not floors:
+        return None
+    ws = wb.create_sheet(title)
+    thin, dot = Side(style="thin", color="000000"), Side(style="dotted", color="808080")
+    B = Border(left=thin, right=thin, top=thin, bottom=thin)
+    D = Border(left=dot, right=thin, top=dot, bottom=dot)
+    C = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    R = Alignment(horizontal="right", vertical="center")
+    yel, blu = PatternFill("solid", fgColor="FFFF00"), PatternFill("solid", fgColor="00B0F0")
+    n = len(floors)
+
+    def block(col, cat_title, methods, fill):
+        ws.merge_cells(start_row=1, start_column=col, end_row=1, end_column=col + 3)
+        h = ws.cell(row=1, column=col, value=cat_title)
+        h.font, h.alignment = Font(bold=True, size=16), C
+        for k, t in enumerate(("보수방안", "부위", "손상물량", "소계")):
+            c = ws.cell(row=2, column=col + k, value=t)
+            c.font, c.alignment, c.border = Font(bold=True), C, B
+        r = 3
+        for m, vals in methods:
+            ws.merge_cells(start_row=r, start_column=col, end_row=r + n - 1, end_column=col)
+            mc = ws.cell(row=r, column=col, value=m)
+            mc.fill, mc.alignment, mc.font = fill, C, Font(bold=True)
+            tot = 0.0
+            for i, fl in enumerate(floors):
+                ws.cell(row=r + i, column=col + 1, value=fl).alignment = C
+                v = round(vals.get(fl, 0.0), 2)
+                q = ws.cell(row=r + i, column=col + 2, value=v)
+                q.number_format, q.alignment = "0.00", R
+                tot += v
+                for k in range(4):
+                    ws.cell(row=r + i, column=col + k).border = D if k in (1, 2) else B
+            ws.merge_cells(start_row=r, start_column=col + 3, end_row=r + n - 1, end_column=col + 3)
+            sc = ws.cell(row=r, column=col + 3, value=round(tot, 2))
+            sc.number_format, sc.alignment = "0.00", C
+            r += n
+        return r
+
+    order = lambda d: sorted(d.items(), key=lambda kv: -sum(kv[1].values()))       # noqa: E731
+    st = order(tab["구조체"]) or [("-", {})]
+    ns = order(tab["비구조체"]) or [("-", {})]
+    block(1, "구조체", st, yel)
+    block(6, "비구조체", ns, yel)
+    allv = {}
+    for cat in tab.values():
+        for vals in cat.values():
+            for fl, v in vals.items():
+                allv[fl] = allv.get(fl, 0.0) + v
+    block(11, "합계", [("구조체\n+비구조체", allv)], blu)
+    for col, w in zip("ABCDEFGHIJKLMN", (16, 12, 12, 10, 3, 16, 12, 12, 10, 3, 16, 12, 12, 10)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A3"
+    ws.page_setup.orientation = "landscape"                    # 인쇄: 가로 한 장 너비
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    return ws
 
 
 # --------------------------------------------------------------------------- 사진첩 (Word → 한글)

@@ -1828,6 +1828,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 bx, by = px + ux * r * sg, py + uy * r * sg
                 cv.create_oval(bx - r, by - r, bx + r, by + r, outline="#e11d48", fill="white", width=1.5 if on else 1)
                 cv.create_text(bx, by, text=a["name"], fill="#be123c", font=(TH.FAM, 8, "bold"))
+        try:                                       # 나란한 이웃 축 간격 (mm)
+            from . import axes_ui
+            axes_ui.draw_spacing(self, axes, r)
+        except Exception:       # noqa: BLE001
+            pass
 
     def toggle_original(self, on=None):
         """원본 도면(DXF 선 · PDF/사진 배경) 켜기/끄기 — 분석 부재·검측·스케치는 그대로"""
@@ -4429,10 +4434,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         ttk.Checkbutton(hd, text="같은 균열 묶기", variable=group, command=lambda: reload()).pack(side="right")
         bar = ttk.Frame(right)
         bar.pack(fill="x", pady=(4, 4))
-        cols = ("chk", "sheet", "no", "member", "desc", "size", "count", "ph", "axis")
+        cols = ("chk", "sheet", "no", "member", "desc", "size", "count", "repair", "ph", "axis")
         heads = {"chk": "✓", "sheet": "도면", "no": "번호", "member": "부재", "desc": "손상내용", "size": "크기",
-                 "count": "개소", "ph": "사진", "axis": "위치(축)"}
-        widths = {"chk": 34, "sheet": 90, "no": 70, "member": 70, "desc": 170, "size": 140, "count": 44, "ph": 60, "axis": 110}
+                 "count": "개소", "repair": "보수방안 (구조/비구조)", "ph": "사진", "axis": "위치(축)"}
+        widths = {"chk": 34, "sheet": 90, "no": 70, "member": 70, "desc": 170, "size": 140, "count": 44, "repair": 150,
+                  "ph": 60, "axis": 110}
         lf = ttk.Frame(right)
         lf.pack(fill="both", expand=True)
         tv = ttk.Treeview(lf, columns=cols, show="headings", selectmode="browse", height=12)
@@ -4471,7 +4477,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             n_all, n_on = len(it["photos"]), len(ph_on(it))
             on_u = [u for u in it["uids"] if u not in st["off"]]
             c = it["count"] if len(on_u) == len(it["uids"]) else f"{len(on_u)}/{it['count']}"
-            return ("☑" if is_on(it) else "☐", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c,
+            rp = it.get("repair") or ""
+            rp = f"{rp} ({'구' if it.get('struct') else '비'})" if rp else "-"
+            return ("☑" if is_on(it) else "☐", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c, rp,
                     f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or "")
 
         def refresh_counts():

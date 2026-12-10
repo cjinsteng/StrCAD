@@ -38,7 +38,10 @@ DEFAULT_PURPOSES = {
         ["dmg_b", "범위 B", "mm", None], ["dmg_d", "범위 D", "mm", None],
         ["gap_w", "이격폭", "mm", None], ["gap_l", "이격길이", "m", None],
         ["rebar_l", "노출길이", "mm", None],
-        ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]],
+        ["cx_b", "B", "mm", None], ["cx_d", "D", "mm", None],          # 휴대폰에서 직접 추가한 종류 (고정불량 / PX …)
+        ["ea", "개소", "EA", None],                                     # 한 위치에 여러 개 (빈칸 = 1)
+        ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]],     # 여러 개 = '수직,수평'
+        ["ckind", "종류", "", None],                                    # 미장 · 개구부 주변 · 이격 … (여러 개 = 쉼표)
         ["progress", "진행성", "", ["없음", "있음", "관찰필요"]],
         ["trace", "흔적", "", ["있음", "없음"]]]},
     # 영역(사각형) 조사 — 실 용도 · 마감 · 천장 → 하중 참고값
@@ -73,6 +76,8 @@ def crack_size(fl):
         return f"{v('dmg_b')} × {v('dmg_d')}mm"
     if t == "철근노출":
         return f"L={v('rebar_l')}mm"
+    if fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):     # 직접 추가한 종류
+        return f"{v('cx_b')} × {v('cx_d')}mm"
     return ""
 
 
@@ -317,7 +322,9 @@ def summary(rec, P):
     parts = []
     fl = rec.get("fields") or {}
     if p.get("crack") and fl.get("ctype"):
-        parts += [f"{fl.get('cmem', '') + ' ' if fl.get('cmem') else ''}{fl['ctype']} {crack_size(fl)}", fl.get("shape", ""),
+        parts += [f"{fl.get('cmem', '') + ' ' if fl.get('cmem') else ''}{fl['ctype']} {crack_size(fl)}",
+                  " 및 ".join(x for x in str(fl.get("shape") or "").split(",") if x),
+                  str(fl.get("ckind") or "").replace(",", "·"), f"{fl['ea']}개소" if str(fl.get("ea") or "1") not in ("", "1") else "",
                   f"흔적 {fl['trace']}" if fl.get("trace") else "", f"진행성 {fl['progress']}" if fl.get("progress") else "",
                   "" if is_placed(rec) else "미배치"]
         return " · ".join(x for x in parts if x)

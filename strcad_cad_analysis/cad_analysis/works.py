@@ -155,7 +155,7 @@ class WorksMixin:
     def _works_axes(self, add, axes):
         if not axes:
             return
-        add("W", "W:grid", "축 Grids", "#e11d48", n=len(axes))
+        add("W", "W:grid", "축 Grids", "#e11d48", n=len(axes), data={"axes": list(axes)})
         for i, a in enumerate(axes):
             L = math.dist(a["p1"], a["p2"])
             add("W:grid", f"AX:{i}", a["name"] or "?", None, "방향 " + a.get("grp", ""), f"{L / 1000:,.1f}m",
@@ -403,6 +403,10 @@ class WorksMixin:
         d0 = self._wmap.get(iid) or {}
         if "pdf" in d0:
             self._works_pdf_menu(mn, d0["pdf"])
+        if d0.get("axes") is not None and self.mode == "result" and self.res is not None:      # 축 Grids → 축 편집
+            from .axes_ui import AxesEditor
+            mn.add_command(label="✎ 축 편집 (이름·삭제·옮기기·간격)…", command=lambda: AxesEditor(self))
+            mn.add_separator()
         mn.add_command(label="Property (부재 정보)…", state="normal" if ms else "disabled",
                        command=lambda: self.prop_open(ms[0] if ms else None, len(ms)))
         mn.add_command(label="도면에 표시", state="normal" if ms else "disabled",

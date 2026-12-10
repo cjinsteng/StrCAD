@@ -134,7 +134,8 @@ class BdoiApp(CadAnalysisApp):
         # ③ 분석
         g = self._grp(p, "분석")
         self._big(g, "▶\n부재 전체\n분석", self.bd_analyze, 7, accent=True)
-        self._big(g, "#\n축만\n읽기", self.bd_axes_only, 5)
+        self._big(g, "#\n축\n읽기", self.bd_axes_only, 5)
+        self._big(g, "✎\n축\n편집", self.bd_axes_edit, 5)
         self._big(g, "🧱\n부재\n편집", lambda: self.toggle_member(), 5)
         # ④ 현장조사 현황 (작업자별)
         g = self._grp(p, f"현장조사 현황 ({self.bd_user})")
@@ -568,10 +569,9 @@ class BdoiApp(CadAnalysisApp):
         return default                     # BDOI: 이름은 도면 종류·층으로 (따로 묻지 않음)
 
     def bd_place(self, stay=False):
-        """고른 영역을 분석 없이 조사 도면으로 넣고 저장 (원본 DXF 선·글자 + 축만 읽기)
+        """고른 영역을 분석 없이 조사 도면으로 넣고 저장 (원본 DXF → 이미지만 — 축은 나중에 '축 읽기')
         stay=True → 저장만 하고 DXF 화면에 남음 (한 DXF 의 여러 영역: 평면도·일람표 … 를 차례로)"""
         from .region import crop
-        from .axes import read_axes
         from .model import AnalysisResult
         from . import sheets as SH, orig_dwg
         if self.dd is None:
@@ -589,16 +589,12 @@ class BdoiApp(CadAnalysisApp):
         rect = tuple(self.region) if self.region else tuple(self.dd.extents)
         typ, story = self.bd_type.get(), self.bd_story.get()
         dd = self.dd
-        ctx = self._roles_ctx("struct")
+        self._bd_dd_cache = dd                      # 나중에 '축 읽기'·분석 때 다시 안 읽게
         hidden = tuple(getattr(self, "hidden_layers", ()))
 
         def work():
             sub = crop(dd, rect)
-            try:
-                roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
-                axes = read_axes(sub, roles, log=lambda *a: None)
-            except Exception:       # noqa: BLE001
-                roles, axes = {}, []
+            roles, axes = {}, []                    # 축은 나중에 '축 읽기' 버튼으로 (넣기는 원본만 — 빠르게)
             uid = SH.new_uid()
             img, brect = orig_dwg.rasterize(sub, rect, hidden)          # DXF → 이미지 (선으로 안 들고 다녀서 가벼움)
             os.makedirs(SH.SHEET_DIR, exist_ok=True)
@@ -620,7 +616,7 @@ class BdoiApp(CadAnalysisApp):
                     pl.append((rect, name, aid))
                     self.region = None
                     self.redraw()
-                    msg = (f"넣음: '{name}' (축 {len(axes)}개) — 다음 영역을 클릭·드래그하세요 · "
+                    msg = (f"넣음: '{name}' — 다음 영역을 클릭·드래그하세요 · "
                            f"이 DXF 에서 넣은 도면 {len(pl)}개 (Works 2 › Story 에서 열기)")
                     self.status.config(text=msg)
                     self.log(msg)
@@ -635,8 +631,8 @@ class BdoiApp(CadAnalysisApp):
             self._bd_fill_stories()
             self.bd_story.set(story)
             if self.save_db(name=name):
-                self.log(f"도면 넣기: '{name}' — 분석 없이 저장했습니다 (원본 DXF → 이미지 {isz[0]}×{isz[1]} · 축 {len(axes)}개). "
-                         "검측·스케치를 바로 하세요 — 부재 분석은 나중에 '부재 전체 분석'")
+                self.log(f"도면 넣기: '{name}' — 원본만 넣었습니다 (DXF → 이미지 {isz[0]}×{isz[1]}). "
+                         "축은 리본 '축 읽기', 부재 분석은 '부재 전체 분석' 으로 나중에")
         self._run_bg(work, done, "도면 넣는 중…")
 
     def bd_analyze_placed(self):
@@ -706,8 +702,11 @@ class BdoiApp(CadAnalysisApp):
         from .axes import read_axes
         from .model import AnalysisResult
         from . import sheets as SH
+        if self.mode == "result" and self.res is not None:          # 넣어 둔 도면 → 원본 DXF 로 축만 읽어 이 도면에 넣기
+            self._bd_read_axes_into()
+            return
         if self.mode != "preview" or self.dd is None:
-            messagebox.showinfo("축만 읽기", "새 조사 도면 ▾ › DXF 를 열고 (영역을 고른 뒤) 누르세요.", parent=self.root)
+            messagebox.showinfo("축 읽기", "도면을 열거나, 새 조사 도면 ▾ › DXF 를 열고 (영역을 고른 뒤) 누르세요.", parent=self.root)
             return
         rect = tuple(self.region) if self.region else tuple(self.dd.extents)
         ctx = self._roles_ctx("struct")
@@ -732,6 +731,53 @@ class BdoiApp(CadAnalysisApp):
             self.log(f"축만 읽기: 축 {len(axes)}개 — 검측·스케치를 한 뒤 저장하세요" + ("" if axes else
                      " (축 레이어를 못 찾았습니다 — 레이어 역할에서 '축(그리드)' 를 지정하세요)"))
         self._run_bg(work, done, "축 읽는 중…")
+
+    def _bd_read_axes_into(self):
+        """지금 도면(넣어 둔 도면 포함)의 원본 DXF 영역에서 축만 읽어 res.axes 로 (검측·스케치는 그대로)"""
+        from .region import crop
+        from .axes import read_axes
+        res = self.res
+        path = res.source_file or ""
+        if not path.lower().endswith((".dxf", ".dwg")) or not os.path.exists(path):
+            messagebox.showinfo("축 읽기", f"원본 DXF 를 찾을 수 없습니다:\n{path or '(없음)'}", parent=self.root)
+            return
+        if res.axes and not messagebox.askyesno("축 읽기", f"이미 축이 {len(res.axes)}개 있습니다. 원본 DXF 에서 다시 읽어 바꿀까요?",
+                                                parent=self.root):
+            return
+        rect = tuple(res.region) if res.region else None
+        cache = getattr(self, "_bd_dd_cache", None)
+        dd0 = cache if cache is not None and getattr(cache, "path", None) == path else (
+            self.dd if self.dd is not None and getattr(self.dd, "path", None) == path else None)
+        ctx = self._roles_ctx("struct")
+
+        def work():
+            from .dxf_loader import load_drawing
+            dd = dd0 or load_drawing(path, progress=self.log)
+            sub = crop(dd, rect) if rect else dd
+            roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
+            return dd, roles, read_axes(sub, roles, log=lambda *a: None)
+
+        def done(r):
+            dd, roles, axes = r
+            self._bd_dd_cache = dd
+            if self.res is not res:
+                return
+            res.axes = axes
+            if not res.layer_roles:
+                res.layer_roles = dict(roles)
+            self._set_dirty(True)
+            self._works_fill()
+            self.redraw()
+            self.log(f"축 읽기: 축 {len(axes)}개 — 리본 '축 편집'에서 이름·삭제·간격을 고칠 수 있습니다. 저장을 누르세요" + (
+                "" if axes else " (축 레이어를 못 찾았습니다 — 레이어 역할에서 '축(그리드)' 를 지정하세요)"))
+        self._run_bg(work, done, "원본 DXF 에서 축 읽는 중…")
+
+    def bd_axes_edit(self):
+        if self.mode != "result" or self.res is None:
+            messagebox.showinfo("축 편집", "도면을 먼저 여세요.", parent=self.root)
+            return
+        from .axes_ui import AxesEditor
+        AxesEditor(self)
 
     # ------------------------------------------------------------------ 현장조사 현황
     def bd_set_progress(self, cat, quiet=False):

@@ -16,8 +16,8 @@ const DEFAULT_PURPOSES = {
     ["ctype", "손상종류", "", null], ["cmem", "부재", "", null], ["crack_w", "균열폭", "mm", null], ["crack_l", "균열길이", "m", null],
     ["leak_w", "누수폭", "m", null], ["leak_l", "누수길이", "m", null], ["ar_b", "범위 가로", "m", null], ["ar_l", "범위 세로", "m", null],
     ["dmg_b", "범위 B", "mm", null], ["dmg_d", "범위 D", "mm", null], ["gap_w", "이격폭", "mm", null], ["gap_l", "이격길이", "m", null],
-    ["rebar_l", "노출길이", "mm", null],
-    ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]],
+    ["rebar_l", "노출길이", "mm", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
+    ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]], ["ckind", "종류", "", null],
     ["progress", "진행성", "", ["없음", "있음", "관찰필요"]], ["trace", "흔적", "", ["있음", "없음"]]] },
   "하중조사": { color: "#0f766e", area: true, size: false, length: false, rebar: false, exist: false, fields: [
     ["use", "실 용도", "", null], ["fin", "바닥 마감", "", null], ["fin_t", "마감 두께", "mm", null],
@@ -31,11 +31,138 @@ const CRACK_TYPES = [               // 손상종류 8개 (버튼 순서)
   { k: "균열", code: "CR", f: ["crack_w", "crack_l"] }, { k: "누수", code: "LK", f: ["leak_w", "leak_l"] },
   { k: "백화", code: "EF", f: ["ar_b", "ar_l"] }, { k: "철근노출", code: "RB", f: ["rebar_l"] },
   { k: "박리/박락", code: "SP", f: ["dmg_b", "dmg_d"] }, { k: "열화", code: "DT", f: ["ar_b", "ar_l"] },
-  { k: "이질재이격", code: "SG", f: ["gap_w", "gap_l"] }, { k: "기타", code: "ET", f: [] }];
+  { k: "이질재이격", code: "SG", f: ["gap_w", "gap_l"] }];       // 8번째 칸 = '다음 ›' (직접 추가한 종류, 최대 8개)
 const CRACK_LEGACY = [              // 예전 기록 표시용 (버튼에는 없음)
-  { k: "보 미장균열", code: "PB", f: ["crack_w", "crack_l"] }, { k: "기둥 미장균열", code: "PC", f: ["crack_w", "crack_l"] },
+  { k: "기타", code: "ET", f: [] }, { k: "보 미장균열", code: "PB", f: ["crack_w", "crack_l"] }, { k: "기둥 미장균열", code: "PC", f: ["crack_w", "crack_l"] },
   { k: "벽 미장균열", code: "PW", f: ["crack_w", "crack_l"] }, { k: "파손", code: "DM", f: ["dmg_b", "dmg_d"] }];
 const CRACK_BY = Object.fromEntries([...CRACK_TYPES, ...CRACK_LEGACY].map((t) => [t.k, t]));
+// ---- 직접 추가한 손상 종류 (고정불량 / PX …) · 종류 칩 (미장 · 개구부 주변 · 이격 …) — 파일(meta)과 이 기기에 같이 저장
+const CUSTOM_MAX = 8, CK_DEFAULT = ["미장", "개구부 주변", "이격"];
+function lsJ(k, d) { try { const v = JSON.parse(localStorage.getItem(k) || "null"); return v == null ? d : v; } catch (e) { return d; } }
+function metaJ(k) { try { return JSON.parse(((typeof S !== "undefined" && S.meta) || {})[k] || "null"); } catch (e) { return null; } }
+function keepJ(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 공간 */ } if (typeof S !== "undefined" && S.db) saveMeta(k, JSON.stringify(v)); }
+function customTypes() { const a = metaJ("crack_types") || lsJ("crack_types", []); return Array.isArray(a) ? a.filter((t) => t && t.k).slice(0, CUSTOM_MAX) : []; }
+function setCustomTypes(a) { keepJ("crack_types", a.slice(0, CUSTOM_MAX)); refreshCrackBy(); }
+function crackKinds() { const a = metaJ("crack_kinds") || lsJ("crack_kinds", CK_DEFAULT.slice()); return Array.isArray(a) ? a.slice() : CK_DEFAULT.slice(); }
+function setCrackKinds(a) { keepJ("crack_kinds", [...new Set(a.filter(Boolean))]); }
+function isCustomType(k) { return !!(CRACK_BY[k] && CRACK_BY[k].custom); }
+function refreshCrackBy() {
+  for (const k of Object.keys(CRACK_BY)) if (CRACK_BY[k].custom) delete CRACK_BY[k];
+  for (const t of customTypes()) if (!CRACK_BY[t.k]) CRACK_BY[t.k] = { k: t.k, code: t.code, f: ["cx_b", "cx_d"], custom: true };
+}
+function listOf(v) { return String(v || "").split(",").map((x) => x.trim()).filter(Boolean); }
+function toggleIn(v, x) { const a = listOf(v); const i = a.indexOf(x); if (i >= 0) a.splice(i, 1); else a.push(x); return a.join(","); }
+function shapeTxt(v) { return listOf(v).join(" 및 "); }                // '수직,수평' → '수직 및 수평'
+const CRACK_SHAPES = ["수직", "수평", "경사", "망상", "기타"];
+function shapeChips(cur, can, set) {                                  // 형태 — 여러 개 고르기
+  return el("div", { class: "sk-chips" }, CRACK_SHAPES.map((c) => el("button", { class: (listOf(cur).includes(c) ? "on" : "") + (can ? "" : " dim"),
+    onclick: () => { if (can) set(toggleIn(cur, c)); } }, c)));
+}
+function eaInput(cur, can, set) {                                     // 개소(EA) — 빈칸 = 1
+  const inp = el("input", { type: "number", class: "sk-num", inputmode: "numeric", min: "1", step: "1", placeholder: "1", value: cur ?? "" });
+  if (!can) inp.disabled = true;
+  inp.oninput = () => set(inp.value.replace(/[^0-9]/g, ""));
+  return el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "개소 (EA)"), inp, el("small", { class: "ea-hint" }, "빈칸 = 1개소"));
+}
+function kindRow(cur, can, set) {   // 종류 칩 — 여러 개 · ＋추가 · 좌우 스크롤 · 길게 눌러 끌면 순서 바꾸기 (그냥 떼면 메뉴)
+  const sel = listOf(cur), list = crackKinds();
+  for (const x of sel) if (!list.includes(x)) list.push(x);
+  const wrap = el("div", { class: "ck-scroll" });
+  const commit = () => { setCrackKinds([...wrap.querySelectorAll(".ck-chip")].map((b) => b.dataset.k)); };
+  const menu = (k) => overlay((b, close) => {
+    const i = crackKinds().indexOf(k);
+    const mv = (d) => { const a = crackKinds(), j = a.indexOf(k); if (j < 0 || j + d < 0 || j + d >= a.length) return; a.splice(j, 1); a.splice(j + d, 0, k); setCrackKinds(a); close(); set(cur, true); };
+    b.append(el("h3", {}, `종류 — ${k}`), el("div", { class: "btns" },
+      el("button", { class: "b gray", onclick: () => mv(-1), disabled: i <= 0 ? "" : null }, "◀ 앞으로"),
+      el("button", { class: "b gray", onclick: () => mv(1) }, "뒤로 ▶"),
+      el("button", { class: "b danger", onclick: () => { setCrackKinds(crackKinds().filter((x) => x !== k)); close(); set(listOf(cur).filter((x) => x !== k).join(","), true); } }, "🗑 목록에서 삭제"),
+      el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")),
+      el("p", { class: "small" }, "칩을 길게 누른 채 좌우로 끌어도 순서가 바뀝니다. 목록에서 지워도 이미 고른 기록은 그대로입니다."));
+  });
+  list.forEach((k) => {
+    const btn = el("button", { class: "ck-chip" + (sel.includes(k) ? " on" : "") + (can ? "" : " dim") }, k);
+    btn.dataset.k = k;
+    let timer = null, drag = false, moved = false, sx = 0, used = false;
+    const stopTouch = (ev) => { if (drag) ev.preventDefault(); };
+    btn.addEventListener("touchmove", stopTouch, { passive: false });
+    const onMove = (ev) => {                       // 끄는 동안은 window 에서 (칩을 옮기면 pointer capture 가 풀림)
+      if (!drag) { if (Math.abs(ev.clientX - sx) > 8) { clearTimeout(timer); timer = null; off(); } return; }
+      ev.preventDefault();
+      if (Math.abs(ev.clientX - sx) > 6) moved = true;
+      const chips = [...wrap.querySelectorAll(".ck-chip")].filter((c) => c !== btn);
+      const after = chips.find((c) => { const r = c.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; }) || wrap.querySelector(".ck-add");
+      if (btn.nextSibling !== after) wrap.insertBefore(btn, after);
+      const r = wrap.getBoundingClientRect();                          // 끝으로 끌면 저절로 스크롤
+      if (ev.clientX > r.right - 24) wrap.scrollLeft += 12; else if (ev.clientX < r.left + 24) wrap.scrollLeft -= 12;
+    };
+    const end = () => {
+      clearTimeout(timer); timer = null; off();
+      if (!drag) return;
+      drag = false; btn.classList.remove("drag");
+      if (moved) { commit(); toast("종류 순서를 바꿨습니다"); } else menu(k);
+    };
+    const off = () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end); };
+    btn.onpointerdown = (ev) => {
+      if (!can) return; sx = ev.clientX; moved = false; used = false;
+      window.addEventListener("pointermove", onMove, { passive: false }); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
+      timer = setTimeout(() => { drag = true; used = true; btn.classList.add("drag"); if (navigator.vibrate) navigator.vibrate(20); }, 450);
+    };
+    btn.onclick = () => { if (used) { used = false; return; } if (can) set(toggleIn(cur, k)); };
+    btn.oncontextmenu = (ev) => ev.preventDefault();
+    wrap.append(btn);
+  });
+  wrap.append(el("button", { class: "ck-add" + (can ? "" : " dim"), onclick: () => {
+    if (!can) return;
+    overlay((b, close) => { const inp = el("input", { type: "text", class: "sk-input", placeholder: "종류 이름 (예: 조인트부, 단부)" });
+      const ok = () => { const v = inp.value.trim().replace(/,/g, " "); if (!v) return close(); const a = crackKinds(); if (!a.includes(v)) a.push(v); setCrackKinds(a); close();
+        set(listOf(cur).includes(v) ? cur : [...listOf(cur), v].join(","), true); };
+      inp.onkeydown = (e) => { if (e.key === "Enter") ok(); };
+      b.append(el("h3", {}, "종류 추가"), inp, el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
+        el("button", { class: "b ok", onclick: ok }, "추가"))); setTimeout(() => inp.focus(), 50); });
+  } }, "＋ 추가"));
+  return el("div", { class: "sk-numrow ck-row" }, el("span", { class: "sk-lab" }, "종류"), wrap);
+}
+function customTypePage(b, o) {     // '다음 ›' 화면 — 직접 추가한 종류 (최대 8개 · 추가/삭제는 이 목록만)
+  let del = false;
+  const draw = () => {
+    b.innerHTML = "";
+    const list = customTypes();
+    b.append(el("h3", {}, `균열·손상 종류 — 직접 추가 (${list.length}/${CUSTOM_MAX})`));
+    if (del) b.append(el("p", { class: "small warn" }, "지울 종류를 누르세요 (직접 추가한 종류만 지울 수 있습니다)"));
+    b.append(el("div", { class: "grid crack-types" + (del ? " del" : "") }, list.map((t) => {
+      const n = new Set(S.recs.filter((r) => r.label && (r.fields || {}).ctype === t.k).map((r) => r.label)).size;
+      return el("button", { class: "opt" + (del ? " del" : ""), onclick: () => {
+        if (!del) { o.onPick(CRACK_BY[t.k] || { k: t.k, code: t.code, f: ["cx_b", "cx_d"], custom: true }); return; }
+        const go = () => { setCustomTypes(customTypes().filter((x) => x.k !== t.k)); del = customTypes().length > 0; draw(); toast(`${t.k} 종류를 지웠습니다`); };
+        if (!n || confirm(`${t.k} 기록이 ${n}개 있습니다. 종류만 목록에서 지울까요? (기록은 남습니다)`)) go();
+      } }, el("b", {}, (del ? "✕ " : "") + t.k), el("small", {}, n ? `${t.code} · 기존 ${n}개` : t.code));
+    })));
+    if (!list.length) b.append(el("p", { class: "small" }, "＋ 추가로 종류를 만드세요 (예: 고정불량 / PX). 입력 칸은 B·D(mm) · 개소 · 종류입니다."));
+    const add = () => overlay((ob, close) => {
+      const nm = el("input", { type: "text", class: "sk-input", placeholder: "종류 이름 (예: 고정불량)" });
+      const cd = el("input", { type: "text", class: "sk-input", placeholder: "번호 기호 영문 (예: PX)", maxlength: "3", style: "text-transform:uppercase" });
+      const msg = el("p", { class: "small warn" }, "");
+      const ok = () => {
+        const k = nm.value.trim(), c = cd.value.trim().toUpperCase();
+        const used = new Set([...CRACK_TYPES, ...CRACK_LEGACY, ...customTypes()].map((t) => t.code));
+        if (!k) { msg.textContent = "이름을 적으세요"; return; }
+        if (!/^[A-Z]{1,3}$/.test(c)) { msg.textContent = "기호는 영문 1~3자"; return; }
+        if (CRACK_BY[k] || customTypes().some((t) => t.k === k)) { msg.textContent = "이미 있는 이름입니다"; return; }
+        if (used.has(c)) { msg.textContent = `${c} 는 이미 쓰는 기호입니다`; return; }
+        setCustomTypes([...customTypes(), { k, code: c }]); close(); draw();
+      };
+      ob.append(el("h3", {}, "종류 추가"), el("div", { class: "lab8" }, "이름"), nm, el("div", { class: "lab8" }, "기호 (번호 앞 글자: PX1, PX2 …)"), cd, msg,
+        el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"), el("button", { class: "b ok", onclick: ok }, "추가")));
+      setTimeout(() => nm.focus(), 50);
+    });
+    b.append(el("div", { class: "btns" },
+      el("button", { class: "b gray", onclick: o.onBack }, "‹ 이전"), el("span", { class: "sp" }),
+      el("button", { class: "b ok", disabled: list.length >= CUSTOM_MAX ? "" : null, onclick: add }, "＋ 추가"),
+      el("button", { class: "b " + (del ? "danger" : "gray"), disabled: list.length ? null : "", onclick: () => { del = !del; draw(); } }, del ? "삭제 끝" : "－ 삭제"),
+      el("button", { class: "b gray", onclick: o.onClose }, "취소")));
+  };
+  draw();
+}
 const CRACK_MEMBERS = ["기둥", "큰보", "작은보", "슬래브", "바닥", "내력벽", "조적벽", "직접입력"];
 function memGrid(cur, can, set) {   // 부재 8 버튼 — '직접입력'은 이름을 적어서 (적은 이름이 버튼에 보임)
   const custom = cur && !CRACK_MEMBERS.includes(cur) ? cur : "";
@@ -52,10 +179,11 @@ function memGrid(cur, can, set) {   // 부재 8 버튼 — '직접입력'은 이
 const CRACK_CHIPS = { crack_w: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 2.0], crack_l: [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0],
   leak_w: [0.1, 0.2, 0.3, 0.5, 1.0], leak_l: [0.3, 0.5, 1.0, 2.0, 3.0], dmg_b: [50, 100, 150, 200, 300, 500], dmg_d: [20, 30, 50, 100, 150],
   ar_b: [0.3, 0.5, 1.0, 2.0, 3.0], ar_l: [0.3, 0.5, 1.0, 2.0, 3.0], gap_w: [1, 2, 3, 5, 10], gap_l: [0.5, 1.0, 2.0, 3.0, 5.0],
-  rebar_l: [100, 200, 300, 500, 1000] };
+  rebar_l: [100, 200, 300, 500, 1000], cx_b: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], cx_d: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2] };
 function crackSize(fl) {
-  const t = CRACK_BY[(fl || {}).ctype]; if (!t) return "";
+  const t = CRACK_BY[(fl || {}).ctype];
   const v = (k) => (fl[k] !== "" && fl[k] != null ? fl[k] : "?");
+  if (!t || t.custom) return fl && (fl.cx_b || fl.cx_d) ? `${v("cx_b")} × ${v("cx_d")}mm` : "";
   if (t.f[0] === "crack_w") return `${v("crack_w")}mm × ${v("crack_l")}m`;
   if (t.f[0] === "leak_w") return `${v("leak_w")}m × ${v("leak_l")}m`;
   if (t.f[0] === "ar_b") return `${v("ar_b")}m × ${v("ar_l")}m`;
@@ -116,6 +244,7 @@ const $ = (s) => document.querySelector(s);
 const el = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;                          // disabled: null → 속성 없음
     if (k === "class") e.className = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else if (k === "style") e.style.cssText = v;
@@ -178,6 +307,9 @@ async function openBytes(bytes, name) {
   for (const k of Object.keys(DEFAULT_PURPOSES)) S.purposes[k] = Object.assign({}, S.purposes[k], { fields: DEFAULT_PURPOSES[k].fields,
     area: !!DEFAULT_PURPOSES[k].area, crack: !!DEFAULT_PURPOSES[k].crack });
   S.picklists = JSON.parse(meta.picklists || "{}");
+  if (!meta.crack_types && lsJ("crack_types", null)) run("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", ["crack_types", (S.meta.crack_types = JSON.stringify(lsJ("crack_types", [])))]);
+  if (!meta.crack_kinds && lsJ("crack_kinds", null)) run("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", ["crack_kinds", (S.meta.crack_kinds = JSON.stringify(lsJ("crack_kinds", [])))]);
+  refreshCrackBy();
   try { S.sched = JSON.parse(meta.schedule || "[]"); } catch (e) { S.sched = []; }      // PC 일람표 분석 · 단면 목록
   S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id");
   run("CREATE TABLE IF NOT EXISTS orig (uid TEXT PRIMARY KEY, path TEXT, dir TEXT, size INTEGER, sent INTEGER DEFAULT 0)");
@@ -1075,7 +1207,7 @@ function crackAdd(at) {
     purpose, member: null, t0: null, t1: null, x: null, y: null, bx: 26 / S.view.s, by: 30 / S.view.s,
     name: "", size_b: "", size_h: "", length: "", rebar: {}, exist: "", fields: {}, photos: [], memo: "", date: today(), mobile: true, inspector: inspector() };
   if (window.CO) CO.stamp(rec);
-  let type = null, typePick = null;
+  let type = null, typePick = null, page2 = false;
   const close = () => $("#modal").classList.remove("show");
   const drop = () => { for (const id of rec.photos) { run("DELETE FROM photos WHERE uid=?", [id]); run("DELETE FROM orig WHERE uid=?", [id]); } };
   sheet((b) => {
@@ -1091,14 +1223,16 @@ function crackAdd(at) {
           close(); S.placing = r.uid; S.placingRec = r; S.placingAdd = isPlaced(r); placeRec(at.p[0], at.p[1], at.lead); } },
           el("b", {}, r.label), el("span", {}, `${[r.fields.cmem, crackSize(r.fields)].filter(Boolean).join(" ")}`), el("small", {}, `${crackCount(r.label, r.owner)}곳`)))));
         else if (at) b.append(el("p", { class: "small" }, `아직 ${t.k} 기록이 없습니다.`));
-        b.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { typePick = null; render(); } }, "‹ 종류"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
+        b.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { page2 = !!t.custom; typePick = null; render(); } }, "‹ 종류"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
+      if (!type && page2) { customTypePage(b, { onPick: (t) => { page2 = false; typePick = t; render(); }, onBack: () => { page2 = false; render(); }, onClose: close }); return; }
       if (!type) {
+        const nc = customTypes().length;
         b.append(el("h3", {}, "균열·손상 종류"), el("div", { class: "grid crack-types" }, CRACK_TYPES.map((t) => {
           const n = new Set(S.recs.filter((r) => r.label && isMine(r) && (r.fields || {}).ctype === t.k).map((r) => r.label)).size;
           return el("button", { class: "opt", onclick: () => { typePick = t; render(); } }, el("b", {}, t.k), el("small", {}, n ? `기존 ${n}개` : t.code));
-        })),
+        }), el("button", { class: "opt next", onclick: () => { page2 = true; render(); } }, el("b", {}, "다음 ›"), el("small", {}, nc ? `직접 추가 ${nc}개` : "직접 추가"))),
           el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
@@ -1111,10 +1245,9 @@ function crackAdd(at) {
         b.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, `${def[1]} (${def[2]})`), inp,
           el("div", { class: "sk-chips" }, (CRACK_CHIPS[k] || []).map((c) => el("button", { class: String(c) === String(rec.fields[k]) ? "on" : "", onclick: () => { rec.fields[k] = String(c); render(); } }, String(c))))));
       }
-      if (type.f[0] === "crack_w") {
-        const sh = el("div", { class: "sk-chips" }, ["수직", "수평", "경사", "망상", "기타"].map((c) => el("button", { class: rec.fields.shape === c ? "on" : "", onclick: () => { rec.fields.shape = rec.fields.shape === c ? "" : c; render(); } }, c)));
-        b.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "형태"), sh));
-      }
+      b.append(eaInput(rec.fields.ea, true, (v) => { rec.fields.ea = v; }));          // 개소 — 모든 종류 공통
+      if (type.f[0] === "crack_w")                                                    // 형태 — 여러 개 (수직 및 수평 균열)
+        b.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "형태"), shapeChips(rec.fields.shape, true, (v) => { rec.fields.shape = v; render(); })));
       const ph = el("div", { class: "photos" });
       for (const id of rec.photos) { const u = photoURL(id); ph.append(el("div", { class: "ph" }, u ? el("img", { src: u }) : "?",
         el("button", { class: "del", onclick: () => { rec.photos = rec.photos.filter((x) => x !== id); run("DELETE FROM photos WHERE uid=?", [id]); render(); } }, "✕"))); }
@@ -1123,6 +1256,8 @@ function crackAdd(at) {
       const onFiles = async (ev) => { const ids = await addPhotoFiles([...ev.target.files], rec); rec.photos.push(...ids); ev.target.value = ""; render(); };
       cam.onchange = onFiles; gal.onchange = onFiles;
       if (TRACE_TYPES.includes(type.k)) b.append(traceRow(rec.fields.trace, true, (v) => { rec.fields.trace = rec.fields.trace === v ? "" : v; render(); }));
+      b.append(kindRow(rec.fields.ckind, true, (v) => { rec.fields.ckind = v; const sl = b.querySelector(".ck-scroll"), x = sl ? sl.scrollLeft : 0; render();
+        const s2 = b.querySelector(".ck-scroll"); if (s2) s2.scrollLeft = x; }));      // 종류 — 모든 종류 공통
       b.append(el("div", { class: "row two" }, el("div", { class: "lab" }, `사진 ${rec.photos.length}장`),
         el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
         el("p", { class: "small" }, `사진 이름: crack_${rec.label}_01, _02 …`), cam, gal, ph, notesBox(rec, true, () => rec, render));
@@ -1133,7 +1268,7 @@ function crackAdd(at) {
         if (place) startPlacing(rec);
       };
       b.append(el("div", { class: "btns" },
-        el("button", { class: "b gray", onclick: () => { type = null; delete rec.label; render(); } }, "‹ 종류"),
+        el("button", { class: "b gray", onclick: () => { page2 = !!type.custom; type = null; delete rec.label; render(); } }, "‹ 종류"),
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { drop(); close(); } }, "취소"),
         at ? el("button", { class: "b ok", onclick: () => save(false) }, "💾 저장") :
           [el("button", { class: "b edit", onclick: () => save(false) }, "저장"), el("button", { class: "b ok", onclick: () => save(true) }, "저장 후 도면에 배치")]));
@@ -1413,7 +1548,7 @@ function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) �
   const p = S.purposes[r.purpose] || {}, fl = r.fields || {};
   const n = (v) => String(v).replace(/\.0+$/, "");
   if (p.crack && fl.ctype) {
-    const t = CRACK_BY[fl.ctype], f = t ? t.f : [];
+    const t = CRACK_BY[fl.ctype], f = t ? t.f : (fl.cx_b || fl.cx_d ? ["cx_b", "cx_d"] : []);
     const sz = f.length ? f.map((k) => fl[k]).filter((v) => v !== undefined && v !== "").map(n).join("×") : "";
     return `${fl.ctype}${sz ? " " + sz : ""}`;
   }
@@ -1429,7 +1564,8 @@ function detailRow(r, ncol) {       // 선택한 줄 아래: 입력 내용 전�
 function summary(r) {
   const p = S.purposes[r.purpose] || {}; const parts = [];
   if (p.crack && (r.fields || {}).ctype) {
-    const fl = r.fields; parts.push(`${fl.ctype} ${crackSize(fl)}`); if (fl.shape) parts.push(fl.shape); if (fl.progress) parts.push(`진행성 ${fl.progress}`);
+    const fl = r.fields; parts.push(`${fl.ctype} ${crackSize(fl)}`); if (fl.shape) parts.push(shapeTxt(fl.shape)); if (fl.ckind) parts.push(listOf(fl.ckind).join("·"));
+    if (fl.ea && +fl.ea > 1) parts.push(`${fl.ea}개소`); if (fl.progress) parts.push(`진행성 ${fl.progress}`);
     if (!isPlaced(r)) parts.push("📍미배치"); return parts.join(" · ");
   }
   if (p.size && (r.size_b || r.size_h)) parts.push(`${r.size_b || "?"}×${r.size_h || "?"}`);
@@ -1481,7 +1617,14 @@ function renderForm() {
       : el("div", { class: "btn8" }, items.map((t) => el("button", { class: (fl[key] === t ? "on" : "") + (editing ? "" : " dim"),
       onclick: () => { if (!beginEdit()) return; const e = S.edit; e.fields = e.fields || {}; e.fields[key] = t;
         if (key === "ctype" && !e.label) e.label = CRACK_BY[t].code + crackNextNo(CRACK_BY[t].code); renderForm(); draw(); } }, t)));
-    f.append(el("div", { class: "lab8" }, "손상종류" + (fl.ctype && !CRACK_TYPES.some((t) => t.k === fl.ctype) ? ` (예전: ${fl.ctype})` : "")), grid8("ctype", CRACK_TYPES.map((t) => t.k)),
+    const g8 = grid8("ctype", CRACK_TYPES.map((t) => t.k)), cus = isCustomType(fl.ctype);
+    g8.append(el("button", { class: (cus ? "on" : "") + (editing ? "" : " dim"), onclick: () => {          // 8번째 = 직접 추가한 종류
+      if (!beginEdit()) return;
+      overlay((ob, close) => customTypePage(ob, { onBack: close, onClose: close, onPick: (t) => { close(); const e = S.edit; e.fields = e.fields || {}; e.fields.ctype = t.k;
+        if (!e.label) e.label = t.code + crackNextNo(t.code); renderForm(); draw(); } }));
+    } }, cus ? fl.ctype : "다음 ›"));
+    const legacy = fl.ctype && !CRACK_TYPES.some((t) => t.k === fl.ctype) && !cus;
+    f.append(el("div", { class: "lab8" }, "손상종류" + (legacy ? ` (예전: ${fl.ctype})` : "")), g8,
       el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
   else { const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");     // 부재명 = 종류 · 기호 · 번호
@@ -1498,9 +1641,18 @@ function renderForm() {
   if (P.exist) row("부재\n유무", vbtn("exist"));
   const ctT = P.crack ? CRACK_BY[(rec.fields || {}).ctype] : null;
   for (const [k, lab, unit, ch] of P.fields || []) {
-    if (P.crack && (k === "ctype" || k === "cmem" || k === "trace")) continue;
+    if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
     row(lab, vbtn(k, { field: true, unit, choices: ch || FIELD_CHOICES[k] || (CRACK_CHIPS[k] && CRACK_CHIPS[k].map(String)) }));
+  }
+  if (P.crack && ctT) {                            // 개소 · 형태(여러 개) · 종류 — 모든 균열·손상 공통
+    const fl = rec.fields || {}, can = editing && !ro;
+    const setF = (k) => (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields[k] = v;
+      const sl = f.querySelector(".ck-scroll"), x = sl ? sl.scrollLeft : 0; renderForm(); const s2 = f.querySelector(".ck-scroll"); if (s2) s2.scrollLeft = x; };
+    row("개소(EA)", el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => pick("ea", { field: true, unit: "", choices: ["1", "2", "3", "4", "5", "6", "8", "10"] }) },
+      fl.ea ? `${fl.ea}개소` : "1개소 (기본)"));
+    if (ctT.f[0] === "crack_w") f.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "형태"), shapeChips(fl.shape, can, setF("shape"))));
+    f.append(kindRow(fl.ckind, can, setF("ckind")));
   }
   if (P.crack && rec.label) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner)}곳`),
     el("small", {}, "같은 번호를 여러 곳에 표시하면 개수가 집계됩니다 (크기·형태는 모든 위치 공통, 사진은 위치마다 따로 — 이 위치 사진만 여기에)")));
