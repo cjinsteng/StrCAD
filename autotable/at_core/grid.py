@@ -32,8 +32,10 @@ class SheetGrid(tk.Frame):
     RH_W = 46          # 행 번호 폭
     MIN_W = 36
 
-    def __init__(self, master, on_change=None, on_select=None, on_status=None, get_prefix=None, extra_menu=None):
+    def __init__(self, master, on_change=None, on_select=None, on_status=None, get_prefix=None, extra_menu=None,
+                 on_action=None):
         super().__init__(master, bg=T.PANEL)
+        self.on_action = on_action or (lambda r: None)
         self.on_change = on_change or (lambda: None)
         self.on_select = on_select or (lambda r: None)
         self.on_status = on_status or (lambda s: None)
@@ -203,6 +205,15 @@ class SheetGrid(tk.Frame):
                         bg = T.ALT if r % 2 else T.PANEL
                     cv.create_rectangle(x0, y0, x0 + w, y0 + self.ROW_H, fill=bg, outline=T.LINE, tags="g")
                     v = row.get(col.key, "")
+                    if col.kind == "action":                 # 분석 버튼
+                        if not phantom:
+                            has = bool(v)
+                            cv.create_rectangle(x0 + 6, y0 + 4, x0 + w - 6, y0 + self.ROW_H - 4,
+                                                fill=T.ORANGE_L if has else "#F1F3F7", outline=T.ORANGE if has else T.LINE2,
+                                                tags="g")
+                            cv.create_text(x0 + w / 2, y0 + self.ROW_H / 2, text="분석", font=T.F_SMALL,
+                                           fill=T.ORANGE_D if has else T.NAVY, tags="g")
+                        continue
                     if col.kind == "drawn":
                         lab = M.drawn_label(row, self.mtype) if v else ""
                         if lab:
@@ -355,6 +366,10 @@ class SheetGrid(tk.Frame):
         if r >= len(self.rows) and self.mode == "nav":
             bg = "#F7F9FC"
         val = self._cell_value(r, c)
+        if col.kind == "action":
+            val = "분석" if r < len(self.rows) else ""
+            dis = True
+            bg = T.ORANGE_L if self._cell_value(r, c) else "#F1F3F7"
         if col.kind == "drawn":
             val = M.drawn_label(self.rows[r], self.mtype) if r < len(self.rows) and val else ""
             dis = True
@@ -363,13 +378,17 @@ class SheetGrid(tk.Frame):
         fg = T.DIS_TX if dis else (T.NG if not ok else (T.INK if col.kind in ("text", "num", "choice") else T.BLUE))
         if col.kind == "drawn":
             fg = T.NG if val.startswith("≠") else T.OK
+        if col.kind == "action":
+            fg = T.ORANGE_D if self._cell_value(r, c) else T.NAVY
         just = "left" if col.key in ("name", "note", "floor", "drawn") else "center"
+        if col.kind == "action":
+            just = "center"
         font = T.F_CELL_B if col.key == "name" else T.F_CELL
         if self.mode == "nav":
             self.ed.config(bg=bg, fg=fg, insertontime=0, selectbackground=bg, selectforeground=fg,
                            justify=just, font=font, readonlybackground=bg)
             self._set_text(val)
-            self.ed.config(state="readonly" if (dis or col.kind in ("choice", "drawn")) else "normal")
+            self.ed.config(state="readonly" if (dis or col.kind in ("choice", "drawn", "action")) else "normal")
             self.ed.select_range(0, "end")
             self.ed.icursor("end")
         else:
@@ -400,6 +419,10 @@ class SheetGrid(tk.Frame):
         r, c = self.cur
         col = self.cols[c]
         if col.kind == "drawn":
+            return
+        if col.kind == "action":
+            if r < len(self.rows):
+                self.on_action(r)
             return
         if r < len(self.rows) and M.disabled(self.mtype, self.rows[r], col.key):
             self.on_status(self._dis_msg(col))
@@ -437,6 +460,8 @@ class SheetGrid(tk.Frame):
         self._push_undo()
         self._ensure_row(r)
         self.rows[r][col.key] = new
+        if col.key == "name":                         # 부호 앞 숫자 = 층 → 층 칸이 비었으면 채움
+            M.set_floor_if_empty(self.mtype, self.rows[r])
         if not M.is_valid(col.kind, new, col.choices):
             self.on_status(f"'{new}' — 표기를 확인하세요 (예: {self._example(col.kind)})")
         self._changed()
@@ -483,6 +508,8 @@ class SheetGrid(tk.Frame):
             self.on_status(self._dis_msg(col))
         elif col.kind in ("rebar", "stir", "spacing"):
             self.on_status(f"{col.full_title}  ·  예: {self._example(col.kind)}  ·  숫자만 쳐도 강종({self.get_prefix()})이 붙습니다  ·  F4 강종 바꾸기")
+        elif col.kind == "action":
+            self.on_status("분석: 도면에서 이 부재 자리를 띄워 영역을 드래그하면 그 부분만 다시 인식합니다 (클릭 · Enter)")
         elif col.kind == "choice":
             self.on_status(f"{col.title}: " + "  ".join(f"[{i + 1}] {v}" for i, v in enumerate(col.choices)) + "   (클릭 · 숫자키 · Space)")
         else:
@@ -610,6 +637,10 @@ class SheetGrid(tk.Frame):
             self.cycle_prefix()
             return "break"
 
+        if ks in ("Return", "KP_Enter") and self.mode == "nav" and col.kind == "action" and not shift:
+            if r < len(self.rows):
+                self.on_action(r)
+            return "break"
         if ks in _NAV_KEYS:
             changed = self.commit()
             if ks in ("Return", "KP_Enter"):
@@ -672,6 +703,10 @@ class SheetGrid(tk.Frame):
                     else:
                         self._open_choice()
                     return "break"
+            if col.kind == "action" and (ks == "space" or (e.char and e.char.isprintable())):
+                if r < len(self.rows):
+                    self.on_action(r)
+                return "break"
             if col.kind == "drawn" and e.char and e.char.isprintable():
                 self.on_status("그림 대조: CAD 에서 가져온 단면 그림의 철근 개수와 글자를 비교합니다 (Delete 로 지움).")
                 return "break"
@@ -851,7 +886,7 @@ class SheetGrid(tk.Frame):
                 for c in range(ca, cb + 1):
                     col = self.cols[c]
                     self._ensure_row(r)
-                    if col.kind != "drawn":
+                    if col.kind not in ("drawn", "action"):
                         self.rows[r][col.key] = M.normalize(col.kind, block[0][0], pfx, col.choices)
         else:
             for i, line in enumerate(block):
@@ -861,7 +896,7 @@ class SheetGrid(tk.Frame):
                         break
                     col = self.cols[c]
                     self._ensure_row(ra + i)
-                    if col.kind == "drawn":
+                    if col.kind in ("drawn", "action"):
                         continue
                     self.rows[ra + i][col.key] = M.normalize(col.kind, v, pfx, col.choices)
             self.anchor = (ra, ca)
@@ -1020,6 +1055,10 @@ class SheetGrid(tk.Frame):
         self.move_to(r, c, extend=shift)
         self._drag = "cell"
         self._press = (r, c) if not shift else None
+        if self.cols[c].kind == "action" and r < len(self.rows) and not shift:
+            self._drag = None
+            self._press = None
+            self.after(10, lambda: self.on_action(r))
 
     def _motion_drag(self, e):
         if self._resize:

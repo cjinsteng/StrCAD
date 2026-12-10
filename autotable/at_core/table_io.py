@@ -172,7 +172,7 @@ def own_format(grids):
 
 def _map_row(mtype, hdr, row):
     idx = _alias_index(mtype)
-    r = M.new_row(mtype)
+    r = M.blank_row(mtype)
     for i, h in enumerate(hdr):
         k = idx.get(hkey(h))
         if k and i < len(row):
@@ -231,7 +231,7 @@ def apply_mapping(grid, hdr_row, mapping, mtype, long_fmt=False, pfx="D"):
         for row in body:
             if not any(row):
                 continue
-            r = M.new_row(mtype)
+            r = M.blank_row(mtype)
             if mtype == "beam":
                 r["slab"] = ""
             for k, i in mapping.items():
@@ -261,7 +261,7 @@ def apply_mapping(grid, hdr_row, mapping, mtype, long_fmt=False, pfx="D"):
         groups[name]["loc"].setdefault(loc, row)
     for name in order:
         g = groups[name]
-        r = M.new_row(mtype)
+        r = M.blank_row(mtype)
         r["slab"] = "" if mtype == "beam" else r.get("slab", "")
         for k, i in mapping.items():
             if not k.startswith("@") and i is not None:
@@ -351,7 +351,7 @@ def export_excel(path, project, types=None):
             continue
         n += 1
         ws = wb.create_sheet(M.TYPES[t]["title"])
-        cs = M.cols(t)
+        cs = [c for c in M.cols(t) if c.kind != "action"]
         i = 0
         while i < len(cs):
             c = cs[i]
@@ -527,7 +527,7 @@ def parse_mgt(text):
             zones.append(zones[0])
         zi, zm, zj = zones
         name, B, H = secs.get(isec, (isec, "", ""))
-        r = M.new_row("beam")
+        r = M.blank_row("beam")
         r.update({"name": name, "b": B, "h": H, "slab": ""})
         if zi == zm == zj:
             r["kind"] = "전단면"

@@ -4,4 +4,4 @@ Auto Table v2 — 보·기둥·벽·슬래브 배근 일람표
   · 가져오기 : CAD(DXF) · MIDAS Gen(txt) · 엑셀 · PDF · 사진
   · 내보내기 : CAD(DXF, 원본 양식) · 엑셀 · TXT
 """
-__version__ = "2.0.0"
+__version__ = "2.1.0"

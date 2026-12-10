@@ -472,7 +472,7 @@ def _draw_column_sheet(sh, members, dimstyle):
 
 
 def _table_layout(mtype):
-    cs = M.cols(mtype)
+    cs = M.data_cols(mtype)
     tot = sum(c.width for c in cs)
     xs = [X0]
     for c in cs:
