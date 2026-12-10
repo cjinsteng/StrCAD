@@ -42,7 +42,9 @@ class DimItem:
 
 ZONE = {"양단부": "E", "단부": "E", "외단부": "E", "좌단부": "E", "I단": "E", "I단부": "E", "END": "E", "END-I": "E",
         "ENDI": "E", "중앙부": "M", "중앙": "M", "MID": "M", "CENTER": "M", "내단부": "J", "우단부": "J", "J단": "J",
-        "J단부": "J", "END-J": "J", "ENDJ": "J", "전단면": "A", "전구간": "A", "ALL": "A", "TYPICAL": "A"}
+        "J단부": "J", "END-J": "J", "ENDJ": "J", "전단면": "A", "전구간": "A", "ALL": "A", "TYPICAL": "A",
+        "외단": "E", "양단": "E", "내단": "J", "EXTEND": "E", "EXTERIOREND": "E", "EXTEND부": "E",
+        "INTEND": "J", "INTERIOREND": "J", "BOTHEND": "E", "BOTHENDS": "E", "ENDS": "E", "CENTRE": "M", "MIDDLE": "M"}
 BEAM_ROWS = {"부호": "name", "부재": "name", "MARK": "name", "단면": "sec", "SECTION": "sec",
              "상부근": "top", "상부": "top", "상단근": "top", "상부철근": "top", "TOP": "top", "TOPBAR": "top",
              "하부근": "bot", "하부": "bot", "하단근": "bot", "하부철근": "bot", "BOT": "bot", "BOTTOM": "bot", "BOTBAR": "bot",
@@ -97,6 +99,49 @@ def as_spacing(t):
     return n if M.parse_spacing(n) else None
 
 
+def split_names(text):
+    """'1G2,1G3' → ['1G2', '1G3'],  '-3G1A' → ['-3G1A'],  부호가 아니면 []"""
+    t = (text or "").strip()
+    if not t:
+        return []
+    parts = [p for p in re.split(r"\s*[,，、·]\s*|\s{1,}", t) if p]
+    if len(parts) > 1 and all(is_name(p) for p in parts):
+        return parts
+    return [re.sub(r"\s", "", t)] if is_name(t) else []
+
+
+def _bbox_of(its, pad=0.0):
+    xs = [i.x for i in its]
+    ys = [i.y for i in its]
+    return (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+
+
+def _text_box(i):
+    """글자 대략 범위."""
+    w = 0.45 * i.h * sum(1.6 if ord(ch) > 0x2E80 else 1.0 for ch in i.text)
+    return (i.x - w, i.y - 0.6 * i.h, i.x + w, i.y + 0.6 * i.h)
+
+
+def _union(*bs):
+    bs = [b for b in bs if b]
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+
+
+def _merge_zone_row(zrow, u):
+    """같은 단면 위 나란한 끝 표시(INT.END + EXT.END 등)를 하나로 → '양단부'."""
+    zs = sorted(zrow, key=lambda z: z.x)
+    out = []
+    for z in zs:
+        if out:
+            p = out[-1]
+            tp, tz = ZONE[p.key], ZONE[z.key]
+            if z.x - p.x < 9 * u and {tp, tz} <= {"E", "J"}:
+                out[-1] = TItem("양단부", (p.x + z.x) / 2, (p.y + z.y) / 2, max(p.h, z.h), 0.0, p.layer)
+                continue
+        out.append(z)
+    return out
+
+
 def is_name(t):
     k = re.sub(r"\s", "", t).upper()
     if k in ZONE or k in BEAM_ROWS or k in COL_ROWS:
@@ -148,8 +193,9 @@ def parse_beams(items: list[TItem], dims: list[DimItem] = (), log=print):
         rows, warn2 = parse_beams_nolabel(items, dims)
         return rows, {"warn": warn2, "members": len(rows)}
     u = _med([z.h for z in zones], 1.0)
+    zones = [z for row in _rows_of(zones, 0.7 * u) for z in _merge_zone_row(row, u)]
     labels = [i for i in items if i.key in BEAM_ROWS]
-    names = [i for i in items if is_name(i.text)]
+    names = [i for i in items if split_names(i.text)]
 
     # 칸 폭: 같은 줄 구역 표시 사이 간격
     gaps = []
@@ -163,7 +209,7 @@ def parse_beams(items: list[TItem], dims: list[DimItem] = (), log=print):
     members = {}           # id(name item) → dict
     for zrow in _rows_of(zones, 0.7 * u):
         zy = statistics.mean(z.y for z in zrow)
-        cand = [n for n in names if 1.2 * u < n.y - zy < 9 * u]
+        cand = [n for n in names if 1.2 * u < n.y - zy < 14 * u]
         if not cand:
             for z in zrow:
                 warn.append(f"'{z.text}'({z.x:.0f},{z.y:.0f}) 위에서 부호를 못 찾음")
@@ -203,9 +249,10 @@ def parse_beams(items: list[TItem], dims: list[DimItem] = (), log=print):
     rows = []
     for m in members.values():
         n = m["name"]
-        row = M.new_row("beam")
+        row = M.blank_row("beam")
         row["name"] = n.text.strip()
         row["slab"] = ""
+        row["floor"] = ""
         got = {}
         sizes = []
         cells = []
@@ -240,7 +287,7 @@ def parse_beams(items: list[TItem], dims: list[DimItem] = (), log=print):
             got[zt] = zone
             # 단면 크기 (치수)
             ybot = min((t[0].y for t in vals), default=limit)
-            sec_top = z.y
+            sec_top = z.y - 1.2 * z.h                 # 구역 표시(와 그 네모 칸) 아래부터 단면
             B = H = None
             for d in dims:
                 if abs(d.x - z.x) < 0.65 * W and ybot < d.y < sec_top:
@@ -292,7 +339,14 @@ def parse_beams(items: list[TItem], dims: list[DimItem] = (), log=print):
         row["_sort"] = (sheet_of(n.x), -round(m["zy"] / (3 * u)), n.x)
         row["_pos"] = (n.x, n.y)
         row["_cells"] = [(c[0], c[1], c[2], c[3], mp.get(c[4])) for c in cells]
-        rows.append(row)
+        zx = [z.x for z in m["zones"].values()]
+        ylo = min([c[1] for c in cells] + [m["zy"] - 30 * u])
+        row["_bbox"] = _union(_text_box(n), (min(zx) - 0.55 * W, ylo - 0.8 * u, max(zx) + 0.55 * W, n.y))
+        for nm in split_names(n.text):               # '1G2,1G3' → 두 행
+            r2 = dict(row)
+            r2["name"] = nm
+            M.set_floor_if_empty("beam", r2)
+            rows.append(r2)
     rows.sort(key=lambda r: r["_sort"])
     for r in rows:
         r.pop("_sort", None)
@@ -311,7 +365,7 @@ def parse_beams_nolabel(items, dims=()):
         rb = None if st else as_rebar(i.text)
         if st or (rb and rb != "-"):
             vals.append((i, st, rb))
-    names = [i for i in items if is_name(i.text) and not as_rebar(i.text)]
+    names = [i for i in items if split_names(i.text) and not as_rebar(i.text)]
     stirs = [v for v in vals if v[1]]
     if not names or not stirs:
         return [], ["부호나 늑근 값을 찾지 못했습니다."]
@@ -339,7 +393,7 @@ def parse_beams_nolabel(items, dims=()):
             if not ms:
                 continue
             cols = _clusters([v[0].x for v in ms], 5 * u)
-            row = M.new_row("beam")
+            row = M.blank_row("beam")
             row["name"] = n.text.strip()
             row["slab"] = ""
             kind = {1: "전단면", 2: "양단/중앙"}.get(len(cols), "외단/중앙/내단")
@@ -377,7 +431,12 @@ def parse_beams_nolabel(items, dims=()):
             else:
                 row["b"] = row["h"] = ""
                 warn.append(f"{row['name']}: 단면 크기를 못 읽음")
-            rows.append(row)
+            row["_bbox"] = _union(_text_box(n), (x0, min(v[0].y for v in mine) - u, x1, n.y))
+            for nm in split_names(n.text) or [row["name"]]:
+                r2 = dict(row)
+                r2["name"] = nm
+                M.set_floor_if_empty("beam", r2)
+                rows.append(r2)
     warn.insert(0, "한글 글자를 읽지 못해 위치로 판단했습니다 — 구분(양단/중앙/전단면)과 값을 꼭 확인하세요.")
     return rows, warn
 
@@ -416,7 +475,7 @@ def parse_cards(items, rowmap, mtype, dims=(), log=print):
         xs = [n.x for n in names]
         sp = _med([b - a for a, b in zip(xs, xs[1:])], 30 * u)
         for n in names:
-            row = M.new_row(mtype)
+            row = M.blank_row(mtype)
             row["name"] = n.text.strip()
             if mtype == "beam":
                 row["kind"] = "전단면"
@@ -457,8 +516,212 @@ def parse_cards(items, rowmap, mtype, dims=(), log=print):
                         row["b"] = M.norm_num(str(d.value))
                     elif abs(d.angle % 180) >= 10 and not row.get("h"):
                         row["h"] = M.norm_num(str(d.value))
+            ylo = min([rl.y for rl in rlabels] + [n.y - 3 * u])
+            row["_bbox"] = (n.x - 0.5 * sp, ylo - u, n.x + 0.5 * sp, n.y + u)
+            M.set_floor_if_empty(mtype, row)
             out.append(row)
     return out
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  기둥 카드형 — 부호(C1, -2C2 …) 아래로 단면 그림 + 값 (층 · 주근 · 대근 …)
+#    · 부호 줄 이웃 부호와의 가운데까지 = 그 기둥 칸,  아래 다음 부호 줄까지
+#    · 칸 안 단면(가로·세로 치수 짝)마다 한 행:  단면 아래 글자 = 값,  같은 높이 '3~RF' 등 = 층
+#    · 줄 이름(주근·대근·보조대근 …)이 왼쪽에 있으면 그것으로, 없으면 순서로
+#      (철근 → 주근, @ 간격 → 대근 단부·중앙, 층 표시 → 층, 부호 바로 아래 '(-1~5F)' → 칸 전체 층)
+# ═══════════════════════════════════════════════════════════════════
+_COLCODE = re.compile(r"^(?:-?\d{1,2}|B\d{1,2}F?|\d{1,2}F?|PH\d?|R)?[A-Z]{0,2}C\d{1,3}[A-Z]?$")
+
+
+def _is_col_code(n):
+    return bool(_COLCODE.match(re.sub(r"\s", "", n).upper()))
+
+
+def _horiz(d):
+    a = abs(d.angle % 180)
+    return a < 10 or a > 170
+
+
+def _sections(cd, ctexts, u):
+    """칸 안 단면들 → [(cx, cy, B, D)]  (가로 치수 가운데 x, 세로 치수 가운데 y)"""
+    hd = [d for d in cd if _horiz(d)]
+    vd = [d for d in cd if not _horiz(d)]
+    out = []
+    used = set()
+    for h in sorted(hd, key=lambda d: -d.y):
+        best = None
+        for j, v in enumerate(vd):
+            if j in used:
+                continue
+            dist = abs(h.x - v.x) / max(h.value, 1) + abs(h.y - v.y) / max(v.value, 1)
+            if dist < 2.5 and (best is None or dist < best[0]):
+                best = (dist, j)
+        if best:
+            used.add(best[1])
+            v = vd[best[1]]
+            out.append((h.x, v.y, h.value, v.value))
+        else:
+            out.append((h.x, h.y, h.value, None))
+    for j, v in enumerate(vd):
+        if j not in used:
+            out.append((v.x, v.y, None, v.value))
+    if not out:                                   # PDF·사진: 숫자 글자 (가로 = B, 세로 = D)
+        nums = [i for i in ctexts if _NUM_RE.match(i.text.strip()) and 100 <= int(i.text.strip()) <= 3000]
+        vert = [i for i in nums if 60 < abs(i.rot % 180) < 120]
+        hor = [i for i in nums if i not in vert]
+        for h in hor:
+            v = min(vert, key=lambda v: abs(v.y - h.y) + abs(v.x - h.x), default=None)
+            if v is not None and abs(v.y - h.y) < 25 * u:
+                out.append((h.x, v.y, float(h.text), float(v.text)))
+    out.sort(key=lambda t: -t[1])
+    merged = []                                   # 같은 단면의 치수 중복 정리
+    for sct in out:
+        m0 = merged[-1] if merged else None
+        size = max([v for v in ((m0[2], m0[3], sct[2], sct[3]) if m0 else ()) if v] + [0.0])
+        if m0 and abs(m0[1] - sct[1]) < max(2 * u, 0.6 * size) and abs(m0[0] - sct[0]) < max(6 * u, 0.6 * size):
+            m = merged[-1]
+            merged[-1] = (m[0], m[1], m[2] or sct[2], m[3] or sct[3])
+        else:
+            merged.append(sct)
+    return merged
+
+
+def _arrangement(bs):
+    """단면 안 철근 점 → ('5×5', 개수) 또는 ('', 개수)"""
+    if len(bs) < 4:
+        return "", len(bs)
+    r = statistics.median(b[2] for b in bs)
+    ys = sorted(b[1] for b in bs)
+    xs = sorted(b[0] for b in bs)
+    top = [b for b in bs if abs(b[1] - ys[-1]) < 0.9 * r]
+    left = [b for b in bs if abs(b[0] - xs[0]) < 0.9 * r]
+    nx, ny = len(top), len(left)
+    if nx >= 2 and ny >= 2 and 2 * nx + 2 * ny - 4 == len(bs):
+        return f"{nx}×{ny}", len(bs)
+    return "", len(bs)
+
+
+def parse_column_cards(items, dims=(), bars=(), log=print):
+    """→ (rows, warnings)"""
+    items = [i for i in items if i.text and i.text.strip()]
+    warn = []
+    cands = [(i, split_names(i.text)) for i in items]
+    cands = [(i, ns) for i, ns in cands if ns and not as_rebar(i.text) and not M.is_floor_text(i.text)]
+    colc = [(i, ns) for i, ns in cands if any(_is_col_code(n) for n in ns)]
+    if colc:
+        cands = colc
+    if not cands:
+        return [], ["기둥 부호(C1, -2C2 …)를 찾지 못했습니다."]
+    vals = [i for i in items if as_rebar(i.text) or as_stir(i.text)]
+    u = _med([i.h for i in vals], _med([i.h for i, _ in cands], 1.0) / 2)
+    labels = [i for i in items if i.key in COL_ROWS and COL_ROWS[i.key] not in ("name",)]
+    xmin = min(i.x for i in items) - 2 * u
+    xmax = max(i.x for i in items) + 2 * u
+    ymin = min(i.y for i in items) - 2 * u
+    rows = []
+    nrows = _rows_of([i for i, _ in cands], 1.2 * max(u, _med([i.h for i, _ in cands], u)))
+    for nrow in nrows:
+        nrow.sort(key=lambda n: n.x)
+        xs = [n.x for n in nrow]
+        sp = _med([b - a for a, b in zip(xs, xs[1:])], None)
+        for k, n in enumerate(nrow):
+            x0 = (xs[k - 1] + n.x) / 2 if k else (n.x - sp / 2 if sp else xmin)
+            x1 = (xs[k + 1] + n.x) / 2 if k + 1 < len(xs) else (n.x + sp / 2 if sp else xmax)
+            lower = [m.y for m, _ in cands if m.y < n.y - 2 * n.h and x0 - u < m.x < x1 + u]
+            ybot = max(lower) + n.h if lower else ymin
+            ct = [i for i in items if x0 <= i.x < x1 and ybot < i.y < n.y - 0.4 * n.h]
+            cd = [d for d in dims if x0 <= d.x < x1 and ybot < d.y < n.y]
+            head_floor = ""
+            for i in sorted(ct, key=lambda i: -i.y):
+                if M.is_floor_text(i.text) and n.y - i.y < 4 * max(n.h, u):
+                    head_floor = M.clean_floor(i.text)
+                    break
+            secs = _sections(cd, ct, u) or [(n.x, None, None, None)]
+            for g, (cx, cy, B, D) in enumerate(secs):
+                half = (D or 0) / 2
+                nxt = secs[g + 1] if g + 1 < len(secs) else None
+                lo = (nxt[1] + (nxt[3] or 0) / 2 + 2 * u) if (nxt and nxt[1] is not None) else ybot
+                up = (secs[g - 1][1] - (secs[g - 1][3] or 0) / 2 - 1.0 * u) if g and secs[g - 1][1] is not None else n.y
+                below = cy - 0.8 * half if cy is not None else n.y
+                gv = sorted([i for i in ct if lo < i.y < below], key=lambda i: (-round(i.y / (0.6 * u)), i.x))
+                floor = ""
+                for i in ct:
+                    if lo < i.y < up and M.is_floor_text(i.text) and (not head_floor or M.clean_floor(i.text) != head_floor
+                                                                      or n.y - i.y >= 4 * max(n.h, u)):
+                        floor = M.clean_floor(i.text)
+                        break
+                row = M.blank_row("column")
+                row["name"] = ""
+                if B:
+                    row["b"] = M.norm_num(str(B))
+                if D:
+                    row["h"] = M.norm_num(str(D))
+                hoops = []
+                for v in gv:
+                    t = v.text.strip()
+                    if M.is_floor_text(t):
+                        floor = floor or M.clean_floor(t)
+                        continue
+                    lab = None
+                    for lb in labels:
+                        if lb.x < v.x - 2 * u and abs(lb.y - v.y) < 0.9 * max(u, lb.h):
+                            lab = COL_ROWS[lb.key]
+                            break
+                    st = as_stir(t)
+                    rb = None if st else as_rebar(t)
+                    sz = _size(t)
+                    if lab in ("main", "hoop_e", "hoop_m", "tie_x", "tie_y", "note") and (st or rb or lab == "note"):
+                        if lab in ("hoop_e", "hoop_m"):
+                            hoops.append((lab, st or rb or t))
+                        elif not row.get(lab):
+                            row[lab] = st or rb or t
+                        continue
+                    if sz:
+                        row["b"], row["h"] = sz[0], sz[1] or sz[0]
+                        if sz[2] == "원형":
+                            row["shape"] = "원형"
+                    elif rb and rb != "-":
+                        if not row.get("main"):
+                            row["main"] = rb
+                        elif not row.get("tie_x"):
+                            row["tie_x"] = rb
+                    elif st:
+                        hoops.append((None, st))
+                lab_h = {lab: v for lab, v in hoops if lab}
+                free = [v for lab, v in hoops if not lab]
+                if lab_h:
+                    row["hoop_e"] = lab_h.get("hoop_e", "")
+                    row["hoop_m"] = lab_h.get("hoop_m", "") or (free[0] if free else "")
+                elif len(free) >= 2:
+                    row["hoop_e"], row["hoop_m"] = free[0], free[1]
+                elif free:
+                    row["hoop_e"] = row["hoop_m"] = free[0]
+                if cx is not None and cy is not None and (B or D):     # 단면 안 철근 점
+                    R = 0.75 * max(B or 0, D or 0)
+                    bs = [b for b in bars if abs(b[0] - cx) < R and abs(b[1] - cy) < R and b[2] < 0.2 * max(B or 1, D or 1)]
+                    arr, nb = _arrangement(bs)
+                    if nb:
+                        row["drawn"] = f"main={nb}/0"
+                    if arr:
+                        row["arr"] = arr
+                if not (row.get("main") or row.get("b") or row.get("hoop_m")):
+                    continue
+                if len(secs) > 1 and not (row.get("main") or row.get("hoop_m")):   # 값 없는 단면(치수 중복 등)
+                    continue
+                gb = (x0, lo, x1, up)
+                row["_bbox"] = _union(_text_box(n), gb) if g == 0 else gb      # 아래 층 구간은 그 칸만
+                for nm in split_names(n.text):
+                    r2 = dict(row)
+                    r2["name"] = nm
+                    r2["floor"] = floor or head_floor or M.floor_from_name(nm)
+                    r2["_sort"] = (-round(n.y / (6 * u)), n.x, g)
+                    rows.append(r2)
+    rows.sort(key=lambda r: r["_sort"])
+    for r in rows:
+        r.pop("_sort", None)
+        if not r.get("b"):
+            warn.append(f"{r['name']}: 단면 크기(치수)를 못 읽음")
+    return rows, warn
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -488,7 +751,7 @@ def parse_table(items, mtype, log=print):
         for line in _rows_of(body, 0.6 * u):
             if nh.y - line[0].y > 80 * u:
                 break
-            row = M.new_row(mtype)
+            row = M.blank_row(mtype)
             filled = 0
             for it in line:
                 k = min(centers, key=lambda c: abs(c[0] - it.x))[1]
@@ -503,6 +766,9 @@ def parse_table(items, mtype, log=print):
                 row[k] = v
                 filled += 1
             if row.get("name") and is_name(row["name"]) and filled >= 2:
+                row["_bbox"] = (min(h.x for h in hrow) - 3 * u, line[0].y - 0.8 * u, max(h.x for h in hrow) + 3 * u,
+                                line[0].y + 0.8 * u)
+                M.set_floor_if_empty(mtype, row)
                 out.append(row)
             elif out and not row.get("name"):
                 break
@@ -518,12 +784,18 @@ def parse_any(items, dims=(), want="auto", log=print):
     warn = []
     if want in ("auto", "beam"):
         rows, info = parse_beams(items, dims, log)
+        if want == "auto":                            # 기둥 부호(C1 …)를 보로 읽은 것은 빼고 기둥으로
+            rows = [r for r in rows if not _is_col_code(r.get("name", ""))]
         if rows:
             res["beam"] = rows
             warn += info.get("warn", [])
     if want in ("auto", "column") and not (want == "auto" and res):
         rows = parse_cards(items, COL_ROWS, "column", dims, log)
         rows = [r for r in rows if r.get("main") or r.get("b")]
+        if not rows:
+            rows, w2 = parse_column_cards(items, dims, (), log)
+            if want == "column":
+                warn += w2
         if rows:
             res["column"] = rows
     for t in ("wall", "slab"):

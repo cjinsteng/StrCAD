@@ -11,6 +11,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, HERE)
 
 from at_core import model as M  # noqa: E402
 from at_core import table_io as TI  # noqa: E402
@@ -67,7 +68,7 @@ def test_beam_dxf_roundtrip():
         n = export_dxf(p, "beam", rows, opts={"drawing_no": "S-201", "notes": ["1. 테스트"]}, log=lambda *a: None)
         assert n == 2
         res, warn, meta = import_dxf(p, log=lambda *a: None)
-        _cmp("beam", rows, res["beam"], skip=("note", "drawn"))
+        _cmp("beam", rows, res["beam"], skip=("note", "drawn", "floor", "src"))
         assert meta["drawing_no"] == "S-201"
         assert meta["notes"] == ["1. 테스트"]
 
@@ -178,6 +179,58 @@ def test_deep_beam_bands():
     plan = plan_beam_sheets(rows)
     hs = [[round(h) for bm, h in sh if bm] for sh in plan]
     assert hs == [[2674, 2674, 2674], [3574, 3574, 2674], [2374, 2374, 3574, 2374]], hs
+
+
+def _recog(kind, mtype):
+    import make_samples as MS
+    from at_core.drawing import Drawing
+    from at_core.recognize import recognize
+    with tempfile.TemporaryDirectory() as d:
+        p = getattr(MS, kind)(os.path.join(d, kind + ".dxf"))
+        dr = Drawing.load(p, log=lambda *a: None)
+        return recognize(dr, mtype, dr.bounds, log=lambda *a: None)
+
+
+def test_column_cards_a():
+    """C1 모양: 부호 아래 (-1~5F), 왼쪽 층 구간 3~RF, 단면 아래 주근·대근·대근. C2 는 층 구간 2개 → 2행"""
+    rows, _ = _recog("columns_a", "column")
+    got = [(r["name"], r["floor"], r["b"], r["h"], r["main"], r["hoop_e"], r["hoop_m"], r["arr"]) for r in rows]
+    assert got == [("C1", "3~RF", "500", "500", "12-HD22", "HD10@300", "HD10@900", "4×4"),
+                   ("C2", "3~RF", "500", "500", "12-HD22", "HD10@300", "HD10@600", "4×4"),
+                   ("C2", "-1~2F", "600", "600", "16-HD22", "HD10@150", "HD10@300", "5×5")], got
+    assert all(r["src"] and M.drawn_label(r, "column") == "✓ 일치" for r in rows)
+
+
+def test_column_cards_b():
+    """-2C2 모양: 단면 아래 '지하 2층' · 주근 · 대근 · '-'"""
+    rows, _ = _recog("columns_b", "column")
+    got = [(r["name"], r["floor"], r["b"], r["main"], r["hoop_m"], r["arr"]) for r in rows]
+    assert got == [("-2C2", "지하2층", "600", "16-D19", "D10@250", "5×5"),
+                   ("-1C3", "지하1층", "500", "12-D22", "D10@300", "4×4")], got
+
+
+def test_beam_spaced_zone_and_layers():
+    """-3G1A: '중 앙 부' 띄어쓰기, 줄 이름 없음, 단부 상부 9-HD25 = 그림 6+3 → 6/3-HD25, 층 B3"""
+    rows, _ = _recog("beam_c", "beam")
+    r = rows[0]
+    assert (r["name"], r["floor"], r["kind"], r["b"], r["h"]) == ("-3G1A", "B3", "양단/중앙", "500", "800")
+    assert (r["e_top"], r["e_bot"], r["e_stir"], r["m_top"], r["m_bot"], r["m_stir"]) == \
+        ("6/3-HD25", "3-HD25", "HD10@125", "3-HD25", "6-HD25", "HD10@300")
+    assert M.drawn_label(r) == "✓ 일치"
+
+
+def test_beam_int_ext_center_multi_name():
+    """1G2,1G3: 두 부호 → 2행, INT.END+EXT.END 한 단면 = 양단부, CENTER = 중앙부, 그림과 다른 칸 표시"""
+    rows, warn = _recog("beam_d", "beam")
+    assert [r["name"] for r in rows] == ["1G2", "1G3"] and all(r["floor"] == "1F" for r in rows)
+    r = rows[0]
+    assert (r["kind"], r["e_top"], r["e_bot"], r["m_top"], r["m_bot"], r["m_stir"]) == \
+        ("양단/중앙", "6/6-HD22", "4-HD22", "4-HD22", "12-HD22", "HD13@150")
+    assert [k for k, _ in M.drawn_issues(r)] == ["m_bot"]          # 시험 도면은 중앙 하부를 6개만 그림
+
+
+def test_floor_from_name():
+    assert [M.floor_from_name(n) for n in ("-3G1A", "1G2", "RG1", "-2C2", "C1", "B1G1")] == ["B3", "1F", "RF", "B2", "", "B1"]
 
 
 if __name__ == "__main__":

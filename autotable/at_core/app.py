@@ -87,8 +87,10 @@ class AutoTableApp(tk.Toplevel):
         tbtn("열기", self.open)
         tbtn("저장", self.save)
         sep()
+        tbtn("도면 인식", self.recognize_drawing, primary=True)
         self.b_imp = tbtn("가져오기 ▾", lambda: self._menu(self.b_imp, [
-            ("CAD 일람표 (DXF)…", self.import_dxf), ("MIDAS Gen (MGT · txt)…", lambda: self.import_table("midas")),
+            ("도면 열어 영역 지정 · 인식 (DXF · PDF · 사진)…", self.recognize_drawing), None,
+            ("CAD 일람표 바로 가져오기 (DXF 전체 자동)…", self.import_dxf), ("MIDAS Gen (MGT · txt)…", lambda: self.import_table("midas")),
             ("엑셀 (xlsx)…", lambda: self.import_table("excel")), ("TXT / CSV…", lambda: self.import_table("txt")),
             None, ("PDF…", self.import_pdf), ("사진 (jpg·png)…", self.import_photo)]), primary=True)
         self.b_exp = tbtn("내보내기 ▾", lambda: self._menu(self.b_exp, [
@@ -137,6 +139,7 @@ class AutoTableApp(tk.Toplevel):
         mid = tk.Frame(body, bg=T.PANEL)
         mid.pack(side="left", fill="both", expand=True)
         self.grid_ = SheetGrid(mid, on_change=self._changed, on_select=self._selected, on_status=self.status,
+                               on_action=self.analyze_row,
                                get_prefix=lambda: self.pfx.get(), extra_menu=self._grid_menu)
         self.grid_.pack(fill="both", expand=True)
 
@@ -324,6 +327,131 @@ class AutoTableApp(tk.Toplevel):
         self._reload()
         self.status(f"가져왔습니다: {', '.join(M.TYPES[t]['title'] + ' ' + str(len(res[t])) + '개' for t in dlg['types'])}")
         return True
+
+    # ═════════════════════════════════════════════════════════════
+    #  도면 인식 (영역 지정) · 부재별 분석
+    # ═════════════════════════════════════════════════════════════
+    def _get_drawing(self, path, page=0):
+        from .drawing import Drawing
+        cache = self.__dict__.setdefault("_drawings", {})
+        key = (os.path.abspath(path), page)
+        if key not in cache:
+            cache[key] = D.run_task(self, "도면 여는 중…", lambda log: Drawing.load(path, page, log))
+        return cache[key]
+
+    def _dwg_entry(self, path, page=0):
+        lst = self.project.meta.setdefault("drawings", [])
+        ap = os.path.abspath(path)
+        for d in lst:
+            if os.path.abspath(d.get("path", "")) == ap and int(d.get("page", 0)) == page:
+                return d
+        d = {"path": ap, "page": page, "regions": []}
+        lst.append(d)
+        return d
+
+    def _ask_drawing(self, title="일람표 도면 열기"):
+        p = filedialog.askopenfilename(parent=self, title=title, filetypes=[
+            ("도면", "*.dxf *.pdf *.jpg *.jpeg *.png *.bmp *.tif *.tiff"), ("DXF", "*.dxf"), ("PDF", "*.pdf"),
+            ("그림", "*.jpg *.jpeg *.png *.bmp *.tif *.tiff"), ("모든 파일", "*.*")])
+        if not p:
+            return None, 0
+        page = 0
+        if p.lower().endswith(".pdf"):
+            from . import image_io as IO
+            try:
+                n = IO.pdf_pages(p)
+            except Exception as e:                # noqa: BLE001
+                messagebox.showerror(APP_TITLE, f"PDF 를 열 수 없습니다.\n{e}", parent=self)
+                return None, 0
+            if n > 1:
+                from tkinter import simpledialog
+                v = simpledialog.askinteger(APP_TITLE, f"몇 쪽을 열까요? (1~{n})", parent=self, minvalue=1, maxvalue=n,
+                                            initialvalue=1)
+                if not v:
+                    return None, 0
+                page = v - 1
+        return p, page
+
+    def recognize_drawing(self, path=None, page=0):
+        """도면을 열어 보·기둥·벽·슬래브 인식 영역을 드래그로 지정 → 영역 안에서만 인식 → 표에 넣기."""
+        self.grid_.commit()
+        if not path:
+            path, page = self._ask_drawing()
+            if not path:
+                return
+        try:
+            dr = self._get_drawing(path, page)
+        except Exception as e:                    # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"도면을 열지 못했습니다.\n{e}", parent=self)
+            return
+        ent = self._dwg_entry(path, page)
+        from .viewer import DrawingViewer
+
+        def on_regions(regs):
+            ent["regions"] = regs
+            self.dirty = True
+            self._refresh_side()
+
+        def on_apply(res, warn):
+            meta = dict(dr.meta) if dr.kind == "dxf" else None
+            return self._merge(res, warn, dr.path, meta)
+
+        DrawingViewer(self, dr, mode="regions", mtype=self.mtype, regions=ent.get("regions"), on_apply=on_apply,
+                      on_regions=on_regions)
+
+    def analyze_row(self, r):
+        """행의 [분석]: 인식했던 자리(없으면 부호를 찾은 자리)를 띄워, 드래그한 영역으로 그 부재만 다시 인식."""
+        from .dxf_read import parse_src
+        self.grid_.commit()
+        rows = self.project.rows[self.mtype]
+        if not (0 <= r < len(rows)):
+            return
+        row = rows[r]
+        src = parse_src(row.get("src", ""))
+        path, page, bbox = (src if src else (None, 0, None))
+        if path and not os.path.exists(path):
+            messagebox.showinfo(APP_TITLE, f"인식했던 도면 파일을 찾을 수 없습니다:\n{path}\n\n도면을 다시 골라 주세요.", parent=self)
+            path, bbox = None, None
+        if not path:
+            dl = [d for d in self.project.meta.get("drawings", []) if os.path.exists(d.get("path", ""))]
+            if dl:
+                path, page = dl[-1]["path"], int(dl[-1].get("page", 0))
+            else:
+                path, page = self._ask_drawing(f"'{row.get('name', '')}' 을(를) 찾을 도면")
+                if not path:
+                    return
+        try:
+            dr = self._get_drawing(path, page)
+        except Exception as e:                    # noqa: BLE001
+            messagebox.showerror(APP_TITLE, f"도면을 열지 못했습니다.\n{e}", parent=self)
+            return
+        self._dwg_entry(path, page)
+        mtype = self.mtype
+        from .viewer import DrawingViewer
+
+        def on_apply(new, warn):
+            if r >= len(self.project.rows[mtype]) or self.project.rows[mtype][r] is not row:
+                messagebox.showwarning(APP_TITLE, "표가 바뀌어 적용하지 못했습니다. 다시 [분석] 하세요.", parent=self)
+                return False
+            self.grid_._push_undo()
+            name = row.get("name", "")
+            for c in M.cols(mtype):
+                if c.key in new and c.key != "name" and (new.get(c.key) or c.kind in ("rebar", "stir", "spacing", "drawn")):
+                    row[c.key] = str(new.get(c.key) or "")
+            if not name:
+                row["name"] = new.get("name", "")
+            M.set_floor_if_empty(mtype, row)
+            self.dirty = True
+            self.grid_.redraw()
+            self.grid_._sync_editor()
+            self._refresh_side()
+            self._selected(r)
+            self.status(f"'{row.get('name')}' 을(를) 도면에서 다시 인식해 넣었습니다 (Ctrl+Z 로 되돌리기).")
+            return True
+
+        DrawingViewer(self, dr, mode="member", mtype=mtype,
+                      target={"name": row.get("name", ""), "bbox": bbox if (src and os.path.abspath(src[0]) == os.path.abspath(path)) else None},
+                      on_apply=on_apply)
 
     def import_dxf(self):
         p = filedialog.askopenfilename(parent=self, title="CAD 일람표 (DXF)", filetypes=[("DXF", "*.dxf"), ("모든 파일", "*.*")])

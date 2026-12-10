@@ -48,6 +48,7 @@ TYPES = {
         "title": "보", "en": "Beam", "icon": "▭",
         "cols": [
             Col("name", "부호", width=92, aliases=NAME_AL),
+            Col("floor", "층", width=64, aliases=FLOOR_AL),
             Col("b", "B", width=56, kind="num", default="400", aliases=("B", "BC", "BW", "폭", "WIDTH", "B(MM)")),
             Col("h", "H", width=56, kind="num", default="600", aliases=("H", "HC", "D", "깊이", "춤", "높이", "DEPTH", "H(MM)")),
             Col("slab", "슬래브", width=56, kind="num", default="150", aliases=("슬래브", "SLAB", "TS", "슬래브두께")),
@@ -64,6 +65,7 @@ TYPES = {
             Col("j_stir", "늑근", "내단부", kind="stir", aliases=("내단부늑근", "END-JSTIRRUP", "JSTIRRUP")),
             Col("note", "비고", width=130, aliases=NOTE_AL),
             Col("drawn", "그림 대조", width=230, kind="drawn"),
+            Col("src", "분석", width=64, kind="action"),
         ],
     },
     "column": {
@@ -81,6 +83,8 @@ TYPES = {
             Col("tie_x", "X방향", "보조대근", width=72, kind="rebar", aliases=("보조대근X", "X보조대근", "TIEX", "CROSSTIEX")),
             Col("tie_y", "Y방향", "보조대근", width=72, kind="rebar", aliases=("보조대근Y", "Y보조대근", "TIEY", "CROSSTIEY")),
             Col("note", "비고", width=120, aliases=NOTE_AL),
+            Col("drawn", "그림 대조", width=170, kind="drawn"),
+            Col("src", "분석", width=64, kind="action"),
         ],
     },
     "wall": {
@@ -94,6 +98,7 @@ TYPES = {
             Col("horz", "수평근", width=96, kind="spacing", aliases=("수평근", "수평철근", "HORZ", "HORIZONTAL", "H-BAR")),
             Col("end", "단부보강근", width=92, kind="rebar", aliases=("단부보강근", "단부근", "END", "BOUNDARY")),
             Col("note", "비고", width=130, aliases=NOTE_AL),
+            Col("src", "분석", width=64, kind="action"),
         ],
     },
     "slab": {
@@ -111,6 +116,7 @@ TYPES = {
             Col("y_be", "하부 단부", "장변방향", kind="spacing", aliases=("장변하부단부", "장변단부하부", "YBOTEND")),
             Col("y_bm", "하부 중앙", "장변방향", kind="spacing", aliases=("장변하부중앙", "장변중앙하부", "YBOTMID")),
             Col("note", "비고", width=120, aliases=NOTE_AL),
+            Col("src", "분석", width=64, kind="action"),
         ],
     },
 }
@@ -123,6 +129,11 @@ def cols(mtype):
 
 def col_keys(mtype):
     return [c.key for c in TYPES[mtype]["cols"]]
+
+
+def data_cols(mtype):
+    """출력·가져오기용 열 (그림 대조·분석 버튼 열 제외)."""
+    return [c for c in TYPES[mtype]["cols"] if c.kind not in ("drawn", "action")]
 
 
 def col_by_key(mtype, key):
@@ -164,6 +175,11 @@ def new_row(mtype, prev=None):
         r["name"] = next_name(prev.get("name", ""))
         return r
     return {c.key: c.default for c in cols(mtype)}
+
+
+def blank_row(mtype):
+    """가져오기·인식용 빈 행: 선택 칸(구분·형태·배근)만 기본값, 나머지(크기 등)는 비움 — 못 읽은 값이 기본값으로 둔갑하지 않게."""
+    return {c.key: (c.default if c.kind == "choice" else "") for c in cols(mtype)}
 
 
 def next_name(name):
@@ -473,7 +489,7 @@ _ZN = {"e_": "단부", "m_": "중앙부", "j_": "내단부"}
 _PN = {"top": "상부", "bot": "하부"}
 
 
-_DORDER = ["e_top", "e_bot", "m_top", "m_bot", "j_top", "j_bot"]
+_DORDER = ["e_top", "e_bot", "m_top", "m_bot", "j_top", "j_bot", "main"]
 
 
 def drawn_format(d):
@@ -483,13 +499,15 @@ def drawn_format(d):
 def drawn_parse(s):
     out = {}
     for part in (s or "").split(";"):
-        m = re.fullmatch(r"\s*([emj]_(?:top|bot))=(\d+)/(\d+)\s*", part)
+        m = re.fullmatch(r"\s*([emj]_(?:top|bot)|main)=(\d+)/(\d+)\s*", part)
         if m:
             out[m.group(1)] = (int(m.group(2)), int(m.group(3)))
     return out
 
 
 def _zone_label(row, key):
+    if key == "main":
+        return "주근"
     z = _ZN[key[:2]]
     if key.startswith("e_") and row.get("kind") == "전단면":
         z = "전단면"
@@ -540,3 +558,52 @@ def apply_drawn(row):
             if m:
                 row[key] = f"{n1}/{n2}-{m.group(2)}{m.group(3)}"
     return [f"{row.get('name')}: {t}" for _, t in drawn_issues(row)]
+
+
+
+# ═══════════════════════════════════════════════════════════════════
+#  층 (부호 앞 숫자 = 층)  — CAD Analysis schedlist 와 같은 규칙
+#    -1G1 / B1G1 = 지하1층,  1G1 / 1FG1 = 1층,  RG1 = 지붕층,  PHG1 = 옥탑,  G1 = 층 표시 없음
+# ═══════════════════════════════════════════════════════════════════
+_FLOOR_PFX = re.compile(r"^(?P<st>-\s?\d{1,2}|B\d{1,2}F?|\d{1,2}F?|PH\d?|R)(?=[A-Z]{1,3}\d)")
+
+
+def floor_from_name(name):
+    """'-3G1A' → 'B3', '1G2' → '1F', 'RG1' → 'RF', 'PH1C1' → 'PH1', 'G1' → ''."""
+    t = re.sub(r"\s+", "", (name or "").strip().upper())
+    m = _FLOOR_PFX.match(t)
+    if not m:
+        return ""
+    st = m.group("st").replace(" ", "")
+    if st == "R":
+        return "RF"
+    if st.startswith("PH"):
+        return st
+    mm = re.match(r"^(?:-|B)(\d{1,2})F?$", st)
+    if mm:
+        return f"B{int(mm.group(1))}"
+    mm = re.match(r"^(\d{1,2})F?$", st)
+    return f"{int(mm.group(1))}F" if mm else ""
+
+
+_FLOOR_TXT = re.compile(r"^\(?\s*(?:지하\s*\d{1,2}\s*층|지상\s*\d{1,2}\s*층|\d{1,2}\s*층|B\d{1,2}F?|-?\d{1,2}F|RF|PH\d?|ROOF|지붕층?|옥탑층?"
+                        r"|(?:-?\d{1,2}|B\d{1,2}|RF|R)F?\s*[~∼-]\s*(?:-?\d{1,2}|B\d{1,2}|RF|R|PH\d?)F?(?:\s*층)?)\s*\)?$", re.I)
+
+
+def is_floor_text(t):
+    """'지하 2층', '3~RF', '(-1~5F)', 'B2', '3F' … 층 표시 글자인지."""
+    s = (t or "").strip()
+    return bool(s) and bool(_FLOOR_TXT.match(s)) and not re.fullmatch(r"\d{1,2}", s)
+
+
+def clean_floor(t):
+    """괄호·공백 정리: '( -1~5F)' → '-1~5F', '지하 2층' → '지하2층'."""
+    s = (t or "").strip().strip("()[] ").replace(" ", "")
+    return s.replace("∼", "~")
+
+
+def set_floor_if_empty(mtype, row):
+    if "floor" in col_keys(mtype) and not (row.get("floor") or "").strip():
+        f = floor_from_name(row.get("name", ""))
+        if f:
+            row["floor"] = f

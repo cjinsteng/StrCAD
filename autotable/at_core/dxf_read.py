@@ -8,6 +8,7 @@ dxf_read.py — CAD(DXF) 일람표 가져오기
 from __future__ import annotations
 
 import math
+import os
 import re
 import statistics
 
@@ -85,6 +86,12 @@ def collect(doc, log=print):
             try:
                 v = e.get_measurement()
                 v = float(v) if not hasattr(v, "x") else None
+                if v:                                   # 치수 축척(DIMLFAC): 줄여 그린 단면도 실제 값으로
+                    try:
+                        f = float(e.override().get("dimlfac", 1.0) or 1.0)
+                    except Exception:         # noqa: BLE001
+                        f = 1.0
+                    v *= f if f > 0 else 1.0
             except Exception:                 # noqa: BLE001
                 v = None
             ov = (e.dxf.get("text", "") or "").strip()
@@ -247,13 +254,10 @@ def read_meta(doc, form, items):
     return meta
 
 
-def import_dxf(path, want="auto", log=print):
-    """→ (rows_by_type, warnings, meta)"""
-    doc = read_dxf(path)
-    items, dims, segs, forms, bars = collect(doc, log)
-    log(f"글자 {len(items)}개, 치수 {len(dims)}개 읽음")
-    res, warn = parse_any(items, dims, want, log)
-    for r in res.get("beam", []):
+def beam_post(rows, segs, bars):
+    """보 행 마무리: 단면선 → 슬래브 두께, 철근 그림 → 1단/2단 (그림 대조). → 경고 목록"""
+    warn = []
+    for r in rows:
         cells = r.pop("_cells", [])
         r.pop("_pos", None)
         drawn = {}
@@ -274,6 +278,41 @@ def import_dxf(path, want="auto", log=print):
                 if t:
                     r["slab"] = t
                     break
+    return warn
+
+
+def set_src(r, path, page=0, bbox=None):
+    """행에 인식한 자리(파일·쪽·범위) 기록 → '분석' 에서 그 자리를 띄움."""
+    import json
+    b = bbox or r.pop("_bbox", None)
+    r.pop("_bbox", None)
+    if b and path:
+        r["src"] = json.dumps({"f": os.path.abspath(path), "p": page, "b": [round(v, 2) for v in b]},
+                              ensure_ascii=False)
+
+
+def parse_src(s):
+    import json
+    try:
+        d = json.loads(s or "")
+        b = d.get("b")
+        if b and len(b) == 4:
+            return d.get("f", ""), int(d.get("p", 0) or 0), tuple(float(v) for v in b)
+    except Exception:                         # noqa: BLE001
+        pass
+    return None
+
+
+def import_dxf(path, want="auto", log=print):
+    """→ (rows_by_type, warnings, meta)"""
+    doc = read_dxf(path)
+    items, dims, segs, forms, bars = collect(doc, log)
+    log(f"글자 {len(items)}개, 치수 {len(dims)}개 읽음")
+    res, warn = parse_any(items, dims, want, log)
+    warn += beam_post(res.get("beam", []), segs, bars)
+    for rows in res.values():
+        for r in rows:
+            set_src(r, path)
     form = find_form(doc, forms)
     meta = read_meta(doc, form, items)
     meta["form"] = form

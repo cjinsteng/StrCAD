@@ -806,7 +806,7 @@ def _selftest(out):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "autotable"))
-        for m in ("auto_table", "at_core.app", "at_core.dxf_read", "at_core.dxf_write", "at_core.table_io", "at_core.image_io", "at_core.design", "openpyxl"):
+        for m in ("auto_table", "at_core.app", "at_core.dxf_read", "at_core.dxf_write", "at_core.table_io", "at_core.image_io", "at_core.design", "at_core.drawing", "at_core.viewer", "at_core.recognize", "openpyxl"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
         try:

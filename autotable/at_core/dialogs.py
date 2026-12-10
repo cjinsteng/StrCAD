@@ -159,7 +159,7 @@ class ImportResult(_Modal):
             f = tk.Frame(nb, bg=T.PANEL)
             nb.add(f, text=f" {M.TYPES[t]['title']}  {len(rows)}개 ")
             self.use[t] = tk.BooleanVar(value=True)
-            cs = [c for c in M.cols(t) if c.key != "note"]
+            cs = [c for c in M.cols(t) if c.key != "note" and c.kind != "action"]
             tv = ttk.Treeview(f, columns=[c.key for c in cs], show="headings", height=14)
             for c in cs:
                 tv.heading(c.key, text=c.full_title)
@@ -298,7 +298,7 @@ class MappingDialog(_Modal):
             w.destroy()
         self.vars = {}
         labels = self._labels()
-        targets = [(c.key, c.full_title) for c in M.cols(self._t())]
+        targets = [(c.key, c.full_title) for c in M.data_cols(self._t())]
         if self.long.get() and self._t() == "beam":
             targets = [(k, t) for k, t in targets if not k[:2] in ("e_", "m_", "j_") and k != "kind"]
             targets += [("@loc", "위치(I/M/J)"), ("@top", "상부근"), ("@bot", "하부근"), ("@stir", "늑근")]
@@ -467,6 +467,11 @@ HELP = """키 조작 (엑셀과 같음)
   Ctrl+ +  /  -    행 삽입 / 선택 행 삭제        Alt+↑ / ↓   행 옮기기
   F4               선택 칸 강종 바꾸기 (D → HD → SHD → UHD → SD)
   마지막 '＋ 새 부재' 줄에 쓰면 윗 행을 이어받은 새 행이 생깁니다.
+
+도면 인식
+  · [도면 인식] → 보·기둥·벽·슬래브 고르고 도면 드래그 = 인식 영역 → [인식 시작] → [표에 넣기]
+  · 행 오른쪽 [분석] = 그 부재를 읽은 자리(없으면 부호 글자 자리)를 띄워, 드래그한 영역만 다시 인식
+  · 도면 창: 왼쪽 드래그 영역 · 오른쪽/가운데 드래그 이동 · 휠 확대 · F 전체 · Delete 영역 지우기
 
 빠르게 쓰기
   · 철근은 숫자만:  3-22 → 3-D22,   5/2-22 → 5/2-D22 (2단),   10@200 → D10@200
