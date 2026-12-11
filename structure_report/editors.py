@@ -39,6 +39,9 @@ class _Base(tk.Toplevel):
         if field.get("hint"):
             tk.Label(self, text=field["hint"], font=(FAM, 9), bg="#F4F6FA", fg=MUTED, anchor="w",
                      padx=14, pady=4).pack(fill="x")
+        if field.get("_basis"):
+            tk.Label(self, text="📌 작성 근거\n" + field["_basis"], font=(FAM, 9), bg="#FFF7E0", fg="#5B4A12",
+                     anchor="w", justify="left", padx=14, pady=6, wraplength=760).pack(fill="x", padx=8, pady=(4, 0))
         self.body = tk.Frame(self, bg="#F4F6FA")
         self.body.pack(fill="both", expand=True, padx=12, pady=6)
         bar = tk.Frame(self, bg="#F4F6FA")
@@ -475,13 +478,58 @@ class ApplyDialog(tk.Toplevel):
         for i, pr in enumerate(self.props):
             if not self.chk.get(i):
                 continue
-            fk = self.full_key(pid, pr.key)
-            if pr.mode == "add":
-                cur = list(self.p.get(fk) or [])
-                cur += [x for x in pr.value if x not in cur]
-                self.p.set(fk, cur)
-            else:
-                self.p.set(fk, pr.value)
+            self.p.apply(pid, pr)
             n += 1
         self.result = n
         self.destroy()
+
+
+class MidasSettingsDialog(tk.Toplevel):
+    """Midas Gen NX API 설정 — Base URL · MAPI-Key (이 PC 사용자 설정에만 저장)"""
+    def __init__(self, parent):
+        super().__init__(parent)
+        from . import midas_api as M
+        self.M = M
+        s = M.load_settings()
+        self.title("Midas API 설정")
+        self.transient(parent)
+        self.configure(bg="#F4F6FA")
+        top = tk.Frame(self, bg=NAVY)
+        top.pack(fill="x")
+        tk.Label(top, text="Midas Gen NX API", font=(FAM, 12, "bold"), bg=NAVY, fg="white", padx=14, pady=8).pack(side="left")
+        tk.Label(self, text="Midas Gen NX 의 [Apps > API Settings] 창에 있는 Base URL 과 MAPI-Key 를 복사해 넣으세요.\n"
+                            "키는 이 PC 의 사용자 설정에만 저장되고 프로젝트 파일 · 저장소에는 들어가지 않습니다.\n"
+                            "읽을 때 Midas Gen NX 가 켜져 있고 API 상태가 Connected 여야 합니다.",
+                 justify="left", bg="#F4F6FA", fg=MUTED, font=(FAM, 9), padx=14, pady=6).pack(fill="x")
+        g = tk.Frame(self, bg="#F4F6FA")
+        g.pack(fill="x", padx=14)
+        tk.Label(g, text="Base URL", bg="#F4F6FA").grid(row=0, column=0, sticky="w", pady=3)
+        tk.Label(g, text="MAPI-Key", bg="#F4F6FA").grid(row=1, column=0, sticky="w", pady=3)
+        self.url = tk.StringVar(value=s["base_url"])
+        self.key = tk.StringVar(value=s["key"])
+        tk.Entry(g, textvariable=self.url, width=60).grid(row=0, column=1, padx=6)
+        self.ke = tk.Entry(g, textvariable=self.key, width=60, show="•")
+        self.ke.grid(row=1, column=1, padx=6)
+        self.showv = tk.BooleanVar(value=False)
+        tk.Checkbutton(g, text="보기", variable=self.showv, bg="#F4F6FA",
+                       command=lambda: self.ke.config(show="" if self.showv.get() else "•")).grid(row=1, column=2)
+        self.st = tk.Label(self, text="", bg="#F4F6FA", fg=NAVY, anchor="w", padx=14)
+        self.st.pack(fill="x", pady=4)
+        bar = tk.Frame(self, bg="#F4F6FA")
+        bar.pack(fill="x", padx=14, pady=(0, 12))
+        tk.Button(bar, text="연결 확인", relief="flat", command=self._test).pack(side="left")
+        tk.Button(bar, text="저장", width=10, bg=ORANGE, fg="white", relief="flat", font=(FAM, 10, "bold"),
+                  command=self._save).pack(side="right")
+        tk.Button(bar, text="닫기", relief="flat", width=8, command=self.destroy).pack(side="right", padx=6)
+        self.grab_set()
+
+    def _test(self):
+        try:
+            n = self.M.Client(self.url.get(), self.key.get(), timeout=8).ping()
+            self.st.config(text=f"연결됨 — 열린 모델의 층 {n}개", fg="#15803D")
+        except Exception as e:  # noqa: BLE001
+            self.st.config(text=f"연결 안 됨: {e}", fg="#B91C1C")
+
+    def _save(self):
+        p = self.M.save_settings(self.url.get(), self.key.get())
+        self.st.config(text=f"저장했습니다 ({p})", fg="#15803D")

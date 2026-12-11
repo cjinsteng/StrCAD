@@ -579,6 +579,14 @@ def analyze(sources, asset_dir=None, log=None):
                         img = save_png(pngs[0], os.path.join(asset_dir, os.path.splitext(name)[0] + "_평면.png"))
                         props.append(Proposal(key, [img], f, "Midas 파일에 저장된 평면 그림", mode="add"))
                     msgs.append(f"{name}: 저장된 평면 그림 {'있음' if pngs else '없음'}")
+                elif low.endswith(".pdf") and (kind == "ref" or (kind != "drawing" and _ref_mod().looks_like_report(f))):
+                    p, m = _ref_mod().analyze(f, log)
+                    props += [_prio(x, 5) for x in p]
+                    msgs += m
+                elif low.endswith(".pdf") and (kind == "drawing" or _dw_mod().is_structural(f)):
+                    p, m = _dw_mod().analyze(f, asset_dir, log)
+                    props += [_prio(x, 1) for x in p]
+                    msgs += m
                 elif low.endswith(".pdf") or low.endswith(IMG_EXT):
                     key = attach_target(f)
                     if kind == "overview" and low.endswith(".pdf"):
@@ -595,4 +603,31 @@ def analyze(sources, asset_dir=None, log=None):
                     msgs.append(f"{name}: 아직 읽지 못하는 형식입니다")
             except Exception as e:  # noqa: BLE001
                 msgs.append(f"{name}: 읽기 실패 ({e})")
-    return props, msgs
+    return _dedupe(props), msgs
+
+
+def _prio(p, n):
+    p.prio = n
+    return p
+
+
+def _dedupe(props):
+    """같은 칸에 값이 여럿이면 믿을 만한 자료 하나만 (도면 > Midas·개요 > 참고 계산서). 첨부(add)는 모두"""
+    best = {}
+    for i, p in enumerate(props):
+        if p.mode == "add":
+            continue
+        k = p.key
+        if k not in best or getattr(p, "prio", 3) < getattr(props[best[k]], "prio", 3):
+            best[k] = i
+    return [p for i, p in enumerate(props) if p.mode == "add" or best.get(p.key) == i]
+
+
+def _ref_mod():
+    from . import reference
+    return reference
+
+
+def _dw_mod():
+    from . import drawings
+    return drawings
