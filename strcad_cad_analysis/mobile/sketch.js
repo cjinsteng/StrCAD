@@ -14,7 +14,24 @@ const SK = (() => {
   const KIND_NM = { beam: "보", column: "기둥", wall: "벽체", axis: "축", dim: "치수", text: "글자", free: "자유선", img: "그림" };
   const DEF = { tool: "member", mem: "beam", dbl: false, beamW: 400, colB: 500, colH: 500, colStep: 10, wallT: 200,
     autoName: true, ortho: true, snap: true, color: COLORS[0], memColor: "#2563eb", beamKind: "G", memOpen: false,
-    freeMode: "free", grid: false, gridStep: 1000, gridSnap: true, axisMode: "h", split: false };
+    freeMode: "free", grid: false, gridStep: 1000, gridSnap: true, axisMode: "h", split: false, hatch: "" };
+  // 채움 무늬 — 사각형·다각형·자유형 (기본 = 반투명 솔리드)
+  const HATCHES = [["", "■ 솔리드"], ["diag", "／ 사선"], ["rdiag", "＼ 역사선"], ["cross", "✕ 크로스"], ["horiz", "═ 가로"], ["vert", "‖ 세로"], ["dots", "⋯ 점"]];
+  const patCache = new Map();
+  function hatchPattern(ctx, kind, color) {        // 화면 기준 무늬 (확대해도 같은 간격)
+    const k = kind + color; if (patCache.has(k)) return patCache.get(k);
+    const c = document.createElement("canvas"), n = 12; c.width = c.height = n; const g = c.getContext("2d");
+    g.strokeStyle = color; g.fillStyle = color; g.lineWidth = 1.3; g.beginPath();
+    const ln = (a, b, c2, d) => { g.moveTo(a, b); g.lineTo(c2, d); };
+    if (kind === "diag" || kind === "cross") { ln(0, n, n, 0); ln(-n / 2, n / 2, n / 2, -n / 2); ln(n / 2, n * 1.5, n * 1.5, n / 2); }
+    if (kind === "rdiag" || kind === "cross") { ln(0, 0, n, n); ln(-n / 2, n / 2, n / 2, n * 1.5); ln(n / 2, -n / 2, n * 1.5, n / 2); }
+    if (kind === "horiz") ln(0, n / 2, n, n / 2);
+    if (kind === "vert") ln(n / 2, 0, n / 2, n);
+    g.stroke();
+    if (kind === "dots") { g.beginPath(); g.arc(n / 2, n / 2, 1.4, 0, 7); g.fill(); }
+    const pt = ctx.createPattern(c, "repeat"); patCache.set(k, pt); return pt;
+  }
+  const fillShape = () => ["rect", "poly", "ffill"].includes(st.freeMode);
   const st = Object.assign({ open: new Set(), openSub: new Set(), selSet: null, act: null, openAuto: null, list: [], op: null, cur: null, pend: null, undo: [], sel: null, snapMark: null, ghost: null }, DEF);
   try { Object.assign(st, JSON.parse(localStorage.getItem("skOpts") || "{}")); } catch (e) { /* ignore */ }
   st.op = null;
@@ -207,7 +224,8 @@ const SK = (() => {
     if (sk.kind === "beam") return `${sk.dbl ? "복선" : "단선"} B${Math.round(sk.w)}`;
     if (sk.kind === "dim") return `${Math.round(sk.val)} mm`;
     if (sk.kind === "axis") return "";
-    if (sk.kind === "free") return sk.fill ? `다각형 ${sk.pts.length / 2}점` : sk.pts.length === 4 ? "직선" : `곡선 ${sk.pts.length / 2}점`;
+    if (sk.kind === "free") return sk.fill ? `${freeName(sk)}${sk.hatch ? " " + (HATCHES.find((h) => h[0] === sk.hatch) || ["", ""])[1].split(" ")[1] : ""} ${sk.pts.length / 2}점`
+      : sk.pts.length === 4 ? "직선" : `곡선 ${sk.pts.length / 2}점`;
     return "";
   }
   const preOf = (sk) => (sk.kind === "beam" && sk.bk === "B" ? "B" : PREFIX[sk.kind]);     // 보는 B1~, 거더는 G1~
@@ -336,9 +354,14 @@ const SK = (() => {
     setTimeout(() => hint(""), 1400);
   }
   // ---- 연속직선 · 다각형: 눌러서 점을 찍고 '완료' (끌면 화면 이동)
+  function freeName(sk) {                          // 채운 자유선 이름: 사각형 · 자유형 · 다각형
+    if (!sk.fill) return sk.pts.length === 4 ? "직선" : "자유선";
+    if (sk.shape === "rect" || (sk.pts.length === 10 && sk.pts[0] === sk.pts[8] && sk.pts[1] === sk.pts[9] && (sk.pts[1] === sk.pts[3] || sk.pts[0] === sk.pts[2]))) return "사각형";
+    return sk.shape === "ffill" ? "자유형" : "다각형";
+  }
   function tapDraft() { return st.tool === "free" && (st.freeMode === "pline" || st.freeMode === "poly"); }
   function draftTap(x, y) {
-    const d = st.draft || (st.draft = { kind: "free", color: colorFor("free"), pts: [], fill: st.freeMode === "poly" });
+    const d = st.draft || (st.draft = Object.assign({ kind: "free", color: colorFor("free"), pts: [], fill: st.freeMode === "poly" }, st.freeMode === "poly" && st.hatch ? { hatch: st.hatch } : {}));
     let q = d.pts.length ? endPoint(d.pts[d.pts.length - 2], d.pts[d.pts.length - 1], x, y) : startPoint(x, y);
     st.snapMark = null;
     if (d.fill && d.pts.length >= 6 && Math.hypot(q[0] - d.pts[0], q[1] - d.pts[1]) * S.view.s < 14) { draftFinish(); return; }   // 첫 점 다시 누르면 닫기
@@ -382,6 +405,7 @@ const SK = (() => {
     if (kind === "beam") st.cur.bk = st.beamKind === "B" ? "B" : "G";          // 거더(G) · 보(B) — 자동네임 기호
     if (straight) st.cur.straight = true;
     if (kind === "free" && st.freeMode === "rect") { const q = startPoint(p.x, p.y); st.cur.rect = true; st.cur.pts = [q[0], q[1], q[0], q[1], q[0], q[1], q[0], q[1], q[0], q[1]]; }
+    if (kind === "free" && fillShape()) { st.cur.fill = true; st.cur.shape = st.freeMode === "rect" ? "rect" : "ffill"; if (st.hatch) st.cur.hatch = st.hatch; }
     if (kind === "axis" && st.axisMode !== "free") { st.cur.pts = axisSpan(s[0], s[1]); st.cur.span = true; }
   }
   function updDraw(x, y) {
@@ -411,6 +435,11 @@ const SK = (() => {
     if (c.kind === "free" && c.straight) {        // 직선 — 자유선 2점으로 저장 (PC·DXF 그대로 호환)
       delete c.straight;
       if (L * S.view.s < 6) { hint("끌어서 직선을 그리세요"); setTimeout(() => hint(""), 1200); return; }
+      add(c); return;
+    }
+    if (c.kind === "free" && c.shape === "ffill") {   // 자유형 = 자유선처럼 그리고 안을 채움 (닫힘)
+      c.pts = c.pts.slice(2);
+      if (c.pts.length < 6) { hint("끌어서 영역을 그리세요 (자유형 = 안이 채워짐)"); setTimeout(() => hint(""), 1400); return; }
       add(c); return;
     }
     if (c.kind === "free") { if (c.pts.length < 6) c.pts.push(c.pts[0] + 1 / S.view.s, c.pts[1]); c.pts = c.pts.slice(2); add(c); return; }
@@ -554,7 +583,7 @@ const SK = (() => {
         if (sk0) { const prev = clone(sk0); sk0.text = t; modify(sk0, prev); }
         else add({ kind: "text", color: st.color, pts: [Math.round(at[0]), Math.round(at[1])], text: t }); };
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(); });
-      b.append(el("h3", {}, sk0 ? "글자 고치기" : "글자 넣기"), inp,
+      b.append(el("h3", {}, sk0 ? "글자 고치기" : "글자 넣기"), el("div", { class: "inrow" }, inp, window.penBtn ? window.penBtn(inp, "✍ 펜글씨") : ""),
         el("div", { class: "sk-presets" }, TEXT_PRESETS.map((t) => el("button", { onclick: () => { inp.value = inp.value ? inp.value + " " + t : t; inp.focus(); } }, t))),
         sk0 ? "" : el("button", { class: "bigbtn", onclick: () => { $("#modal").classList.remove("show"); drawImgAt(at); } }, "✍ 스케치해서 넣기", el("small", {}, " — 그림으로 (크기·회전 가능)")),
         el("div", { class: "btns" }, sk0 ? el("button", { class: "b danger", onclick: () => { $("#modal").classList.remove("show"); remove(sk0); } }, "삭제") : "",
@@ -873,7 +902,12 @@ const SK = (() => {
     } else if (sk.kind === "free") {
       const path = () => { ctx.beginPath(); for (let i = 0; i < p.length; i += 2) { const v = scr(p[i], p[i + 1]); i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]); } if (sk.fill) ctx.closePath(); };
       halo(() => { path(); ctx.stroke(); });
-      if (sk.fill) { path(); ctx.globalAlpha = 0.28; ctx.fill(); ctx.globalAlpha = 1; }      // 다각형: 안쪽 반투명 채움 (도면이 비쳐 보이게)
+      if (sk.fill) {                                // 사각형·다각형·자유형: 반투명 솔리드 (도면이 비쳐 보이게) / 해치 무늬
+        path();
+        if (sk.hatch) { const fs0 = ctx.fillStyle; ctx.fillStyle = hatchPattern(ctx, sk.hatch, col); ctx.globalAlpha = 0.85; ctx.fill(); ctx.fillStyle = fs0; }
+        else { ctx.globalAlpha = 0.28; ctx.fill(); }
+        ctx.globalAlpha = 1;
+      }
       ctx.lineWidth = sk.fill ? 2 : 3; path(); ctx.stroke();
     } else if (sk.kind === "axis") {
       const a = scr(p[0], p[1]), b = scr(p[2], p[3]), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -1289,7 +1323,7 @@ const SK = (() => {
     if (st.op === "erase") return "지울 스케치를 누르세요";
     return { member: { beam: `끌어서 ${st.beamKind === "B" ? "보" : "거더"} 그리기 (${st.dbl ? "복선" : "단선"} B${st.beamW})`, column: `누르면 ${st.colB}×${st.colH} 기둥 · 끌면 ${st.colStep}단위 크기`,
       wall: `끌어서 벽 그리기 (두께 ${st.wallT})` }[st.mem],
-      axis: st.axisMode === "free" ? "끌어서 축선 → 이름 · 꾹 누르면 간격·평행 복사" : `누르면 도면 전체 ${st.axisMode === "v" ? "세로" : "가로"} 축 → 이름 · 꾹 누르면 간격·평행 복사`, free: st.freeMode === "line" ? "끌어서 직선 그리기 (직교·스냅 적용)" : "자유롭게 그리기", dim: "끌어서 거리 재기 · 치수를 누르면 수정/축척 맞추기",
+      axis: st.axisMode === "free" ? "끌어서 축선 → 이름 · 꾹 누르면 간격·평행 복사" : `누르면 도면 전체 ${st.axisMode === "v" ? "세로" : "가로"} 축 → 이름 · 꾹 누르면 간격·평행 복사`, free: st.freeMode === "line" ? "끌어서 직선 그리기 (직교·스냅 적용)" : st.freeMode === "rect" ? "끌어서 사각형 (안 채움 · ▦ 무늬)" : st.freeMode === "poly" ? "눌러서 점 찍기 → 완료 (안 채움 · ▦ 무늬)" : st.freeMode === "ffill" ? "자유선처럼 그리면 안이 채워짐 (▦ 무늬)" : "자유롭게 그리기", dim: "끌어서 거리 재기 · 치수를 누르면 수정/축척 맞추기",
       text: "글자 넣을 곳을 누르세요" }[st.tool];
   }
   function chip(text, on, fn, cls = "") { return el("button", { class: (on ? "on " : "") + cls, onclick: fn }, text); }
@@ -1316,8 +1350,19 @@ const SK = (() => {
     }
     if (st.tool === "free") {
       const fm = (m) => () => { st.draft = null; set("freeMode", m); draw(); };
-      box.append(chip("〰 자유선", !["line", "pline", "rect", "poly"].includes(st.freeMode), fm("free")), chip("╱ 직선", st.freeMode === "line", fm("line")),
-        chip("⟋ 연속직선", st.freeMode === "pline", fm("pline")), chip("▭ 사각형", st.freeMode === "rect", fm("rect")), chip("⬠ 다각형", st.freeMode === "poly", fm("poly")));
+      if (st.freeMode === "pline") st.freeMode = "free";            // 연속직선은 뺌 (예전 기록은 그대로 보임)
+      box.append(chip("〰 자유선", !["line", "rect", "poly", "ffill"].includes(st.freeMode), fm("free")), chip("╱ 직선", st.freeMode === "line", fm("line")),
+        chip("▭ 사각형", st.freeMode === "rect", fm("rect")), chip("⬠ 다각형", st.freeMode === "poly", fm("poly")), chip("◌ 자유형", st.freeMode === "ffill", fm("ffill")));
+      if (fillShape()) {                            // 채움 무늬 고르기 (기본 반투명 솔리드)
+        const h = HATCHES.find((x) => x[0] === (st.hatch || "")) || HATCHES[0];
+        box.append(chip(`▦ ${h[1]}`, !!st.hatch, () => sheet((b) => {
+          b.append(el("h3", {}, "채움 무늬 — 사각형·다각형·자유형"), el("div", { class: "grid hatch-grid" }, HATCHES.map(([k, t]) => {
+            const cv = el("canvas", { width: "56", height: "36" }), g = cv.getContext("2d");
+            g.strokeStyle = st.color; g.strokeRect(1, 1, 54, 34); g.fillStyle = k ? hatchPattern(g, k, st.color) : st.color; g.globalAlpha = k ? 1 : 0.28; g.fillRect(1, 1, 54, 34);
+            return el("button", { class: "opt" + ((st.hatch || "") === k ? " on" : ""), onclick: () => { $("#modal").classList.remove("show"); set("hatch", k); } }, cv, el("small", {}, t));
+          })), el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => $("#modal").classList.remove("show") }, "닫기")));
+        }), "val"));
+      }
       if (tapDraft() && st.draft) {
         const n = st.draft.pts.length / 2;
         box.append(el("button", { class: "on", onclick: draftFinish }, `✔ 완료${n ? ` (${n}점)` : ""}`),
@@ -1466,7 +1511,7 @@ const SK = (() => {
   function clearSel() { if (st.sel || st.selSet) { st.sel = null; st.selSet = null; draw(); } }
   function addAxis(text, pts) { return add({ kind: "axis", color: colorFor("axis"), text, pts, pdfax: 1 }); }      // PDF 축 인식 (다시 인식할 때 지울 표시)
   function selectSet(uids) { st.sel = null; st.selSet = uids && uids.length ? new Set(uids) : null; draw(); }     // 목록 단면 → 도면에 같은 부재 모두 표시
-  return { addAxis, colorOf, pcHidden, setPcHidden, selectSet, get selSet() { return st.selSet; }, editItem, remove, mineSk, sizeText, KIND_NM, colKey, preOf, useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, renderList, dimAt, calibrateWith, snapPoint,
+  return { freeName, addAxis, colorOf, pcHidden, setPcHidden, selectSet, get selSet() { return st.selSet; }, editItem, remove, mineSk, sizeText, KIND_NM, colKey, preOf, useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, renderList, dimAt, calibrateWith, snapPoint,
     get list() { return st.list; }, get busy() { return !!(st.pend || st.cur); }, COLORS };
 })();
 window.SK = SK;

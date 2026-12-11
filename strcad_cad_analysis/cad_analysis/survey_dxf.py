@@ -14,6 +14,9 @@ from . import survey as SV
 COLOR_NAME = {"#e11d48": "RED", "#f28c28": "ORANGE", "#eab308": "YELLOW", "#16a34a": "GREEN", "#2563eb": "BLUE",
               "#7c3aed": "PURPLE", "#111827": "BLACK", "#ec4899": "PINK"}
 COLOR_ACI = {"RED": 1, "ORANGE": 30, "YELLOW": 2, "GREEN": 3, "BLUE": 5, "PURPLE": 190, "BLACK": 7, "PINK": 221}
+# 휴대폰 해치 무늬 → DXF 표준 무늬 (이름, 글자 높이 배수, 각도)
+HATCH_PAT = {"diag": ("ANSI31", 0.06, 0), "rdiag": ("ANSI31", 0.06, 90), "cross": ("ANSI37", 0.06, 0),
+             "horiz": ("LINE", 0.06, 0), "vert": ("LINE", 0.06, 90), "dots": ("DOTS", 0.06, 0)}
 SK_KIND = {"beam": "BEAM", "column": "COLUMN", "wall": "WALL", "axis": "AXIS", "free": "FREE", "dim": "DIM", "text": "TEXT"}
 SV_CODE = {"부재검측": "SEC", "균열검토": "CRACK", "하중조사": "LOAD", "기타": "ETC"}
 
@@ -217,7 +220,23 @@ def export(path, res, P, include_base=True):
                 msp.add_circle(c, R, dxfattribs=Lb2)
                 text(Lb2, c, H, sk.get("text", ""))
         elif kind == "free":
-            msp.add_lwpolyline([(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)], dxfattribs=L)
+            pts = [(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)]
+            msp.add_lwpolyline(pts, dxfattribs=L, close=bool(sk.get("fill")))
+            if sk.get("fill") and len(pts) >= 3:          # 휴대폰 사각형·다각형·자유형 채움 → HATCH (솔리드 / 해치 무늬)
+                try:
+                    pat = HATCH_PAT.get(sk.get("hatch") or "", None)
+                    hh = msp.add_hatch(dxfattribs=L)
+                    hh.paths.add_polyline_path(pts, is_closed=True)
+                    if pat:
+                        hh.set_pattern_fill(pat[0], scale=max(H * pat[1], 1.0), angle=pat[2])
+                    else:
+                        hh.set_solid_fill(color=256)
+                        try:
+                            hh.transparency = 0.7
+                        except Exception:       # noqa: BLE001
+                            pass
+                except Exception:       # noqa: BLE001
+                    pass
         elif kind == "dim":
             msp.add_line(P0, P1, dxfattribs=L)
             ux, uy, k = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 0.4

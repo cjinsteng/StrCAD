@@ -2060,9 +2060,14 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                     val = sk.get("val") or math.hypot(p[2] - p[0], p[3] - p[1])
                     cv.create_text((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 9,
                                    text=f"{float(val):,.0f}", angle=ang, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
-                elif kind == "free" and len(p) >= 6 and sk.get("fill"):     # 휴대폰 다각형: 반투명 채움
-                    cv.create_polygon(*[c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])],
-                                      fill=col, stipple="gray25", outline=col, width=2, tags=tag)
+                elif kind == "free" and len(p) >= 6 and sk.get("fill"):     # 휴대폰 사각형·다각형·자유형: 채움 (솔리드 / 해치)
+                    spts = [c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])]
+                    if sk.get("hatch"):
+                        cv.create_polygon(*spts, fill="", outline=col, width=2, tags=tag)
+                        for seg in hatch_segments(spts, sk["hatch"]):
+                            cv.create_line(*seg, fill=col, width=1, tags=tag)
+                    else:
+                        cv.create_polygon(*spts, fill=col, stipple="gray25", outline=col, width=2, tags=tag)
                 elif kind == "free" and len(p) >= 4:
                     cv.create_line(*[c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])],
                                    fill=col, width=2.5, capstyle="round", joinstyle="round", smooth=True, tags=tag)
@@ -4949,3 +4954,40 @@ def open_window(master=None, path=None):
     if path:
         win.after(300, lambda: app.load_path(path))
     return app
+
+
+def hatch_segments(spts, kind, gap=9.0):
+    """화면 다각형(x, y, x, y …) 안을 채우는 해치 선분 — diag ／ · rdiag ＼ · cross ✕ · horiz ═ · vert ‖ · dots ·"""
+    pts = [(spts[i], spts[i + 1]) for i in range(0, len(spts) - 1, 2)]
+    if len(pts) < 3:
+        return []
+    angs = {"diag": [45], "rdiag": [135], "cross": [45, 135], "horiz": [0], "vert": [90], "dots": [0]}.get(kind, [45])
+    out = []
+    for ang in angs:
+        a = math.radians(ang)
+        ux, uy = math.cos(a), -math.sin(a)                 # 화면 y 는 아래로
+        nx, ny = -uy, ux
+        offs = [nx * x + ny * y for x, y in pts]
+        o = min(offs) + gap / 2
+        while o < max(offs):
+            xs = []
+            for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+                d1, d2 = nx * x1 + ny * y1 - o, nx * x2 + ny * y2 - o
+                if (d1 < 0) != (d2 < 0):
+                    t = d1 / (d1 - d2)
+                    xs.append((x1 + (x2 - x1) * t, y1 + (y2 - y1) * t))
+            xs.sort(key=lambda q: ux * q[0] + uy * q[1])
+            for q1, q2 in zip(xs[0::2], xs[1::2]):
+                if kind == "dots":
+                    L = math.hypot(q2[0] - q1[0], q2[1] - q1[1])
+                    k = gap / 2
+                    while k < L:
+                        cx, cy = q1[0] + ux * k, q1[1] + uy * k
+                        out.append((cx - 0.8, cy, cx + 0.8, cy))
+                        k += gap
+                else:
+                    out.append((q1[0], q1[1], q2[0], q2[1]))
+            o += gap
+            if len(out) > 4000:
+                return out
+    return out

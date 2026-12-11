@@ -306,7 +306,8 @@
             el("button", { class: "b edit", onclick: () => rebarGrid({ overlay: true, kind: kk, title: `철근 — ${e.code || e.name} (일람표)`,
               rebar: recog.map || toMap(recog, kk), size: { b: recog.b, h: recog.h },
               onDone: (rb, _ok, sz) => { recog.map = rb; recog.pos = fromMap(rb, kk); if (sz) { recog.b = sz.b; recog.h = sz.h; } recog.from = "edit"; paintRec(); } }) }, "수정"),
-            el("button", { class: "b ok", onclick: () => { if (applyRebar(e, recog)) { close(); $("#modal").classList.remove("show"); } } }, "배근에 입히기")));
+            el("button", { class: "b ok", onclick: () => { if (applyRebar(e, recog)) { saveSchedRebar(e, recog); close(); $("#modal").classList.remove("show");
+              if (S.edit && typeof saveEdit === "function") saveEdit(); } } }, "배근에 입히기")));
         recBox.scrollIntoView({ block: "nearest" });
       };
       const bFull = el("button", { class: "sv-full-b", title: "화면 가득 / 원래대로" }, "⤢");
@@ -393,6 +394,20 @@
   function split2(t) {                               // '4/2-HD22' → ['4-HD22', '2-HD22'] · '3-HD22+2-HD19' → 그대로
     const m = /^(\d+)\/(\d+)-([A-Z]*D\d{2})$/.exec(String(t || "").replace(/\s/g, "").toUpperCase());
     return m ? [`${m[1]}-${m[3]}`, `${m[2]}-${m[3]}`] : [String(t || "").replace(/\s/g, "").toUpperCase(), ""];
+  }
+  // 배근에 입히기 = 조사 완료 → 이 일람표 부재의 배근도 그것으로 저장 (휴대폰 일람표 · PC 로 들여오면 프로젝트 일람표)
+  function saveSchedRebar(e, recog) {
+    if (!recog || !(recog.pos || []).length) return;
+    const by = typeof inspector === "function" ? inspector() : "", at = new Date().toISOString();
+    e.pos = JSON.parse(JSON.stringify(recog.pos));
+    if (recog.b) e.b = Math.round(recog.b);
+    if (recog.h) e.h = Math.round(recog.h);
+    e.checked = { by, at };
+    let eds = []; try { eds = JSON.parse((S.meta && S.meta.sched_edits) || "[]"); } catch (er) { eds = []; }
+    eds = eds.filter((x) => !(x.op === "rebar" && x.code === e.code && String(x.story || "") === String(e.story || "")));
+    eds.push({ op: "rebar", code: e.code, name: e.name, story: e.story || "", pos: e.pos, b: e.b || null, h: e.h || null, by, at });
+    saveMeta("sched_edits", JSON.stringify(eds));
+    saveMeta("schedule", JSON.stringify(S.sched || []));
   }
   function toMap(recog, k) {                       // 인식 단면 → 철근 칸 (부재검측과 같은 키: 상부근|I단 …)
     const rb = {};

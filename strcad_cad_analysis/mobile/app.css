@@ -729,3 +729,20 @@ td.small { font-size: 11px; color: #475569; }
 .sv-sheet.sv-full { max-width: none !important; width: 100vw; max-height: 100vh; border-radius: 0; }
 .sv-grip { height: 18px; display: flex; align-items: center; justify-content: center; cursor: ns-resize; background: #1e293b; border-radius: 0 0 4px 4px; }
 .sv-grip span { width: 48px; height: 4px; border-radius: 2px; background: #94a3b8; display: block; }
+/* v2.59 채움 무늬 · 펜글씨 · 목록 범위 */
+.hatch-grid { grid-template-columns: repeat(4, 1fr); }
+.hatch-grid .opt { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; }
+.hatch-grid .opt.on { outline: 3px solid #f59e0b; }
+.ls-cnt { color: #64748b; margin-left: 4px; }
+.trtbl tr.other-sheet td { color: #475569; }
+.pen-btn { white-space: nowrap; }
+.pw-sheet { max-width: 920px; }
+.pw-out { min-height: 40px; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 18px; margin-bottom: 8px; background: #f8fafc; white-space: pre-wrap; }
+.pw-out.empty { color: #94a3b8; }
+.pw-cv { display: block; border: 2px solid #1e3a8a; border-radius: 10px; background: #fff; touch-action: none; }
+.pw-cands { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 2px; min-height: 36px; }
+.pw-c { border: 1px solid #94a3b8; background: #fff; border-radius: 18px; padding: 6px 14px; font-size: 17px; }
+.pw-c.top { background: var(--navy); color: #fff; border-color: var(--navy); }
+.pw-msg { color: #64748b; display: block; min-height: 16px; }
+.pw-sheet .btns { flex-wrap: wrap; gap: 6px; }
+.pw-sheet .btns .b { white-space: nowrap; }

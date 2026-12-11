@@ -664,6 +664,19 @@ def apply_sched_edits(project, edits, log=print):
     n = 0
     for ed in edits:
         new, op = ed.get("new"), ed.get("op")
+        if op == "rebar":                               # 휴대폰 캡쳐본 인식 › 배근에 입히기 = 현장 확인한 일람표 배근으로 저장
+            for es in sched.values():
+                for e in es:
+                    if e.get("code") == ed.get("code") and str(e.get("story") or "") == str(ed.get("story") or ""):
+                        if ed.get("pos") and e.get("pos") != ed["pos"]:
+                            e["pos"] = ed["pos"]
+                            n += 1
+                        if ed.get("b"):
+                            e["b"] = ed["b"]
+                        if ed.get("h"):
+                            e["h"] = ed["h"]
+                        e["checked"] = {"by": ed.get("by", ""), "at": ed.get("at", "")}
+            continue
         if not new or op not in ("copy", "move"):
             continue
         if any(e.get("code") == new for es in sched.values() for e in es):

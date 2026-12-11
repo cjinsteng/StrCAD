@@ -1745,11 +1745,82 @@ function overlay(build) {           // #modal 위에 겹치는 창 (균열 입�
   o.addEventListener("click", (e) => { if (e.target === o) close(); });
   build(body, close); return close;
 }
+// ---- 펜글씨 → 글자 (갤럭시 키보드 손글씨가 없는 태블릿에서도) ------------------------------------
+//   ① 브라우저 손글씨 인식(Handwriting Recognition API, 되는 기기만) ② Google 손글씨 인식(인터넷 필요)
+async function hwRecognize(strokes, W, H) {
+  if ("createHandwritingRecognizer" in navigator && window.HandwritingStroke) {
+    try {
+      const r = await navigator.createHandwritingRecognizer({ languages: ["ko"] }), d = r.startDrawing({ recognitionType: "text", inputType: "stylus" });
+      for (const s of strokes) { const hs = new HandwritingStroke(); s.x.forEach((x, i) => hs.addPoint({ x, y: s.y[i], t: s.t[i] })); d.addStroke(hs); }
+      const pr = await d.getPrediction(); d.clear(); r.finish && r.finish();
+      if (pr && pr.length) return pr.map((p) => p.text);
+    } catch (e) { /* 다음 방법 */ }
+  }
+  const body = { app_version: 0.4, api_level: "537.36", device: navigator.userAgent, input_type: 0, options: "enable_pre_space",
+    requests: [{ writing_guide: { writing_area_width: Math.round(W), writing_area_height: Math.round(H) }, pre_context: "", max_num_results: 8, max_completions: 0,
+      language: "ko", ink: strokes.map((s) => [s.x.map(Math.round), s.y.map(Math.round), s.t]) }] };
+  const url = "https://inputtools.google.com/request?ithl=ko&itsg=0&ime=handwriting&app=strcad";
+  let res;
+  try { res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+  catch (e) { res = await fetch(url, { method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify(body) }); }    // CORS 사전요청이 막히면 단순 요청으로
+  const j = await res.json();
+  if (j[0] !== "SUCCESS" || !j[1] || !j[1][0]) throw new Error("인식 실패");
+  return j[1][0][1] || [];
+}
+function penWrite(init, onDone, title) {           // 손글씨 창 — 쓰고 잠깐 멈추면 후보 → 눌러서 넣기 · [확인] = 글자로
+  overlay((b, close) => {
+    b.classList.add("pw-sheet");
+    let text = init || "", strokes = [], cur = null, t0 = 0, timer = null, busy = false;
+    const out = el("div", { class: "pw-out" }), cands = el("div", { class: "pw-cands" }), c = el("canvas", { class: "pw-cv" }), msg = el("small", { class: "pw-msg" }, "");
+    const paintOut = () => { out.textContent = text || " "; out.classList.toggle("empty", !text); };
+    const size = () => { const W = Math.min(b.clientWidth - 24, 900) || 320, H = Math.round(Math.min(260, Math.max(160, W * 0.38))), dpr = window.devicePixelRatio || 1;
+      c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px"; const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); return [W, H]; };
+    const paint = () => { const [W, H] = [c.clientWidth, c.clientHeight], g = c.getContext("2d"); g.clearRect(0, 0, W, H);
+      g.strokeStyle = "#cbd5e1"; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(10, H * 0.72); g.lineTo(W - 10, H * 0.72); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = "#0f172a"; g.lineWidth = 3; g.lineCap = "round"; g.lineJoin = "round";
+      for (const s of strokes.concat(cur ? [cur] : [])) { g.beginPath(); s.x.forEach((x, i) => (i ? g.lineTo(x, s.y[i]) : g.moveTo(x, s.y[i]))); g.stroke(); } };
+    const recog = async () => {
+      if (!strokes.length || busy) return; busy = true; msg.textContent = "인식 중…";
+      try { const L = await hwRecognize(strokes, c.clientWidth, c.clientHeight); cands.innerHTML = "";
+        L.slice(0, 8).forEach((w, i) => cands.append(el("button", { class: "pw-c" + (i ? "" : " top"), onclick: () => accept(w) }, w)));
+        msg.textContent = L.length ? "후보를 누르면 넣습니다 (이어서 쓰면 첫 후보가 들어감)" : "알아보지 못했습니다 — 다시 써 보세요"; }
+      catch (e) { msg.textContent = "인식 실패 — 인터넷 연결을 확인하세요 (갤럭시는 키보드 손글씨도 됩니다)"; }
+      busy = false;
+    };
+    const accept = (w) => { text += w; strokes = []; cands.innerHTML = ""; msg.textContent = ""; paintOut(); paint(); };
+    c.style.touchAction = "none";
+    c.addEventListener("pointerdown", (ev) => {
+      clearTimeout(timer);
+      const top = cands.querySelector(".pw-c.top");               // 후보가 떠 있는데 새로 쓰기 시작 = 첫 후보 넣고 이어 쓰기
+      if (top && strokes.length) accept(top.textContent);
+      c.setPointerCapture(ev.pointerId); if (!t0) t0 = Date.now(); cur = { x: [ev.offsetX], y: [ev.offsetY], t: [Date.now() - t0] };
+    });
+    c.addEventListener("pointermove", (ev) => { if (!cur) return; cur.x.push(ev.offsetX); cur.y.push(ev.offsetY); cur.t.push(Date.now() - t0); paint(); });
+    const up = () => { if (!cur) return; if (cur.x.length) strokes.push(cur); cur = null; paint(); clearTimeout(timer); timer = setTimeout(recog, 650); };
+    c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
+    const finish = () => { const top = cands.querySelector(".pw-c.top"); if (top && strokes.length) accept(top.textContent); close(); onDone(text); };
+    b.append(el("h3", {}, title || "✍ 펜글씨 → 글자"), out, c, cands, msg,
+      el("div", { class: "btns" },
+        el("button", { class: "b gray", onclick: () => { strokes.pop(); paint(); clearTimeout(timer); timer = setTimeout(recog, 300); } }, "↶ 획"),
+        el("button", { class: "b gray", onclick: () => { strokes = []; cands.innerHTML = ""; paint(); } }, "지우기"),
+        el("button", { class: "b gray", onclick: () => { const top = cands.querySelector(".pw-c.top"); if (top && strokes.length) accept(top.textContent); text += " "; paintOut(); } }, "␣ 띄어쓰기"),
+        el("button", { class: "b gray", onclick: () => { text = text.slice(0, -1); paintOut(); } }, "⌫"),
+        el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"), el("button", { class: "b ok", onclick: finish }, "확인")));
+    paintOut(); requestAnimationFrame(() => { size(); paint(); });
+  });
+}
+function penBtn(inp, label) {                      // 입력칸 옆 ✍ — 펜글씨로 쓴 글자를 그 칸 커서 자리에 넣음
+  return el("button", { type: "button", class: "b gray pen-btn", title: "펜글씨로 쓰기", onclick: (ev) => { ev.preventDefault(); ev.stopPropagation();
+    const a = inp.selectionStart != null ? inp.selectionStart : inp.value.length, z = inp.selectionEnd != null ? inp.selectionEnd : a;
+    penWrite("", (t) => { if (!t) return; inp.value = inp.value.slice(0, a) + t + inp.value.slice(z); inp.dispatchEvent(new Event("input", { bubbles: true })); inp.focus(); });
+  } }, label || "✍");
+}
+window.penBtn = penBtn; window.penWrite = penWrite;
 function typeNote(t, idx, after) {
   const cur = idx != null ? notesOf(t)[idx] : null;
   overlay((b, close) => {
     const ta = el("textarea", {}); ta.value = cur ? cur.text : "";
-    b.append(el("h3", {}, "추가사항 — 타이핑"), ta, el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
+    b.append(el("h3", {}, "추가사항 — 타이핑", penBtn(ta, "✍ 펜글씨")), ta, el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
       el("button", { class: "b ok", onclick: () => { const v = ta.value.trim(); t.notes = notesOf(t).slice();
         if (idx != null) { if (v) t.notes[idx] = { t: "text", text: v, d: today() }; else t.notes.splice(idx, 1); } else if (v) t.notes.push({ t: "text", text: v, d: today() });
         syncMemo(t); close(); after(); } }, "확인")));
@@ -1940,6 +2011,7 @@ function pick(key, opts = {}) {
       if (key !== "purpose" && key !== "no") row.append(el("button", { class: "b gray", onclick: () => { const v = inp.value.trim(); if (!v) return;
         const mine = groups.find((g) => g[2]); if (!mine[1].includes(v)) mine[1].push(v); S.picklists[pkey] = mine[1].slice(); saveMeta("picklists", JSON.stringify(S.picklists)); render(); } }, "목록에 추가"));
       row.append(el("button", { class: "b gray", onclick: () => done("") }, "지우기"));
+      if (inp.type === "text") row.insertBefore(penBtn(inp), row.children[1]);       // ✍ 펜글씨 → 글자
       b.append(row);
     };
     render();
