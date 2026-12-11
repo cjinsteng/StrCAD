@@ -406,8 +406,8 @@ class WorksMixin:
         if d0.get("axes") is not None and self.mode == "result" and self.res is not None:      # 축 Grids → 축 편집
             from .axes_ui import AxesEditor
             mn.add_command(label="✎ 축 편집 (이름·삭제·옮기기·간격)…", command=lambda: AxesEditor(self))
-            if hasattr(self, "bd_axes_copy"):
-                mn.add_command(label="⧉ 다른 층에 축 복사…", command=self.bd_axes_copy)
+            if hasattr(self, "bd_axes_import"):
+                mn.add_command(label="⧉ 축 가져오기 — 다른 층 축 복사 (기준점)…", command=self.bd_axes_import)
             mn.add_separator()
         mn.add_command(label="Property (부재 정보)…", state="normal" if ms else "disabled",
                        command=lambda: self.prop_open(ms[0] if ms else None, len(ms)))

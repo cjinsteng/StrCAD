@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tkinter as tk
 from tkinter import ttk
 
@@ -33,10 +34,112 @@ def sched_sheets(info):
     return out
 
 
+# ---- 이름(부호)만 — 배근은 Auto Table 에서. 묶음 표기 '2-5G1,2-5G1A,RG5' · 층 나눈 기둥 'C4B' · '-2C1'
+_ST = r"(?:-\s?\d{1,2}|B\d{1,2}|PH\d?|R|\d{1,2})"
+TOKEN_RE = re.compile(rf"^(?P<st>{_ST}(?:[-~]{_ST})?)?(?P<code>(?P<letters>[A-Z]{{1,3}})(?P<num>\d{{1,3}})(?P<suf>[A-Z]{{0,2}})(?:-\d{{1,2}})?)$")
+KIND_OF = {"G": "girder", "B": "beam", "C": "column", "W": "wall", "S": "slab"}
+NOT_NAME = re.compile(r"^(?:[A-Z]*D\d{2}|X\d+|Y\d+|HD\d+|SHD\d+|UHD\d+|SD\d+|FC\d+)$")
+
+
+def _st_norm(t):
+    t = t.replace(" ", "")
+    return ("-" + t[1:]) if t.startswith("B") and t[1:].isdigit() else t
+
+
+def split_names(text):
+    """'2-5G1,2-5G1A,RG5' → [('2~5', 'G1', 'girder', '2-5G1'), …] — 글자 전체가 부호일 때만 (메모·설명 글자는 빼려고)"""
+    t = re.sub(r"\s+", "", str(text or "").upper())
+    if not t or len(t) > 60:
+        return []
+    out = []
+    for tok in re.split(r"[,，、/·]+", t):
+        if not tok:
+            continue
+        m = TOKEN_RE.match(tok)
+        if not m or NOT_NAME.match(tok):
+            return []
+        kind = KIND_OF.get(m.group("letters")[-1])
+        if kind is None:
+            return []
+        st = m.group("st") or ""
+        if st:
+            a, _sep, b = re.split(r"([-~])", st, maxsplit=1) if re.search(r"\d[-~]", st) or re.search(r"R[-~]", st) else (st, "", "")
+            st = f"{_st_norm(a)}~{_st_norm(b)}" if b else _st_norm(a)
+        out.append((st, m.group("code"), kind, tok))
+    return out
+
+
+def _story_num(s):
+    s = str(s or "").upper().replace(" ", "")
+    if s.startswith("-") and s[1:].isdigit():
+        return -int(s[1:])
+    if s.isdigit():
+        return int(s)
+    if s == "R":
+        return 900
+    if s.startswith("PH"):
+        return 901 + int(s[2:] or 1)
+    k = SL.story_key(s)
+    if k.startswith("B") and k[1:].isdigit():
+        return -int(k[1:])
+    return int(k) if k.isdigit() else (900 if k == "R" else None)
+
+
+def story_in(st, rng):
+    """목록 부재 층 st 가 인식한 층(범위 '2~5' · 하나 · 빈칸=모든 층)에 드는지"""
+    if not rng:
+        return True
+    a, _s, b = str(rng).partition("~")
+    n, na, nb = _story_num(st), _story_num(a), _story_num(b or a)
+    if n is None or na is None or nb is None:
+        return str(st) == str(rng)
+    return min(na, nb) <= n <= max(na, nb)
+
+
+def find_names(texts, rect=None):
+    """일람표 도면 글자 → 부호 머리 [{st, name, kind, tok, x, y, h, box}] (중복 없이: 같은 표기는 글자 큰 것 하나)"""
+    if rect:
+        x0, y0, x1, y1 = rect
+        texts = [t for t in texts if x0 <= t[1] <= x1 and y0 <= t[2] <= y1]
+    cand = []
+    for s, x, y, h in texts:
+        ns = split_names(s)
+        if ns:
+            cand.append((s, x, y, h, ns))
+    if not cand:
+        return []
+    hs = sorted(c[3] for c in cand)
+    hmed = hs[len(hs) // 2]
+    cand = [c for c in cand if 0.55 * hmed <= c[3] <= 2.2 * hmed]          # 부호 글자 크기가 고른 것만 (본문 속 우연한 글자 제외)
+    heads = []
+    for s, x, y, h, ns in cand:
+        ln = len(re.sub(r"\s+", "", s))
+        heads.append({"s": s, "x": x, "y": y, "h": h, "ns": ns, "w": ln * h * 0.75})
+    for hd in heads:                                    # 칸 크기 짐작: 같은 줄 이웃 머리까지, 아래 줄 머리까지
+        h = hd["h"]
+        row = [o for o in heads if o is not hd and abs(o["y"] - hd["y"]) < h * 1.2]
+        gx = [abs(o["x"] - hd["x"]) for o in row if abs(o["x"] - hd["x"]) > h * 3]
+        w = min(gx) if gx else 30 * h
+        w = max(min(w, 80 * h), 14 * h, hd["w"] * 1.4)
+        below = [hd["y"] - o["y"] for o in heads if o is not hd and o["y"] < hd["y"] - h * 4 and abs(o["x"] - hd["x"]) < w / 2]
+        gy = min(below) if below else 24 * h
+        gy = max(min(gy, 60 * h), 10 * h)
+        hd["box"] = [round(hd["x"] - w / 2), round(hd["y"] - gy + 1.5 * h), round(hd["x"] + w / 2), round(hd["y"] + 2 * h)]
+    best = {}
+    for hd in heads:                                    # 같은 표기(층 포함)는 하나만 — 큰 글자, 위쪽 먼저
+        for st, code, kind, tok in hd["ns"]:
+            k = (st, code)
+            o = best.get(k)
+            if o is None or (hd["h"], hd["y"]) > (o["h"], o["y"]):
+                best[k] = {"st": st, "name": code, "kind": kind, "tok": tok, "x": hd["x"], "y": hd["y"], "h": hd["h"], "box": hd["box"]}
+    return list(best.values())
+
+
 def recognize(info, aids, log=print):
-    """일람표 도면들에서 부재 읽기 → info['schedule'] 에 위치 붙이기 (info 를 고침). → 보고 dict"""
+    """일람표 도면들에서 부재 이름(부호)만 읽기 → info['schedule'] 에 위치 붙이기 (info 를 고침). → 보고 dict
+    배근은 읽지 않음 (Auto Table 에서) — 이름 주변 칸을 보여 주면 PC 팝업·휴대폰 캡쳐본에서 바로 확인"""
     names = dict(sched_sheets(info))
-    cache, found, n_sheet, skipped = {}, [], 0, []
+    tcache, found, n_sheet, skipped = {}, [], 0, []
     for aid in aids:
         try:
             nm, res, _cs = db.load(aid)
@@ -47,43 +150,51 @@ def recognize(info, aids, log=print):
         if not path.lower().endswith(".dxf") or not os.path.exists(path) or not rect:
             skipped.append(f"{label} (원본 DXF·영역 없음)")
             continue
-        es = SL.parse_dxf(path, log=lambda *a: None, rect=tuple(rect), cache=cache)
+        key = os.path.abspath(path)
+        if key not in tcache:
+            from .dxf_loader import read_doc
+            tcache[key] = SL._texts(read_doc(path).modelspace())
+        hs = find_names(tcache[key], tuple(rect))
         n_sheet += 1
-        for e in es:
-            e["rect"] = [round(v) for v in rect]
-            e["sheet"], e["aid"], e["loc"] = label, aid, "recog"
-        log(f"  일람표 인식 {label}: 부재 {len(es)}개")
-        found += es
+        for h in hs:
+            found.append({"code": h["tok"], "name": h["name"], "story": h["st"], "kind": h["kind"], "file": os.path.basename(path),
+                          "path": os.path.abspath(path), "box": h["box"], "rect": [round(v) for v in rect],
+                          "sheet": label, "aid": aid, "loc": "recog"})
+        log(f"  일람표 인식 {label}: 부재 이름 {len(hs)}개")
+    # 도면이 여러 장이어도 같은 표기는 하나만
+    uniq, seen = [], set()
+    for f in found:
+        k = (f["story"], f["name"])
+        if k not in seen:
+            seen.add(k)
+            uniq.append(f)
     sched = info.setdefault("schedule", {})
     sched.pop(REC_KEY, None)                              # 전에 인식해 넣은 묶음은 새로
     lst = [e for es in sched.values() for e in es]
-    by_code, by_name = {}, {}
-    for e in lst:
-        by_code.setdefault(str(e.get("code") or "").upper(), []).append(e)
-        by_name.setdefault((str(e.get("name") or "").upper(), str(e.get("story") or "")), []).append(e)
-    matched, extra, seen = 0, [], set()
-    for f in found:
-        key = (str(f.get("code") or "").upper(), tuple(f.get("box") or ()))
-        if key in seen:
-            continue
-        seen.add(key)
-        tg = by_code.get(key[0]) or by_name.get((str(f.get("name") or "").upper(), str(f.get("story") or "")))
-        if tg:
-            for t in tg:
-                if t.get("box") and t.get("loc") != "recog" and t.get("path"):
-                    continue                                  # 일람표 DXF 로 가져온 부재는 원래 위치 그대로
-                t.update(path=f["path"], box=f["box"], rect=f["rect"], sheet=f["sheet"], aid=f["aid"], loc="recog")
-                if not t.get("pos") and f.get("pos"):
-                    t["pos"] = f["pos"]
-                if not t.get("b") and f.get("b"):
-                    t["b"], t["h"] = f.get("b"), f.get("h")
+    for e in lst:                                          # 전에 인식으로 붙인 위치는 지우고 다시
+        if e.get("loc") == "recog":
+            for k in ("path", "box", "rect", "sheet", "aid", "loc"):
+                e.pop(k, None)
+    matched, extra = 0, []
+    for f in uniq:
+        nm = f["name"].upper()
+        tg = [e for e in lst if str(e.get("name") or "").upper() == nm and story_in(e.get("story"), f["story"])]
+        if not tg:
+            tg = [e for e in lst if str(e.get("code") or "").upper() == f["code"].upper()]
+        hit = False
+        for t in tg:
+            if t.get("box") and t.get("path"):
+                continue                                  # 일람표 DXF 로 가져온 부재는 원래 위치 그대로
+            t.update({k: f[k] for k in ("path", "box", "rect", "sheet", "aid", "loc")})
+            hit = True
+        if hit:
             matched += 1
-        else:
+        elif not tg:
             extra.append(f)
     if extra:
         sched[REC_KEY] = extra
     allv = [e for es in sched.values() for e in es]
-    return {"sheets": n_sheet, "found": len(found), "matched": matched, "added": len(extra), "skipped": skipped,
+    return {"sheets": n_sheet, "found": len(uniq), "matched": matched, "added": len(extra), "skipped": skipped,
             "located": sum(1 for e in allv if e.get("box")), "total": len(allv)}
 
 

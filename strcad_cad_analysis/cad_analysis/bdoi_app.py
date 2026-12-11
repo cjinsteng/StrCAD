@@ -50,6 +50,8 @@ class BdoiApp(CadAnalysisApp):
         root.title(f"StrCAD BDOI Manager — {task['name']} / {proj['name']}  ({user})")
         self.status.config(text="새 조사 도면(DXF·PDF·사진)을 만들거나 불러오세요 — 저장하면 위 '도면 종류·층'으로 이 프로젝트에 들어갑니다.")
         self.root.after(150, self._bd_start)
+        self.cv.bind("<ButtonPress-3>", lambda e: setattr(self, "_bd_r3", (e.x, e.y)), add="+")
+        self.cv.bind("<ButtonRelease-3>", self._bd_rclick, add="+")      # 도면 오른쪽 클릭(끌지 않고) = 메뉴
 
     # ------------------------------------------------------------------ 머리글 · 리본
     def _build_header(self):
@@ -813,8 +815,133 @@ class BdoiApp(CadAnalysisApp):
         self.redraw()
         self.log(f"축 읽기: 고른 선 {len(segs)}개 → 축 {len(axes)}개 — 리본 '축 편집'에서 이름·삭제·간격을 고칠 수 있습니다. 저장을 누르세요" + (
             "" if axes else " (축을 만들지 못했습니다 — 축선을 더 넣어 다시 읽어 보세요)"))
-        if axes and self._bd_axes_targets():               # 다른 층은 이 층 축을 기준으로 복사
-            self.root.after(150, self.bd_axes_copy)
+        if axes:
+            self.log("  다른 층: 그 층 도면을 열고 도면 오른쪽 클릭 › '⧉ 축 가져오기' → 기준점(축 교차점)을 찍어 이 축을 복사하세요")
+
+    def _bd_rclick(self, e):
+        p = getattr(self, "_bd_r3", None)
+        self._bd_r3 = None
+        if not p or abs(e.x - p[0]) + abs(e.y - p[1]) > 4 or getattr(self, "_axpick", None):
+            return
+        mn = tk.Menu(self.root, tearoff=0)
+        res_ok = self.mode == "result" and self.res is not None
+        mn.add_command(label="⧉ 축 가져오기 — 다른 층 축 복사 (기준점 찍기)…", state="normal" if res_ok else "disabled",
+                       command=self.bd_axes_import)
+        mn.add_command(label="# 축 읽기", command=self.bd_axes_only)
+        mn.add_command(label="✎ 축 편집", state="normal" if res_ok else "disabled", command=self.bd_axes_edit)
+        try:
+            mn.tk_popup(e.x_root, e.y_root)
+        finally:
+            mn.grab_release()
+
+    def _bd_axes_sources(self):
+        """축이 있는 다른 도면 → [(aid, 이름, 종류, 층, 축)]"""
+        info = self._pinfo()
+        out = []
+        for k, v in info.get("bdoi_sheets", {}).items():
+            if str(k) == str(self.db_id) or v.get("type") == "일람표":
+                continue
+            try:
+                name, res, _cs = db.load(int(k))
+            except Exception:       # noqa: BLE001
+                continue
+            if getattr(res, "axes", None):
+                out.append((int(k), name, v.get("type", ""), v.get("story", ""), res.axes))
+        return out
+
+    def bd_axes_import(self):
+        """지금 도면(다른 층)에 축 가져오기: 축이 있는 층을 고르고 → 기준점 1·2(축 교차점)를 이 도면에서 찍음
+        → 이동(+ 두 점이면 회전 — 도면이 틀어져 있어도) → 버블 글자로 조금 다듬음 → 이 도면 축"""
+        from .axes_ui import groups as AXG
+        if self.mode != "result" or self.res is None:
+            messagebox.showinfo("축 가져오기", "축을 넣을 도면을 먼저 여세요.", parent=self.root)
+            return
+        srcs = self._bd_axes_sources()
+        if not srcs:
+            messagebox.showinfo("축 가져오기", "축이 있는 다른 도면이 없습니다 — 먼저 한 층에서 '# 축 읽기'를 하세요.", parent=self.root)
+            return
+        w = tk.Toplevel(self.root)
+        w.title("축 가져오기 — 다른 층 축 복사")
+        w.transient(self.root)
+        f = ttk.Frame(w, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text=f"'{self.bd_story.get() or self.db_name}' 도면에 다른 층 축을 복사합니다", font=TH.FONT_B).grid(row=0, column=0, columnspan=4, sticky="w")
+        ttk.Label(f, text="기준점 = 두 축의 교차점. 확인을 누른 뒤 이 도면에서 같은 교차점을 클릭합니다.\n"
+                          "기준점 2개를 찍으면 도면이 틀어져(회전) 있어도 맞춥니다.", foreground=TH.MUTED, justify="left").grid(
+            row=1, column=0, columnspan=4, sticky="w", pady=(2, 8))
+        ttk.Label(f, text="가져올 층").grid(row=2, column=0, sticky="w")
+        labels = [f"{st or nm} — {typ} ({len(ax)}축)" for _a, nm, typ, st, ax in srcs]
+        sv = tk.StringVar(value=labels[0])
+        cb = ttk.Combobox(f, textvariable=sv, values=labels, state="readonly", width=34)
+        cb.grid(row=2, column=1, columnspan=3, sticky="w", pady=2)
+        a1, b1, a2, b2 = (tk.StringVar() for _ in range(4))
+        use2 = tk.BooleanVar(value=True)
+        cbs = []
+        for r, (lab, va, vb) in enumerate((("기준점 1", a1, b1), ("기준점 2", a2, b2)), start=3):
+            ttk.Label(f, text=lab).grid(row=r, column=0, sticky="w")
+            ca = ttk.Combobox(f, textvariable=va, state="readonly", width=10)
+            ca.grid(row=r, column=1, sticky="w", pady=2)
+            ttk.Label(f, text="×").grid(row=r, column=2)
+            cbb = ttk.Combobox(f, textvariable=vb, state="readonly", width=10)
+            cbb.grid(row=r, column=3, sticky="w", pady=2)
+            cbs.append((ca, cbb))
+        ttk.Checkbutton(f, text="기준점 2개 (도면이 틀어졌을 때 회전까지 맞춤)", variable=use2).grid(row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
+
+        def fill(*_a):
+            ax = srcs[labels.index(sv.get())][4]
+            gs = sorted(AXG(ax), key=lambda g: -len(g[3]))
+            names = [a.get("name") or "?" for a in ax]
+            for ca, cbb in cbs:
+                ca.config(values=names)
+                cbb.config(values=names)
+            gs = [[g[0], g[1], g[2], [t for t in g[3] if not str(t[1].get("name") or "?").startswith("?")]] for g in gs]
+            gs = sorted([g for g in gs if g[3]], key=lambda g: -len(g[3]))       # 이름 있는 축으로 기본값 (?1 … 빼고)
+            if len(gs) >= 2:
+                g1, g2 = gs[0][3], gs[1][3]
+                a1.set(g1[0][1].get("name")), b1.set(g2[0][1].get("name"))
+                a2.set(g1[-1][1].get("name")), b2.set(g2[-1][1].get("name"))
+        cb.bind("<<ComboboxSelected>>", fill)
+        fill()
+
+        def go():
+            from .axes_ui import RefPicker, intersect
+            ax = srcs[labels.index(sv.get())][4]
+            byn = {a.get("name"): a for a in ax}
+            refs = []
+            for va, vb in ((a1, b1), (a2, b2))[: 2 if use2.get() else 1]:
+                aa, bb = byn.get(va.get()), byn.get(vb.get())
+                pt = intersect(aa, bb) if aa and bb else None
+                if pt is None:
+                    messagebox.showwarning("축 가져오기", f"{va.get()} × {vb.get()}: 두 축이 나란하거나 없습니다 — 다른 축을 고르세요.", parent=w)
+                    return
+                refs.append((f"{va.get()}·{vb.get()}", pt))
+            w.destroy()
+            if self.res.axes and not messagebox.askyesno("축 가져오기", f"이 도면에 축이 {len(self.res.axes)}개 있습니다. 가져온 축으로 바꿀까요?",
+                                                        parent=self.root):
+                return
+            RefPicker(self, [r[0] for r in refs], lambda pts: self._bd_axes_place(ax, refs, pts))
+        bt = ttk.Frame(f)
+        bt.grid(row=6, column=0, columnspan=4, sticky="e", pady=(10, 0))
+        ttk.Button(bt, text="취소", command=w.destroy).pack(side="right")
+        ttk.Button(bt, text="확인 — 도면에서 기준점 찍기", style="Accent.TButton", command=go).pack(side="right", padx=6)
+        w.geometry(f"+{self.root.winfo_rootx() + 320}+{self.root.winfo_rooty() + 170}")
+        w.grab_set()
+
+    def _bd_axes_place(self, ax, refs, pts):
+        from .axes_ui import transform_axes, refine_with_marks, moved_axes
+        S1, T1 = refs[0][1], pts[0]
+        S2, T2 = (refs[1][1], pts[1]) if len(pts) > 1 and len(refs) > 1 else (None, None)
+        new, th = transform_axes(ax, S1, T1, S2, T2)
+        how = f"기준점 {len(pts)}개" + (f" · 회전 {th:+.2f}°" if S2 is not None else "")
+        d = refine_with_marks(new, (getattr(self.res, "orig", None) or {}).get("ax") or [])
+        if d and math.hypot(*d) < 1500:
+            new = moved_axes(new, *d)
+            how += f" · 버블 글자로 다듬음 ({d[0]:+,.0f}, {d[1]:+,.0f})"
+        self.res.axes = new
+        self._set_dirty(True)
+        self._works_fill()
+        self.redraw()
+        self.log(f"축 가져오기: 축 {len(new)}개 ({how}) — 틀리면 '축 편집 › 옮기기', 맞으면 저장")
 
     def _bd_axes_targets(self):
         """축을 복사할 수 있는 다른 도면 (같은 도면 종류, 지금 도면 빼고) → [(aid, 이름, 층, 축 수)]"""

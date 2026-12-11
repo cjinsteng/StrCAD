@@ -122,8 +122,8 @@ class AxesEditor(tk.Toplevel):
         b2 = ttk.Frame(f)
         b2.pack(fill="x", pady=(6, 0))
         ttk.Button(b2, text="처음대로", command=self.reset).pack(side="left")
-        if hasattr(self.app, "bd_axes_copy"):
-            ttk.Button(b2, text="⧉ 다른 층에 복사", command=self.app.bd_axes_copy).pack(side="left", padx=6)
+        if hasattr(self.app, "bd_axes_import"):
+            ttk.Button(b2, text="⧉ 다른 층 축 가져오기", command=self.app.bd_axes_import).pack(side="left", padx=6)
         ttk.Button(b2, text="닫기", command=self.close).pack(side="right")
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.map = {}
@@ -610,3 +610,134 @@ def moved_axes(axes, dx, dy):
         a["p1"] = (round(a["p1"][0] + dx, 1), round(a["p1"][1] + dy, 1))
         a["p2"] = (round(a["p2"][0] + dx, 1), round(a["p2"][1] + dy, 1))
     return out
+
+
+# --------------------------------------------------------------------------- 축 가져오기 (다른 층 축 → 지금 도면, 기준점)
+def intersect(a, b):
+    """두 축(무한 직선)의 교점 — 나란하면 None"""
+    (x1, y1), (x2, y2) = a["p1"], a["p2"]
+    (x3, y3), (x4, y4) = b["p1"], b["p2"]
+    d = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if abs(d) < 1e-9 * max(1.0, math.hypot(x2 - x1, y2 - y1) * math.hypot(x4 - x3, y4 - y3)):
+        return None
+    t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / d
+    return x1 + t * (x2 - x1), y1 + t * (y2 - y1)
+
+
+def transform_axes(axes, S1, T1, S2=None, T2=None):
+    """기준점 S1→T1 (이동), S2→T2 가 있으면 회전까지 (도면이 틀어졌을 때). → (축, 회전각°)"""
+    th = 0.0
+    if S2 is not None and T2 is not None and math.dist(S1, S2) > 1 and math.dist(T1, T2) > 1:
+        th = math.atan2(T2[1] - T1[1], T2[0] - T1[0]) - math.atan2(S2[1] - S1[1], S2[0] - S1[0])
+    c, s = math.cos(th), math.sin(th)
+
+    def f(p):
+        x, y = p[0] - S1[0], p[1] - S1[1]
+        return (round(T1[0] + c * x - s * y, 1), round(T1[1] + s * x + c * y, 1))
+    out = copy.deepcopy(axes)
+    for a in out:
+        a["p1"], a["p2"] = f(a["p1"]), f(a["p2"])
+        a["ang"] = round((float(a.get("ang") or 0.0) + math.degrees(th)) % 180, 3)
+    return out, math.degrees(th)
+
+
+def refine_with_marks(axes, marks, tol=1500.0):
+    """찍은 기준점 오차를 축 이름 글자(버블)로 다듬기 — 가까운(±tol) 같은 이름 글자만. → (dx, dy) 또는 None"""
+    import statistics as stt
+    res = {}
+    for a in axes:
+        ux, uy = _dir(a)
+        nx, ny = -uy, ux
+        off = nx * a["p1"][0] + ny * a["p1"][1]
+        key = round(math.degrees(math.atan2(uy, ux)) % 180)
+        for m in marks or []:
+            if str(m[0]).upper() != str(a.get("name") or "").upper():
+                continue
+            r = nx * m[1] + ny * m[2] - off
+            if abs(r) <= tol:
+                res.setdefault(key, [[], (nx, ny)])[0].append(r)
+    gs = sorted(res.values(), key=lambda g: -len(g[0]))
+    if len(gs) < 2 or len(gs[0][0]) < 2 or len(gs[1][0]) < 2:
+        return None
+    (r1, (a1, b1)), (r2, (a2, b2)) = (stt.median(gs[0][0]), gs[0][1]), (stt.median(gs[1][0]), gs[1][1])
+    det = a1 * b2 - a2 * b1
+    if abs(det) < 0.2:
+        return None
+    return (r1 * b2 - r2 * b1) / det, (a1 * r2 - a2 * r1) / det
+
+
+class RefPicker:
+    """도면에서 기준점 찍기 (AxisPicker 와 같은 연결: app._axpick) — labels 개수만큼 클릭, 두 번째부터는 [이 점까지만]"""
+
+    def __init__(self, app, labels, on_done, title="축 가져오기 — 기준점"):
+        self.app, self.labels, self.on_done, self.pts = app, labels, on_done, []
+        old = getattr(app, "_axpick", None)
+        if old is not None:
+            old.close(redraw=False)
+        app._axpick = self
+        bar = self.bar = tk.Frame(app.cv, bg="#EFF6FF", highlightbackground="#2563EB", highlightthickness=2, padx=8, pady=5)
+        tk.Label(bar, text=title, bg="#EFF6FF", fg="#1E3A8A", font=(TH.FAM, 10, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        self.info = tk.Label(bar, text="", bg="#EFF6FF", fg="#1E293B", font=(TH.FAM, 10), justify="left")
+        self.info.grid(row=1, column=0, sticky="w")
+        self.b_one = ttk.Button(bar, text="이 점까지만 (이동만)", command=self.finish)
+        self.b_one.grid(row=1, column=1, padx=6)
+        ttk.Button(bar, text="취소", command=self.close).grid(row=1, column=2)
+        bar.place(x=10, y=10)
+        self._esc = app.root.bind("<Escape>", lambda e: self.close(), add="+")
+        self._p = None
+        self._upd()
+        app.redraw()
+
+    def _upd(self):
+        k = len(self.pts)
+        self.info.config(text=f"기준점 {k + 1}/{len(self.labels)}: 이 도면에서 [{self.labels[k]}] 교차점을 클릭하세요"
+                         "\n(확대해서 정확히 · 오른쪽 드래그 = 이동 · 휠 = 확대 · 찍은 뒤 버블 글자로 조금 다듬음)")
+        self.b_one.state(["!disabled"] if k >= 1 else ["disabled"])
+
+    def down(self, e):
+        self._p = (e.x, e.y)
+
+    def move(self, e):
+        pass
+
+    def up(self, e):
+        p, self._p = self._p, None
+        if not p or abs(e.x - p[0]) + abs(e.y - p[1]) > 6:
+            return
+        self.pts.append(self.app.s2w(e.x, e.y))
+        if len(self.pts) >= len(self.labels):
+            self.finish()
+            return
+        self._upd()
+        self.app.redraw()
+
+    def draw(self):
+        cv = self.app.cv
+        for i, (x, y) in enumerate(self.pts):
+            sx, sy = self.app.w2s(x, y)
+            cv.create_line(sx - 14, sy, sx + 14, sy, fill="#2563EB", width=2)
+            cv.create_line(sx, sy - 14, sx, sy + 14, fill="#2563EB", width=2)
+            cv.create_text(sx + 8, sy - 8, anchor="sw", text=f"{i + 1} {self.labels[i]}", fill="#1D4ED8", font=(TH.FAM, 10, "bold"))
+
+    def finish(self):
+        pts, cb = list(self.pts), self.on_done
+        self.close(redraw=False)
+        if pts:
+            cb(pts)
+        else:
+            self.app.redraw()
+
+    def close(self, redraw=True):
+        app = self.app
+        if getattr(app, "_axpick", None) is self:
+            app._axpick = None
+        try:
+            app.root.unbind("<Escape>", self._esc)
+        except Exception:       # noqa: BLE001
+            pass
+        try:
+            self.bar.destroy()
+        except Exception:       # noqa: BLE001
+            pass
+        if redraw:
+            app.redraw()

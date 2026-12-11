@@ -183,13 +183,13 @@
       const pts = new Map(); let pinch = null, panS = null;
       c.style.touchAction = "none";
       c.addEventListener("pointerdown", (ev) => {
-        if (!mode) return; c.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+        if (!src) return; c.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);     // 보통 = 둘러보기(고정 안 함)
         if (mode === "sketch") { const [x, y] = toW(ev.offsetX, ev.offsetY); cur = { c: "#ef4444", p: [x, y] }; return; }
         if (pts.size === 2) { const [p1, p2] = [...pts.values()]; pinch = { d: Math.hypot(p1[0] - p2[0], p1[1] - p2[1]), k: v.k }; panS = null; }
         else panS = [ev.offsetX, ev.offsetY, v.cx, v.cy];
       });
       c.addEventListener("pointermove", (ev) => {
-        if (!mode || !pts.has(ev.pointerId)) return; pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+        if (!pts.has(ev.pointerId)) return; pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
         if (mode === "sketch") { if (cur) { const [x, y] = toW(ev.offsetX, ev.offsetY); cur.p.push(x, y); paint(); } return; }
         if (pinch && pts.size === 2) { const [p1, p2] = [...pts.values()]; v.k = Math.max(1e-4, pinch.k * Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) / Math.max(1, pinch.d)); paint(); return; }
         if (panS) { v.cx = panS[2] - (ev.offsetX - panS[0]) / v.k; v.cy = panS[3] + (ev.offsetY - panS[1]) / v.k; paint(); }
@@ -197,7 +197,7 @@
       const up = (ev) => { pts.delete(ev.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) panS = null;
         if (mode === "sketch" && cur) { if (cur.p.length >= 4) strokes.push(cur); cur = null; paint(); } };
       c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
-      c.addEventListener("wheel", (ev) => { if (mode !== "move") return; ev.preventDefault(); v.k *= ev.deltaY < 0 ? 1.2 : 1 / 1.2; paint(); }, { passive: false });
+      c.addEventListener("wheel", (ev) => { if (mode === "sketch") return; ev.preventDefault(); v.k *= ev.deltaY < 0 ? 1.2 : 1 / 1.2; paint(); }, { passive: false });
 
       // ---- 버튼
       const bRec = el("button", { class: "b gray sv-b" }, "▾ 인식"), bMove = el("button", { class: "b gray sv-b" }, "캡쳐본위치이동"),
@@ -215,7 +215,8 @@
         else if (m === "sketch") { hint.textContent = "그림 위에 손가락으로 그리세요 (빨강) — [저장] = 현장 스케치로 저장 (PC 일람표 목록에 ● 표시)";
           extra.append(el("button", { class: "b gray", onclick: () => { strokes.pop(); paint(); } }, "↶ 되돌리기"),
             el("button", { class: "b gray", onclick: () => { if (strokes.length && confirm("스케치를 모두 지울까요?")) { strokes = []; paint(); } } }, "🗑 모두 지우기")); }
-        else hint.textContent = old || strokes.length ? `현장 스케치 있음${old && old.by ? " · " + old.by : ""}${old && old.t ? " · " + String(old.t).slice(0, 10) : ""}` : "";
+        else hint.textContent = (old || strokes.length ? `현장 스케치 있음${old && old.by ? " · " + old.by : ""}${old && old.t ? " · " + String(old.t).slice(0, 10) : ""} · ` : "")
+          + "밀기·두 손가락 = 둘러보기 (이 위치로 고정 = 캡쳐본위치이동)";
         paint();
       };
       bMove.onclick = () => {
