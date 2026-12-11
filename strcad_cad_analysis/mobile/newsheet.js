@@ -371,7 +371,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           try {
             await withBusy(kind === "blank" ? "도면 만드는 중…" : "도면 올리는 중…", async () => {
               if (newProject) await createProject(pj, o);
-              else { const nid = await addSheet(S.db, o); if (window.CO) CO.mark("sheet", nid); S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id"); loadSheet(S.sheets.length - 1); persistSoon(); }
+              else { const nid = await addSheet(S.db, o); if (window.CO) CO.mark("sheet", nid); S.sheets = sheetList(); loadSheet(S.sheets.length - 1); persistSoon(); }
             }, nm);
             toast(`'${nm}' 도면을 만들었습니다 — 검측점을 찍으세요`);
           } catch (e) { toast("만들지 못했습니다: " + (e.message || e), 4000); }
@@ -402,7 +402,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         if (newProj) { await createProject(newProj, (db) => run1(db, b)); return; }
         const before = S.sheets.length;
         await run1(S.db, b);
-        S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id"); loadSheet(before); persistSoon();
+        S.sheets = sheetList(); loadSheet(before); persistSoon();
       });
       toast(`PDF ${total}쪽 → 도면 ${total}장 추가 (분류 '미정') — 도면LIST에서 이름·분류를 정하세요`, 4000);
     } catch (e) { toast("PDF 도면을 만들지 못했습니다: " + (e.message || e), 4000); }

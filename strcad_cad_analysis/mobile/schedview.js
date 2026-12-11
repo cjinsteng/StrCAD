@@ -60,12 +60,12 @@
         const tbl = el("table", { class: "fd-tbl" }), tb = el("tbody");
         tbl.append(el("thead", {}, el("tr", {}, el("th", {}, "번호"), el("th", {}, "부재명"), el("th", {}, "내용"), el("th", {}))), tb);
         b.append(el("h3", {}, "일람표 인식 부재"), el("div", { class: "fd-top" }, q, seg), el("div", { class: "fd-wrap" }, tbl),
-          el("p", { class: "small" }, "줄을 누르면 이 기록에 부재명·치수·설계값 연결 · [보기] = 일람표 캡쳐본 (인식 · 위치 맞추기 · 스케치) · ● 초록 = 검측 기록 · ● 빨강 = 현장 스케치"),
+          el("p", { class: "small" }, "줄을 누르면 이 기록에 부재명·치수·설계값 연결 · 길게 누르면 부재 복사(층·이름 바꿔 등록) · [보기] = 일람표 캡쳐본 · ● 초록 = 검측 기록 · ● 빨강 = 현장 스케치"),
           el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => close() }, "닫기")));
         const paint = () => {
           tb.innerHTML = "";
           const qq = st.q.trim().toUpperCase().replace(/\s/g, "");
-          let L = all.filter((e) => !qq || String(e.code || "").toUpperCase().includes(qq) || String(e.name || "").toUpperCase().includes(qq));
+          let L = entries().filter((e) => !qq || String(e.code || "").toUpperCase().includes(qq) || String(e.name || "").toUpperCase().includes(qq));
           if (st.scope === "story" && s0) L = L.filter((e) => !e.story || onStory(e, s0));        // 이 층 + 층 미표기
           const grp = (key, text, cls) => { const open = st.open.has(key) || !!qq;
             const tr = el("tr", { class: "tg " + cls + (open ? " open" : "") }, el("td", { colspan: "4" }, `${open ? "▾" : "▸"} ${text}`));
@@ -83,7 +83,11 @@
               const tr = el("tr", { class: "fd-row" + (rec && rec.design && (rec.design.code === (e.code || e.name)) ? " sel" : "") },
                 el("td", { class: "c-no" }, ""), el("td", { class: "c-nm" }, nm), el("td", { class: "c-ct" }, sizeOf(e)),
                 el("td", { class: "c-bt" }, el("button", { class: "fd-view", onclick: (ev) => { ev.stopPropagation(); viewer(e); } }, "보기")));
-              tr.onclick = () => { if (applyBasic(e)) close(); };
+              let lp = null, lpd = false;                 // 길게 누르기 = 부재 복사 (층·이름 바꿔 등록)
+              tr.addEventListener("pointerdown", () => { lpd = false; lp = setTimeout(() => { lpd = true; if (window.TR && TR.copyAs) TR.copyAs(e, paint); }, 550); });
+              for (const ev of ["pointerup", "pointercancel", "pointerleave"]) tr.addEventListener(ev, () => clearTimeout(lp));
+              tr.oncontextmenu = (ev) => ev.preventDefault();
+              tr.onclick = () => { if (lpd) { lpd = false; return; } if (applyBasic(e)) close(); };
               tb.append(tr);
             }
           }
@@ -122,6 +126,19 @@
     if (v && v.f && !src.old) return [v.f[0] - src.ox, v.f[1] - src.oy, v.f[2] - src.ox, v.f[3] - src.oy];
     return boxFrame(src);
   }
+  function svSize() { try { return JSON.parse(localStorage.getItem("sv_size") || "{}") || {}; } catch (e) { return {}; } }
+  function setSvSize(v) { try { localStorage.setItem("sv_size", JSON.stringify(v)); } catch (e) { /* ignore */ } }
+  function editedBox(e, src) {                     // 영역 수정 (meta sched_boxes, 키 = 부호|층, 파일 좌표) → 그림 좌표
+    if (!src || src.old) return null;
+    const b = (metaObj("sched_boxes")[keyOf(e)] || {}).box;
+    return b ? [b[0] - src.ox, b[1] - src.oy, b[2] - src.ox, b[3] - src.oy] : null;
+  }
+  function saveBox(e, src, box) {
+    const B = metaObj("sched_boxes"), k = keyOf(e);
+    if (box) B[k] = { box: [box[0] + src.ox, box[1] + src.oy, box[2] + src.ox, box[3] + src.oy].map(Math.round), t: new Date().toISOString() };
+    else delete B[k];
+    setMetaObj("sched_boxes", B);
+  }
   function boxFrame(src) {
     const [x0, y0, x1, y1] = src.box, kx = src.recog ? 0.9 : 0.04, ky = src.recog ? 1.3 : 0.02;     // PC '일람표 인식' 칸 = 둘레 넉넉히
     const mx = src.old ? 0 : (x1 - x0) * kx, my = src.old ? 0 : (y1 - y0) * ky;
@@ -141,10 +158,17 @@
       let fr = src ? frameOf(e, src) : null, v = null, mode = "", strokes = [], cur = null, recog = null, editRecog = false;
       const old = sketches()[keyOf(e)];
       if (old && src) strokes = (old.s || []).map((s) => ({ c: s.c || "#ef4444", p: (s.p || []).map((val, i) => val - (src.old || old.rel ? 0 : (i % 2 ? src.oy : src.ox))) }));
-      const size = () => { const W = wrap.clientWidth || 340, H = Math.round(Math.min(window.innerHeight * 0.46, Math.max(180, W * (fr[3] - fr[1]) / Math.max(1, fr[2] - fr[0])))); return [W, H]; };
+      // 창 크기: 아래 손잡이로 키우기 · ⤢ = 화면 가득 — 기기마다 화면이 달라 다음 부재를 열어도 그대로 (localStorage sv_size)
+      const size = () => { const W = wrap.clientWidth || 340, ss = svSize();
+        const H = ss.h ? Math.round(Math.max(160, Math.min(window.innerHeight * 0.9, ss.h)))
+          : Math.round(Math.min(window.innerHeight * 0.46, Math.max(180, W * (fr[3] - fr[1]) / Math.max(1, fr[2] - fr[0])))); return [W, H]; };
+      let ebox = editedBox(e, src);                   // 영역 수정으로 다시 잡은 인식 영역 (없으면 null)
+      const curBox = () => ebox || (src ? src.box : null);
       const fit = () => { const [W, H] = size(); v = { cx: (fr[0] + fr[2]) / 2, cy: (fr[1] + fr[3]) / 2, k: Math.min(W / Math.max(1, fr[2] - fr[0]), H / Math.max(1, fr[3] - fr[1])) * 0.98, W, H }; };
       const vis = () => [v.cx - v.W / 2 / v.k, v.cy - v.H / 2 / v.k, v.cx + v.W / 2 / v.k, v.cy + v.H / 2 / v.k];
       const toW = (sx, sy) => [v.cx + (sx - v.W / 2) / v.k, v.cy - (sy - v.H / 2) / v.k];
+      const resize = () => { if (!v) return; const [W, H] = size(); v.W = W; v.H = H; paint(); };
+      const zoomBox = () => { const bx = curBox(); if (!bx) return; const mx = (bx[2] - bx[0]) * 0.12, my = (bx[3] - bx[1]) * 0.12; fr = [bx[0] - mx, bx[1] - my, bx[2] + mx, bx[3] + my]; fit(); };
       const paint = () => {
         if (!src) return;
         if (!v) fit();
@@ -169,9 +193,11 @@
           g.font = `${fs.toFixed(1)}px sans-serif`; g.textAlign = al === "c" ? "center" : al === "r" ? "right" : "left"; g.textBaseline = al === "c" ? "middle" : "alphabetic";
           g.fillText(t, 0, 0); g.restore();
         }
-        if (mode === "move") {                        // 원래 칸 범위 (노랑 점선)
-          const [a, bb, cc, d] = src.box; g.strokeStyle = "#facc15"; g.setLineDash([6, 4]); g.lineWidth = 1.5;
+        if (mode === "move" || mode === "box") {      // 인식 영역 (노랑 점선) · 새로 잡는 영역 (하늘색)
+          const [a, bb, cc, d] = curBox(); g.strokeStyle = "#facc15"; g.setLineDash([6, 4]); g.lineWidth = 1.5;
           g.strokeRect(X(a), Y(d), (cc - a) * v.k, (d - bb) * v.k); g.setLineDash([]);
+          if (nbox) { const [p, q2, r2, t2] = nbox; g.strokeStyle = "#22d3ee"; g.lineWidth = 2; g.fillStyle = "rgba(34,211,238,.12)";
+            g.fillRect(X(p), Y(t2), (r2 - p) * v.k, (t2 - q2) * v.k); g.strokeRect(X(p), Y(t2), (r2 - p) * v.k, (t2 - q2) * v.k); }
         }
         g.lineCap = "round"; g.lineJoin = "round";
         for (const s of strokes.concat(cur ? [cur] : [])) {
@@ -180,21 +206,24 @@
         }
       };
       // ---- 손가락: 이동 모드 = 밀기·두 손가락 확대 / 스케치 모드 = 그리기 / 보통 = 고정
-      const pts = new Map(); let pinch = null, panS = null;
+      const pts = new Map(); let pinch = null, panS = null, boxS = null, nbox = null;
       c.style.touchAction = "none";
       c.addEventListener("pointerdown", (ev) => {
         if (!src) return; c.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);     // 보통 = 둘러보기(고정 안 함)
         if (mode === "sketch") { const [x, y] = toW(ev.offsetX, ev.offsetY); cur = { c: "#ef4444", p: [x, y] }; return; }
+        if (mode === "box" && pts.size === 1) { boxS = toW(ev.offsetX, ev.offsetY); nbox = null; return; }
         if (pts.size === 2) { const [p1, p2] = [...pts.values()]; pinch = { d: Math.hypot(p1[0] - p2[0], p1[1] - p2[1]), k: v.k }; panS = null; }
         else panS = [ev.offsetX, ev.offsetY, v.cx, v.cy];
       });
       c.addEventListener("pointermove", (ev) => {
         if (!pts.has(ev.pointerId)) return; pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
         if (mode === "sketch") { if (cur) { const [x, y] = toW(ev.offsetX, ev.offsetY); cur.p.push(x, y); paint(); } return; }
+        if (mode === "box" && boxS && pts.size === 1) { const [x, y] = toW(ev.offsetX, ev.offsetY);
+          nbox = [Math.min(boxS[0], x), Math.min(boxS[1], y), Math.max(boxS[0], x), Math.max(boxS[1], y)]; paint(); return; }
         if (pinch && pts.size === 2) { const [p1, p2] = [...pts.values()]; v.k = Math.max(1e-4, pinch.k * Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) / Math.max(1, pinch.d)); paint(); return; }
         if (panS) { v.cx = panS[2] - (ev.offsetX - panS[0]) / v.k; v.cy = panS[3] + (ev.offsetY - panS[1]) / v.k; paint(); }
       });
-      const up = (ev) => { pts.delete(ev.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) panS = null;
+      const up = (ev) => { pts.delete(ev.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) { panS = null; boxS = null; }
         if (mode === "sketch" && cur) { if (cur.p.length >= 4) strokes.push(cur); cur = null; paint(); } };
       c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
       c.addEventListener("wheel", (ev) => { if (mode === "sketch") return; ev.preventDefault(); v.k *= ev.deltaY < 0 ? 1.2 : 1 / 1.2; paint(); }, { passive: false });
@@ -206,12 +235,17 @@
       const recBox = el("div", { class: "sv-rec" });
       const setMode = (m) => {
         mode = m; extra.innerHTML = "";
-        bMove.textContent = m === "move" ? "완료" : "캡쳐본위치이동"; bMove.classList.toggle("on", m === "move");
+        bMove.textContent = m === "move" ? "완료" : m === "box" ? "영역 저장" : "캡쳐본위치이동"; bMove.classList.toggle("on", m === "move" || m === "box");
         bSk.textContent = m === "sketch" ? "저장" : "스케치"; bSk.classList.toggle("on", m === "sketch");
-        bRec.disabled = !!m; bClose.disabled = !!m;
-        if (m === "move") { hint.textContent = "밀어서 위치 맞추기 · 두 손가락(휠) 확대축소 — 노란 점선 = 처음 인식한 칸. [완료] = 이 위치로 고정";
+        bRec.disabled = !!m; bClose.disabled = !!m; bSk.disabled = m === "move" || m === "box";
+        if (m === "move") { hint.textContent = "인식된 위치(노란 점선)를 확대했습니다 · 밀기·두 손가락(휠)로 맞추기 · [완료] = 이 위치로 고정 · [▭ 영역 수정] = 인식 영역 다시 잡기";
           extra.append(el("button", { class: "b gray", onclick: () => { v.k *= 1.3; paint(); } }, "＋"), el("button", { class: "b gray", onclick: () => { v.k /= 1.3; paint(); } }, "－"),
-            el("button", { class: "b gray", onclick: () => { fr = boxFrame(src); fit(); paint(); } }, "처음 칸으로")); }
+            el("button", { class: "b gray", onclick: () => { zoomBox(); paint(); } }, "인식 위치로"),
+            el("button", { class: "b edit", onclick: () => setMode("box") }, "▭ 영역 수정")); }
+        else if (m === "box") { nbox = null; hint.textContent = "손가락으로 끌어 새 인식 영역(하늘색)을 그리세요 · 두 손가락 = 확대축소 · [영역 저장] = 이 영역으로 인식 (PC 에도 반영)";
+          extra.append(el("button", { class: "b gray", onclick: () => { v.k *= 1.3; paint(); } }, "＋"), el("button", { class: "b gray", onclick: () => { v.k /= 1.3; paint(); } }, "－"),
+            el("button", { class: "b gray", onclick: () => setMode("move") }, "취소"),
+            ebox ? el("button", { class: "b gray", onclick: () => { saveBox(e, src, null); ebox = null; toast("처음 인식 영역으로 되돌렸습니다"); setMode("move"); zoomBox(); paint(); } }, "처음 영역") : ""); }
         else if (m === "sketch") { hint.textContent = "그림 위에 손가락으로 그리세요 (빨강) — [저장] = 현장 스케치로 저장 (PC 일람표 목록에 ● 표시)";
           extra.append(el("button", { class: "b gray", onclick: () => { strokes.pop(); paint(); } }, "↶ 되돌리기"),
             el("button", { class: "b gray", onclick: () => { if (strokes.length && confirm("스케치를 모두 지울까요?")) { strokes = []; paint(); } } }, "🗑 모두 지우기")); }
@@ -221,12 +255,20 @@
       };
       bMove.onclick = () => {
         if (!src) { toast("캡쳐본이 없습니다"); return; }
-        if (mode !== "move") { setMode("move"); return; }
+        if (mode === "box") {                         // 영역 저장
+          if (!nbox || nbox[2] - nbox[0] < 1 || nbox[3] - nbox[1] < 1) { toast("손가락으로 끌어 영역을 그리세요"); return; }
+          ebox = nbox.map(Math.round); saveBox(e, src, ebox); nbox = null;
+          toast("인식 영역을 바꿨습니다 — [▾ 인식]은 이 영역 글자로 읽습니다 (PC 로 들여오면 일람표 칸도 바뀜)", 3000);
+          setMode("move"); zoomBox(); paint();
+          if (recog) { recog = recognize(e, src, ebox); paintRec(); }
+          return;
+        }
+        if (mode !== "move") { setMode("move"); zoomBox(); paint(); return; }
         const r = vis(), V = metaObj("sched_views");
         V[keyOf(e)] = { f: src.old ? null : [Math.round(r[0] + src.ox), Math.round(r[1] + src.oy), Math.round(r[2] + src.ox), Math.round(r[3] + src.oy)], t: new Date().toISOString() };
         if (!src.old) setMetaObj("sched_views", V);
         fr = r; fit(); setMode(""); toast("캡쳐본 위치를 고정했습니다 — [▾ 인식]은 이 범위의 글자로 읽습니다", 2600);
-        if (recog) { recog = recognize(e, src, fr); paintRec(); }
+        if (recog) { recog = recognize(e, src, ebox || fr); paintRec(); }
       };
       bSk.onclick = () => {
         if (!src) { toast("캡쳐본이 없습니다"); return; }
@@ -242,34 +284,42 @@
       bClose.onclick = () => close();
       bRec.onclick = () => {
         if (recog) { recog = null; editRecog = false; bRec.textContent = "▾ 인식"; recBox.innerHTML = ""; return; }
-        recog = recognize(e, src, fr); bRec.textContent = "▴ 인식"; paintRec();
+        recog = recognize(e, src, ebox || fr); bRec.textContent = "▴ 인식"; paintRec();
       };
       const paintRec = () => {
         recBox.innerHTML = ""; if (!recog) return;
         const col = recog.kind === "column", wall = recog.kind === "wall";
         const grid = el("div", { class: "rebar-pop sv-pop" });
-        recog.pos.forEach((p, i) => {
+        const PN = { 단부: recog.pos.length === 2 ? "양단부" : "단부", 중앙: "중앙부" };
+        recog.pos.forEach((p) => {
           const cv = el("canvas", { width: "170", height: "190" });
           const lines = col ? [["주근", "main"], ["대근", "hoop"]] : wall ? [["수직근", "vert"], ["수평근", "horz"]] : [["상부", "top"], ["하부", "bot"], ["늑근", "stir"]];
-          const cell = el("div", { class: "rp-cell" }, el("b", {}, p.pos === "단부" && recog.pos.length === 2 ? "양단부" : p.pos === "중앙" ? "중앙부" : (p.pos || "단면")), cv);
-          for (const [t, k] of lines) {
-            if (editRecog) { const inp = el("input", { type: "text", class: "sv-in", value: p[k] || "" }); inp.oninput = () => { p[k] = inp.value.trim().toUpperCase(); requestAnimationFrame(() => TR.drawSec(cv, recog, p)); };
-              cell.append(el("div", { class: "rp-l" }, el("span", {}, t), " ", inp)); }
-            else cell.append(el("div", { class: "rp-l" }, el("span", {}, t), " ", p[k] || "-"));
-          }
-          if (editRecog && !wall) { const ib = el("input", { type: "number", class: "sv-in sm", value: p.b || recog.b || "" }), ih = el("input", { type: "number", class: "sv-in sm", value: p.h || recog.h || "" });
-            ib.oninput = () => { p.b = +ib.value || null; TR.drawSec(cv, recog, p); }; ih.oninput = () => { p.h = +ih.value || null; TR.drawSec(cv, recog, p); };
-            cell.append(el("div", { class: "rp-l" }, el("span", {}, "B×H"), " ", ib, "×", ih)); }
+          const cell = el("div", { class: "rp-cell" }, el("b", {}, PN[p.pos] || p.pos || "단면"), cv);
+          for (const [t, k] of lines) cell.append(el("div", { class: "rp-l" }, el("span", {}, t), " ", p[k] || "-"));
           grid.append(cell);
           if (window.TR && TR.drawSec) requestAnimationFrame(() => TR.drawSec(cv, recog, p));
         });
-        recBox.append(el("div", { class: "sv-rec-h" }, recog.from === "text" ? "보이는 범위의 글자로 인식" : recog.from === "pc" ? "PC 가 읽은 일람표 배근 (글자로는 못 읽음 — 위치를 맞춘 뒤 다시 인식)" : "배근을 읽지 못했습니다 — [캡쳐본위치이동]으로 맞추거나 [수정]으로 직접"),
+        const kk = col ? "c" : wall ? "w" : "b";
+        recBox.append(el("div", { class: "sv-rec-h" }, recog.from === "edit" ? "수정한 배근" : recog.from === "text" ? (ebox ? "수정한 인식 영역의 글자로 인식" : "보이는 범위의 글자로 인식")
+          : recog.from === "pc" ? "PC 가 읽은 일람표 배근 (글자로는 못 읽음 — 위치·영역을 맞춘 뒤 다시 인식)" : "배근을 읽지 못했습니다 — [캡쳐본위치이동 › ▭ 영역 수정]으로 맞추거나 [수정]으로 직접"),
           grid, el("div", { class: "btns sv-recbtn" }, el("span", { class: "sp" }),
-            el("button", { class: "b edit" + (editRecog ? " on" : ""), onclick: () => { editRecog = !editRecog; paintRec(); } }, editRecog ? "수정 끝" : "수정"),
+            el("button", { class: "b edit", onclick: () => rebarGrid({ overlay: true, kind: kk, title: `철근 — ${e.code || e.name} (일람표)`,
+              rebar: recog.map || toMap(recog, kk), size: { b: recog.b, h: recog.h },
+              onDone: (rb, _ok, sz) => { recog.map = rb; recog.pos = fromMap(rb, kk); if (sz) { recog.b = sz.b; recog.h = sz.h; } recog.from = "edit"; paintRec(); } }) }, "수정"),
             el("button", { class: "b ok", onclick: () => { if (applyRebar(e, recog)) { close(); $("#modal").classList.remove("show"); } } }, "배근에 입히기")));
         recBox.scrollIntoView({ block: "nearest" });
       };
-      b.append(el("h3", { class: "sv-h" }, title, el("small", {}, sizeOf(e) + (e.file ? " · " + e.file : ""))), wrap, hint,
+      const bFull = el("button", { class: "sv-full-b", title: "화면 가득 / 원래대로" }, "⤢");
+      bFull.onclick = () => { const ss = svSize(); ss.full = !ss.full; if (!ss.full) delete ss.h; else ss.h = Math.round(window.innerHeight * 0.66); setSvSize(ss);
+        b.classList.toggle("sv-full", !!ss.full); requestAnimationFrame(() => { resize(); }); };
+      const grip = el("div", { class: "sv-grip", title: "끌어서 창 크기 바꾸기" }, el("span", {}));
+      grip.style.touchAction = "none";
+      grip.addEventListener("pointerdown", (ev) => { if (!v) return; grip.setPointerCapture(ev.pointerId); grip._s = [ev.clientY, v.H]; });
+      grip.addEventListener("pointermove", (ev) => { if (!grip._s) return; const ss = svSize(); ss.h = Math.round(Math.max(160, Math.min(window.innerHeight * 0.9, grip._s[1] + ev.clientY - grip._s[0])));
+        setSvSize(ss); resize(); });
+      const gUp = () => { grip._s = null; }; grip.addEventListener("pointerup", gUp); grip.addEventListener("pointercancel", gUp);
+      if (svSize().full) b.classList.add("sv-full");
+      b.append(el("h3", { class: "sv-h" }, title, el("small", {}, sizeOf(e) + (e.file ? " · " + e.file : "")), src ? bFull : ""), wrap, src ? grip : "", hint,
         el("div", { class: "sv-btns" }, bRec, bMove, bSk, bClose), extra, recBox);
       setMode("");
       requestAnimationFrame(() => { if (src) { fit(); paint(); } });
@@ -344,10 +394,55 @@
     const m = /^(\d+)\/(\d+)-([A-Z]*D\d{2})$/.exec(String(t || "").replace(/\s/g, "").toUpperCase());
     return m ? [`${m[1]}-${m[3]}`, `${m[2]}-${m[3]}`] : [String(t || "").replace(/\s/g, "").toUpperCase(), ""];
   }
+  function toMap(recog, k) {                       // 인식 단면 → 철근 칸 (부재검측과 같은 키: 상부근|I단 …)
+    const rb = {};
+    const colsOf = (pos) => (k === "c" ? (pos === "중앙" ? ["중앙"] : pos === "단부" ? ["단부"] : ["단부", "중앙"])
+      : pos === "단부" ? ["I단", "J단"] : pos === "중앙" ? ["중앙"] : pos === "I단" ? ["I단"] : pos === "J단" ? ["J단"] : ["I단", "중앙", "J단"]);
+    const put = (key, v) => { if (v) rb[key] = String(v).replace(/\s/g, "").toUpperCase(); };
+    for (const p of recog.pos || []) {
+      if (k === "w") { put("배근|수직근", p.vert); put("배근|수평근", p.horz); continue; }
+      for (const c of colsOf(p.pos)) {
+        if (k === "c") { put(`주근|${c}`, p.main); put(`띠철근|${c}`, p.hoop); continue; }
+        if (p.top) { const [a, bb] = split2(p.top); put(`상부근|${c}`, a); put(`상부근2|${c}`, bb); }
+        if (p.bot) { const [a, bb] = split2(p.bot); put(`하부근|${c}`, a); put(`하부근2|${c}`, bb); }
+        put(`스터럽|${c}`, p.stir);
+      }
+    }
+    return rb;
+  }
+  function comb(a, b) {                            // 1단 + 2단 → '4/2-HD22' (같은 철근) · 다르면 '4-HD22+2-HD19'
+    if (!b) return a || ""; if (!a) return b;
+    const A = /^(\d+)-([A-Z]*D)(\d{2})$/.exec(a), B = /^(\d+)-([A-Z]*D)(\d{2})$/.exec(b);
+    return A && B && A[2] === B[2] && A[3] === B[3] ? `${A[1]}/${B[1]}-${A[2]}${A[3]}` : `${a}+${b}`;
+  }
+  function fromMap(rb, k) {                        // 철근 칸 → 단면 (I단·중앙·J단 최대 3개, I=J 면 양단부)
+    const g = (r, c) => rb[`${r}|${c}`] || "";
+    if (k === "w") return [{ pos: "전단면", vert: g("배근", "수직근"), horz: g("배근", "수평근") }];
+    if (k === "c") return ["단부", "중앙"].map((c) => ({ pos: c, main: g("주근", c), hoop: g("띠철근", c) })).filter((p) => p.main || p.hoop);
+    const P = ["I단", "중앙", "J단"].map((c) => ({ pos: c, top: comb(g("상부근", c), g("상부근2", c)), bot: comb(g("하부근", c), g("하부근2", c)), stir: g("스터럽", c) }))
+      .filter((p) => p.top || p.bot || p.stir);
+    const same = (a, b) => a && b && a.top === b.top && a.bot === b.bot && a.stir === b.stir;
+    const I = P.find((p) => p.pos === "I단"), J = P.find((p) => p.pos === "J단"), C = P.find((p) => p.pos === "중앙");
+    if (same(I, J)) { const out = [Object.assign({}, I, { pos: "단부" })]; if (C) out.push(C); return same(I, C) ? [Object.assign({}, I, { pos: "전단면" })] : out; }
+    return P;
+  }
   function applyRebar(e, recog) {
     if (!applyBasic(e, true)) return false;
     const ed = S.edit, m = S.sheet && S.sheet.byId ? S.sheet.byId.get(ed.member) : null;
     const k = memberKind(ed, m), rb = Object.assign({}, ed.rebar || {});
+    if (recog.map) {                               // [수정]에서 고친 철근 칸 그대로
+      const rk = recog.kind === "column" ? "c" : recog.kind === "wall" ? "w" : "b", mp = rk === k ? recog.map : toMap({ pos: fromMap(recog.map, rk) }, k);
+      const [rows, cols] = rebarLayout(k);
+      for (const r of rows) for (const c of cols) delete rb[`${r}|${c}`];
+      Object.assign(rb, mp);
+      ed.rebar = rb;
+      if (recog.b) ed.size_b = String(Math.round(recog.b));
+      if (recog.h && k !== "w") ed.size_h = String(Math.round(recog.h));
+      ed.design = { code: e.code || e.name, kind: e.kind, b: recog.b || e.b, h: recog.h || e.h, pos: recog.pos };
+      renderForm(); draw();
+      toast(`${e.code || e.name} 배근 ${Object.keys(mp).length}칸을 철근에 넣었습니다 — 철근 칸에서 확인(초록) 후 저장`, 3200);
+      return true;
+    }
     const colsOf = (pos) => (k === "c" ? (pos === "중앙" ? ["중앙"] : pos === "단부" ? ["단부"] : ["단부", "중앙"])
       : pos === "단부" ? ["I단", "J단"] : pos === "중앙" ? ["중앙"] : pos === "I단" ? ["I단"] : pos === "J단" ? ["J단"] : ["I단", "중앙", "J단"]);
     let n = 0;

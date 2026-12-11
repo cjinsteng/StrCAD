@@ -52,6 +52,8 @@ class BdoiApp(CadAnalysisApp):
         self.root.after(150, self._bd_start)
         self.cv.bind("<ButtonPress-3>", lambda e: setattr(self, "_bd_r3", (e.x, e.y)), add="+")
         self.cv.bind("<ButtonRelease-3>", self._bd_rclick, add="+")      # 도면 오른쪽 클릭(끌지 않고) = 메뉴
+        if len(self.trees) > 1:                                          # 인식 단면 Section: Delete 키 = 고른 부재 삭제
+            self.trees[1].bind("<Delete>", self._bd_sr_delkey, add="+")
 
     # ------------------------------------------------------------------ 머리글 · 리본
     def _build_header(self):
@@ -1448,7 +1450,8 @@ class BdoiApp(CadAnalysisApp):
         sched_sheet = iid == "B2:ST:일람표" or (d.get("bd_open") or ("",))[0] == "일람표"
         if len(self.trees) < 2 or tv is not self.trees[1] or not (sched_sheet or d.get("sr")):
             return super()._works_menu(tv, e)
-        tv.selection_set(iid)
+        if iid not in tv.selection():
+            tv.selection_set(iid)
         mn = tk.Menu(self.root, tearoff=0)
         if sched_sheet and d.get("bd_open"):
             aid = self._bd_sheet_of("일람표", d["bd_open"][1])
@@ -1458,6 +1461,20 @@ class BdoiApp(CadAnalysisApp):
         if d.get("sched"):
             mn.add_separator()
             mn.add_command(label="📄 일람표 도면에서 보기 (그 칸 확대)", command=lambda: self.bd_sched_show(d["sched"]))
+        if d.get("sr"):                                # 인식 단면 Section 지우기
+            mn.add_separator()
+            sel = [self._wmap.get(i, {}).get("sched") for i in tv.selection()]
+            sel = [x for x in sel if x] or ([d["sched"]] if d.get("sched") else [])
+            if sel:
+                mn.add_command(label=f"📍 위치(일람표 칸)만 지우기 — {len(sel)}개", command=lambda: self.bd_sched_delete(sel, loc_only=True))
+                mn.add_command(label=f"🗑 부재 삭제 — {len(sel)}개" + (f" ({sel[0].get('code') or sel[0].get('name')})" if len(sel) == 1 else ""),
+                               command=lambda: self.bd_sched_delete(sel))
+            elif iid.startswith("B2:SR:"):
+                k = iid.split(":")[2]
+                mn.add_command(label=f"🗑 {SR_KO(k)} 모두 삭제", command=lambda: self.bd_sched_delete(kind=k))
+            else:
+                mn.add_command(label="🗑 '일람표 인식'으로 추가된 부재 모두 삭제", command=lambda: self.bd_sched_delete(recog_only=True))
+                mn.add_command(label="🗑 인식 단면 Section 전체 삭제 (부재리스트 포함)", command=lambda: self.bd_sched_delete(all_=True))
         mn.add_command(label="📋 리스트 보기", command=self.show_schedule_list)
         try:
             mn.tk_popup(e.x_root, e.y_root)
@@ -1501,6 +1518,52 @@ class BdoiApp(CadAnalysisApp):
                 w.refresh()
         self._run_bg(work, done, "일람표 인식 중… (원본 DXF 읽기)")
 
+    def _bd_sr_delkey(self, _e=None):
+        tv = self.trees[1]
+        sel = [self._wmap.get(i, {}).get("sched") for i in tv.selection()]
+        sel = [x for x in sel if x]
+        if sel:
+            self.bd_sched_delete(sel)
+            return "break"
+
+    def bd_sched_delete(self, ents=None, kind=None, recog_only=False, all_=False, loc_only=False):
+        """인식 단면 Section 지우기 — 고른 부재 / 종류 전체 / 인식으로 추가된 것 / 전체 · loc_only = 일람표 칸 위치만"""
+        from . import sched_recog as SR
+        info = self._pinfo()
+        sched = info.get("schedule") or {}
+        ids = {id(e) for e in ents or []}
+        keyset = {(e.get("code"), e.get("name"), e.get("story"), tuple(e.get("box") or ())) for e in ents or []}
+
+        def hit(f, e):
+            if all_:
+                return True
+            if recog_only:
+                return f == SR.REC_KEY
+            if kind:
+                return (e.get("kind") or "beam") == kind
+            return id(e) in ids or (e.get("code"), e.get("name"), e.get("story"), tuple(e.get("box") or ())) in keyset
+        n = sum(1 for f, es in sched.items() for e in es if hit(f, e))
+        if not n:
+            return
+        what = "위치(일람표 칸)를 지울까요" if loc_only else "삭제할까요"
+        if not messagebox.askyesno("인식 단면 Section", f"부재 {n}개를 {what}?" + ("" if loc_only else "\n(프로젝트 부재리스트에서 빠집니다)"),
+                                   parent=self.root):
+            return
+        for f in list(sched):
+            if loc_only:
+                for e in sched[f]:
+                    if hit(f, e):
+                        for k in ("path", "box", "rect", "sheet", "aid", "loc"):
+                            e.pop(k, None)
+            else:
+                sched[f] = [e for e in sched[f] if not hit(f, e)]
+                if not sched[f]:
+                    sched.pop(f)
+        info["schedule"] = sched
+        self._pinfo_save(info)
+        self._works_fill()
+        self.log(f"인식 단면 Section: 부재 {n}개 " + ("위치 지움" if loc_only else "삭제"))
+
     def bd_sched_show(self, e):
         from . import sched_recog as SR
         from .story_ui import sched_key, sched_sketches
@@ -1539,6 +1602,11 @@ class BdoiApp(CadAnalysisApp):
                     a, b = self.w2s(min(xs), max(ys)), self.w2s(max(xs), min(ys))
                     self.cv.create_rectangle(a[0] - 6, a[1] - 6, b[0] + 6, b[1] + 6, outline=TH.ORANGE, width=2,
                                              dash=(4, 2), tags=("sketch",))
+
+
+def SR_KO(k):
+    from .sched_recog import KO
+    return KO.get(k, k)
 
 
 def SL_nat(s):

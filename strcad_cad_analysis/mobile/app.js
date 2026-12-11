@@ -311,7 +311,7 @@ async function openBytes(bytes, name) {
   if (!meta.crack_kinds && lsJ("crack_kinds", null)) run("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", ["crack_kinds", (S.meta.crack_kinds = JSON.stringify(lsJ("crack_kinds", [])))]);
   refreshCrackBy();
   try { S.sched = JSON.parse(meta.schedule || "[]"); } catch (e) { S.sched = []; }      // PC 일람표 분석 · 단면 목록
-  S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id");
+  S.sheets = sheetList();
   run("CREATE TABLE IF NOT EXISTS orig (uid TEXT PRIMARY KEY, path TEXT, dir TEXT, size INTEGER, sent INTEGER DEFAULT 0)");
   run("CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, updated TEXT, deleted INTEGER DEFAULT 0, data TEXT)");
   run("CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT, iw INTEGER, ih INTEGER, rect TEXT)");
@@ -1638,7 +1638,7 @@ function renderForm() {
         el("button", { class: "find-btn" + (ro ? " dim" : ""), onclick: () => { if (ro) return; if (window.SVW) SVW.openFind(); } }, "찾기")));
     } else f.append(nameRow); }
   if (P.size && (P.crack || P.area)) row("치수", vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
-  if (P.rebar) row("철근", el("button", { class: "val" + (editing ? "" : " dim"), onclick: rebarGrid }, Object.values(rec.rebar || {}).some(Boolean) ? "입력됨." : "선택"));
+  if (P.rebar) row("철근", el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => rebarGrid() }, Object.values(rec.rebar || {}).some(Boolean) ? "입력됨." : "선택"));
   if (rec.design) row("설계(일람표)", el("div", { class: "val dim", style: "white-space:normal;font-size:12px" },
     `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
   if (P.exist) row("부재\n유무", vbtn("exist"));
@@ -1971,13 +1971,29 @@ function parseBar(s) {
   return { n: m[1] ? +m[1] : null, pre: m[2] || "D", d: +m[3], sp: m[4] ? +m[4] : null };
 }
 const fmtBar = (n, pre, d, sp) => (d ? `${n ? n + "-" : ""}${pre}${d}${sp ? "@" + sp : ""}` : "");
-function rebarGrid() {
-  if (!beginEdit()) return;
-  const e = S.edit, m = S.sheet.byId.get(e.member), [rows, cols] = rebarLayout(memberKind(e, m));
-  const val = Object.assign({}, e.rebar || {}), ok = Object.assign({}, e.rebar_ok || {});      // ok = 확인한 칸 (초록)
-  const close = sheet((b) => {
+function rebarGrid(opts) {
+  // opts 없음 = 지금 기록(S.edit)의 철근 · opts = {title, kind:'b'|'c'|'w', rebar, ok, size:{b,h}, onDone(rebar, ok, size), overlay:true}
+  //   (일람표 캡쳐본 '인식 › 수정' 도 같은 철근 입력 — 상부/하부 1·2단 · I단·중앙·J단 · 기둥 주근·대근)
+  let e = null, kind, title, val, ok, done, size = null;
+  if (!opts) {
+    if (!beginEdit()) return;
+    e = S.edit; kind = memberKind(e, S.sheet.byId.get(e.member)); title = `철근 — #${e.no} ${e.name || ""}`;
+    val = Object.assign({}, e.rebar || {}); ok = Object.assign({}, e.rebar_ok || {});      // ok = 확인한 칸 (초록)
+    done = (rb, okk) => { e.rebar = rb; e.rebar_ok = okk; if (!Object.keys(e.rebar_ok).length) delete e.rebar_ok; renderForm(); };
+  } else {
+    kind = opts.kind || "b"; title = opts.title || "철근"; val = Object.assign({}, opts.rebar || {}); ok = Object.assign({}, opts.ok || {});
+    size = opts.size ? Object.assign({}, opts.size) : null; done = opts.onDone || (() => {});
+  }
+  const [rows, cols] = rebarLayout(kind);
+  const body = (b, close) => {
     const render = () => {
-      b.innerHTML = ""; b.append(el("h3", {}, `철근 — #${e.no} ${e.name || ""}`));
+      b.innerHTML = ""; b.append(el("h3", {}, title));
+      if (size) {                                  // 크기 (B × H) — 벽은 두께
+        const ib = el("input", { type: "number", class: "sk-num", value: size.b || "", placeholder: kind === "w" ? "두께" : "B" });
+        const ih = el("input", { type: "number", class: "sk-num", value: size.h || "", placeholder: "H" });
+        ib.oninput = () => { size.b = +ib.value || null; }; ih.oninput = () => { size.h = +ih.value || null; };
+        b.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, kind === "w" ? "두께" : "크기"), ib, kind === "w" ? "" : el("span", {}, "×"), kind === "w" ? "" : ih, el("small", {}, "mm")));
+      }
       const g = el("div", { class: "rb-grid", style: `grid-template-columns: 56px repeat(${cols.length}, 1fr)` });
       g.append(el("div"));
       const CN = { 중앙: rows.includes("주근") ? "중앙부" : "중앙" };
@@ -1990,16 +2006,18 @@ function rebarGrid() {
       }
       b.append(g);
       b.append(el("div", { class: "btns" },
-        el("button", { class: "b gray", onclick: () => { const mid = cols.includes("중앙") ? "중앙" : cols[0];
+        el("button", { class: "b gray", onclick: () => {
           const a0 = cols[0], z = cols[cols.length - 1]; for (const r of rows.concat(["주근배치"])) { const v = val[`${r}|${a0}`]; if (v) val[`${r}|${z}`] = v; } render(); } }, `${cols[0]} → ${cols[cols.length - 1]} 복사`),
         el("div", { class: "sp" }), el("button", { class: "b gray", onclick: () => close() }, "취소"),
-        el("button", { class: "b ok", onclick: () => { e.rebar = Object.fromEntries(Object.entries(val).filter(([, v]) => v));
-          e.rebar_ok = Object.fromEntries(Object.entries(ok).filter(([k2, v]) => v && (k2 in val)));
-          if (!Object.keys(e.rebar_ok).length) delete e.rebar_ok; close(); renderForm(); } }, "확인")));
+        el("button", { class: "b ok", onclick: () => { const rb = Object.fromEntries(Object.entries(val).filter(([, v]) => v));
+          const okk = Object.fromEntries(Object.entries(ok).filter(([k2, v]) => v && (k2 in val)));
+          close(); done(rb, okk, size); } }, "확인")));
       b.append(el("p", { class: "small" }, "칸을 눌러 [확인] = 확인한 배근(초록, 바꾸지 않아도) · 다시 눌러 [취소] = 초록 해제"));
     };
     render();
-  });
+  };
+  if (opts && opts.overlay) overlay(body);
+  else { const close = sheet((b) => body(b, () => close())); }
 }
 function memberKind(e, m) {        // 철근 입력 모양: 기둥 c · 벽 w · 그 밖 보
   if (m) return m.k;
@@ -2019,7 +2037,7 @@ function layoutPick(title, cur, _mode, cb, onCancel) {     // 기둥 주근 배�
 function barPick(title, cur, mode, cb, onCancel) {
   const p = parseBar(cur);
   let n = p.n || (mode === "count" ? 4 : 0), pre = BAR_PREFIX.includes(p.pre) ? p.pre : "HD", d = p.d || (mode === "count" ? 22 : 10), sp = p.sp || (mode === "count" ? 0 : 200);
-  const host = el("div", { class: "modal show", style: "z-index:30" }), box = el("div", { class: "sheet" }); host.append(box); document.body.append(host);
+  const host = el("div", { class: "modal show", style: "z-index:45" }), box = el("div", { class: "sheet" }); host.append(box); document.body.append(host);
   const close = () => host.remove();
   host.addEventListener("click", (ev) => { if (ev.target === host) close(); });
   const value = () => fmtBar(mode === "count" ? n : null, pre, d, mode === "spacing" ? sp : null);
@@ -2442,15 +2460,28 @@ function exportCsv() {
 $("#pgPrev").onclick = () => S.db && loadSheet(S.sheetIdx - 1);
 $("#pgNext").onclick = () => S.db && loadSheet(S.sheetIdx + 1);
 // ---- 도면 LIST — 분류(미정·평면도(건축)·평면도(구조)·입면도·기타) 탭, 이름 변경·분류 지정
-const SHEET_CATS = ["미정", "평면도(건축)", "평면도(구조)", "입면도", "기타"];
-function sheetCat(id) { try { return JSON.parse(q("SELECT origin FROM sheets WHERE id=?", [id])[0].origin).cat || "미정"; } catch (e) { return "미정"; } }
+const SHEET_CATS0 = ["미정", "평면도(건축)", "평면도(구조)", "입면도", "기타"];
+// PC Works 와 같은 분류 (PC 가 보낸 meta sheet_cats = 구조평면도 · 건축평면도 · 일람표 · 입면도 … / sheet_levels = 층·종류 순서)
+function sheetCats() { try { const a = JSON.parse((S.meta || {}).sheet_cats || "null"); if (Array.isArray(a) && a.length) return [...a, "미정"]; } catch (e) { /* ignore */ } return SHEET_CATS0; }
+function sheetOrigin(id) { try { return JSON.parse(q("SELECT origin FROM sheets WHERE id=?", [id])[0].origin) || {}; } catch (e) { return {}; } }
+function sheetCat(id) { return sheetOrigin(id).cat || "미정"; }
+function sheetList() {                            // 도면 목록 = 분류 순 → 층/종류 순 → 원래 순서 (PC 분류가 있을 때)
+  const L = q("SELECT id, analysis_id, seq, name, origin FROM sheets ORDER BY seq, id");
+  let cats = null, lvs = {};
+  try { cats = JSON.parse((S.meta || {}).sheet_cats || "null"); lvs = JSON.parse((S.meta || {}).sheet_levels || "{}") || {}; } catch (e) { cats = null; }
+  for (const s of L) { try { const o = JSON.parse(s.origin || "{}") || {}; s.cat = o.cat || "미정"; s.lv = o.lv || ""; } catch (e) { s.cat = "미정"; s.lv = ""; } delete s.origin; }
+  if (!Array.isArray(cats) || !cats.length) return L;
+  const ci = (c) => { const i = cats.indexOf(c); return i < 0 ? cats.length + (c === "미정" ? 1 : 0) : i; };
+  const li = (s) => { const a = lvs[s.cat] || [], i = a.indexOf(s.lv); return i < 0 ? 999 : i; };
+  return L.map((s, k) => [s, k]).sort((a, b) => ci(a[0].cat) - ci(b[0].cat) || li(a[0]) - li(b[0]) || a[1] - b[1]).map((x) => x[0]);
+}
 function setSheetMeta(id, { name, cat }) {
   const row = q("SELECT name, origin FROM sheets WHERE id=?", [id])[0]; if (!row) return;
   let o; try { o = JSON.parse(row.origin) || {}; } catch (e) { o = { ox: 0, oy: 0 }; }
   if (cat != null) { if (cat === "미정") delete o.cat; else o.cat = cat; }
   run("UPDATE sheets SET name=?, origin=? WHERE id=?", [name != null ? name : row.name, JSON.stringify(o), id]);
   if (window.CO) CO.mark("sheet", id);
-  S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id");
+  S.sheets = sheetList();
   if (S.sheet && S.sheet.id === id && name != null) { S.sheet.name = name; $("#floorBtn").textContent = sheetLabel(name); }
   persistSoon();
 }
@@ -2460,18 +2491,25 @@ function showSheets() {
   const close = sheet((b) => {
     const render = () => {
       b.innerHTML = "";
+      const SHEET_CATS = sheetCats(), works = SHEET_CATS !== SHEET_CATS0;
       const cats = S.sheets.map((s) => sheetCat(s.id));
       const tabs = el("div", { class: "sh-tabs" }, ["전체", ...SHEET_CATS].map((t) => {
         const n = t === "전체" ? S.sheets.length : cats.filter((c) => c === t).length;
         return el("button", { class: (tab === t ? "on" : "") + (n ? "" : " empty"), onclick: () => { tab = t; try { localStorage.setItem("sheetTab", t); } catch (e) { /* ignore */ } menuFor = null; render(); } }, t, el("small", {}, String(n)));
       }));
       const l = el("div", { class: "sheets-list" });
+      let lastCat = null;
       S.sheets.forEach((s, i) => {
         const c = cats[i]; if (tab !== "전체" && c !== tab) return;
+        if (works && tab === "전체" && c !== lastCat) {                 // Works 처럼 분류 머리글
+          lastCat = c; l.append(el("div", { class: "sh-grp" }, c === "구조평면도" ? "Story · 구조평면도" : c, el("small", {}, ` ${cats.filter((x) => x === c).length}`)));
+        }
         const n = q("SELECT COUNT(*) AS n FROM surveys WHERE sheet_id=? AND deleted=0", [s.id])[0].n;
-        const row = el("div", { class: "sh-row" },
+        const lv = s.lv || "";
+        const row = el("div", { class: "sh-row" + (works ? " works" : "") },
           el("button", { class: "sh-main" + (i === S.sheetIdx ? " cur" : ""), onclick: () => { close(); loadSheet(i); } },
-            el("span", {}, `${i + 1}. ${s.name}`), el("span", {}, el("em", { class: "sh-cat" + (c === "미정" ? " none" : "") }, c), ` ${n}건`)),
+            el("span", {}, works && lv ? el("b", { class: "sh-lv" }, lv) : `${i + 1}. `, works && lv ? el("small", { class: "sh-nm" }, ` ${s.name}`) : s.name),
+            el("span", {}, works && tab === "전체" && c !== "미정" ? "" : el("em", { class: "sh-cat" + (c === "미정" ? " none" : "") }, c), ` ${n}건`)),
           el("button", { class: "sh-more", onclick: () => { menuFor = menuFor === s.id ? null : s.id; render(); } }, "⋯"));
         l.append(row);
         if (menuFor === s.id) {
@@ -2485,7 +2523,7 @@ function showSheets() {
       });
       if (!l.children.length) l.append(el("p", { class: "small" }, `'${tab}' 도면이 없습니다. 다른 도면의 ⋯ 에서 분류를 지정하세요.`));
       b.append(el("h3", {}, "도면 LIST"), tabs, l,
-        el("p", { class: "small" }, "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
+        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꿀 수 있습니다." : "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
         el("div", { class: "btns" }, el("button", { class: "b edit", onclick: () => { close(); NS.dialog(false); } }, "＋ 도면 추가 (PDF 여러 장 가능)"),
           el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => close() }, "닫기")));
     };

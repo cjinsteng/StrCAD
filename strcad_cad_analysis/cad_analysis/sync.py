@@ -302,12 +302,30 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
                 meta[k] = json.dumps(pinfo[k], ensure_ascii=False, separators=(",", ":"))
     except Exception:       # noqa: BLE001
         pass
+    try:                                    # 도면 분류 = Works 와 같게 (도면 종류 · 층/종류 순서)
+        pinfo2 = db.project_info(project) if project else {}
+        tags = pinfo2.get("bdoi_sheets") or {}
+    except Exception:       # noqa: BLE001
+        pinfo2, tags = {}, {}
+    if tags:
+        types = ["구조평면도", "건축평면도", "일람표"]
+        for v in tags.values():
+            if v.get("type") and v["type"] not in types:
+                types.append(v["type"])
+        levels = {t: list((pinfo2.get("bdoi_levels") or {}).get(t, [])) for t in types}
+        sts = [r.get("name") for r in sorted(pinfo2.get("stories", []), key=lambda r: float(r.get("level") or 0))]
+        levels["구조평면도"] = sts + [x for x in levels.get("구조평면도", []) if x not in sts]
+        meta["sheet_cats"] = json.dumps(types, ensure_ascii=False)
+        meta["sheet_levels"] = json.dumps(levels, ensure_ascii=False)
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
     for k, aid in enumerate(sheet_ids, 1):
         name, res, cs = db.load(aid)
         mt = db.meta(aid)
         origin, ext, mem, bg, gr = _sheet_geometry(res)
+        tg = tags.get(str(aid)) if tags else None
+        if tg and tg.get("type"):
+            origin["cat"], origin["lv"] = tg["type"], tg.get("story", "")
         con.execute("INSERT INTO sheets VALUES (?,?,?,?,?,?,?,?,?)",
                     (k, aid, mt[2] if mt else k, name, json.dumps(origin), json.dumps(ext),
                      json.dumps(mem, ensure_ascii=False, separators=(",", ":")),
@@ -596,6 +614,17 @@ def apply_sched_marks(project, meta, log=print):
         return 0
     info = db.project_info(project)
     n, changed = 0, False
+    try:                                    # 휴대폰 '영역 수정' — 일람표 칸(인식 영역)을 다시 잡은 것 → 부재 box
+        boxes = json.loads(meta.get("sched_boxes") or "{}")
+    except ValueError:
+        boxes = {}
+    if isinstance(boxes, dict) and boxes:
+        for es in (info.get("schedule") or {}).values():
+            for e in es:
+                b = boxes.get(f"{e.get('code') or e.get('name') or ''}|{e.get('story') or ''}")
+                if b and b.get("box") and e.get("box") != b["box"]:
+                    e["box"] = [round(v) for v in b["box"]]
+                    changed = True
     for k in ("sched_sketch", "sched_views"):
         try:
             new = json.loads(meta.get(k) or "{}")
@@ -648,6 +677,8 @@ def apply_sched_edits(project, edits, log=print):
         if op == "copy":
             ne = _copy.deepcopy(e)
             ne["code"], ne["story"] = new, ed.get("story", "")
+            if ed.get("newname"):                       # 휴대폰 '부재 복사' — 층·이름 바꿔 등록
+                ne["name"] = ed["newname"]
             sched[f].append(ne)
         else:
             e["code"], e["story"] = new, ed.get("story", "")

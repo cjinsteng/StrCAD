@@ -236,7 +236,7 @@ const CO = (() => {
     } catch (e) { alert("번호 정리 실패: " + (e.message || e)); }
   }
   function refresh(curChanged, sheetsChanged) {
-    if (sheetsChanged) { S.sheets = q("SELECT id, analysis_id, seq, name FROM sheets ORDER BY seq, id"); $("#pgLbl").textContent = `${S.sheetIdx + 1}/${S.sheets.length}`; }
+    if (sheetsChanged) { S.sheets = sheetList(); $("#pgLbl").textContent = `${S.sheetIdx + 1}/${S.sheets.length}`; }
     if (!S.sheet) return;
     const keepView = { ...S.view }, selU = S.sel && S.sel.uid, editing = S.edit;
     if (curChanged && !editing) { loadSheet(S.sheetIdx); S.view = keepView; }

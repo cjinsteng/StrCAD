@@ -456,18 +456,41 @@
           el("span", { class: "sp" }), el("button", { class: "b ok", onclick: close }, "닫기")));
     });
   }
-  function schedEdit(op, e, cur, nc) {
+  function schedEdit(op, e, cur, nc, newName) {
     const L = S.sched || [];
-    if (L.some((x) => x !== e && String(x.code || "").toUpperCase() === nc && x.src !== "section")) { toast(`${nc} 일람이 이미 있습니다`, 2500); return; }
+    if (L.some((x) => x !== e && String(x.code || "").toUpperCase() === nc && x.src !== "section")) { toast(`${nc} 일람이 이미 있습니다`, 2500); return false; }
     const old = e.code;
-    if (op === "copy") { const ne = JSON.parse(JSON.stringify(e)); ne.code = nc; ne.story = cur; ne.copiedFrom = old; L.push(ne); }
+    if (op === "copy") { const ne = JSON.parse(JSON.stringify(e)); ne.code = nc; ne.story = cur; ne.copiedFrom = old; if (newName) ne.name = newName;
+      for (const k of ["loc"]) delete ne[k]; L.push(ne); }
     else { e.code = nc; e.story = cur; }
     let eds = []; try { eds = JSON.parse((S.meta && S.meta.sched_edits) || "[]"); } catch (er) { eds = []; }
-    eds.push({ op, code: old, name: e.name, kind: e.kind, story: cur, new: nc, by: typeof inspector === "function" ? inspector() : "", at: new Date().toISOString() });
+    eds.push({ op, code: old, name: e.name, kind: e.kind, story: cur, new: nc, newname: newName || "", by: typeof inspector === "function" ? inspector() : "", at: new Date().toISOString() });
     saveMeta("sched_edits", JSON.stringify(eds));                // PC 로 들여오면 프로젝트 일람표에 반영 (sync.apply_sched_edits)
     saveMeta("schedule", JSON.stringify(L));
-    toast(op === "copy" ? `${old} → ${nc} 복사 (${stLab(cur)})` : `${old} → ${nc} (${stLab(cur)}로 바꿈)`, 2200);
+    toast(op === "copy" ? `${old} → ${nc} 복사 (${stLab(cur) || "층 미표기"})` : `${old} → ${nc} (${stLab(cur)}로 바꿈)`, 2200);
     renderList();
+    return true;
+  }
+  // ---- 부재 복사: 층·이름을 바꿔 새 일람으로 등록 (길게 누르기) → PC 로 들여오면 프로젝트 일람표에도
+  function copyAs(e, after) {
+    if (!e) return;
+    overlay((b, close) => {
+      const st = el("input", { type: "text", class: "sk-input", value: sheetStory() || e.story || "", placeholder: "층 (예: 1 · -1 · R · 2~5)" });
+      const nm = el("input", { type: "text", class: "sk-input", value: String(e.name || codeOf(e.code) || "").toUpperCase(), placeholder: "이름 (예: G1, 2B3)" });
+      const pv = el("div", { class: "small" }, "");
+      const codeOfNew = () => { const s0 = st.value.trim().toUpperCase().replace(/\s/g, "").replace("~", "-").replace(/^B(\d)/, "-$1"); return s0 + nm.value.trim().toUpperCase().replace(/\s/g, ""); };
+      const upd = () => { pv.textContent = `새 일람: ${codeOfNew() || "-"}  (${e.code || e.name} 배근·크기·캡쳐본 그대로)`; };
+      st.oninput = nm.oninput = upd; upd();
+      const ok = () => {
+        const n = nm.value.trim().toUpperCase().replace(/\s/g, ""), stv = st.value.trim().toUpperCase().replace(/\s/g, "").replace(/^B(\d)/, "-$1");
+        if (!n) { toast("이름을 적으세요"); return; }
+        if (schedEdit("copy", e, stv, codeOfNew(), n) !== false) { close(); if (after) after(); }
+      };
+      b.append(el("h3", {}, `부재 복사 — ${e.code || e.name}`), el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "층"), st),
+        el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "이름"), nm), pv,
+        el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"), el("button", { class: "b ok", onclick: ok }, "복사해서 등록")));
+      setTimeout(() => nm.focus(), 60);
+    });
   }
 
   // ------------------------------------------------------------------ 일람표: 길게 누르기 메뉴
@@ -479,6 +502,7 @@
         el("div", { class: "sec-menu" },
           el("button", { class: "bigbtn", onclick: () => { if (!e || !(e.pos || []).length) { toast("일람표 배근이 없습니다"); return; } showRebar(e); } }, "🔩 배근보기"),
           el("button", { class: "bigbtn", onclick: () => showDwg(e, s) }, "📄 일람표 도면 보기"),
+          e ? el("button", { class: "bigbtn", onclick: () => { $("#modal").classList.remove("show"); copyAs(e); } }, "📋 부재 복사 (층·이름 바꿔 등록)") : "",
           e ? el("button", { class: "bigbtn ghost", onclick: () => { $("#modal").classList.remove("show"); useSched(e); } }, S.edit ? "📋 이 기록에 설계값 연결" : "✎ 이 단면으로 그리기") : ""),
         el("button", { class: "bigbtn ghost", onclick: () => $("#modal").classList.remove("show") }, "닫기"));
     });
@@ -585,6 +609,6 @@
     });
   }
 
-  window.TR = { storyList, sheetStory, drawSec, render, build, codeOf, kindOfCode, schedFor, showRebar, showDwg, secMenu, st };
+  window.TR = { storyList, sheetStory, drawSec, copyAs, render, build, codeOf, kindOfCode, schedFor, showRebar, showDwg, secMenu, st };
   try { if (S.db) renderList(); } catch (e) { console.error(e); }
 })();
