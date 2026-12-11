@@ -206,8 +206,10 @@ class StructureReportApp:
 
     def _sources_panel(self, nb):
         fr = tk.Frame(nb, bg="white")
-        tk.Label(fr, text="다음 단계에서 이 자료를 읽어 박스에 자동으로 넣습니다.\n"
-                          "지금은 자료를 모아 두는 곳입니다.", justify="left", bg="white", fg=MUTED,
+        tk.Button(fr, text="보고서에 입히기 ▶", command=self.apply_sources, relief="flat", cursor="hand2",
+                  bg=ORANGE, fg="white", font=(FAM, 10, "bold"), pady=5).pack(fill="x", padx=8, pady=(8, 0))
+        tk.Label(fr, text="자료를 넣고 [보고서에 입히기]를 누르면 분석 결과를 보여 줍니다.\n"
+                          "Midas 모델(.mgbx · .mgt) · 슬래브(.msb) · 출력 PDF · 개요 문서", justify="left", bg="white", fg=MUTED,
                  font=(FAM, 9)).pack(anchor="w", padx=8, pady=6)
         self.src_lb = {}
         for k, name, desc in T.SOURCES:
@@ -656,6 +658,33 @@ class StructureReportApp:
             lst += new
             self.proj.dirty = True
             self.rebuild()
+
+    def apply_sources(self):
+        """입력 자료 분석 → 결과 확인 창 → 고른 항목을 칸에 넣기"""
+        from . import sources as SRC
+        if not any(self.proj.sources.values()):
+            return messagebox.showinfo("보고서에 입히기", "먼저 '입력 자료'에 파일을 추가하세요.", parent=self.root)
+        folder = self.asset_dir()
+        if not folder:
+            if not messagebox.askyesno("보고서에 입히기", "Midas 그림을 보관하려면 프로젝트를 먼저 저장해야 합니다.\n지금 저장할까요?",
+                                       parent=self.root) or not self.save_as():
+                return
+            folder = self.asset_dir()
+        self.root.config(cursor="watch")
+        try:
+            props, msgs = SRC.analyze(self.proj.sources, folder,
+                                      log=lambda s: (self.st_msg.config(text=s), self.root.update()))
+        finally:
+            self.root.config(cursor="")
+            self.st_msg.config(text="")
+        if not props:
+            return messagebox.showinfo("보고서에 입히기", "넣을 수 있는 값을 찾지 못했습니다.\n\n" + "\n".join(msgs),
+                                       parent=self.root)
+        dlg = editors.ApplyDialog(self.root, self.proj, props, msgs)
+        self.root.wait_window(dlg)
+        if dlg.result:
+            self.rebuild()
+            self.st_msg.config(text=f"{dlg.result}개 칸에 넣었습니다.")
 
     def src_del(self, k):
         s = self.src_lb[k].curselection()

@@ -425,14 +425,27 @@ class Builder:
                  + [f"    {i + 1}. {_short(f)}" for i, f in enumerate(files)]) if filled else \
             [f"[ 첨부: {self._label(key)} ]  클릭하여 파일 첨부 (PDF · 그림 — 출력 시 이 위치에 들어감)"]
         h = len(lines) * lh + 14 * self.sp
+        # 첨부 그림은 미리보기로 (Word 에서도 이 위치에 들어감)
+        thumbs = []
+        for f in files:
+            if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".gif")) and os.path.exists(f):
+                sz = self.m.image_size(f)
+                if sz:
+                    sc = min((CW - 20) / sz[0], 220 / sz[1])
+                    thumbs.append((f, sz[0] * sc, sz[1] * sc))
+        th = sum(t[2] + 8 for t in thumbs)
 
         def draw(x, y, pg):
-            pg.items.append(("box", x, y, CW, h, key, filled))
+            pg.items.append(("box", x, y, CW, h + th, key, filled))
             yy = y + 7
             for ln in lines:
                 pg.items.append(("text", x + 10, yy, ln, "tbl", INK if filled else HINT, "nw"))
                 yy += lh
-        return (h + 10 * self.sp, draw)
+            yy = y + h
+            for f, w, hh in thumbs:
+                pg.items.append(("image", x + (CW - w) / 2, yy, w, hh, f))
+                yy += hh + 8
+        return (h + th + 10 * self.sp, draw)
 
     def _calc_chunks(self, lines):
         lh = self.lh("tbl")
