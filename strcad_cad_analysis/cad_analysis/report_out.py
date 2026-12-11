@@ -135,12 +135,15 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         fl = r.get("fields") or {}
         p = P.get(r.get("purpose"), {})
         ct = fl.get("ctype") if p.get("crack") else None
-        try:
-            ea = max(1, int(float(fl.get("ea") or 1)))        # 개소(EA): 한 위치에 여러 개가 뭉쳐 있을 때 (빈칸 = 1)
-        except (TypeError, ValueError):
-            ea = 1
+        def _ea(x):                                       # 개소(EA): 위치마다 (한 곳에 같은 균열 여러 개, 빈칸 = 1)
+            try:
+                return max(1, int(float((x.get("fields") or {}).get("ea") or 1)))
+            except (TypeError, ValueError):
+                return 1
+        pl_ = [x for x in lst if SV.is_placed(x)]
+        ea = _ea(r)
         it = {"no": r.get("label") or SV.no_text(r), "seq": 0, "member": "", "desc": "", "E": None, "F": None, "H": None, "I": None,
-              "J": "m", "count": (len([x for x in lst if SV.is_placed(x)]) or 1) * ea, "ea": ea, "kind": "", "photos": [], "memo": r.get("memo", ""),
+              "J": "m", "count": sum(_ea(x) for x in pl_) if pl_ else ea, "ea": ea, "kind": "", "photos": [], "memo": r.get("memo", ""),
               "sheet": sheet, "inspector": r.get("inspector", ""), "purpose": r.get("purpose"),
               "uids": [x["uid"] for x in lst], "key": f"{sheet}|" + "|".join(str(v) for v in (key if isinstance(key, tuple) else (key,)))}
         m = byid.get(r.get("member"))
@@ -212,7 +215,7 @@ def apply_pick(groups, off_uids=(), photo_off=()):
                 continue
             n = dict(it)
             if uids and len(on) < len(uids):
-                n["count"] = max(1, len(on) * int(it.get("ea") or 1))
+                n["count"] = max(1, len(on) * int(it.get("ea") or 1))       # (위치별 EA 는 고른 위치 수 기준)
             n["photos"] = [p for p in it["photos"] if p not in photo_off]
             keep.append(n)
         for k, it in enumerate(keep, 1):

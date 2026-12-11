@@ -1323,7 +1323,8 @@ class BdoiApp(CadAnalysisApp):
             add(P("SR"), f"SR:{k}", SR.KO.get(k, k), None, f"위치 {sum(1 for e in lst if e.get('box'))}", len(lst), {"sr": True})
             for i, e in enumerate(sorted(lst, key=lambda e: (SL_nat(e.get("code") or e.get("name") or ""), str(e.get("story") or "")))):
                 add(P(f"SR:{k}"), f"SR:{k}:{i}", e.get("code") or e.get("name") or "?", SWATCH if e.get("box") else None,
-                    " ".join(x for x in (SR.SL.size_text(e), ("📍" + str(e.get("sheet") or e.get("file") or "")) if e.get("box") else "위치 없음") if x),
+                    " ".join(x for x in (SR.SL.size_text(e), "🔩" if SR._has_rebar(e) else "",
+                                         ("📍" + str(e.get("sheet") or e.get("file") or "")) if e.get("box") else "위치 없음") if x),
                     "", {"sched": e, "sr": True})
         # 부재검토 (현장조사 기록)
         add("", "R", "부재검토")
@@ -1473,6 +1474,7 @@ class BdoiApp(CadAnalysisApp):
                 k = iid.split(":")[2]
                 mn.add_command(label=f"🗑 {SR_KO(k)} 모두 삭제", command=lambda: self.bd_sched_delete(kind=k))
             else:
+                mn.add_command(label="🔩 같은 이름 부재 배근 입히기 (Auto Table → 인식 부재)", command=self.bd_sched_fill)
                 mn.add_command(label="🗑 '일람표 인식'으로 추가된 부재 모두 삭제", command=lambda: self.bd_sched_delete(recog_only=True))
                 mn.add_command(label="🗑 인식 단면 Section 전체 삭제 (부재리스트 포함)", command=lambda: self.bd_sched_delete(all_=True))
         mn.add_command(label="📋 리스트 보기", command=self.show_schedule_list)
@@ -1506,7 +1508,7 @@ class BdoiApp(CadAnalysisApp):
                 self.log(m)
             self._pinfo_save(inf)
             msg = (f"일람표 인식: 도면 {rep['sheets']}장 · 읽은 부재 {rep['found']}개 → 리스트와 맞춤 {rep['matched']}개 · 새로 추가 {rep['added']}개"
-                   f" · 위치 있음 {rep['located']}/{rep['total']}")
+                   f" · 위치 있음 {rep['located']}/{rep['total']}" + (f" · 같은 이름 배근 입힘 {rep['filled']}개" if rep.get("filled") else ""))
             self.log(msg + ("" if not rep["skipped"] else "  (건너뜀: " + ", ".join(rep["skipped"]) + ")"))
             self.status.config(text=msg)
             self._works_fill()
@@ -1563,6 +1565,15 @@ class BdoiApp(CadAnalysisApp):
         self._pinfo_save(info)
         self._works_fill()
         self.log(f"인식 단면 Section: 부재 {n}개 " + ("위치 지움" if loc_only else "삭제"))
+
+    def bd_sched_fill(self):
+        from . import sched_recog as SR
+        info = self._pinfo()
+        n = SR.fill_rebar_by_name(info)
+        if n:
+            self._pinfo_save(info)
+            self._works_fill()
+        self.log(f"인식 단면 Section: 같은 이름 부재 배근 입힘 {n}개" + ("" if n else " (배근 없는 부재 중 이름 같은 배근 부재가 없음)"))
 
     def bd_sched_show(self, e):
         from . import sched_recog as SR

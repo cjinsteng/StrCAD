@@ -62,7 +62,10 @@ function eaInput(cur, can, set) {                                     // 개소(
   const inp = el("input", { type: "number", class: "sk-num", inputmode: "numeric", min: "1", step: "1", placeholder: "1", value: cur ?? "" });
   if (!can) inp.disabled = true;
   inp.oninput = () => set(inp.value.replace(/[^0-9]/g, ""));
-  return el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "개소 (EA)"), inp, el("small", { class: "ea-hint" }, "빈칸 = 1개소"));
+  const step = (d) => { if (!can) return; const n = Math.max(1, (parseInt(inp.value) || 1) + d); inp.value = n === 1 ? "" : String(n); set(inp.value); };   // 한 곳에 같은 균열 여러 개
+  return el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "개소 (EA)"),
+    el("button", { type: "button", class: "ea-pm", onclick: () => step(-1) }, "－"), inp, el("button", { type: "button", class: "ea-pm", onclick: () => step(1) }, "＋"),
+    el("small", { class: "ea-hint" }, "빈칸 = 1"));
 }
 function kindRow(cur, can, set) {   // 종류 칩 — 여러 개 · ＋추가 · 좌우 스크롤 · 길게 눌러 끌면 순서 바꾸기 (그냥 떼면 메뉴)
   const sel = listOf(cur), list = crackKinds();
@@ -844,6 +847,10 @@ cv.addEventListener("pointerdown", (e) => {
     const hit = bubbleHit(x, y);
     if (!hit) { gesture = { type: "area", x0: e.offsetX, y0: e.offsetY, w0: [x, y], moved: false }; return; }
   }
+  if (ptrs.size === 1 && !noInput && S.mode === "point" && S.placing && !(window.NS && NS.calibrating)) {     // 균열 위치 놓기: 누른 곳 = 점, 끌어서 놓은 곳 = 번호
+    const [x, y] = s2w(e.offsetX, e.offsetY);
+    gesture = { type: "placedrag", x0: e.offsetX, y0: e.offsetY, moved: false }; S.leadDraft = { a: [x, y], b: null }; return;
+  }
   if (ptrs.size === 1 && !noInput && S.mode === "point" && !S.placing && !S.areaPending && !S.polyDraft && !(window.NS && NS.calibrating)) {
     const [x, y] = s2w(e.offsetX, e.offsetY);           // 검측점: 누른 곳 = 점, 끌어서 놓은 곳 = 번호(지시선)
     const bh = bubbleHit(x, y);
@@ -878,7 +885,7 @@ cv.addEventListener("pointermove", (e) => {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 6) return;
     gesture.moved = true; S.leadDraft.b = s2w(e.offsetX, e.offsetY); draw(); return;
   }
-  if (gesture.type === "lead") {
+  if (gesture.type === "lead" || gesture.type === "placedrag") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 10) return;
     gesture.moved = true; S.leadDraft.b = s2w(e.offsetX, e.offsetY); draw(); return;
   }
@@ -911,6 +918,11 @@ function endPtr(e) {
       renderList();
     }
     draw(); return;
+  }
+  if (gesture.type === "placedrag") {
+    const g = gesture; gesture = null; const d = S.leadDraft; S.leadDraft = null;
+    if (!d || e.type === "pointercancel") { draw(); return; }
+    placeRec(d.a[0], d.a[1], g.moved && d.b ? { bub: d.b } : null); return;
   }
   if (gesture.type === "lead") {
     const g = gesture; gesture = null; const d = S.leadDraft; S.leadDraft = null;
@@ -1147,7 +1159,7 @@ function placeRec(x, y, lead) {
   if (S.placingAdd && isPlaced(src)) {            // 같은 균열번호를 다른 위치에 하나 더 (개수 집계)
     rec = JSON.parse(JSON.stringify(src));
     Object.assign(rec, { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), no: nextNo(), name: "", date: today(), inspector: inspector(), photos: [] });
-    delete rec.calc;
+    delete rec.calc; if (rec.fields) delete rec.fields.ea;      // 새 위치 = 1개소부터
     if (window.CO) CO.stamp(rec);
   }
   S.placingAdd = false;
@@ -1178,7 +1190,9 @@ function syncCrackSiblings(rec) {
   for (const o of crackSiblings(rec.label, rec.owner)) {
     if (o.uid === rec.uid) continue;
     const sh = o._sheet; delete o._sheet;
+    const ownEa = (o.fields || {}).ea;                  // 개소(EA)는 위치마다 따로 (한 곳에 같은 균열 여러 개)
     Object.assign(o, { fields: JSON.parse(JSON.stringify(rec.fields || {})), memo: rec.memo, updated: nowIso() });
+    if (ownEa) o.fields.ea = ownEa; else delete o.fields.ea;
     run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(o), o.updated, o.uid]);
     if (window.CO) CO.mark("rec", o.uid);
     const i = S.recs.findIndex((r) => r.uid === o.uid); if (i >= 0 && S.sheet && S.sheet.id === sh) S.recs[i] = o;
@@ -1189,8 +1203,8 @@ function startPlacing(rec, add) {
   if (!isMine(rec)) { notMineToast(rec); return; }
   if (S.mode === "sketch") $("#modeSeg").querySelector('[data-mode="point"]').click();
   S.placing = rec.uid; S.placingRec = rec; S.placingAdd = !!add; closePanel(); draw();
-  if (add && rec.label) { hint(`도면에서 ${rec.label} 위치를 하나 더 누르세요 (지금 ${crackCount(rec.label, rec.owner)}곳)`); return; }
-  hint(`도면에서 ${rec.label || "#" + rec.no} 위치를 누르세요`);
+  if (add && rec.label) { hint(`${rec.label} 위치 추가: 점을 누른 채 끌어서 번호 위치에 놓으세요 (지금 ${crackCount(rec.label, rec.owner)}곳)`); return; }
+  hint(`${rec.label || "#" + rec.no} 위치: 점을 누른 채 끌어서 번호 위치에 놓으세요 (그냥 누르면 점만)`);
 }
 function crackNextNo(code) {
   let mx = 0;
@@ -2267,7 +2281,8 @@ function useSched(e) {
     if (guardEdit()) {
       S.edit.name = S.edit.name || e.name || e.code || ""; if (!S.edit.name) S.edit.name = e.name;
       S.edit.design = { code: e.code || e.name, kind: e.kind, b: e.b, h: e.h, pos: e.pos || [] };
-      renderForm(); toast(`설계값 연결: ${e.code || e.name} ${e.b ? e.b + (e.h ? "×" + e.h : "") : ""} — 저장하면 기록에 남음`);
+      const filled = window.SVW && SVW.prefillRebar ? SVW.prefillRebar(S.edit, e) : 0;      // 일람표 배근이 있으면 철근 칸도 미리 채움
+      renderForm(); toast(`설계값 연결: ${e.code || e.name} ${e.b ? e.b + (e.h ? "×" + e.h : "") : ""}${filled ? ` · 배근 ${filled}칸` : ""} — 저장하면 기록에 남음`);
     }
     return;
   }

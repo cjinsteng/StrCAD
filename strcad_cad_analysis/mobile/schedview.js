@@ -107,8 +107,19 @@
     if (e.b) ed.size_b = String(Math.round(e.b));
     if (e.h) ed.size_h = String(Math.round(e.h));
     ed.design = { code: e.code || e.name, kind: e.kind, b: e.b, h: e.h, pos: e.pos || [] };
-    if (!quiet) { renderForm(); draw(); toast(`${e.code || e.name} ${sizeOf(e)} — 부재명·치수·설계값을 넣었습니다 (저장을 누르세요)`, 2600); }
+    const filled = quiet ? 0 : prefillRebar(ed, e);
+    if (!quiet) { renderForm(); draw(); toast(`${e.code || e.name} ${sizeOf(e)} — 부재명·치수·설계값${filled ? `·배근 ${filled}칸` : ""}을 넣었습니다 (저장을 누르세요)`, 2600); }
     return true;
+  }
+  // 일람표에 배근이 있는 부재(PC Auto Table · 인식 단면 · 현장 확인)는 철근 칸을 미리 채움 — 비어 있을 때만
+  function prefillRebar(ed, e) {
+    if (!ed || !(e.pos || []).some((p) => p.top || p.bot || p.stir || p.main || p.hoop || p.vert || p.horz)) return 0;
+    if (Object.values(ed.rebar || {}).some(Boolean)) return 0;
+    const m = S.sheet && S.sheet.byId ? S.sheet.byId.get(ed.member) : null, k = memberKind(ed, m);
+    const mp = toMap({ pos: e.pos }, k);
+    if (!Object.keys(mp).length) return 0;
+    ed.rebar = mp;
+    return Object.keys(mp).length;
   }
 
   // ------------------------------------------------------------------ 캡쳐본 보기
@@ -306,8 +317,13 @@
             el("button", { class: "b edit", onclick: () => rebarGrid({ overlay: true, kind: kk, title: `철근 — ${e.code || e.name} (일람표)`,
               rebar: recog.map || toMap(recog, kk), size: { b: recog.b, h: recog.h },
               onDone: (rb, _ok, sz) => { recog.map = rb; recog.pos = fromMap(rb, kk); if (sz) { recog.b = sz.b; recog.h = sz.h; } recog.from = "edit"; paintRec(); } }) }, "수정"),
-            el("button", { class: "b ok", onclick: () => { if (applyRebar(e, recog)) { saveSchedRebar(e, recog); close(); $("#modal").classList.remove("show");
-              if (S.edit && typeof saveEdit === "function") saveEdit(); } } }, "배근에 입히기")));
+            el("button", { class: "b ok", onclick: () => {
+              if (!(recog.pos || []).some((p) => p.top || p.bot || p.stir || p.main || p.hoop || p.vert || p.horz)) { toast("입힐 배근이 없습니다 — [수정]으로 넣으세요"); return; }
+              saveSchedRebar(e, recog);                 // 검측 기록이 없어도 일람표 부재 배근은 저장
+              if (S.edit) { if (applyRebar(e, recog)) { close(); $("#modal").classList.remove("show"); if (typeof saveEdit === "function") saveEdit(); } return; }
+              close(); toast(`${e.code || e.name} 일람표 배근을 저장했습니다 — PC 로 들여오면 프로젝트 일람표에도`, 2800);
+              if (typeof renderList === "function") try { renderList(); } catch (er) { /* ignore */ }
+            } }, "배근에 입히기")));
         recBox.scrollIntoView({ block: "nearest" });
       };
       const bFull = el("button", { class: "sv-full-b", title: "화면 가득 / 원래대로" }, "⤢");
@@ -482,5 +498,5 @@
     return true;
   }
 
-  window.SVW = { openFind, viewer, recognize, applyBasic, applyRebar, keyOf, hasSketch, entries, codeNum };
+  window.SVW = { prefillRebar, openFind, viewer, recognize, applyBasic, applyRebar, keyOf, hasSketch, entries, codeNum };
 })();

@@ -106,21 +106,21 @@
   const schedNames = () => new Set((S.sched || []).filter((e) => e.src !== "section").flatMap((e) => [String(e.code || "").toUpperCase(), String(e.name || "").toUpperCase()]).filter(Boolean));
 
   // ------------------------------------------------------------------ 단면 모으기
-  function build(tab) {
+  function build(tab, opt) {                       // opt = {recs, skl} : 전체 목록 (모든 도면) — 도면 부재선은 안 씀
     const secs = new Map();
     const sec = (kg, code, key) => {
       key = key || `${kg}|${code}`;
       if (!secs.has(key)) secs.set(key, { key, kg, code, ms: [], hl: [], os: [], recs: [], size: "", sched: null });
       return secs.get(key);
     };
-    const pc = window.SK && SK.hasPc && SK.hasPc();
-    const skl = window.SK ? SK.list.filter((o) => !o.deleted) : [];
+    const pc = opt ? (opt.skl || []).some((o) => o.src === "pc") : window.SK && SK.hasPc && SK.hasPc();
+    const skl = opt ? opt.skl || [] : window.SK ? SK.list.filter((o) => !o.deleted) : [];
     const osList = [];
     if (pc) {
       for (const sk of skl) if (["beam", "column", "wall"].includes(sk.kind) && sk.src === "pc") {
         const code = codeOf(sk.name) || "(미표기)", s = sec(skKind(sk), code); s.ms.push(sk); s.hl.push(sk.uid); if (!s.size) s.size = skSize(sk);
       }
-    } else if (S.sheet) {
+    } else if (S.sheet && !opt) {
       for (const m of S.sheet.members) {
         const kg = m.k === "c" ? "column" : m.k === "w" ? "wall" : m.k === "g" ? "girder" : "beam";
         const code = codeOf(m.n) || "(미표기)", s = sec(kind2(kg, code), code); s.ms.push(m); s.mids = s.mids || []; s.mids.push(m.i); if (!s.size) s.size = memSize(m);
@@ -128,7 +128,7 @@
     }
     for (const sk of skl) if (["beam", "column", "wall"].includes(sk.kind) && sk.src !== "pc") osList.push(sk);
     const P = S.purposes;
-    for (const r of S.recs) {
+    for (const r of opt ? opt.recs || [] : S.recs) {
       if (!ownerVisible(r) || !(P[r.purpose] || {}).size) continue;
       const code = recCode(r); if (!code) continue;
       sec(recKind(r), code).recs.push(r);
@@ -210,9 +210,9 @@
   function recRow(r, label, sub) {
     const cur = curRec(), sel = cur && cur.uid === r.uid;
     row(`tr-rec${sub ? " sub" : ""}${sel ? " sel" : ""}${isPlaced(r) ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
-      [isPlaced(r) ? listNo(r) : "📍" + listNo(r), label, recSize(r), ""],
-      () => { if (window.SK) SK.clearSel(); (isPlaced(r) || !isMine(r) ? showRec(r.uid) : startPlacing(r)); },
-      () => { if (window.SK) SK.clearSel(); showRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
+      [isPlaced(r) ? listNo(r) : "📍" + listNo(r), label, recSize(r), st.allMode ? sheetTag(r) : ""],
+      () => { if (window.SK) SK.clearSel(); (isPlaced(r) || !isMine(r) ? openRec(r.uid) : placeOrOpen(r)); },
+      () => { if (window.SK) SK.clearSel(); openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
     if (sel && !S.edit && !shownDetail) { shownDetail = true; tb.append(rebarDetail(r)); }
     if (S.rowMenu === r.uid) tb.append(rowMenuRow(r, NC));
   }
@@ -245,7 +245,7 @@
     row("tr-os" + (sel ? " sel" : ""), [o.match ? "OS(A)" : "OS", el("b", { style: `color:${sk.color || "#2563eb"}` }, sk.name || SK.KIND_NM[sk.kind]), skSize(sk), String(o.sks.length)],
       () => { if (S.sel) { S.sel = null; closePanel(); } st.hl = null; S.hlMem = null;
         if (o.sks.length > 1) { if (sel) SK.clearSel(); else SK.selectSet(o.sks.map((x) => x.uid)); renderList(); }
-        else if (SK.selected() === sk.uid) { SK.clearSel(); renderList(); } else SK.focusUid(sk.uid); },
+        else if (SK.selected() === sk.uid) { SK.clearSel(); renderList(); } else focusSk(sk); },
       () => { S.rowMenu = "sk:" + sk.uid; renderList(); });
     if (S.rowMenu === "sk:" + sk.uid) tb.append(skMenuRow(sk, true));
   }
@@ -308,8 +308,8 @@
           const cur = curRec(), sel = cur && cur.uid === r.uid;
           row(`tr-rec${sel ? " sel" : ""}${isPlaced(r) ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
             [isPlaced(r) ? listNo(r) : "📍" + listNo(r), r.name || (p.area ? "구역" : "-"), p.area ? areaTxt(r) : shortSum(r) || "-", ""],
-            () => (isPlaced(r) || !isMine(r) ? showRec(r.uid) : startPlacing(r)),
-            () => { showRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
+            () => (isPlaced(r) || !isMine(r) ? openRec(r.uid) : placeOrOpen(r)),
+            () => { openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
           if (sel && !S.edit) tb.append(detailRow(r, NC));
           if (S.rowMenu === r.uid) tb.append(rowMenuRow(r, NC));
         });
@@ -329,15 +329,23 @@
     for (const r of its.sort((a, b) => a.no - b.no)) { const k = r.label ? `${r.owner || ""}|${r.label}` : r.uid; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
     const cur = curRec();
     for (const [k, lst] of [...groups.entries()].sort((a, b) => String(a[1][0].label).localeCompare(String(b[1][0].label), "ko", { numeric: true }))) {
-      const r = lst.find(isPlaced) || lst[0], pl = lst.filter(isPlaced), multi = pl.length > 1, open = multi && st.crackOpen.has(k), fl = r.fields || {};
+      const r = lst.find(isPlaced) || lst[0], pl = lst.filter(isPlaced), multi = pl.length >= 1, fl = r.fields || {};    // 도면에 놓으면 하나여도 -1 부터
+      st.crackShut = st.crackShut || new Set();
+      const open = multi && !st.crackShut.has(k);
+      const eaOf = (x) => Math.max(1, parseInt((x.fields || {}).ea) || 1), tot = pl.reduce((a, x) => a + eaOf(x), 0);
       const curIn = cur && lst.some((x) => x.uid === cur.uid);
-      const add = isMine(r) && pl.length ? el("button", { class: "mini-add", onclick: (ev) => { ev.stopPropagation(); startPlacing(r, true); } }, "📍＋") : "";
+      const add = isMine(r) && pl.length && !st.allMode ? el("button", { class: "mini-add", onclick: (ev) => { ev.stopPropagation(); startPlacing(r, true); } }, "📍＋") : "";
       row(`tr-rec${curIn && !open ? " sel" : ""}${pl.length ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
-        [(multi ? (open ? "▾ " : "▸ ") : "") + (r.label || listNo(r)), fl.cmem || "-", shortCrack(fl), el("span", {}, pl.length ? `${pl.length}` : "📍", add)],
-        () => { if (!pl.length && isMine(r)) { startPlacing(r); return; } if (multi) { if (open) st.crackOpen.delete(k); else st.crackOpen.add(k); renderList(); } else showRec(r.uid); },
-        () => { showRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
-      if (open) pl.forEach((x, i) => { const s2 = cur && cur.uid === x.uid;
-        row("tr-rec sub" + (s2 ? " sel" : ""), [`${r.label}-${i + 1}`, (x.fields || {}).cmem || "", shortCrack(x.fields || {}), ""], () => showRec(x.uid), () => { showRec(x.uid, true); S.rowMenu = x.uid; renderList(); });
+        [(multi ? (open ? "▾ " : "▸ ") : "") + (r.label || listNo(r)), fl.cmem || "-", shortCrack(fl),
+          el("span", {}, pl.length ? (tot !== pl.length ? `${pl.length}곳·${tot}` : `${pl.length}`) : "📍", add)],
+        () => { if (!pl.length && isMine(r)) { placeOrOpen(r); return; } if (multi) { if (open) st.crackShut.add(k); else st.crackShut.delete(k); renderList(); } else openRec(r.uid); },
+        () => { openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
+      if (open) pl.forEach((x, i) => { const s2 = cur && cur.uid === x.uid, n = eaOf(x);
+        const pm = (d) => (ev) => { ev.stopPropagation(); if (!isMine(x)) return; if (typeof guardEdit === "function" && !guardEdit()) return;     // 이 위치 개소 ＋/－
+          const o = JSON.parse(JSON.stringify(S.recs.find((y) => y.uid === x.uid) || x)), v = Math.max(1, n + d); o.fields = o.fields || {};
+          if (v > 1) o.fields.ea = String(v); else delete o.fields.ea; o.updated = nowIso(); saveRec(o); renderList(); };
+        const ctl = isMine(x) ? el("span", { class: "ea-ctl" }, el("button", { class: "ea-pm sm", onclick: pm(-1) }, "－"), el("b", {}, `${n}`), el("button", { class: "ea-pm sm", onclick: pm(1) }, "＋")) : `${n}`;
+        row("tr-rec sub" + (s2 ? " sel" : ""), [`${r.label}-${i + 1}`, (x.fields || {}).cmem || "", shortCrack(x.fields || {}), ctl], () => openRec(x.uid), () => { openRec(x.uid, true); S.rowMenu = x.uid; renderList(); });
         if (s2 && !S.edit) tb.append(detailRow(x, NC)); if (S.rowMenu === x.uid) tb.append(rowMenuRow(x, NC)); });
       else { if (curIn && !S.edit) tb.append(detailRow(cur, NC)); if (S.rowMenu && lst.some((x) => x.uid === S.rowMenu)) tb.append(rowMenuRow(lst.find((x) => x.uid === S.rowMenu), NC)); }
     }
@@ -351,8 +359,8 @@
       if (!grpRow("G:" + k, `${nm} (${its.length})`, "", "tg-top")) continue;
       its.forEach((sk, i) => {
         const sel = SK.selected() === sk.uid;
-        row("tr-os" + (sel ? " sel" : ""), [String(i + 1), el("b", { style: `color:${sk.color || "#111"}` }, sk.name || sk.text || (k === "free" ? (sk.fill ? ({ 사각형: "▭ 사각형", 자유형: "◌ 자유형" }[SK.freeName(sk)] || "⬠ 다각형") : sk.pts.length === 4 ? "╱ 직선" : "〰 곡선") : SK.KIND_NM[k])), SK.sizeText(sk), ""],
-          () => { st.hl = null; if (sel) { SK.clearSel(); renderList(); } else SK.focusUid(sk.uid); }, () => { S.rowMenu = "sk:" + sk.uid; renderList(); });
+        row("tr-os" + (sel ? " sel" : ""), [String(i + 1), el("b", { style: `color:${sk.color || "#111"}` }, sk.name || sk.text || (k === "free" ? (sk.fill ? ({ 사각형: "▭ 사각형", 자유형: "◌ 자유형" }[SK.freeName(sk)] || "⬠ 다각형") : sk.pts.length === 4 ? "╱ 직선" : "〰 곡선") : SK.KIND_NM[k])), SK.sizeText(sk), st.allMode ? sheetTag(sk) : ""],
+          () => { st.hl = null; if (sel) { SK.clearSel(); renderList(); } else focusSk(sk); }, () => { S.rowMenu = "sk:" + sk.uid; renderList(); });
         if (S.rowMenu === "sk:" + sk.uid) tb.append(skMenuRow(sk, false));
       });
     }
@@ -368,35 +376,43 @@
       el("button", { class: sc === "all" ? "on" : "", onclick: () => setListScope(tab, "all") }, "전체 목록"),
       el("button", { class: sc !== "all" ? "on" : "", onclick: () => setListScope(tab, "story") }, `${curSheetLabel()} 목록`)), el("small", { class: "ls-cnt" }, ` ${cnt}`));
   }
-  const sheetRecs = (sh, f) => q("SELECT rec FROM surveys WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => { try { return JSON.parse(x.rec); } catch (e) { return null; } })
-    .filter((r) => r && ownerVisible(r) && (f === "전체" || r.purpose === f)).sort((a, b) => (a.no || 0) - (b.no || 0));
-  const SK_F = { 부재: ["beam", "column", "wall"], 자유선: ["free", "img", "text", "dim"] };
-  const sheetSks = (sh, f) => (sh.id === (S.sheet && S.sheet.id) && window.SK ? build("sk").skl
-    : q("SELECT data FROM sketches WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => { try { return JSON.parse(x.data); } catch (e) { return null; } }).filter(Boolean))
-    .filter((o) => o.kind !== "axis" && (!SK_F[f] || SK_F[f].includes(o.kind)));
-  function allCount(tab, f) { return (S.sheets || []).reduce((a, sh) => a + (tab === "rec" ? sheetRecs(sh, f) : sheetSks(sh, f)).length, 0); }
   function goSheet(i, then) { if (i !== S.sheetIdx) loadSheet(i); setTimeout(then, 60); }
-  function allRecs(f) {
-    (S.sheets || []).forEach((sh, i) => {
-      const rs = sheetRecs(sh, f); if (!rs.length) return;
-      const k = "AR:" + sh.id; if (i === S.sheetIdx && !st.open.has("AR:init" + sh.id)) { st.open.add(k); st.open.add("AR:init" + sh.id); }
-      if (!grpRow(k, `${sh.lv || sh.name}${sh.cat && sh.cat !== "미정" ? " · " + sh.cat : ""} (${rs.length}건)`, i === S.sheetIdx ? " ← 지금 도면" : "", "tg-top")) return;
-      for (const r of rs) row("tr-rec" + (i === S.sheetIdx ? "" : " other-sheet") + (isMine(r) ? "" : " others"),
-        [r.label || listNo(r), r.name || (r.fields || {}).cmem || r.purpose || "-", typeof summary === "function" ? String(summary(r)).slice(0, 40) : "", ""],
-        () => goSheet(i, () => showRec(r.uid)));
-    });
-    if (!tb.children.length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "조사 기록이 없습니다")));
+  // 전체 목록: 다른 도면 기록·스케치는 누르면 그 도면으로 가서 보여 줌
+  const allIdx = new Map(), SI = new WeakMap();       // 기록·스케치 → 도면 번호 (저장되는 객체는 건드리지 않음)
+  const siOf = (o) => (SI.has(o) ? SI.get(o) : S.sheetIdx);
+  function openRec(uid, ...a) {
+    const r = allIdx.get(uid), si = r ? siOf(r) : S.sheetIdx;
+    if (si !== S.sheetIdx) { goSheet(si, () => showRec(uid, ...a)); return; }
+    showRec(uid, ...a);
   }
-  function allSketches(f) {
+  function placeOrOpen(r) { if (siOf(r) !== S.sheetIdx) openRec(r.uid); else startPlacing(r); }
+  function focusSk(sk) {
+    const si = siOf(sk);
+    if (si !== S.sheetIdx) { goSheet(si, () => window.SK && SK.focusUid(sk.uid)); return; }
+    if (window.SK) SK.focusUid(sk.uid);
+  }
+  function sheetTag(o) { const si = siOf(o), sh = (S.sheets || [])[si]; return sh ? el("small", { class: "sh-tag" + (si === S.sheetIdx ? " cur" : "") }, sh.lv || sh.name) : ""; }
+  function allRecList() {
+    const out = [];
     (S.sheets || []).forEach((sh, i) => {
-      const ks = sheetSks(sh, f); if (!ks.length) return;
-      const k = "AS:" + sh.id; if (i === S.sheetIdx && !st.open.has("AS:init" + sh.id)) { st.open.add(k); st.open.add("AS:init" + sh.id); }
-      if (!grpRow(k, `${sh.lv || sh.name}${sh.cat && sh.cat !== "미정" ? " · " + sh.cat : ""} (${ks.length}개)`, i === S.sheetIdx ? " ← 지금 도면" : "", "tg-top")) return;
-      ks.forEach((sk, j) => row("tr-os" + (i === S.sheetIdx ? "" : " other-sheet"),
-        [String(j + 1), el("b", { style: `color:${sk.color || "#111"}` }, sk.name || sk.text || (sk.kind === "free" && window.SK ? SK.freeName(sk) : (window.SK ? SK.KIND_NM[sk.kind] : sk.kind))), window.SK ? SK.sizeText(sk) : "", ""],
-        () => goSheet(i, () => { if (window.SK) SK.focusUid(sk.uid); })));
+      const rs = i === S.sheetIdx ? S.recs : q("SELECT rec FROM surveys WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => { try { return JSON.parse(x.rec); } catch (e) { return null; } }).filter(Boolean);
+      for (const r of rs) { SI.set(r, i); out.push(r); allIdx.set(r.uid, r); }
     });
-    if (!tb.children.length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "스케치가 없습니다")));
+    return out.filter(ownerVisible);
+  }
+  function allSkList() {
+    const out = [];
+    (S.sheets || []).forEach((sh, i) => {
+      const ks = i === S.sheetIdx && window.SK ? SK.list.filter((o) => !o.deleted)
+        : q("SELECT data FROM sketches WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => { try { return JSON.parse(x.data); } catch (e) { return null; } }).filter(Boolean);
+      for (const o of ks) { SI.set(o, i); out.push(o); }
+    });
+    return out;
+  }
+  const SK_F = { 부재: ["beam", "column", "wall"], 자유선: ["free", "img", "text", "dim"] };
+  function allCount(tab, f) {
+    if (tab === "rec") return allRecList().filter((r) => f === "전체" || r.purpose === f).length;
+    return allSkList().filter((o) => o.kind !== "axis" && (!SK_F[f] || SK_F[f].includes(o.kind))).length;
   }
 
   function render(tab) {
@@ -412,13 +428,17 @@
       const recs = S.recs.filter(ownerVisible);
       const P = S.purposes[f] || {};
       const all = listScope("rec") === "all";
-      if (all) allRecs(f);                         // 전체 목록 = 모든 도면(층)의 조사 기록
-      else { if (f === "전체" || P.size) sectionTree(tab, data); purposeGroups(recs, f === "전체" ? null : f); }
+      if (all) {                                   // 전체 목록 = 모든 도면(층)의 조사 기록을 제원(부재 SECTION · 용도)별로
+        const AR = allRecList(); st.allMode = true;
+        try { if (f === "전체" || P.size) sectionTree(tab, build(tab, { recs: AR, skl: [] })); purposeGroups(AR, f === "전체" ? null : f); } finally { st.allMode = false; }
+      } else { if (f === "전체" || P.size) sectionTree(tab, data); purposeGroups(recs, f === "전체" ? null : f); }
       scopeBtns("rec", all ? `${allCount("rec", f)}건` : `${(f === "전체" ? recs : recs.filter((r) => r.purpose === f)).length}건`);
     } else if (tab === "sk") {
       const all = listScope("sk") === "all";
-      if (all) allSketches(f);
-      else { if (f !== "자유선") sectionTree(tab, data); if (f !== "부재") skGroups(data.skl); }
+      if (all) {                                   // 전체 목록 = 모든 도면의 스케치를 제원(부재 단면 · 종류)별로
+        const AS = allSkList(); st.allMode = true;
+        try { const d2 = build(tab, { recs: [], skl: AS }); if (f !== "자유선") sectionTree(tab, d2); if (f !== "부재") skGroups(d2.skl); } finally { st.allMode = false; }
+      } else { if (f !== "자유선") sectionTree(tab, data); if (f !== "부재") skGroups(data.skl); }
       scopeBtns("sk", all ? `${allCount("sk", f)}개` : `${data.skl.length}개`);
       if (!all && !data.skl.length) tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "부재·축·자유선을 그리면 여기에 나옵니다 (자동네임: 거더 G1~ · 보 B1~ · 기둥 C1~ · 벽 W1~)")));
     } else {

@@ -746,3 +746,10 @@ td.small { font-size: 11px; color: #475569; }
 .pw-msg { color: #64748b; display: block; min-height: 16px; }
 .pw-sheet .btns { flex-wrap: wrap; gap: 6px; }
 .pw-sheet .btns .b { white-space: nowrap; }
+/* v2.60 균열 개소 ＋/－ */
+.ea-pm { border: 1px solid #94a3b8; background: #fff; border-radius: 6px; min-width: 34px; height: 34px; font-size: 18px; font-weight: 800; color: #1e3a8a; }
+.ea-pm.sm { min-width: 26px; height: 26px; font-size: 15px; padding: 0; }
+.ea-ctl { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ea-ctl b { min-width: 14px; text-align: center; }
+.sh-tag { color: #64748b; font-size: 11px; white-space: nowrap; }
+.sh-tag.cur { color: #1d4ed8; font-weight: 700; }

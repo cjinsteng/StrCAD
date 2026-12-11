@@ -193,9 +193,40 @@ def recognize(info, aids, log=print):
             extra.append(f)
     if extra:
         sched[REC_KEY] = extra
+    n_fill = fill_rebar_by_name(info)                   # 이름 같은 부재 배근 입히기
     allv = [e for es in sched.values() for e in es]
-    return {"sheets": n_sheet, "found": len(uniq), "matched": matched, "added": len(extra), "skipped": skipped,
+    return {"filled": n_fill, "sheets": n_sheet, "found": len(uniq), "matched": matched, "added": len(extra), "skipped": skipped,
             "located": sum(1 for e in allv if e.get("box")), "total": len(allv)}
+
+
+def _has_rebar(e):
+    return any(p.get(k) for p in e.get("pos") or [] for k in ("top", "bot", "stir", "main", "hoop", "vert", "horz"))
+
+
+def fill_rebar_by_name(info):
+    """배근 없는 부재(일람표 인식 등) ← 이름이 같은 부재(Auto Table · 일람표 분석 · 현장 확인)의 배근·크기
+    같은 층(범위)에 드는 것 먼저, 없으면 이름만 같은 것. → 채운 부재 수"""
+    import copy as _c
+    allv = entries(info)
+    donors = {}
+    for e in allv:
+        if _has_rebar(e):
+            donors.setdefault(str(e.get("name") or "").upper(), []).append(e)
+    n = 0
+    for e in allv:
+        if _has_rebar(e):
+            continue
+        ds = donors.get(str(e.get("name") or "").upper()) or []
+        if not ds:
+            continue
+        d = next((x for x in ds if story_in(x.get("story"), e.get("story")) or story_in(e.get("story"), x.get("story"))), ds[0])
+        e["pos"] = _c.deepcopy(d.get("pos") or [])
+        for k in ("b", "h"):
+            if not e.get(k) and d.get(k):
+                e[k] = d[k]
+        e["pos_from"] = d.get("code") or d.get("name")
+        n += 1
+    return n
 
 
 def entries(info):
