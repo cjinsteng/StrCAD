@@ -6,7 +6,8 @@ STR Design & Check  —  런처 메인 화면
 · Basic Design → 재료·부재 선택 후 부재별 기본 설계 (basic_design/)
 · Report Design → 진단·검토 보고서 작성 도우미 (report_design/)
 · Information → 건물정보 분석 — 주소·시설물·높이로 풍하중·지진하중·설하중 산정 (information/)
-· BDOI Manager → 건축물 진단 현장조사 관리 (과업·프로젝트·작업자별 진행 → 현장조사 화면) · CSI · SPE Manager (준비 중)
+· BDOI Manager → 건축물 진단 현장조사 관리 (과업·프로젝트·작업자별 진행 → 현장조사 화면) · SPE Manager (준비 중)
+· Structure Report → 구조계산서 작성 환경 (structure_report/) — 보고서 틀의 박스를 눌러 입력, Word 내보내기
 · 하단 ver. 1.0.0
 기본 계정: 1234 / 1234   |   user1 / pass1234   ·   회원가입한 계정 (accounts.py, ~/.strcad/users.json)
 """
@@ -258,7 +259,7 @@ class Launcher(tk.Tk):
         ("auto_table",  "Auto Table",   "보·기둥·슬래브·벽\n배근표 자동 작성", "📊","NEW", 1,1),
         ("report_design","Report Design","진단·검토 보고서\n작성 도우미", "📝","NEW", 1,2),
         ("bdoi",        "BDOI Manager", "건축물 진단 현장조사 관리\nBuilding Diagnosis On-site Inspection", "🏗","NEW", 2,0),
-        ("csi",         "CSI Manager",  "건설안전점검 관리\nConstruction Safety Inspection", "🦺","준비중", 2,1),
+        ("csi",         "Structure Report", "구조계산서 작성\nStructural Calculation Report", "📑","NEW", 2,1),   # 라이선스 키는 예전 'csi' 그대로
         ("spe",         "SPE Manager",  "내진성능평가 관리\nSeismic Performance Evaluation", "🌐","준비중", 2,2),
     ]
     def __init__(self):
@@ -402,7 +403,8 @@ class Launcher(tk.Tk):
             elif mid == "auto_table":    self._open_auto_table()
             elif mid == "report_design": self._open_report()
             elif mid == "bdoi":          self._open_bdoi()
-            elif mid in ("csi", "spe"):  messagebox.showinfo("준비 중", f"{dict((m[0], m[1]) for m in self._MODS)[mid]} 은(는) 준비 중입니다.\n먼저 BDOI Manager 부터 사용하세요.", parent=self)
+            elif mid == "csi":           self._open_structure_report()
+            elif mid == "spe":           messagebox.showinfo("준비 중", f"{dict((m[0], m[1]) for m in self._MODS)[mid]} 은(는) 준비 중입니다.\n먼저 BDOI Manager 부터 사용하세요.", parent=self)
             else:                        messagebox.showinfo("준비 중","해당 모듈 준비 중입니다.", parent=self)
         return _h
 
@@ -518,6 +520,21 @@ class Launcher(tk.Tk):
         except Exception as e:
             import traceback
             messagebox.showerror("Report Design 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
+
+    def _open_structure_report(self):
+        """Structure Report (structure_report/) — 구조계산서 작성 환경"""
+        try:
+            from structure_report import open_structure_report
+        except ImportError as e:
+            messagebox.showerror("Structure Report", f"structure_report 폴더를 찾을 수 없습니다.\n{e}", parent=self)
+            return
+        try:
+            nm = (getattr(self, "_uinfo", None) or {}).get("name") or self._user
+            app = open_structure_report(self, username=nm)
+            app.root.lift(); app.root.focus_force()
+        except Exception as e:
+            import traceback
+            messagebox.showerror("Structure Report 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
 
     def _open_basic(self):
         """Basic Design (basic_design/) — 재료 → 부재 → 설계 방식 선택 후 부재별 설계 창"""
