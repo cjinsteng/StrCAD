@@ -230,7 +230,8 @@
   }
   function secRow(s, tab, osRows, other) {
     const lab = secLabels(s);
-    const nm = el("b", { style: s.hl.length && window.SK ? `color:${s.ms[0] ? SK.colorOf(s.ms[0]) : "#2563eb"}` : "" }, s.code);
+    const nm = el("b", { style: s.hl.length && window.SK ? `color:${s.ms[0] ? SK.colorOf(s.ms[0]) : "#2563eb"}` : "" }, s.code,
+      s.sched && window.SVW && SVW.hasSketch(s.sched) ? el("i", { class: "fd-dot sk", title: "현장 스케치" }, "●") : "");
     row("tr-sec" + (st.hl === s.key ? " sel" : "") + (s.sched ? " has-sched" : ""), [
       s.fromSec ? "도면" : "", nm, tab === "sched" ? schedSize(s.sched) || s.size : s.size || schedSize(s.sched),
       tab === "sched" ? storyCell(s) : s.ms.length ? String(s.ms.length) : ""],
@@ -541,6 +542,7 @@
   }
   // ---- 일람표 도면 보기: 그 부재 칸 (PC 가 일람표 DXF 에서 잘라 넣은 선·글자)
   function showDwg(e, s) {
+    if (e && window.SVW && (e.dwgf != null || e.dwg)) { SVW.viewer(e); return; }     // 캡쳐본 보기 (인식 · 위치 맞추기 · 스케치) — schedview.js
     const d = e && e.dwg;
     sheet((b) => {
       b.append(el("h3", {}, `${(e && (e.code || e.name)) || s.code} · 일람표 도면${e && e.file ? " — " + e.file : ""}`));
@@ -583,6 +585,6 @@
     });
   }
 
-  window.TR = { storyList, render, build, codeOf, kindOfCode, schedFor, showRebar, showDwg, secMenu, st };
+  window.TR = { storyList, sheetStory, drawSec, render, build, codeOf, kindOfCode, schedFor, showRebar, showDwg, secMenu, st };
   try { if (S.db) renderList(); } catch (e) { console.error(e); }
 })();

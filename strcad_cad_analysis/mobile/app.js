@@ -232,7 +232,7 @@ const PICK_DEFAULT = {
   crack_w: ["0.1","0.2","0.3","0.4","0.5","0.7","1.0","2.0"],
   crack_l: ["0.2","0.5","1.0","1.5","2.0","3.0","5.0"],
 };
-const FIELD_LABEL = { inspector: "검토자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
+const FIELD_LABEL = { mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검토자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
 const FIELD_UNIT = { size_b: "mm", size_h: "mm", length: "m" };
 const BAR_PREFIX = ["D", "HD", "SHD", "UHD"];
 const BAR_DIA = [10, 13, 16, 19, 22, 25, 29, 32, 35];
@@ -1628,16 +1628,19 @@ function renderForm() {
       el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
   else { const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");     // 부재명 = 종류 · 기호 · 번호
-    f.append(el("div", { class: "row three" }, el("div", { class: "lab" }, "부재명"),
+    const nameRow = el("div", { class: "row three" }, el("div", { class: "lab" }, "부재명"),
       el("button", { class: cls, onclick: () => pick("mkind", { choices: MEMBER_KINDS }) }, mk || "종류"),
       el("button", { class: cls, onclick: () => pick("mcode", { choices: ["C", "G", "B", "S", "W", "MW", "TG", "CG", "FG", "SB"] }) }, mc || "기호"),
-      el("button", { class: cls, onclick: () => pick("mnum", { choices: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] }) }, mn || "번호"))); }
-  if (P.size) row("치수", vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
-  if (P.length) row("길이", vbtn("length"));
+      el("button", { class: cls, onclick: () => pick("mnum", { choices: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] }) }, mn || "번호"));
+    if (P.size) {                                  // 부재명 · 치수 오른쪽 [찾기] = 일람표 인식 부재 (schedview.js) — 길이 입력은 뺌
+      const sizeRow = el("div", { class: "row two" }, el("div", { class: "lab" }, "치수"), vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
+      f.append(el("div", { class: "find-wrap" }, el("div", { class: "find-rows" }, nameRow, sizeRow),
+        el("button", { class: "find-btn" + (ro ? " dim" : ""), onclick: () => { if (ro) return; if (window.SVW) SVW.openFind(); } }, "찾기")));
+    } else f.append(nameRow); }
+  if (P.size && (P.crack || P.area)) row("치수", vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
   if (P.rebar) row("철근", el("button", { class: "val" + (editing ? "" : " dim"), onclick: rebarGrid }, Object.values(rec.rebar || {}).some(Boolean) ? "입력됨." : "선택"));
   if (rec.design) row("설계(일람표)", el("div", { class: "val dim", style: "white-space:normal;font-size:12px" },
     `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
-  else if (P.size && editing && (S.sched || []).length) row("설계(일람표)", el("button", { class: "val dim", onclick: () => { setListTab("sched"); toast("일람표에서 부재를 누르면 이 기록에 설계값이 연결됩니다"); } }, "일람표에서 고르기"));
   if (P.exist) row("부재\n유무", vbtn("exist"));
   const ctT = P.crack ? CRACK_BY[(rec.fields || {}).ctype] : null;
   for (const [k, lab, unit, ch] of P.fields || []) {
@@ -1880,9 +1883,21 @@ function pick(key, opts = {}) {
   const dv = ski ? ({ name: [ski.label, ski.name].filter(Boolean), mkind: [ski.ko], mname: [ski.name].filter(Boolean), mcode: [skn[1].toUpperCase()].filter(Boolean), mnum: [skn[2]].filter(Boolean),
     size_b: [ski.b].filter(Boolean), size_h: [ski.h].filter(Boolean) }[key] || []) : drawingValues(key, m);
   if (dv.length) groups.push([ski ? "스케치 부재" : "도면값", dv, false]);
-  if (key === "mnum") {                            // 같은 기호(C·G…)의 다음 번호
-    const code = n3[1], used = new Set(S.recs.filter((r) => r.uid !== e.uid && nameParts3(r)[1] === code).map((r) => +nameParts3(r)[2]).filter((v) => v > 0));
-    const nx = Math.max(0, ...used) + 1; groups.push([`${code || ""} 다음 번호`, [String(nx)], false]);
+  let mnumDone = null;
+  if (key === "mnum") {                            // 일람표에 없는 번호 · 다음 번호 | 기본 목록(일람표 번호) · 검측 완료 번호
+    const code = n3[1], recs = S.recs.filter((r) => r.uid !== e.uid && (S.purposes[r.purpose] || {}).size && nameParts3(r)[1] === code && nameParts3(r)[2] !== "");
+    const used = new Set(recs.map((r) => +String(nameParts3(r)[2]).replace(/[^\d].*$/, "")).filter((v) => v > 0));
+    const sch = window.SVW ? SVW.entries().map((x) => SVW.codeNum(x)).filter(([c]) => c && c === code).map(([, n]) => n) : [];
+    const schN = [...new Set(sch)].sort((a, b) => a.localeCompare(b, "ko", { numeric: true }));
+    if (schN.length) {                             // 일람표에 없는 새 부재: 일람표 끝 번호의 다음 백 단위부터 (예: 1~38 → 101)
+      const mx = Math.max(0, ...schN.map((v) => parseInt(v) || 0)), base = Math.floor(mx / 100) * 100 + 101;
+      let nn = base; while (used.has(nn) || schN.includes(String(nn))) nn++;
+      groups.push(["일람표에 없는 번호", [String(nn)], false, "half"]);
+    }
+    const nx = Math.max(0, ...[...used].filter((v) => !schN.length || v < 100)) + 1;
+    groups.push([`${code || ""} 다음 번호`, [String(nx)], false, "half"]);
+    if (schN.length) opts.choices = schN;          // 기본 목록 = 일람표에 있는 번호
+    mnumDone = [...new Set(recs.map((r) => String(nameParts3(r)[2])))].sort((a, b) => a.localeCompare(b, "ko", { numeric: true }));
   }
   if (key === "no") {
     const used = new Set(S.recs.filter((r) => r.uid !== e.uid).map((r) => +r.no)), nx = Math.max(0, ...used) + 1;
@@ -1890,9 +1905,10 @@ function pick(key, opts = {}) {
     const gaps = []; for (let i = 1; i < nx && gaps.length < 15; i++) if (!used.has(i)) gaps.push(String(i));
     if (gaps.length) groups.push(["빈 번호", gaps, false]);
   } else {
-    const rv = recentValues(key, field, field ? e.purpose : null); if (rv.length) groups.push(["최근 입력", rv, false]);
+    const rv = key === "mnum" ? [] : recentValues(key, field, field ? e.purpose : null); if (rv.length) groups.push(["최근 입력", rv, false]);
     const base = opts.choices || (key === "name" ? NAME_KINDS : PICK_DEFAULT[key] || []);
-    if (base.length) groups.push(["기본 목록", base.filter(Boolean).map(String), false]);
+    if (base.length) groups.push([key === "mnum" && window.SVW && SVW.entries().length ? "기본 목록 (일람표)" : "기본 목록", base.filter(Boolean).map(String), false, mnumDone ? "half" : ""]);
+    if (mnumDone) groups.push(["검측 완료 번호", mnumDone, false, "half done"]);
     if (key !== "purpose") groups.push(["내 목록", [...(S.picklists[pkey] || [])], true]);
   }
   let manage = false;
@@ -1902,15 +1918,21 @@ function pick(key, opts = {}) {
       const head = el("div", { style: "display:flex;align-items:center;gap:8px" }, el("h3", { style: "flex:1" }, title + (unit ? ` (${unit})` : "")));
       if (key !== "purpose" && key !== "no") head.append(el("button", { class: "b gray", onclick: () => { manage = !manage; render(); } }, manage ? "정리 끝" : "목록 정리"));
       b.append(head);
-      for (const [gt, vals, mine] of groups) {
-        if (!vals.length) continue;
-        b.append(el("div", { class: "grp" }, gt));
+      let pair = null;
+      for (const [gt, vals, mine, half] of groups) {
+        if (!vals.length && !half) continue;
+        const host = half ? (pair && pair.childElementCount < 2 ? pair : (pair = el("div", { class: "grp-pair" }), b.append(pair), pair)) : b;
+        if (!half) pair = null;
+        const box = half ? el("div", { class: "grp-half" + (/done/.test(half) ? " done" : "") }) : host;
+        if (half) host.append(box);
+        box.append(el("div", { class: "grp" }, gt));
+        if (!vals.length) { box.append(el("div", { class: "small" }, "-")); continue; }
         const g = el("div", { class: "grid" });
         for (const v of vals) {
           if (manage && mine) g.append(el("button", { class: "opt rm", onclick: () => { vals.splice(vals.indexOf(v), 1); S.picklists[pkey] = vals.slice(); saveMeta("picklists", JSON.stringify(S.picklists)); render(); } }, "✕ " + v));
-          else g.append(el("button", { class: "opt" + (v === cur ? " on" : ""), onclick: () => { if (v === "직접입력") { const i = b.querySelector("input"); i.value = ""; i.placeholder = "명칭을 적고 확인"; i.focus(); return; } done(v); } }, v));
+          else g.append(el("button", { class: "opt" + (v === cur ? " on" : "") + (mnumDone && mnumDone.includes(v) ? " was" : ""), onclick: () => { if (v === "직접입력") { const i = b.querySelector("input"); i.value = ""; i.placeholder = "명칭을 적고 확인"; i.focus(); return; } done(v); } }, v));
         }
-        b.append(g);
+        box.append(g);
       }
       const inp = el("input", { type: key === "no" ? "number" : "text", value: cur, inputmode: ["no", "size_b", "size_h", "length"].includes(key) || /mm|m|MPa/.test(unit) ? "decimal" : "text" });
       inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") done(inp.value.trim()); });
@@ -1941,7 +1963,7 @@ function pick(key, opts = {}) {
 function rebarLayout(k) {
   if (k === "c") return [["주근", "띠철근", "주근배치"], ["단부", "중앙"]];
   if (k === "w") return [["배근"], ["수직근", "수평근"]];
-  return [["상부근", "상부근2", "하부근", "하부근2", "스터럽"], ["I단", "중앙", "J단"]];
+  return [["상부근", "상부근2", "하부근2", "하부근", "스터럽"], ["I단", "중앙", "J단"]];      // 하부 1단이 맨 아래 (단면 모양대로)
 }
 function parseBar(s) {
   const m = String(s || "").replace(/\s/g, "").toUpperCase().match(/^(?:(\d+)-)?([A-Z]*)(\d+)(?:@(\d+))?$/);
@@ -1952,7 +1974,7 @@ const fmtBar = (n, pre, d, sp) => (d ? `${n ? n + "-" : ""}${pre}${d}${sp ? "@" 
 function rebarGrid() {
   if (!beginEdit()) return;
   const e = S.edit, m = S.sheet.byId.get(e.member), [rows, cols] = rebarLayout(memberKind(e, m));
-  const val = Object.assign({}, e.rebar || {});
+  const val = Object.assign({}, e.rebar || {}), ok = Object.assign({}, e.rebar_ok || {});      // ok = 확인한 칸 (초록)
   const close = sheet((b) => {
     const render = () => {
       b.innerHTML = ""; b.append(el("h3", {}, `철근 — #${e.no} ${e.name || ""}`));
@@ -1962,15 +1984,19 @@ function rebarGrid() {
       for (const c of cols) g.append(el("div", { class: "h" }, CN[c] || c));
       for (const r of rows) {
         g.append(el("div", { class: "r" }, ({ 상부근: "상부 1단", 상부근2: "상부 2단", 하부근: "하부 1단", 하부근2: "하부 2단", 주근배치: "배치" })[r] || r));
-        for (const c of cols) g.append(el("button", { onclick: () => (r === "주근배치" ? layoutPick : barPick)(`${r === "주근배치" ? "배치" : r} · ${CN[c] || c}`, val[`${r}|${c}`], /스터럽|띠철근|배근/.test(r) ? "spacing" : "count",
-          (v) => { val[`${r}|${c}`] = v; render(); }) }, val[`${r}|${c}`] || "선택"));
+        for (const c of cols) { const kk = `${r}|${c}`;
+          g.append(el("button", { class: ok[kk] ? "ok" : "", onclick: () => (r === "주근배치" ? layoutPick : barPick)(`${r === "주근배치" ? "배치" : r} · ${CN[c] || c}`, val[kk], /스터럽|띠철근|배근/.test(r) ? "spacing" : "count",
+            (v) => { val[kk] = v; if (v) ok[kk] = 1; else delete ok[kk]; render(); }, () => { delete ok[kk]; render(); }) }, val[kk] || "선택")); }
       }
       b.append(g);
       b.append(el("div", { class: "btns" },
         el("button", { class: "b gray", onclick: () => { const mid = cols.includes("중앙") ? "중앙" : cols[0];
           const a0 = cols[0], z = cols[cols.length - 1]; for (const r of rows.concat(["주근배치"])) { const v = val[`${r}|${a0}`]; if (v) val[`${r}|${z}`] = v; } render(); } }, `${cols[0]} → ${cols[cols.length - 1]} 복사`),
         el("div", { class: "sp" }), el("button", { class: "b gray", onclick: () => close() }, "취소"),
-        el("button", { class: "b ok", onclick: () => { e.rebar = Object.fromEntries(Object.entries(val).filter(([, v]) => v)); close(); renderForm(); } }, "확인")));
+        el("button", { class: "b ok", onclick: () => { e.rebar = Object.fromEntries(Object.entries(val).filter(([, v]) => v));
+          e.rebar_ok = Object.fromEntries(Object.entries(ok).filter(([k2, v]) => v && (k2 in val)));
+          if (!Object.keys(e.rebar_ok).length) delete e.rebar_ok; close(); renderForm(); } }, "확인")));
+      b.append(el("p", { class: "small" }, "칸을 눌러 [확인] = 확인한 배근(초록, 바꾸지 않아도) · 다시 눌러 [취소] = 초록 해제"));
     };
     render();
   });
@@ -1982,15 +2008,15 @@ function memberKind(e, m) {        // 철근 입력 모양: 기둥 c · 벽 w ·
   const k = nameParts(e)[0];
   return k === "기둥" ? "c" : /벽/.test(k) ? "w" : "b";
 }
-function layoutPick(title, cur, _mode, cb) {     // 기둥 주근 배치 (예: 4×4, 3×5)
+function layoutPick(title, cur, _mode, cb, onCancel) {     // 기둥 주근 배치 (예: 4×4, 3×5)
   overlay((b, close) => {
     const inp = el("input", { type: "text", class: "sk-input", value: cur || "", placeholder: "예: 4×4" });
     b.append(el("h3", {}, title), inp, el("div", { class: "sk-chips" }, ["2×2", "2×3", "3×3", "3×4", "4×4", "4×5", "5×5", "6×6"].map((c) => el("button", { onclick: () => { close(); cb(c); } }, c))),
-      el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { close(); cb(""); } }, "지우기"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
+      el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { close(); cb(""); } }, "지우기"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { close(); if (onCancel) onCancel(); } }, "취소"),
         el("button", { class: "b ok", onclick: () => { close(); cb(inp.value.trim().replace(/[xX*]/g, "×")); } }, "확인")));
   });
 }
-function barPick(title, cur, mode, cb) {
+function barPick(title, cur, mode, cb, onCancel) {
   const p = parseBar(cur);
   let n = p.n || (mode === "count" ? 4 : 0), pre = BAR_PREFIX.includes(p.pre) ? p.pre : "HD", d = p.d || (mode === "count" ? 22 : 10), sp = p.sp || (mode === "count" ? 0 : 200);
   const host = el("div", { class: "modal show", style: "z-index:30" }), box = el("div", { class: "sheet" }); host.append(box); document.body.append(host);
@@ -2006,7 +2032,7 @@ function barPick(title, cur, mode, cb) {
     grp("직경", BAR_DIA, d, (v) => "D" + v, (v) => (d = v));
     if (mode === "spacing") grp("간격", BAR_SPACING, sp, (v) => "@" + v, (v) => (sp = v));
     box.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { cb(""); close(); } }, "지우기"), el("div", { class: "sp" }),
-      el("button", { class: "b gray", onclick: close }, "취소"), el("button", { class: "b ok", onclick: () => { cb(value()); close(); } }, "확인")));
+      el("button", { class: "b gray", onclick: () => { close(); if (onCancel) onCancel(); } }, "취소"), el("button", { class: "b ok", onclick: () => { cb(value()); close(); } }, "확인")));
   };
   render();
 }

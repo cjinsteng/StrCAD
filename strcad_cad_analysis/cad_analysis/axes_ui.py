@@ -249,3 +249,229 @@ class AxesEditor(tk.Toplevel):
         self.app._hl_axis = None
         self.app.redraw()
         self.destroy()
+
+
+# --------------------------------------------------------------------------- 축 읽기 전에 대상 선 고르기
+class AxisPicker:
+    """축 읽기 — 인식할 선(축 레이어 선)을 먼저 빨갛게 띄우고 클릭·드래그로 넣고/빼고 → [▶ 이 선으로 축 분석]
+
+    · 선 클릭 = 넣기/빼기 · Ctrl+클릭 = 그 레이어 선 통째로 넣기/빼기
+    · 드래그 상자: 왼→오 = 상자 안에 다 든 선, 오→왼 = 상자에 걸친 선 (CAD 와 같음) — '넣기/빼기' 모드대로, Shift = 반대
+    · 오른쪽(가운데) 버튼 드래그 = 화면 이동, 휠 = 확대 · Esc = 취소
+    """
+    MAX_POOL = 250000
+
+    def __init__(self, app, dd, roles, on_done, title="축 읽기", min_seg=300.0):
+        from .axes import grid_segments
+        self.app, self.dd, self.roles, self.on_done = app, dd, roles, on_done
+        self.pool, self.layer = [], []
+        for name, ld in dd.layers.items():
+            for sg in ld.segments:
+                if sg.length >= min_seg:
+                    self.pool.append(sg)
+                    self.layer.append(name)
+                    if len(self.pool) >= self.MAX_POOL:
+                        break
+        base = {id(sg) for sg in grid_segments(dd, roles, min_seg)}
+        self.sel = {i for i, sg in enumerate(self.pool) if id(sg) in base}
+        self.first = set(self.sel)
+        self.mode = tk.StringVar(value="add")
+        self._p = None
+        self.undo = []
+        old = getattr(app, "_axpick", None)
+        if old is not None:
+            old.close(redraw=False)
+        app._axpick = self
+        cv = app.cv
+        bar = self.bar = tk.Frame(cv, bg="#FFF7ED", highlightbackground="#F59E0B", highlightthickness=2, padx=6, pady=4)
+        tk.Label(bar, text=f"# {title} — 축으로 읽을 선 고르기", bg="#FFF7ED", fg="#9A3412",
+                 font=(TH.FAM, 10, "bold")).grid(row=0, column=0, columnspan=8, sticky="w")
+        tk.Radiobutton(bar, text="＋ 넣기", variable=self.mode, value="add", indicatoron=False, width=7,
+                       selectcolor="#FDE68A", bg="#FFF7ED").grid(row=1, column=0, padx=2)
+        tk.Radiobutton(bar, text="－ 빼기", variable=self.mode, value="del", indicatoron=False, width=7,
+                       selectcolor="#FECACA", bg="#FFF7ED").grid(row=1, column=1, padx=2)
+        ttk.Button(bar, text="↶", width=3, command=self.undo_last).grid(row=1, column=2, padx=2)
+        ttk.Button(bar, text="처음대로", command=self.reset).grid(row=1, column=3, padx=2)
+        ttk.Button(bar, text="모두 빼기", command=self.clear).grid(row=1, column=4, padx=2)
+        ttk.Button(bar, text="▶ 이 선으로 축 분석", style="Accent.TButton", command=self.finish).grid(row=1, column=5, padx=(10, 2))
+        ttk.Button(bar, text="취소", command=self.close).grid(row=1, column=6, padx=2)
+        self.info = tk.Label(bar, text="", bg="#FFF7ED", fg="#57534E", font=(TH.FAM, 9), justify="left")
+        self.info.grid(row=2, column=0, columnspan=8, sticky="w")
+        bar.place(x=10, y=10)
+        self._esc = app.root.bind("<Escape>", lambda e: self.close(), add="+")
+        self._upd()
+        app.redraw()
+        app.log(f"{title}: 축 레이어 선 {len(self.sel)}개를 빨갛게 표시 — 클릭·드래그로 넣고 빼고 [▶ 이 선으로 축 분석]")
+
+    # ---- 상태
+    def _upd(self):
+        lays = sorted({self.layer[i] for i in self.sel})
+        lt = ", ".join(lays[:4]) + (f" 외 {len(lays) - 4}" if len(lays) > 4 else "")
+        self.info.config(text=f"대상 선 {len(self.sel)}개" + (f" · 레이어 {lt}" if lays else " — 축선을 클릭하거나 드래그해서 넣으세요")
+                         + "\n클릭 = 넣기/빼기 · Ctrl+클릭 = 레이어 통째로 · 드래그 왼→오 = 상자 안, 오→왼 = 걸친 선 · Shift = 반대 · Esc = 취소")
+
+    def _push(self):
+        self.undo.append(set(self.sel))
+        del self.undo[:-30]
+
+    def undo_last(self):
+        if self.undo:
+            self.sel = self.undo.pop()
+            self._upd()
+            self.app.redraw()
+
+    def reset(self):
+        self._push()
+        self.sel = set(self.first)
+        self._upd()
+        self.app.redraw()
+
+    def clear(self):
+        self._push()
+        self.sel.clear()
+        self._upd()
+        self.app.redraw()
+
+    # ---- 그리기
+    def draw(self):
+        app, cv = self.app, self.app.cv
+        x0, y0, x1, y1 = app._view_box()
+        n = 0
+        for i in self.sel:
+            sg = self.pool[i]
+            if max(sg.x1, sg.x2) < x0 or min(sg.x1, sg.x2) > x1 or max(sg.y1, sg.y2) < y0 or min(sg.y1, sg.y2) > y1:
+                continue
+            cv.create_line(*app.w2s(sg.x1, sg.y1), *app.w2s(sg.x2, sg.y2), fill="#EF4444", width=2.4, tags=("axpick",))
+            n += 1
+            if n > 40000:
+                break
+
+    # ---- 마우스
+    def _adding(self, e):
+        add = self.mode.get() == "add"
+        return (not add) if (e.state & 0x1) else add
+
+    def down(self, e):
+        self._p = [e.x, e.y, False]
+
+    def move(self, e):
+        p = self._p
+        if not p:
+            return
+        if not p[2] and abs(e.x - p[0]) + abs(e.y - p[1]) < 5:
+            return
+        p[2] = True
+        cv = self.app.cv
+        cv.delete("axbox")
+        cross = e.x < p[0]
+        col = "#16A34A" if self._adding(e) else "#DC2626"
+        cv.create_rectangle(p[0], p[1], e.x, e.y, outline=col, width=1.5, dash=(5, 3) if cross else (),
+                            fill=col, stipple="gray12", tags=("axbox",))
+
+    def up(self, e):
+        p, self._p = self._p, None
+        if not p:
+            return
+        app = self.app
+        app.cv.delete("axbox")
+        add = self._adding(e)
+        if not p[2]:                                  # 클릭 = 가까운 선 하나 (Ctrl = 그 레이어 통째로)
+            x, y = app.s2w(e.x, e.y)
+            tol = 7.0 / max(app.s, 1e-9)
+            best, bd, bsel, bds = None, tol, None, tol      # 빨간 선(넣은 선) 위를 누르면 빼기가 먼저
+            for i, sg in enumerate(self.pool):
+                if min(sg.x1, sg.x2) - tol > x or max(sg.x1, sg.x2) + tol < x or min(sg.y1, sg.y2) - tol > y or max(sg.y1, sg.y2) + tol < y:
+                    continue
+                d = _pt_seg(x, y, sg.x1, sg.y1, sg.x2, sg.y2)
+                if d < bd:
+                    best, bd = i, d
+                if i in self.sel and d < bds:
+                    bsel, bds = i, d
+            if bsel is not None:
+                best = bsel
+            if best is None:
+                return
+            self._push()
+            idx = {i for i, ly in enumerate(self.layer) if ly == self.layer[best]} if e.state & 0x4 else {best}
+            on = best not in self.sel                         # 한 번 누르면 넣기, 또 누르면 빼기
+            if on:
+                self.sel |= idx
+            else:
+                self.sel -= idx
+            app.status.config(text=f"{'넣음' if on else '뺌'}: {len(idx)}개 ({self.layer[best]})")
+        else:
+            ax, ay = app.s2w(p[0], p[1])
+            bx, by = app.s2w(e.x, e.y)
+            X0, X1, Y0, Y1 = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
+            cross = e.x < p[0]
+            hit = set()
+            for i, sg in enumerate(self.pool):
+                if max(sg.x1, sg.x2) < X0 or min(sg.x1, sg.x2) > X1 or max(sg.y1, sg.y2) < Y0 or min(sg.y1, sg.y2) > Y1:
+                    continue
+                inside = X0 <= sg.x1 <= X1 and X0 <= sg.x2 <= X1 and Y0 <= sg.y1 <= Y1 and Y0 <= sg.y2 <= Y1
+                if inside or (cross and _seg_box(sg, X0, Y0, X1, Y1)):
+                    hit.add(i)
+            ch = (hit - self.sel) if add else (hit & self.sel)
+            if not ch:
+                app.status.config(text="바뀐 선 없음" + (" — 빼기 모드입니다" if not add else ""))
+                return
+            self._push()
+            if add:
+                self.sel |= ch
+            else:
+                self.sel -= ch
+            app.status.config(text=f"{'넣음' if add else '뺌'}: 선 {len(ch)}개")
+        self._upd()
+        app.redraw()
+
+    # ---- 끝
+    def finish(self):
+        if not self.sel:
+            messagebox.showinfo("축 읽기", "축으로 읽을 선을 하나 이상 넣으세요.", parent=self.app.root)
+            return
+        segs = [self.pool[i] for i in sorted(self.sel)]
+        cb = self.on_done
+        self.close(redraw=False)
+        cb(segs)
+
+    def close(self, redraw=True):
+        app = self.app
+        if getattr(app, "_axpick", None) is self:
+            app._axpick = None
+        try:
+            app.root.unbind("<Escape>", self._esc)
+        except Exception:       # noqa: BLE001
+            pass
+        try:
+            self.bar.destroy()
+        except Exception:       # noqa: BLE001
+            pass
+        if redraw:
+            app.cv.delete("axpick")
+            app.redraw()
+
+
+def _pt_seg(x, y, x1, y1, x2, y2):
+    dx, dy = x2 - x1, y2 - y1
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 <= 0 else max(0.0, min(1.0, ((x - x1) * dx + (y - y1) * dy) / L2))
+    return math.hypot(x - (x1 + t * dx), y - (y1 + t * dy))
+
+
+def _seg_box(sg, X0, Y0, X1, Y1):
+    """선분이 상자에 걸치는지 (Liang–Barsky)"""
+    x1, y1, dx, dy = sg.x1, sg.y1, sg.x2 - sg.x1, sg.y2 - sg.y1
+    t0, t1 = 0.0, 1.0
+    for p, q in ((-dx, x1 - X0), (dx, X1 - x1), (-dy, y1 - Y0), (dy, Y1 - y1)):
+        if p == 0:
+            if q < 0:
+                return False
+            continue
+        r = q / p
+        if p < 0:
+            t0 = max(t0, r)
+        else:
+            t1 = min(t1, r)
+        if t0 > t1:
+            return False
+    return True

@@ -20,9 +20,39 @@ def _label_ok(t):
     return 1 <= len(s) <= 5 and bool(AX_RE.match(s)), s
 
 
-def read_axes(dd, roles, log=print, min_len=3000.0):
-    segs = [s for name, ld in dd.layers.items() if "grid" in role_parts(roles.get(name, "ignore"))
-            for s in ld.segments if s.length >= 300]
+def grid_segments(dd, roles, min_seg=300.0):
+    """축(그리드) 역할 레이어의 선분 — 축 읽기 기본 대상"""
+    return [s for name, ld in dd.layers.items() if "grid" in role_parts(roles.get(name, "ignore"))
+            for s in ld.segments if s.length >= min_seg]
+
+
+def axis_marks(dd, rect=None, pad=0.08):
+    """축 이름처럼 보이는 짧은 글자 [[글자, x, y, 높이], …] (영역 조금 바깥까지 — 버블은 테두리 밖에 있기도 함)
+    휴대폰 '축 인식'이 이미지로 넣은 도면에서도 축을 찾도록 같이 보냄"""
+    if rect:
+        x0, y0, x1, y1 = rect
+        mx, my = (x1 - x0) * pad, (y1 - y0) * pad
+        x0, y0, x1, y1 = x0 - mx, y0 - my, x1 + mx, y1 + my
+    out = []
+    for ld in dd.layers.values():
+        for t in ld.texts:
+            ok, s = _label_ok(t.text)
+            if not ok or len(s) > 4:
+                continue
+            if rect and not (x0 <= t.x <= x1 and y0 <= t.y <= y1):
+                continue
+            out.append([s, round(t.x), round(t.y), round(max(t.height, 1.0))])
+            if len(out) >= 4000:
+                return out
+    return out
+
+
+def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
+    """segs: 축 대상 선 (None = 축 역할 레이어 전부 — 축 읽기 창에서 고른 선을 넘기면 그 선만)"""
+    if segs is None:
+        segs = grid_segments(dd, roles)
+    else:
+        min_len = min(min_len, 1000.0)              # 직접 고른 선은 짧아도 축 (점선 조각은 아래에서 합침)
     if not segs:
         return []
     lines = []

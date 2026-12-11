@@ -177,14 +177,19 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   // 가로로 늘어선 것 = 세로 축의 x 위치, 세로로 늘어선 것 = 가로 축의 y 위치.  → {v: [[이름, x비율]], h: [[이름, y비율(아래 0)]]}
   async function pdfAxes(doc, n) {
     const pg = await doc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
-    const RE = /^([A-Z]{1,2}|[XY]\d{1,2}|\d{1,2})'?$/i, it = [];
+    const it = [];
     for (const t of tc.items) {
-      const str = String(t.str || "").trim(); if (!RE.test(str)) continue;
+      const str = String(t.str || "").trim(); if (!AX_RE.test(str)) continue;
       const tr = t.transform, hl = Math.hypot(tr[0], tr[1]) || 1, hgt = Math.hypot(tr[2], tr[3]) || t.height || 5, wdt = t.width || hgt * 0.6 * str.length;
       const ux = tr[0] / hl, uy = tr[1] / hl;
       const [vx, vy] = v.convertToViewportPoint(tr[4] + ux * wdt / 2 - uy * hgt * 0.35, tr[5] + uy * wdt / 2 + ux * hgt * 0.35);
       it.push({ s: str.toUpperCase(), x: vx / v.width, y: 1 - vy / v.height, hh: hgt / Math.max(v.width, v.height), num: /^[XY]?\d/i.test(str) });
     }
+    return axesFromItems(it);
+  }
+  const AX_RE = /^([A-Z]{1,2}|[XY]\d{1,2}|[A-Z]\d{1,2}|\d{1,2})'?$/i;
+  // 글자 목록 → 축 (x·y 는 0~1 비율, hh = 글자 높이 / 긴 변)
+  function axesFromItems(it) {
     const pick = (key, along) => {                 // key = 같은 값으로 묶을 좌표, along = 축 위치
       const srt = [...it].sort((a, b) => a[key] - b[key]), used = new Set(), groups = [];
       for (let i = 0; i < srt.length; i++) {
@@ -208,49 +213,61 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     };
     return { v: pick("y", "x"), h: pick("x", "y") };
   }
-  // 메뉴 › 축 인식: 저장해 둔 PDF 축 위치 (없으면 PDF 파일을 다시 골라서) → 축 스케치로
-  // 메뉴 › 축 인식: 처음 인식 · 다시 인식(전에 인식해 넣은 축을 지우고 새로) · PDF 다시 골라 인식
-  function axesMenu() {
-    const sh = S.sheet; if (!sh) { toast("도면을 먼저 여세요"); return; }
-    const auto = SK.list.filter((o) => o.kind === "axis" && o.pdfax && !o.deleted).length, has = !!(sh.origin && sh.origin.pdfAxes);
-    sheet((b) => {
-      const close = () => $("#modal").classList.remove("show");
-      b.append(el("h3", {}, "⊕ 축 인식 (PDF 도면)"),
-        el("p", { class: "small" }, `PDF 의 축 이름 글자(1·2·3 / A·B·C / X1·Y1) 위치로 축을 넣습니다.${auto ? ` 지금 인식으로 넣은 축 ${auto}개.` : ""}`),
-        el("button", { class: "bigbtn", onclick: () => { close(); recognizeAxes(); } }, auto ? "＋ 빠진 축만 더 넣기" : "⊕ 축 인식"),
-        el("button", { class: "bigbtn", onclick: () => { close(); recognizeAxes({ again: true }); } }, "↻ 다시 인식 — 인식으로 넣은 축을 지우고 새로"),
-        el("button", { class: "bigbtn ghost", onclick: () => { close(); recognizeAxes({ again: true, repick: true }); } }, has ? "📄 PDF 다시 골라 인식" : "📄 PDF 골라 인식"),
-        el("button", { class: "bigbtn ghost", onclick: close }, "닫기"));
-    });
+  // 지금 도면의 축 이름 글자: PC 가 보낸 축 글자(이미지로 넣은 도면) · 원본 DXF 글자 → 비율
+  function sheetAxisItems(sh) {
+    const o = sh.origin || {}, W = (sh.ext || {}).w || 1, H = (sh.ext || {}).h || 1, M = Math.max(W, H);
+    const src = (o.axt && o.axt.length ? o.axt : o.bgt) || [];
+    const it = [];
+    for (const t of src) {
+      const str = String(t[0] || "").trim(); if (!AX_RE.test(str)) continue;
+      it.push({ s: str.toUpperCase(), x: t[1] / W, y: t[2] / H, hh: (+t[3] || 300) / M, num: /^[XY]?\d/i.test(str) });
+    }
+    return it;
   }
+  function savePdfAxes(sh, ax) {
+    try { const row = q("SELECT origin FROM sheets WHERE id=?", [sh.id])[0], o = JSON.parse(row.origin || "{}"); o.pdfAxes = ax; sh.origin.pdfAxes = ax;
+      run("UPDATE sheets SET origin=? WHERE id=?", [JSON.stringify(o), sh.id]); } catch (e) { /* ignore */ }
+  }
+  async function axesFromPdfFile(sh) {
+    const f = await new Promise((res) => { const i = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: "" }); document.body.append(i);
+      i.onchange = () => { res(i.files[0] || null); i.remove(); }; i.click(); });
+    if (!f) return null;
+    const m = /-(\d+)$/.exec(sh.name || ""), pgDef = m ? +m[1] : 1;
+    const pn = parseInt(prompt("이 도면의 PDF 쪽 번호", String(pgDef)) || "0"); if (!(pn > 0)) return null;
+    try { const ax = await withBusy("축 인식 중…", async () => { const doc = await pdfOpen(f); return pdfAxes(doc, Math.min(pn, doc.numPages)); }, f.name); savePdfAxes(sh, ax); return ax; }
+    catch (e) { toast("PDF: " + (e.message || e), 4000); return null; }
+  }
+  // 메뉴 › 축 인식 = 지금 보이는 도면의 축을 바로 읽음 (전에 인식해 넣은 축은 지우고 새로 · 손으로 그린 축·PC 축은 그대로)
+  function axesMenu() { recognizeAxes({ again: true, current: true }); }
   async function recognizeAxes(opt) {
     opt = opt || {};
     const sh = S.sheet; if (!sh) { toast("도면을 먼저 여세요"); return; }
-    let ax = opt.repick ? null : sh.origin && sh.origin.pdfAxes;
+    let ax = null, how = "";
+    if (!opt.repick) {
+      if (sh.origin && sh.origin.pdfAxes && (sh.origin.pdfAxes.v.length || sh.origin.pdfAxes.h.length)) { ax = sh.origin.pdfAxes; how = "PDF 글자"; }
+      else { const it = sheetAxisItems(sh); if (it.length) { ax = axesFromItems(it); how = "도면 글자"; } }
+      if (ax && !ax.v.length && !ax.h.length) ax = null;
+    }
+    if (!ax) {
+      if (!opt.repick && !confirm("지금 도면에서 축 이름(1, 2, 3 · A, B, C …) 글자를 찾지 못했습니다.\n(이미지로만 된 도면이면 PC 에서 축 읽기 후 다시 내보내 주세요)\n\n이 도면의 PDF 파일을 골라 인식할까요?")) return;
+      ax = await axesFromPdfFile(sh); how = "PDF";
+      if (!ax) return;
+    }
+    if (!ax || (!ax.v.length && !ax.h.length)) { toast("축 이름(1, 2, 3 · A, B, C …)을 찾지 못했습니다 — 글자가 그림(외곽선)으로 된 PDF는 인식이 안 됩니다", 4200); return; }
     if (opt.again) {                                 // 인식으로 넣은 축 지우기 (손으로 그린 축 · PC 축은 그대로)
       const old = SK.list.filter((o) => o.kind === "axis" && o.pdfax && !o.deleted);
       for (const o of old) SK.remove(o, false);
-      if (old.length) toast(`인식했던 축 ${old.length}개를 지웠습니다`, 1200);
     }
-    if (!ax) {
-      const f = await new Promise((res) => { const i = el("input", { type: "file", accept: "application/pdf,.pdf", hidden: "" }); document.body.append(i);
-        i.onchange = () => { res(i.files[0] || null); i.remove(); }; i.click(); });
-      if (!f) return;
-      const m = /-(\d+)$/.exec(sh.name || ""), pgDef = m ? +m[1] : 1;
-      const pn = parseInt(prompt("이 도면의 PDF 쪽 번호", String(pgDef)) || "0"); if (!(pn > 0)) return;
-      try { ax = await withBusy("축 인식 중…", async () => { const doc = await pdfOpen(f); return pdfAxes(doc, Math.min(pn, doc.numPages)); }, f.name); }
-      catch (e) { toast("PDF: " + (e.message || e), 4000); return; }
-      try { const row = q("SELECT origin FROM sheets WHERE id=?", [sh.id])[0], o = JSON.parse(row.origin || "{}"); o.pdfAxes = ax; sh.origin.pdfAxes = ax;
-        run("UPDATE sheets SET origin=? WHERE id=?", [JSON.stringify(o), sh.id]); } catch (e) { /* ignore */ }
-    }
-    if (!ax || (!ax.v.length && !ax.h.length)) { toast("축 이름(1, 2, 3 · A, B, C …)을 찾지 못했습니다 — 글자가 그림(외곽선)으로 된 PDF는 인식이 안 됩니다", 4200); return; }
-    const r = sh.imgRect || [0, 0, sh.ext.w, sh.ext.h], W = r[2] - r[0], H = r[3] - r[1], mx = W * 0.03, my = H * 0.03;
+    const fromSheet = how === "도면 글자";
+    const r = fromSheet ? [0, 0, sh.ext.w, sh.ext.h] : (sh.imgRect || [0, 0, sh.ext.w, sh.ext.h]);
+    const W = r[2] - r[0], H = r[3] - r[1], mx = W * 0.03, my = H * 0.03;
     const have = new Set(SK.list.filter((o) => o.kind === "axis" && !o.deleted).map((o) => String(o.text || "").toUpperCase()));
     let n = 0;
     for (const [l, fx] of ax.v) if (!have.has(l)) { const x = r[0] + fx * W; SK.addAxis(l, [x, r[1] - my, x, r[3] + my]); n++; }
     for (const [l, fy] of ax.h) if (!have.has(l)) { const y = r[1] + fy * H; SK.addAxis(l, [r[0] - mx, y, r[2] + mx, y]); n++; }
-    toast(n ? `축 ${n}개를 넣었습니다 (세로 ${ax.v.length} · 가로 ${ax.h.length}) — 틀린 축은 스케치목록에서 지우세요` : "인식한 축이 이미 모두 있습니다", 3500);
+    toast(n ? `지금 도면에서 축 ${n}개를 읽었습니다 (${how} · 세로 ${ax.v.length} · 가로 ${ax.h.length}) — 틀린 축은 스케치목록에서 지우세요` : "읽은 축이 이미 모두 있습니다 (손으로 그린 축 · PC 축)", 3800);
     if (n && typeof persistSoon === "function") persistSoon();
+    if (typeof draw === "function") draw();
   }
 
   // ---------------------------------------------------------------- dialog
@@ -466,6 +483,6 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   $("#miNew").onclick = () => { $("#menu").classList.remove("show"); dialog(!S.db); };
   $("#miCalib").onclick = () => { $("#menu").classList.remove("show"); startCalib(); };
 
-  return { pdfAxes, recognizeAxes, axesMenu, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
+  return { pdfAxes, axesFromItems, sheetAxisItems, recognizeAxes, axesMenu, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
 })();
 window.NS = NS;

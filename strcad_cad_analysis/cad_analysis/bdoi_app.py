@@ -600,14 +600,21 @@ class BdoiApp(CadAnalysisApp):
             os.makedirs(SH.SHEET_DIR, exist_ok=True)
             path = os.path.join(SH.SHEET_DIR, f"{uid}.png")
             img.save(path, optimize=True)
-            return sub, roles, axes, uid, path, brect, img.size
+            from .axes import axis_marks
+            try:
+                marks = axis_marks(dd, rect)       # 축 이름 글자 위치만 (휴대폰 '축 인식' — 이미지 도면에서도)
+            except Exception:       # noqa: BLE001
+                marks = []
+            return sub, roles, axes, uid, path, brect, img.size, marks
 
         def done(r):
-            sub, roles, axes, uid, path, brect, isz = r
+            sub, roles, axes, uid, path, brect, isz, marks = r
             kind = "arch" if typ == "건축평면도" else "struct"
             res = AnalysisResult(extents=tuple(rect), source_file=getattr(dd, "path", "") or "", kind=kind)
             res.region, res.axes, res.layer_roles = rect, axes, dict(roles)
             res.bg_image, res.bg_rect, res.sheet_uid = path, tuple(brect), uid
+            if marks:
+                res.orig = {"ax": marks}
             name = story if typ and typ in story else f"{story} {typ}".strip()      # '보 일람표' + '일람표' → 겹치지 않게
             if stay:                               # 저장만 하고 DXF 화면 그대로 → 다음 영역
                 aid = self._bd_save_new(res, name, typ, story)
@@ -679,7 +686,8 @@ class BdoiApp(CadAnalysisApp):
             res.sheet_uid = c["sheet_uid"] or getattr(res, "sheet_uid", "")
             res.region = res.region or c["region"]
             if c.get("bg_image") and os.path.exists(c["bg_image"]):     # 넣을 때 만든 원본 이미지를 그대로 원본으로 (가볍게)
-                res.bg_image, res.bg_rect, res.orig = c["bg_image"], c["bg_rect"], {}
+                res.bg_image, res.bg_rect = c["bg_image"], c["bg_rect"]
+                res.orig = {"ax": (c.get("orig") or {}).get("ax")} if (c.get("orig") or {}).get("ax") else {}
             elif not getattr(res, "orig", None) and c.get("orig"):
                 res.orig = c["orig"]
             if not res.axes and c.get("axes"):
@@ -714,8 +722,12 @@ class BdoiApp(CadAnalysisApp):
         def work():
             sub = crop(self.dd, rect)
             roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
-            axes = read_axes(sub, roles, log=lambda *a: None)
-            return sub, roles, axes
+            return sub, roles
+
+        def picked(r):                             # 축 읽기 창에서 고른 선으로
+            from .axes_ui import AxisPicker
+            sub, roles = r
+            AxisPicker(self, sub, roles, lambda segs: done((sub, roles, read_axes(sub, roles, log=lambda *a: None, segs=segs))))
 
         def done(r):
             sub, roles, axes = r
@@ -730,19 +742,21 @@ class BdoiApp(CadAnalysisApp):
             self.rb.select(self.tabs["survey"])
             self.log(f"축만 읽기: 축 {len(axes)}개 — 검측·스케치를 한 뒤 저장하세요" + ("" if axes else
                      " (축 레이어를 못 찾았습니다 — 레이어 역할에서 '축(그리드)' 를 지정하세요)"))
-        self._run_bg(work, done, "축 읽는 중…")
+        self._run_bg(work, picked, "축 대상 선 찾는 중…")
 
     def _bd_read_axes_into(self):
-        """지금 도면(넣어 둔 도면 포함)의 원본 DXF 영역에서 축만 읽어 res.axes 로 (검측·스케치는 그대로)"""
+        """지금 도면(넣어 둔 도면 포함)의 원본 DXF·PDF 영역에서 축 읽기
+        ① 원본을 읽어 축 레이어 선을 빨갛게 띄움 → ② 클릭·드래그로 대상 선을 넣고/빼고 (axes_ui.AxisPicker)
+        ③ [▶ 이 선으로 축 분석] → 고른 선으로만 축을 읽어 res.axes (검측·스케치는 그대로)"""
         from .region import crop
-        from .axes import read_axes
         res = self.res
         path = res.source_file or ""
-        if not path.lower().endswith((".dxf", ".dwg")) or not os.path.exists(path):
-            messagebox.showinfo("축 읽기", f"원본 DXF 를 찾을 수 없습니다:\n{path or '(없음)'}", parent=self.root)
+        low = path.lower()
+        if not low.endswith((".dxf", ".dwg", ".pdf")) or not os.path.exists(path):
+            messagebox.showinfo("축 읽기", f"원본 DXF·PDF 를 찾을 수 없습니다:\n{path or '(없음)'}", parent=self.root)
             return
-        if res.axes and not messagebox.askyesno("축 읽기", f"이미 축이 {len(res.axes)}개 있습니다. 원본 DXF 에서 다시 읽어 바꿀까요?",
-                                                parent=self.root):
+        if res.axes and not messagebox.askyesno("축 읽기", f"이미 축이 {len(res.axes)}개 있습니다. 원본에서 다시 읽어 바꿀까요?\n"
+                                                "(다음 화면에서 축으로 읽을 선을 고릅니다)", parent=self.root):
             return
         rect = tuple(res.region) if res.region else None
         cache = getattr(self, "_bd_dd_cache", None)
@@ -751,26 +765,53 @@ class BdoiApp(CadAnalysisApp):
         ctx = self._roles_ctx("struct")
 
         def work():
-            from .dxf_loader import load_drawing
-            dd = dd0 or load_drawing(path, progress=self.log)
+            if low.endswith(".pdf"):
+                from . import pdf_vector as PV
+                dd = dd0 or PV.load_pdf_vector(path, getattr(res, "pdf_page", 0) or 0,
+                                               float(getattr(res, "pdf_scale", None) or self.cfg.get("pdf_scale", 100.0)),
+                                               log=lambda *a: None, min_paths=1)[0]
+                if dd is None:
+                    raise ValueError("PDF 에서 선을 읽지 못했습니다 (스캔 PDF 는 축 읽기가 안 됩니다)")
+                if not getattr(dd, "path", None):
+                    try:
+                        dd.path = path
+                    except Exception:       # noqa: BLE001
+                        pass
+            else:
+                from .dxf_loader import load_drawing
+                dd = dd0 or load_drawing(path, progress=self.log)
             sub = crop(dd, rect) if rect else dd
             roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
-            return dd, roles, read_axes(sub, roles, log=lambda *a: None)
+            return dd, sub, roles
 
         def done(r):
-            dd, roles, axes = r
+            dd, sub, roles = r
             self._bd_dd_cache = dd
             if self.res is not res:
                 return
-            res.axes = axes
-            if not res.layer_roles:
-                res.layer_roles = dict(roles)
-            self._set_dirty(True)
-            self._works_fill()
-            self.redraw()
-            self.log(f"축 읽기: 축 {len(axes)}개 — 리본 '축 편집'에서 이름·삭제·간격을 고칠 수 있습니다. 저장을 누르세요" + (
-                "" if axes else " (축 레이어를 못 찾았습니다 — 레이어 역할에서 '축(그리드)' 를 지정하세요)"))
-        self._run_bg(work, done, "원본 DXF 에서 축 읽는 중…")
+            from .axes_ui import AxisPicker
+            AxisPicker(self, sub, roles, lambda segs: self._bd_axes_from(res, sub, roles, segs))
+        self._run_bg(work, done, "원본 도면 읽는 중… (다음 화면에서 축으로 읽을 선 고르기)")
+
+    def _bd_axes_from(self, res, sub, roles, segs):
+        """고른 선으로 축 분석 → res.axes · 축 이름 글자(휴대폰 축 인식용)도 같이"""
+        from .axes import read_axes, axis_marks
+        axes = read_axes(sub, roles, log=lambda *a: None, segs=segs)
+        if self.res is not res:
+            return
+        res.axes = axes
+        if not res.layer_roles:
+            res.layer_roles = dict(roles)
+        try:
+            res.orig = dict(res.orig or {})
+            res.orig["ax"] = axis_marks(sub, tuple(res.region) if res.region else None)
+        except Exception:       # noqa: BLE001
+            pass
+        self._set_dirty(True)
+        self._works_fill()
+        self.redraw()
+        self.log(f"축 읽기: 고른 선 {len(segs)}개 → 축 {len(axes)}개 — 리본 '축 편집'에서 이름·삭제·간격을 고칠 수 있습니다. 저장을 누르세요" + (
+            "" if axes else " (축을 만들지 못했습니다 — 축선을 더 넣어 다시 읽어 보세요)"))
 
     def bd_axes_edit(self):
         if self.mode != "result" or self.res is None:

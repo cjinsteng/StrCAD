@@ -136,6 +136,37 @@ def crop(path, box, margin=0.04):
     return {"w": round(w * k), "h": round(h * k), "l": L, "t": T, "c": C}
 
 
+MAX_WHOLE = 300000   # 파일 하나 최대 선 수
+
+
+def whole(path):
+    """일람표 DXF 전체 → 휴대폰 '일람표 도면 보기'(캡쳐본 위치 이동·인식) 용 벡터 한 묶음
+    {"ox", "oy": 기준(파일 왼쪽아래), "l": [x1, y1, x2, y2, …](정수 mm, 기준에서), "t": [[글자, x, y, 높이, 각도, 정렬], …], "c": [[x, y, r], …]}
+    부재마다 잘라 보내던 것(crop)을 파일당 한 번만 — 칸 범위(box)는 부재마다 따로. 옆 칸으로 옮겨 맞출 수 있음"""
+    if not path or not os.path.exists(path):
+        return None
+    data = collect(path)
+    if not data:
+        return None
+    segs, texts, cirs = data
+    xs = [v for s in segs for v in (s[0], s[2])] + [t[1] for t in texts]
+    ys = [v for s in segs for v in (s[1], s[3])] + [t[2] for t in texts]
+    if not xs:
+        return None
+    ox, oy = math.floor(min(xs)), math.floor(min(ys))
+    L = []
+    for s in segs:
+        if abs(s[2] - s[0]) + abs(s[3] - s[1]) < 1:
+            continue
+        L += [round(s[0] - ox), round(s[1] - oy), round(s[2] - ox), round(s[3] - oy)]
+        if len(L) >= MAX_WHOLE * 4:
+            break
+    T = [[s, round(x - ox), round(y - oy), round(hh, 1), round(rot), al] for s, x, y, hh, rot, al in texts
+         if "占" not in s and "\ufffd" not in s]
+    C = [[round(x - ox), round(y - oy), max(1, round(r, 1))] for x, y, r in cirs]
+    return {"ox": ox, "oy": oy, "l": L, "t": T, "c": C}
+
+
 def area_of_bars(txt):
     """'4-HD22' → 4 × 387 mm² (참고용)"""
     import re

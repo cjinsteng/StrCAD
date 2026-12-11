@@ -92,6 +92,8 @@ def _sheet_geometry(res):
     origin = {"ox": ox, "oy": oy}
     if org.get("t"):                                  # 원본 글자 (확대하면 보임)
         origin["bgt"] = [[t[0], t[1] - ox, t[2] - oy, t[3], t[4]] for t in org["t"]]
+    if org.get("ax"):                                 # 축 이름 글자 (이미지로 넣은 도면 — 휴대폰 '축 인식')
+        origin["axt"] = [[t[0], t[1] - ox, t[2] - oy, t[3]] for t in org["ax"]]
     return origin, {"w": round(x1 - x0), "h": round(y1 - y0)}, mem, bg, gr
 
 
@@ -206,13 +208,15 @@ def pc_sketches(aid, res):
     return out
 
 
-def _schedule_rows(project, sheet_ids):
-    """휴대폰 '일람표' 목록 — 프로젝트 일람표(PC 일람표 분석) + 도면 부재 단면(이름·크기)"""
+def _schedule_rows(project, sheet_ids, files=None):
+    """휴대폰 '일람표' 목록 — 프로젝트 일람표(PC 일람표 분석) + 도면 부재 단면(이름·크기)
+    files: {} 를 넘기면 일람표 DXF 마다 전체 선·글자를 한 번씩 담음 (meta 'sched_dwg' — 부재는 dwgf·box 로 칸 위치만)"""
     rows = []
     try:
         info = db.project_info(project) if project else {}
     except Exception:       # noqa: BLE001
         info = {}
+    fkeys = {}
     for es in (info.get("schedule") or {}).values():
         for e in es:
             r = {"src": "list", "code": e.get("code", ""), "name": e.get("name", ""), "story": e.get("story", ""),
@@ -222,14 +226,31 @@ def _schedule_rows(project, sheet_ids):
                 pos.append({k: p.get(k) for k in ("pos", "b", "h", "top", "bot", "stir", "main", "hoop") if p.get(k)})
             if pos:
                 r["pos"] = pos
-            if e.get("box") and e.get("path"):           # 휴대폰 '일람표 도면 보기' — 그 부재 칸의 선·글자
-                try:
-                    from . import sched_dwg
-                    dw = sched_dwg.crop(e["path"], e["box"])
-                except Exception:       # noqa: BLE001
-                    dw = None
-                if dw:
-                    r["dwg"] = dw
+            if e.get("box") and e.get("path"):           # 휴대폰 '일람표 도면 보기' — 그 부재 칸 (파일 전체 선 + 칸 범위)
+                path = e["path"]
+                if files is not None:
+                    if path not in fkeys:
+                        try:
+                            from . import sched_dwg
+                            wd = sched_dwg.whole(path)
+                        except Exception:       # noqa: BLE001
+                            wd = None
+                        fkeys[path] = str(len(files)) if wd else None
+                        if wd:
+                            files[fkeys[path]] = wd
+                    fk = fkeys.get(path)
+                    if fk is not None:
+                        ox, oy = files[fk]["ox"], files[fk]["oy"]
+                        x0, y0, x1, y1 = e["box"]
+                        r["dwgf"], r["box"] = fk, [round(x0 - ox), round(y0 - oy), round(x1 - ox), round(y1 - oy)]
+                else:
+                    try:
+                        from . import sched_dwg
+                        dw = sched_dwg.crop(path, e["box"])
+                    except Exception:       # noqa: BLE001
+                        dw = None
+                    if dw:
+                        r["dwg"] = dw
             if e.get("file"):
                 r["file"] = e["file"]
             rows.append(r)
@@ -265,8 +286,18 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
             "exported": datetime.now().isoformat(timespec="seconds"), "app": "StrCAD CAD Analysis",
             "purposes": json.dumps(P, ensure_ascii=False),
             "picklists": json.dumps(cfg.get("picklists", {}), ensure_ascii=False),
-            "schedule": json.dumps(_schedule_rows(project, sheet_ids), ensure_ascii=False, separators=(",", ":")),
             "pc_sketch": "1"}
+    sdw = {}
+    meta["schedule"] = json.dumps(_schedule_rows(project, sheet_ids, sdw), ensure_ascii=False, separators=(",", ":"))
+    if sdw:
+        meta["sched_dwg"] = json.dumps(sdw, ensure_ascii=False, separators=(",", ":"))
+    try:                                    # 휴대폰 일람표 '스케치' · '캡쳐본 위치' (PC 에 들여온 것 → 다시 휴대폰으로)
+        pinfo = db.project_info(project) if project else {}
+        for k in ("sched_sketch", "sched_views"):
+            if pinfo.get(k):
+                meta[k] = json.dumps(pinfo[k], ensure_ascii=False, separators=(",", ":"))
+    except Exception:       # noqa: BLE001
+        pass
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
     for k, aid in enumerate(sheet_ids, 1):
@@ -555,6 +586,39 @@ def _new_member_from_sk(res, sk):
     return m
 
 
+def apply_sched_marks(project, meta, log=print):
+    """meta 'sched_sketch' · 'sched_views' (키 = 부호|층) → project_info 에 합치기 (나중 것이 이김). → 새로 들어온 스케치 수"""
+    if not project:
+        return 0
+    info = db.project_info(project)
+    n, changed = 0, False
+    for k in ("sched_sketch", "sched_views"):
+        try:
+            new = json.loads(meta.get(k) or "{}")
+        except ValueError:
+            new = {}
+        if not isinstance(new, dict) or not new:
+            continue
+        cur = info.get(k) or {}
+        for key, v in new.items():
+            old = cur.get(key)
+            if v is None or (isinstance(v, dict) and v.get("del")):
+                if key in cur:
+                    cur.pop(key)
+                    changed = True
+                continue
+            if old != v and (not old or str((v or {}).get("t", "")) >= str((old or {}).get("t", ""))):
+                cur[key] = v
+                changed = True
+                if k == "sched_sketch":
+                    n += 1
+        info[k] = cur
+    if changed:
+        db.save_project_info(project, info)
+        log(f"휴대폰 일람표 스케치 {n}개 반영")
+    return n
+
+
 def apply_sched_edits(project, edits, log=print):
     """휴대폰에서 고친 일람표(다른 층 일람 → 이 층에 복사 / 이 층으로 바꾸기)를 프로젝트 일람표에 반영.
     edits = [{"op": "copy"|"move", "code": 원래 부호, "name": "G1", "kind": .., "story": 새 층, "new": 새 부호}]
@@ -617,6 +681,10 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
         report["sched"] = apply_sched_edits(project, json.loads(meta.get("sched_edits") or "[]"), log)
     except Exception as ex:     # noqa: BLE001
         log(f"일람표 수정 반영 실패: {ex}")
+    try:                                    # 휴대폰 일람표 '스케치'(현장 배근 스케치) · '캡쳐본 위치' → 프로젝트에
+        report["sched_sketch"] = apply_sched_marks(project, meta, log)
+    except Exception as ex:     # noqa: BLE001
+        log(f"일람표 스케치 반영 실패: {ex}")
     photos = {u: (n, d) for u, n, d in con.execute("SELECT uid, name, data FROM photos")}
     rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid FROM sheets ORDER BY seq").fetchall()
     for sid, aid, name, origin, extents, bgj, gridj in rows:

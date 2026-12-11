@@ -307,6 +307,7 @@ class ScheduleWindow(tk.Toplevel):
         kc.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         ttk.Button(top, text="🔗 지금 도면과 매칭", command=app.match_schedule).pack(side="left", padx=8)
         ttk.Button(top, text="🗑 선택 파일 빼기", command=self.remove_file).pack(side="left")
+        ttk.Button(top, text="✏ 현장 스케치 보기", command=self.show_sketch).pack(side="left", padx=8)
         self.cnt = ttk.Label(top, text="", foreground=TH.MUTED)
         self.cnt.pack(side="right")
         frm = ttk.Frame(self, padding=(8, 0, 8, 8))
@@ -318,11 +319,13 @@ class ScheduleWindow(tk.Toplevel):
             self.tv.column(k, width=w, anchor="w" if k in ("file", "top", "bot", "stir") else "center")
         self.tv.tag_configure("grp", background="#EEF2F8", font=TH.FONT_B)
         self.tv.tag_configure("sub", foreground="#555")
+        self.tv.tag_configure("sk", foreground="#DC2626")             # 휴대폰에서 일람표 그림에 스케치한 부재 (● 빨간 점)
         sb = ttk.Scrollbar(frm, orient="vertical", command=self.tv.yview)
         self.tv.configure(yscrollcommand=sb.set)
         self.tv.pack(side="left", fill="both", expand=True)
         sb.pack(side="left", fill="y")
         self.tv.bind("<Double-1>", self._dbl)
+        self.tv.bind("<Button-3>", self._ctx)
         self._map = {}
         self.refresh()
 
@@ -335,6 +338,8 @@ class ScheduleWindow(tk.Toplevel):
         self.tv.delete(*self.tv.get_children())
         self._map.clear()
         n = 0
+        sks = sched_sketches(self.app)
+        nsk = 0
         for kind, ko in (("column", "기둥"), ("girder", "거더"), ("beam", "보"), ("wall", "벽"), ("slab", "슬래브")):
             if kf != "전체" and kind not in ko2.get(kf, ()):
                 continue
@@ -347,7 +352,9 @@ class ScheduleWindow(tk.Toplevel):
                 ps = e.get("pos") or [{}]
                 one = len(ps) == 1
                 p0 = ps[0]
-                iid = self.tv.insert(g, "end", open=False, values=(
+                sk = sched_key(e) in sks
+                nsk += sk
+                iid = self.tv.insert(g, "end", open=False, text="●" if sk else "", tags=("sk",) if sk else (), values=(
                     e["code"], SL.story_ko(e["story"]), e["name"], SL.KO.get(kind, kind), SL.size_text(e),
                     p0.get("pos", "") if one else f"{len(ps)}곳",
                     _v(p0, "main" if kind == "column" else "top") if one else _join(ps, "top"),
@@ -362,13 +369,36 @@ class ScheduleWindow(tk.Toplevel):
                             "", "", "", "", f"{p.get('b', 0) or 0:.0f}×{p.get('h', 0) or 0:.0f}", p.get("pos", ""),
                             _v(p, "top"), _v(p, "bot"), _v(p, "stir"), ""))
                         self._map[c] = e
-        self.cnt.config(text=f"{n}개 · 파일 {len(self.app.sched_files())}개")
+        self.cnt.config(text=f"{n}개 · 파일 {len(self.app.sched_files())}개" + (f" · ● 현장 스케치 {nsk}개" if nsk else ""))
 
     def _dbl(self, _e):
         sel = self.tv.selection()
         es = [self._map[i] for i in sel if i in self._map]
         if es:
             self.app.select_by_names([e["name"] for e in es], kinds={e["kind"] for e in es})
+
+    def _ctx(self, ev):
+        iid = self.tv.identify_row(ev.y)
+        if not iid or iid not in self._map:
+            return
+        self.tv.selection_set(iid)
+        e = self._map[iid]
+        mn = tk.Menu(self, tearoff=0)
+        has = sched_key(e) in sched_sketches(self.app)
+        mn.add_command(label="✏ 현장 스케치 보기" if has else "(현장 스케치 없음)", state="normal" if has else "disabled",
+                       command=self.show_sketch)
+        mn.add_command(label="도면에서 같은 이름 부재 선택", command=lambda: self._dbl(None))
+        mn.tk_popup(ev.x_root, ev.y_root)
+
+    def show_sketch(self):
+        sel = [self._map[i] for i in self.tv.selection() if i in self._map]
+        sks = sched_sketches(self.app)
+        es = [e for e in sel if sched_key(e) in sks] or [e for e in self.app.sched_entries() if sched_key(e) in sks][:1]
+        if not es:
+            messagebox.showinfo("현장 스케치", "휴대폰에서 일람표 그림에 스케치한 부재가 없습니다.\n"
+                                "(휴대폰 › 찾기 › 보기 › 스케치 → 저장 후 .strsv 를 PC 로 들여오면 ● 빨간 점이 붙습니다)", parent=self)
+            return
+        SchedSketchView(self, es[0], sks[sched_key(es[0])])
 
     def remove_file(self):
         sel = self.tv.selection()
@@ -594,3 +624,80 @@ class PdfSheetsDialog(tk.Toplevel):
         self.app.log(f"PDF 시트 등록: {os.path.basename(self.path)} — {n}장 (Works › Sheets)")
         self.app._works_fill()
         self.destroy()
+
+
+# --------------------------------------------------------------------------- 휴대폰 일람표 스케치 (현장 검측자료)
+def sched_key(e):
+    """휴대폰과 같은 키: 부호|층"""
+    return f"{e.get('code') or e.get('name') or ''}|{e.get('story') or ''}"
+
+
+def sched_sketches(app):
+    try:
+        return app._pinfo().get("sched_sketch") or {}
+    except Exception:       # noqa: BLE001
+        return {}
+
+
+class SchedSketchView(tk.Toplevel):
+    """일람표 칸(원본 DXF) 위에 휴대폰에서 그린 스케치(빨강)를 겹쳐 보기"""
+
+    def __init__(self, master, e, sk):
+        super().__init__(master)
+        self.e, self.sk = e, sk
+        self.title(f"현장 스케치 — {e.get('code') or e.get('name')}  ({sk.get('by') or ''} {str(sk.get('t') or '')[:16].replace('T', ' ')})")
+        self.geometry("760x620")
+        self.transient(master)
+        top = ttk.Frame(self, padding=(8, 6))
+        top.pack(fill="x")
+        pos = e.get("pos") or []
+        ttk.Label(top, text=f"{e.get('code') or e.get('name')} · {SL.size_text(e)} · " + " / ".join(
+            f"{p.get('pos', '')} {p.get('top', '') or p.get('main', '')} {p.get('bot', '')} {p.get('stir', '') or p.get('hoop', '')}".strip()
+            for p in pos), foreground=TH.MUTED).pack(side="left")
+        ttk.Button(top, text="닫기", command=self.destroy).pack(side="right")
+        self.cv = tk.Canvas(self, bg="#000000", highlightthickness=0)
+        self.cv.pack(fill="both", expand=True)
+        self.cv.bind("<Configure>", lambda ev: self.draw())
+
+    def draw(self):
+        from . import sched_dwg
+        cv, sk, e = self.cv, self.sk, self.e
+        cv.delete("all")
+        W, H = max(cv.winfo_width(), 100), max(cv.winfo_height(), 100)
+        fr = sk.get("f") or e.get("box")
+        pts = [v for st in sk.get("s") or [] for v in st.get("p", st) if isinstance(v, (int, float))] if sk.get("s") else []
+        if not fr and pts:
+            xs, ys = pts[0::2], pts[1::2]
+            fr = [min(xs), min(ys), max(xs), max(ys)]
+        if not fr:
+            cv.create_text(W / 2, H / 2, text="스케치 범위가 없습니다", fill="#fff")
+            return
+        x0, y0, x1, y1 = fr
+        k = min((W - 20) / max(x1 - x0, 1), (H - 20) / max(y1 - y0, 1))
+        ox, oy = (W - (x1 - x0) * k) / 2, (H + (y1 - y0) * k) / 2
+
+        def S(x, y):
+            return ox + (x - x0) * k, oy - (y - y0) * k
+        data = sched_dwg.collect(e.get("path")) if e.get("path") else None
+        if data:
+            segs, texts, cirs = data
+            for a in segs:
+                if max(a[0], a[2]) < x0 or min(a[0], a[2]) > x1 or max(a[1], a[3]) < y0 or min(a[1], a[3]) > y1:
+                    continue
+                cv.create_line(*S(a[0], a[1]), *S(a[2], a[3]), fill="#CBD5E1")
+            for cx, cy, r in cirs:
+                if x0 <= cx <= x1 and y0 <= cy <= y1:
+                    (sx, sy), rr = S(cx, cy), max(1.5, r * k)
+                    cv.create_oval(sx - rr, sy - rr, sx + rr, sy + rr, outline="#F87171")
+            for t, tx, ty, hh, rot, al in texts:
+                if x0 <= tx <= x1 and y0 <= ty <= y1 and hh * k >= 5:
+                    cv.create_text(*S(tx, ty), text=t, fill="#86EFAC", angle=rot, font=(TH.FAM, max(6, int(hh * k * 0.8))),
+                                   anchor={"c": "center", "r": "e"}.get(al, "w"))
+        else:
+            cv.create_text(10, 10, anchor="nw", text="원본 일람표 DXF 를 찾을 수 없어 스케치만 보입니다", fill="#FBBF24")
+        for st in sk.get("s") or []:
+            p = st.get("p") if isinstance(st, dict) else st
+            col = (st.get("c") if isinstance(st, dict) else None) or "#EF4444"
+            if p and len(p) >= 4:
+                cv.create_line(*[v for i in range(0, len(p) - 1, 2) for v in S(p[i], p[i + 1])], fill=col, width=2.5,
+                               capstyle="round", joinstyle="round")

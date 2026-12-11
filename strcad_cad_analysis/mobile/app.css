@@ -672,3 +672,49 @@ td.small { font-size: 11px; color: #475569; }
 .grid.crack-types .opt.del { border-color: #dc2626; color: #dc2626; }
 .small.warn { color: #b45309; }
 .btns .b[disabled] { opacity: .45; }
+/* v2.55 부재검측: [찾기] · 번호 고르기 두 칸 · 철근 확인(초록) · 일람표 캡쳐본 보기 */
+.find-wrap { display: grid; grid-template-columns: 1fr 76px; gap: 6px; align-items: stretch; margin: 6px 0; }
+.find-rows .row { margin: 0 0 6px 0; }
+.find-rows .row:last-child { margin-bottom: 0; }
+.find-btn { background: #fbbf24; color: #fff; border: 2px solid #f59e0b; border-radius: 6px; font-size: 18px; font-weight: 800; text-shadow: 0 1px 1px rgba(0,0,0,.2); }
+.find-btn:active { background: #f59e0b; }
+.find-btn.dim { opacity: .5; }
+.grp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+.grp-half .grid { grid-template-columns: repeat(3, 1fr); }
+.grp-half.done .opt { background: #dcfce7; border-color: #22c55e; color: #166534; }
+.opt.was { box-shadow: inset 0 -3px 0 #22c55e; }
+.rb-grid button.ok { background: #16a34a; box-shadow: inset 0 0 0 2px #bbf7d0; font-weight: 700; }
+.fd-top { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.fd-top .fd-q { flex: 1; min-width: 0; margin: 0; }
+.fd-scope { display: flex; flex: 0 0 auto; }
+.fd-scope button { border: 1px solid #cbd5e1; background: #fff; padding: 7px 8px; font-size: 12px; white-space: nowrap; }
+.fd-scope button:first-child { border-radius: 6px 0 0 6px; } .fd-scope button:last-child { border-radius: 0 6px 6px 0; }
+.fd-scope button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.fd-wrap { max-height: 56vh; overflow: auto; border: 1px solid #e2e8f0; border-radius: 6px; }
+.fd-tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+.fd-tbl th { position: sticky; top: 0; background: var(--navy); color: #fff; padding: 7px 4px; font-weight: 700; z-index: 1; }
+.fd-tbl td { padding: 7px 4px; border-bottom: 1px solid #eef2f7; }
+.fd-tbl .tg td { background: #f1f5f9; font-weight: 700; cursor: pointer; }
+.fd-tbl .tg-kind td { padding-left: 14px; background: #f8fafc; }
+.fd-tbl .c-no { width: 34px; } .fd-tbl .c-nm { padding-left: 22px; } .fd-tbl .c-ct { color: #334155; } .fd-tbl .c-bt { width: 56px; text-align: right; }
+.fd-row.sel td { background: #fef9c3; }
+.fd-dot { font-style: normal; font-size: 10px; margin-left: 4px; vertical-align: 2px; }
+.fd-dot.ok { color: #16a34a; } .fd-dot.sk { color: #dc2626; }
+.fd-view { background: #fbbf24; color: #fff; border: 0; border-radius: 4px; padding: 5px 10px; font-weight: 700; }
+.sv-sheet { max-width: 640px; }
+.sv-h small { margin-left: 8px; font-weight: 400; color: #64748b; font-size: 12px; }
+.sv-wrap { width: 100%; background: #000; border-radius: 4px; overflow: hidden; border: 1px solid #334155; }
+.sv-wrap canvas { display: block; }
+.sv-hint { font-size: 12px; color: #b45309; min-height: 16px; margin: 4px 0; }
+.sv-btns { display: grid; grid-template-columns: 1fr 1.3fr 1fr 0.8fr; gap: 6px; }
+.sv-btns .b { padding: 10px 4px; font-size: 14px; }
+.sv-btns .b.on { background: #f59e0b; color: #fff; }
+.sv-btns .b[disabled] { opacity: .45; }
+.sv-extra { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.sv-rec { margin-top: 8px; }
+.sv-rec-h { font-size: 12px; color: #475569; margin-bottom: 4px; }
+.sv-pop { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.sv-in { width: 96px; padding: 3px 4px; border: 1px solid #94a3b8; border-radius: 4px; font-size: 13px; }
+.sv-in.sm { width: 54px; }
+.sv-recbtn .b.ok { background: #f59e0b; }
+.sv-recbtn .b.edit.on { background: #1e40af; color: #fff; }

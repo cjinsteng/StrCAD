@@ -1726,6 +1726,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self._stage_draw()
         elif self.mode == "result" and self.res:
             self._draw_result()
+        if getattr(self, "_axpick", None):
+            try:
+                self._axpick.draw()
+            except Exception:       # noqa: BLE001
+                pass
 
     def _draw_preview(self):
         cv = self.cv
@@ -2298,6 +2303,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         return max(3, int(self.snap_px.get() or 10)) / self.s
 
     def _b1_down(self, e):
+        if getattr(self, "_axpick", None):                 # 축 읽기 — 대상 선 고르기 (axes_ui.AxisPicker)
+            self._axpick.down(e)
+            return
         if self.mode == "stage":
             self._stage_down(e)
             return
@@ -2349,6 +2357,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self._mv = None
 
     def _b1_move(self, e):
+        if getattr(self, "_axpick", None):
+            self._axpick.move(e)
+            return
         if self.mode == "stage":
             self._stage_move(e)
             return
@@ -2408,6 +2419,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         p[2], p[3] = e.x, e.y
 
     def _b1_up(self, e):
+        if getattr(self, "_axpick", None):
+            self._axpick.up(e)
+            return
         if self.mode == "stage":
             self._stage_up(e)
             return
@@ -2468,6 +2482,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._click(e.x, e.y)
 
     def _dbl(self, e):
+        if getattr(self, "_axpick", None):
+            return
         if self.mode == "result" and self._survey_tab():
             return
         if self.mode != "preview" or not self.dd:

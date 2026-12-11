@@ -1,0 +1,374 @@
+/* StrCAD 현장조사 — 부재검측 '찾기' · 일람표 캡쳐본 보기 (v2.55)
+ *
+ *   부재검측 입력창 [찾기] → 일람표 인식 부재 (부재 SECTION › Girder · Beam · Column · Wall …)
+ *       줄 누르기 = 이 기록에 부재명·치수·설계값 연결      [보기] = 일람표 캡쳐본
+ *   캡쳐본 (PC 일람표 DXF 의 그 부재 칸 — 파일 전체 선이 같이 와서 옆으로 옮길 수 있음)
+ *       [▾ 인식]          보이는 범위의 글자로 배근 읽기 → 아래에 단면 그림 · [수정] · [배근에 입히기]
+ *       [캡쳐본위치이동]  → [완료] : 밀어서·확대축소로 위치 맞추고 고정 (meta sched_views)
+ *       [스케치]          → [저장] : 그림 위에 그리기 (meta sched_sketch → PC 일람표 목록에 ● 빨간 점)
+ *   키 = 부호|층 (PC story_ui.sched_key 와 같음)
+ */
+(function () {
+  const KG = [["girder", "Girder", "거더"], ["beam", "Beam", "보"], ["column", "Column", "기둥"], ["wall", "Wall", "벽체"], ["slab", "Slab", "슬래브"]];
+  const KG_KO = Object.fromEntries(KG.map(([k, , ko]) => [k, ko]));
+  const KIND_TO_MEM = { girder: "큰보", beam: "작은보", column: "기둥", wall: "내력벽", masonry: "조적벽", slab: "슬래브" };
+  const MEM_TO_KG = { 큰보: "girder", 거더: "girder", 작은보: "beam", 보: "beam", 기둥: "column", 내력벽: "wall", 벽체: "wall", 조적벽: "wall", 슬래브: "slab", 바닥: "slab" };
+  const st = { open: new Set(["SEC"]), q: "", scope: null };
+
+  // ------------------------------------------------------------------ 자료
+  let dwgMeta = null, dwgCache = {};
+  function dwgFiles() {
+    const raw = (S.meta || {}).sched_dwg || "";
+    if (raw !== dwgMeta) { dwgMeta = raw; try { dwgCache = raw ? JSON.parse(raw) : {}; } catch (e) { dwgCache = {}; } }
+    return dwgCache;
+  }
+  const keyOf = (e) => `${e.code || e.name || ""}|${e.story || ""}`;
+  function metaObj(k) { try { const v = JSON.parse((S.meta || {})[k] || "{}"); return v && typeof v === "object" ? v : {}; } catch (e) { return {}; } }
+  function setMetaObj(k, v) { saveMeta(k, JSON.stringify(v)); }
+  const sketches = () => metaObj("sched_sketch");
+  const hasSketch = (e) => !!sketches()[keyOf(e)];
+  function entries() { return (S.sched || []).filter((e) => e.src !== "section"); }
+  function codeNum(e) {                               // 'G12' → ['G', '12'] (층 앞글자 -1G12 · 1G12 는 name 으로)
+    const n = String(e.name || e.code || "").toUpperCase().replace(/\s/g, "");
+    const m = /^([A-Z]+)(\d+[A-Z0-9\-]*)$/.exec(n) || /([A-Z]+)(\d+[A-Z0-9\-]*)$/.exec(n);
+    return m ? [m[1], m[2]] : ["", n];
+  }
+  const sizeOf = (e) => (e.kind === "wall" || e.kind === "slab" ? (e.b ? `THK ${Math.round(e.b)}` : "") : (e.b ? `${Math.round(e.b)}X${e.h ? Math.round(e.h) : "?"}` : ""));
+  function curStory() { return window.TR && TR.sheetStory ? TR.sheetStory() : ""; }
+  function onStory(e, s0) { return window.TR && TR.storyList ? TR.storyList(e.story).includes(s0) : String(e.story || "") === s0; }
+  function recCount(e) {
+    const [c, n] = codeNum(e); if (!c) return 0;
+    return S.recs.filter((r) => (S.purposes[r.purpose] || {}).size && typeof nameParts3 === "function" && (() => { const p = nameParts3(r); return p[1] === c && String(p[2]) === n; })()).length;
+  }
+
+  // ------------------------------------------------------------------ 찾기 (일람표 인식 부재)
+  function openFind() {
+    const rec = S.edit || S.sel;
+    const all = entries();
+    if (!all.length) { toast("일람표가 없습니다 — PC 에서 일람표를 가져온 뒤 휴대폰으로 내보내세요", 3500); return; }
+    const s0 = curStory();
+    if (st.scope == null) st.scope = s0 && all.some((e) => onStory(e, s0)) ? "story" : "all";
+    if (rec) { const k = MEM_TO_KG[nameParts3(rec)[0]]; if (k) { st.open.add("SEC"); st.open.add("K:" + k); } }
+    const close = sheet((b) => {
+      const render = () => {
+        b.innerHTML = "";
+        const q = el("input", { type: "search", class: "sk-input fd-q", placeholder: "부재명 찾기 (예: G1, 2B3)", value: st.q });
+        q.oninput = () => { st.q = q.value; paint(); };
+        const seg = el("div", { class: "seg fd-scope" },
+          el("button", { class: st.scope === "story" ? "on" : "", disabled: s0 ? null : "", onclick: () => { st.scope = "story"; render(); } }, s0 ? `${/^-\d/.test(s0) ? "B" + s0.slice(1) : s0 === "R" ? "지붕" : s0 + "F"} 일람표` : "층 일람표"),
+          el("button", { class: st.scope === "all" ? "on" : "", onclick: () => { st.scope = "all"; render(); } }, "전체 일람표"));
+        const tbl = el("table", { class: "fd-tbl" }), tb = el("tbody");
+        tbl.append(el("thead", {}, el("tr", {}, el("th", {}, "번호"), el("th", {}, "부재명"), el("th", {}, "내용"), el("th", {}))), tb);
+        b.append(el("h3", {}, "일람표 인식 부재"), el("div", { class: "fd-top" }, q, seg), el("div", { class: "fd-wrap" }, tbl),
+          el("p", { class: "small" }, "줄을 누르면 이 기록에 부재명·치수·설계값 연결 · [보기] = 일람표 캡쳐본 (인식 · 위치 맞추기 · 스케치) · ● 초록 = 검측 기록 · ● 빨강 = 현장 스케치"),
+          el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => close() }, "닫기")));
+        const paint = () => {
+          tb.innerHTML = "";
+          const qq = st.q.trim().toUpperCase().replace(/\s/g, "");
+          let L = all.filter((e) => !qq || String(e.code || "").toUpperCase().includes(qq) || String(e.name || "").toUpperCase().includes(qq));
+          if (st.scope === "story" && s0) L = L.filter((e) => !e.story || onStory(e, s0));        // 이 층 + 층 미표기
+          const grp = (key, text, cls) => { const open = st.open.has(key) || !!qq;
+            const tr = el("tr", { class: "tg " + cls + (open ? " open" : "") }, el("td", { colspan: "4" }, `${open ? "▾" : "▸"} ${text}`));
+            tr.onclick = () => { if (st.open.has(key)) st.open.delete(key); else st.open.add(key); paint(); }; tb.append(tr); return open; };
+          if (!grp("SEC", `부재 SECTION (총 ${L.length})`, "tg-top")) return;
+          for (const [k, en] of KG) {
+            const ks = L.filter((e) => (e.kind === "masonry" ? "wall" : e.kind || "beam") === k)
+              .sort((a, b) => String(a.code || a.name).localeCompare(String(b.code || b.name), "ko", { numeric: true }));
+            if (!ks.length) continue;
+            const nrec = ks.reduce((a, e) => a + (recCount(e) ? 1 : 0), 0);
+            if (!grp("K:" + k, `${en}(총 ${ks.length} / 조사 ${nrec})`, "tg-kind")) continue;
+            for (const e of ks.slice(0, qq ? 400 : 2000)) {
+              const n = recCount(e), sk = hasSketch(e);
+              const nm = el("b", {}, e.code || e.name, n ? el("i", { class: "fd-dot ok", title: "검측 기록" }, "●") : "", sk ? el("i", { class: "fd-dot sk", title: "현장 스케치" }, "●") : "");
+              const tr = el("tr", { class: "fd-row" + (rec && rec.design && (rec.design.code === (e.code || e.name)) ? " sel" : "") },
+                el("td", { class: "c-no" }, ""), el("td", { class: "c-nm" }, nm), el("td", { class: "c-ct" }, sizeOf(e)),
+                el("td", { class: "c-bt" }, el("button", { class: "fd-view", onclick: (ev) => { ev.stopPropagation(); viewer(e); } }, "보기")));
+              tr.onclick = () => { if (applyBasic(e)) close(); };
+              tb.append(tr);
+            }
+          }
+        };
+        paint();
+      };
+      render();
+    });
+  }
+
+  // 줄 누르기: 이 기록에 부재명(종류·기호·번호) · 치수 · 설계값
+  function applyBasic(e, quiet) {
+    if (!S.edit) { if (!S.sel || !beginEdit()) { toast("검측 기록을 열고 ✎ 편집 상태에서 쓰세요"); return false; } }
+    const ed = S.edit, [c, n] = codeNum(e);
+    const mk = KIND_TO_MEM[e.kind] || nameParts3(ed)[0] || "";
+    setNameParts(ed, mk, c, n);
+    if (e.b) ed.size_b = String(Math.round(e.b));
+    if (e.h) ed.size_h = String(Math.round(e.h));
+    ed.design = { code: e.code || e.name, kind: e.kind, b: e.b, h: e.h, pos: e.pos || [] };
+    if (!quiet) { renderForm(); draw(); toast(`${e.code || e.name} ${sizeOf(e)} — 부재명·치수·설계값을 넣었습니다 (저장을 누르세요)`, 2600); }
+    return true;
+  }
+
+  // ------------------------------------------------------------------ 캡쳐본 보기
+  function source(e) {                               // → {L, T, C, ox, oy, box} (그림 좌표 = 파일 기준 mm) · 없으면 null
+    if (e.dwgf != null && e.box) {
+      const F = dwgFiles()[e.dwgf];
+      if (F) return { L: F.l || [], T: F.t || [], C: F.c || [], ox: F.ox || 0, oy: F.oy || 0, box: e.box, whole: true };
+    }
+    const d = e.dwg;
+    if (d) return { L: d.l || [], T: d.t || [], C: d.c || [], ox: 0, oy: 0, box: [0, 0, d.w, d.h], whole: false, old: true };
+    return null;
+  }
+  function frameOf(e, src) {                          // 저장해 둔 위치(캡쳐본위치이동) · 없으면 칸 범위 (조금 여유)
+    const v = metaObj("sched_views")[keyOf(e)];
+    if (v && v.f && !src.old) return [v.f[0] - src.ox, v.f[1] - src.oy, v.f[2] - src.ox, v.f[3] - src.oy];
+    return boxFrame(src);
+  }
+  function boxFrame(src) {
+    const [x0, y0, x1, y1] = src.box, mx = src.old ? 0 : (x1 - x0) * 0.04, my = src.old ? 0 : (y1 - y0) * 0.02;
+    return [x0 - mx, y0 - my, x1 + mx, y1 + my];
+  }
+
+  function viewer(e) {
+    const src = source(e);
+    overlay((b, close) => {
+      const title = `${e.code || e.name} · ${KG_KO[e.kind === "masonry" ? "wall" : e.kind] || ""}`;
+      b.classList.add("sv-sheet");
+      if (!src) {
+        b.append(el("h3", {}, title), el("p", { class: "small" }, "이 부재의 일람표 캡쳐본이 없습니다. PC 에서 일람표 DXF 를 (다시) 가져온 뒤 휴대폰으로 내보내면 그 부재 칸이 여기에 나옵니다. 아래 [▾ 인식]은 PC 가 읽은 배근으로 보여 줍니다."));
+      }
+      const wrap = el("div", { class: "sv-wrap" }), c = el("canvas", {}); if (src) wrap.append(c);
+      const hint = el("div", { class: "sv-hint" }, "");
+      let fr = src ? frameOf(e, src) : null, v = null, mode = "", strokes = [], cur = null, recog = null, editRecog = false;
+      const old = sketches()[keyOf(e)];
+      if (old && src) strokes = (old.s || []).map((s) => ({ c: s.c || "#ef4444", p: (s.p || []).map((val, i) => val - (src.old || old.rel ? 0 : (i % 2 ? src.oy : src.ox))) }));
+      const size = () => { const W = wrap.clientWidth || 340, H = Math.round(Math.min(window.innerHeight * 0.46, Math.max(180, W * (fr[3] - fr[1]) / Math.max(1, fr[2] - fr[0])))); return [W, H]; };
+      const fit = () => { const [W, H] = size(); v = { cx: (fr[0] + fr[2]) / 2, cy: (fr[1] + fr[3]) / 2, k: Math.min(W / Math.max(1, fr[2] - fr[0]), H / Math.max(1, fr[3] - fr[1])) * 0.98, W, H }; };
+      const vis = () => [v.cx - v.W / 2 / v.k, v.cy - v.H / 2 / v.k, v.cx + v.W / 2 / v.k, v.cy + v.H / 2 / v.k];
+      const toW = (sx, sy) => [v.cx + (sx - v.W / 2) / v.k, v.cy - (sy - v.H / 2) / v.k];
+      const paint = () => {
+        if (!src) return;
+        if (!v) fit();
+        const { W, H } = v, dpr = window.devicePixelRatio || 1;
+        c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px";
+        const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+        const [x0, y0, x1, y1] = vis(), X = (x) => (x - v.cx) * v.k + W / 2, Y = (y) => H / 2 - (y - v.cy) * v.k, L = src.L;
+        g.strokeStyle = "#cbd5e1"; g.lineWidth = 0.8; g.beginPath();
+        for (let i = 0; i + 3 < L.length; i += 4) {
+          const a = L[i], bb = L[i + 1], cc = L[i + 2], d = L[i + 3];
+          if ((a < x0 && cc < x0) || (a > x1 && cc > x1) || (bb < y0 && d < y0) || (bb > y1 && d > y1)) continue;
+          g.moveTo(X(a), Y(bb)); g.lineTo(X(cc), Y(d));
+        }
+        g.stroke();
+        g.strokeStyle = "#f87171"; g.lineWidth = 1;
+        for (const [x, y, r] of src.C) { if (x < x0 || x > x1 || y < y0 || y > y1) continue; g.beginPath(); g.arc(X(x), Y(y), Math.max(1.2, r * v.k), 0, 7); g.stroke(); }
+        g.fillStyle = "#86efac";
+        for (const [t, x, y, hh, rot, al] of src.T) {
+          if (x < x0 - hh * 8 || x > x1 + hh * 2 || y < y0 - hh || y > y1 + hh) continue;
+          const fs = hh * v.k; if (fs < 4) continue;
+          g.save(); g.translate(X(x), Y(y)); if (rot) g.rotate(-rot * Math.PI / 180);
+          g.font = `${fs.toFixed(1)}px sans-serif`; g.textAlign = al === "c" ? "center" : al === "r" ? "right" : "left"; g.textBaseline = al === "c" ? "middle" : "alphabetic";
+          g.fillText(t, 0, 0); g.restore();
+        }
+        if (mode === "move") {                        // 원래 칸 범위 (노랑 점선)
+          const [a, bb, cc, d] = src.box; g.strokeStyle = "#facc15"; g.setLineDash([6, 4]); g.lineWidth = 1.5;
+          g.strokeRect(X(a), Y(d), (cc - a) * v.k, (d - bb) * v.k); g.setLineDash([]);
+        }
+        g.lineCap = "round"; g.lineJoin = "round";
+        for (const s of strokes.concat(cur ? [cur] : [])) {
+          if (s.p.length < 4) continue; g.strokeStyle = s.c; g.lineWidth = 2.6; g.beginPath(); g.moveTo(X(s.p[0]), Y(s.p[1]));
+          for (let i = 2; i + 1 < s.p.length; i += 2) g.lineTo(X(s.p[i]), Y(s.p[i + 1])); g.stroke();
+        }
+      };
+      // ---- 손가락: 이동 모드 = 밀기·두 손가락 확대 / 스케치 모드 = 그리기 / 보통 = 고정
+      const pts = new Map(); let pinch = null, panS = null;
+      c.style.touchAction = "none";
+      c.addEventListener("pointerdown", (ev) => {
+        if (!mode) return; c.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+        if (mode === "sketch") { const [x, y] = toW(ev.offsetX, ev.offsetY); cur = { c: "#ef4444", p: [x, y] }; return; }
+        if (pts.size === 2) { const [p1, p2] = [...pts.values()]; pinch = { d: Math.hypot(p1[0] - p2[0], p1[1] - p2[1]), k: v.k }; panS = null; }
+        else panS = [ev.offsetX, ev.offsetY, v.cx, v.cy];
+      });
+      c.addEventListener("pointermove", (ev) => {
+        if (!mode || !pts.has(ev.pointerId)) return; pts.set(ev.pointerId, [ev.offsetX, ev.offsetY]);
+        if (mode === "sketch") { if (cur) { const [x, y] = toW(ev.offsetX, ev.offsetY); cur.p.push(x, y); paint(); } return; }
+        if (pinch && pts.size === 2) { const [p1, p2] = [...pts.values()]; v.k = Math.max(1e-4, pinch.k * Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) / Math.max(1, pinch.d)); paint(); return; }
+        if (panS) { v.cx = panS[2] - (ev.offsetX - panS[0]) / v.k; v.cy = panS[3] + (ev.offsetY - panS[1]) / v.k; paint(); }
+      });
+      const up = (ev) => { pts.delete(ev.pointerId); if (pts.size < 2) pinch = null; if (!pts.size) panS = null;
+        if (mode === "sketch" && cur) { if (cur.p.length >= 4) strokes.push(cur); cur = null; paint(); } };
+      c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
+      c.addEventListener("wheel", (ev) => { if (mode !== "move") return; ev.preventDefault(); v.k *= ev.deltaY < 0 ? 1.2 : 1 / 1.2; paint(); }, { passive: false });
+
+      // ---- 버튼
+      const bRec = el("button", { class: "b gray sv-b" }, "▾ 인식"), bMove = el("button", { class: "b gray sv-b" }, "캡쳐본위치이동"),
+        bSk = el("button", { class: "b gray sv-b" }, "스케치"), bClose = el("button", { class: "b ok sv-b" }, "닫기");
+      const extra = el("div", { class: "sv-extra" });
+      const recBox = el("div", { class: "sv-rec" });
+      const setMode = (m) => {
+        mode = m; extra.innerHTML = "";
+        bMove.textContent = m === "move" ? "완료" : "캡쳐본위치이동"; bMove.classList.toggle("on", m === "move");
+        bSk.textContent = m === "sketch" ? "저장" : "스케치"; bSk.classList.toggle("on", m === "sketch");
+        bRec.disabled = !!m; bClose.disabled = !!m;
+        if (m === "move") { hint.textContent = "밀어서 위치 맞추기 · 두 손가락(휠) 확대축소 — 노란 점선 = 처음 인식한 칸. [완료] = 이 위치로 고정";
+          extra.append(el("button", { class: "b gray", onclick: () => { v.k *= 1.3; paint(); } }, "＋"), el("button", { class: "b gray", onclick: () => { v.k /= 1.3; paint(); } }, "－"),
+            el("button", { class: "b gray", onclick: () => { fr = boxFrame(src); fit(); paint(); } }, "처음 칸으로")); }
+        else if (m === "sketch") { hint.textContent = "그림 위에 손가락으로 그리세요 (빨강) — [저장] = 현장 스케치로 저장 (PC 일람표 목록에 ● 표시)";
+          extra.append(el("button", { class: "b gray", onclick: () => { strokes.pop(); paint(); } }, "↶ 되돌리기"),
+            el("button", { class: "b gray", onclick: () => { if (strokes.length && confirm("스케치를 모두 지울까요?")) { strokes = []; paint(); } } }, "🗑 모두 지우기")); }
+        else hint.textContent = old || strokes.length ? `현장 스케치 있음${old && old.by ? " · " + old.by : ""}${old && old.t ? " · " + String(old.t).slice(0, 10) : ""}` : "";
+        paint();
+      };
+      bMove.onclick = () => {
+        if (!src) { toast("캡쳐본이 없습니다"); return; }
+        if (mode !== "move") { setMode("move"); return; }
+        const r = vis(), V = metaObj("sched_views");
+        V[keyOf(e)] = { f: src.old ? null : [Math.round(r[0] + src.ox), Math.round(r[1] + src.oy), Math.round(r[2] + src.ox), Math.round(r[3] + src.oy)], t: new Date().toISOString() };
+        if (!src.old) setMetaObj("sched_views", V);
+        fr = r; fit(); setMode(""); toast("캡쳐본 위치를 고정했습니다 — [▾ 인식]은 이 범위의 글자로 읽습니다", 2600);
+        if (recog) { recog = recognize(e, src, fr); paintRec(); }
+      };
+      bSk.onclick = () => {
+        if (!src) { toast("캡쳐본이 없습니다"); return; }
+        if (mode !== "sketch") { setMode("sketch"); return; }
+        const K = sketches(), key = keyOf(e);
+        if (!strokes.length) { if (K[key]) { delete K[key]; setMetaObj("sched_sketch", K); toast("스케치를 지웠습니다"); } setMode(""); return; }
+        const r = vis(), off = (val, i) => Math.round((val + (src.old ? 0 : (i % 2 ? src.oy : src.ox))) * 10) / 10;
+        K[key] = { s: strokes.map((s) => ({ c: s.c, p: s.p.map(off) })), f: [r[0], r[1], r[2], r[3]].map(off), rel: src.old ? 1 : 0,
+          by: typeof inspector === "function" ? inspector() : "", t: new Date().toISOString(), code: e.code || e.name, story: e.story || "" };
+        setMetaObj("sched_sketch", K); setMode(""); toast("현장 스케치를 저장했습니다 — PC 로 들여오면 일람표 목록 이름 옆에 ● 빨간 점", 3000);
+        if (window.renderList) try { renderList(); } catch (er) { /* ignore */ }
+      };
+      bClose.onclick = () => close();
+      bRec.onclick = () => {
+        if (recog) { recog = null; editRecog = false; bRec.textContent = "▾ 인식"; recBox.innerHTML = ""; return; }
+        recog = recognize(e, src, fr); bRec.textContent = "▴ 인식"; paintRec();
+      };
+      const paintRec = () => {
+        recBox.innerHTML = ""; if (!recog) return;
+        const col = recog.kind === "column", wall = recog.kind === "wall";
+        const grid = el("div", { class: "rebar-pop sv-pop" });
+        recog.pos.forEach((p, i) => {
+          const cv = el("canvas", { width: "170", height: "190" });
+          const lines = col ? [["주근", "main"], ["대근", "hoop"]] : wall ? [["수직근", "vert"], ["수평근", "horz"]] : [["상부", "top"], ["하부", "bot"], ["늑근", "stir"]];
+          const cell = el("div", { class: "rp-cell" }, el("b", {}, p.pos === "단부" && recog.pos.length === 2 ? "양단부" : p.pos === "중앙" ? "중앙부" : (p.pos || "단면")), cv);
+          for (const [t, k] of lines) {
+            if (editRecog) { const inp = el("input", { type: "text", class: "sv-in", value: p[k] || "" }); inp.oninput = () => { p[k] = inp.value.trim().toUpperCase(); requestAnimationFrame(() => TR.drawSec(cv, recog, p)); };
+              cell.append(el("div", { class: "rp-l" }, el("span", {}, t), " ", inp)); }
+            else cell.append(el("div", { class: "rp-l" }, el("span", {}, t), " ", p[k] || "-"));
+          }
+          if (editRecog && !wall) { const ib = el("input", { type: "number", class: "sv-in sm", value: p.b || recog.b || "" }), ih = el("input", { type: "number", class: "sv-in sm", value: p.h || recog.h || "" });
+            ib.oninput = () => { p.b = +ib.value || null; TR.drawSec(cv, recog, p); }; ih.oninput = () => { p.h = +ih.value || null; TR.drawSec(cv, recog, p); };
+            cell.append(el("div", { class: "rp-l" }, el("span", {}, "B×H"), " ", ib, "×", ih)); }
+          grid.append(cell);
+          if (window.TR && TR.drawSec) requestAnimationFrame(() => TR.drawSec(cv, recog, p));
+        });
+        recBox.append(el("div", { class: "sv-rec-h" }, recog.from === "text" ? "보이는 범위의 글자로 인식" : recog.from === "pc" ? "PC 가 읽은 일람표 배근 (글자로는 못 읽음 — 위치를 맞춘 뒤 다시 인식)" : "배근을 읽지 못했습니다 — [캡쳐본위치이동]으로 맞추거나 [수정]으로 직접"),
+          grid, el("div", { class: "btns sv-recbtn" }, el("span", { class: "sp" }),
+            el("button", { class: "b edit" + (editRecog ? " on" : ""), onclick: () => { editRecog = !editRecog; paintRec(); } }, editRecog ? "수정 끝" : "수정"),
+            el("button", { class: "b ok", onclick: () => { if (applyRebar(e, recog)) { close(); $("#modal").classList.remove("show"); } } }, "배근에 입히기")));
+        recBox.scrollIntoView({ block: "nearest" });
+      };
+      b.append(el("h3", { class: "sv-h" }, title, el("small", {}, sizeOf(e) + (e.file ? " · " + e.file : ""))), wrap, hint,
+        el("div", { class: "sv-btns" }, bRec, bMove, bSk, bClose), extra, recBox);
+      setMode("");
+      requestAnimationFrame(() => { if (src) { fit(); paint(); } });
+    });
+  }
+
+  // ------------------------------------------------------------------ 인식: 보이는 범위의 글자 → 배근
+  const BAR_RE = /(\d+(?:\/\d+)?)\s*-\s*([A-Z]*D\d{2})(?!\s*@)((?:\s*\+\s*\d+(?:\/\d+)?\s*-\s*[A-Z]*D\d{2})*)/;
+  const STIR_RE = /((?:\d+\s*-\s*)?[A-Z]*D\d{2}\s*@\s*\d{2,4})/;
+  const SIZE_RE = /(\d{3,4})\s*[X×*]\s*(\d{3,4})/;
+  function posName(s) {
+    const u = s.toUpperCase().replace(/\s/g, "");
+    if (/양단|BOTHEND|^END|^단부$|^단부/.test(u)) return "단부";
+    if (/중앙|CENTER|CENT|MID|^CEN/.test(u)) return "중앙";
+    if (/외단|^EXT|^I단|좌단|^I$/.test(u)) return "I단";
+    if (/내단|^INT|^J단|우단|^J$/.test(u)) return "J단";
+    if (/전단면|^ALL|전체/.test(u)) return "전단면";
+    return null;
+  }
+  function recognize(e, src, fr) {
+    const kind = e.kind === "masonry" ? "wall" : (e.kind || "beam"), col = kind === "column";
+    const out = { kind, b: e.b, h: e.h, pos: [], from: "" };
+    if (src && fr) {
+      const [x0, y0, x1, y1] = fr, its = [];
+      for (const [t, x, y, hh] of src.T) if (x >= x0 && x <= x1 && y >= y0 && y <= y1) its.push({ s: String(t).toUpperCase(), x, y, hh });
+      const heads = [], bars = [], stirs = [], sizes = [], tops = [], bots = [];
+      for (const t of its) {
+        const s = t.s.replace(/\s+/g, " ").trim(), pn = posName(s);
+        if (pn && s.length <= 12) { heads.push({ x: t.x, y: t.y, pos: pn }); continue; }
+        if (/^(TOP|상부|상부근|상단|상단근|T)$/.test(s.replace(/\s/g, ""))) { tops.push(t.y); continue; }
+        if (/^(BOT|BOTTOM|하부|하부근|하단|하단근|B)$/.test(s.replace(/\s/g, ""))) { bots.push(t.y); continue; }
+        const sm = STIR_RE.exec(s); if (sm) { stirs.push({ x: t.x, y: t.y, v: sm[1].replace(/\s/g, "") }); continue; }
+        const bm = BAR_RE.exec(s); if (bm) { bars.push({ x: t.x, y: t.y, v: (bm[1] + "-" + bm[2] + (bm[3] || "")).replace(/\s/g, "") }); continue; }
+        const zm = SIZE_RE.exec(s); if (zm) sizes.push({ x: t.x, y: t.y, b: +zm[1], h: +zm[2] });
+      }
+      if (bars.length || stirs.length) {
+        let cols = [];
+        const hs = heads.sort((a, b) => a.x - b.x).filter((h, i, a) => !i || Math.abs(h.x - a[i - 1].x) > (x1 - x0) * 0.08 || h.pos !== a[i - 1].pos);
+        if (hs.length) cols = hs.map((h) => ({ pos: h.pos, x: h.x, bars: [], stirs: [], size: null }));
+        else cols = [{ pos: "전단면", x: (x0 + x1) / 2, bars: [], stirs: [], size: null }];
+        const near = (x) => cols.reduce((a, c2) => (Math.abs(c2.x - x) < Math.abs(a.x - x) ? c2 : a), cols[0]);
+        for (const t of bars) near(t.x).bars.push(t);
+        for (const t of stirs) near(t.x).stirs.push(t);
+        for (const t of sizes) { const c2 = near(t.x); if (!c2.size) c2.size = t; }
+        const topY = tops.length ? tops.reduce((a, v) => a + v, 0) / tops.length : null, botY = bots.length ? bots.reduce((a, v) => a + v, 0) / bots.length : null;
+        for (const c2 of cols) {
+          const p = { pos: c2.pos };
+          if (c2.size) { p.b = c2.size.b; p.h = c2.size.h; }
+          const bs = c2.bars.sort((a, b) => b.y - a.y);
+          if (col) { if (bs[0]) p.main = bs[0].v; if (c2.stirs[0]) p.hoop = c2.stirs[0].v; }
+          else if (kind === "wall") { if (bs[0]) p.vert = bs[0].v; if (bs[1]) p.horz = bs[1].v; if (c2.stirs[0] && !p.horz) p.horz = c2.stirs[0].v; }
+          else {
+            if (topY != null && botY != null) { for (const t of bs) { if (Math.abs(t.y - topY) <= Math.abs(t.y - botY)) { if (!p.top) p.top = t.v; } else if (!p.bot) p.bot = t.v; } }
+            else { if (bs[0]) p.top = bs[0].v; if (bs.length > 1) p.bot = bs[bs.length - 1].v; }
+            if (c2.stirs[0]) p.stir = c2.stirs[0].v;
+          }
+          if (Object.keys(p).length > 1) out.pos.push(p);
+        }
+        if (!out.b && sizes[0]) { out.b = sizes[0].b; out.h = sizes[0].h; }
+        if (out.pos.length) { out.from = "text"; return out; }
+      }
+    }
+    if ((e.pos || []).length) { out.pos = e.pos.map((p) => Object.assign({}, p)); out.from = "pc"; return out; }
+    out.pos = [col ? { pos: "단부", main: "", hoop: "" } : kind === "wall" ? { pos: "전단면", vert: "", horz: "" } : { pos: "단부", top: "", bot: "", stir: "" }];
+    if (!col && kind !== "wall") out.pos.push({ pos: "중앙", top: "", bot: "", stir: "" });
+    out.from = "none";
+    return out;
+  }
+
+  // ------------------------------------------------------------------ 배근에 입히기 (철근 입력 칸으로)
+  function split2(t) {                               // '4/2-HD22' → ['4-HD22', '2-HD22'] · '3-HD22+2-HD19' → 그대로
+    const m = /^(\d+)\/(\d+)-([A-Z]*D\d{2})$/.exec(String(t || "").replace(/\s/g, "").toUpperCase());
+    return m ? [`${m[1]}-${m[3]}`, `${m[2]}-${m[3]}`] : [String(t || "").replace(/\s/g, "").toUpperCase(), ""];
+  }
+  function applyRebar(e, recog) {
+    if (!applyBasic(e, true)) return false;
+    const ed = S.edit, m = S.sheet && S.sheet.byId ? S.sheet.byId.get(ed.member) : null;
+    const k = memberKind(ed, m), rb = Object.assign({}, ed.rebar || {});
+    const colsOf = (pos) => (k === "c" ? (pos === "중앙" ? ["중앙"] : pos === "단부" ? ["단부"] : ["단부", "중앙"])
+      : pos === "단부" ? ["I단", "J단"] : pos === "중앙" ? ["중앙"] : pos === "I단" ? ["I단"] : pos === "J단" ? ["J단"] : ["I단", "중앙", "J단"]);
+    let n = 0;
+    const put = (key, v) => { if (v) { rb[key] = v; n++; } };
+    for (const p of recog.pos) {
+      if (k === "w") { put("배근|수직근", p.vert); put("배근|수평근", p.horz); continue; }
+      for (const c of colsOf(p.pos)) {
+        if (k === "c") { put(`주근|${c}`, (p.main || "").toUpperCase()); put(`띠철근|${c}`, (p.hoop || "").toUpperCase()); continue; }
+        if (p.top) { const [a, bb] = split2(p.top); put(`상부근|${c}`, a); if (bb) put(`상부근2|${c}`, bb); }
+        if (p.bot) { const [a, bb] = split2(p.bot); put(`하부근|${c}`, a); if (bb) put(`하부근2|${c}`, bb); }
+        put(`스터럽|${c}`, (p.stir || "").toUpperCase());
+      }
+      if (p.b && !ed.size_b) ed.size_b = String(p.b);
+      if (p.h && !ed.size_h) ed.size_h = String(p.h);
+    }
+    if (recog.b) ed.size_b = String(Math.round(recog.b));
+    if (recog.h && k !== "w") ed.size_h = String(Math.round(recog.h));
+    ed.rebar = rb;
+    ed.design = { code: e.code || e.name, kind: e.kind, b: recog.b || e.b, h: recog.h || e.h, pos: recog.pos };
+    renderForm(); draw();
+    toast(n ? `${e.code || e.name} 배근 ${n}칸을 철근에 넣었습니다 — 철근 칸에서 확인(초록) 후 저장` : `${e.code || e.name} 부재명·치수만 넣었습니다 (읽은 배근 없음)`, 3200);
+    return true;
+  }
+
+  window.SVW = { openFind, viewer, recognize, applyBasic, applyRebar, keyOf, hasSketch, entries, codeNum };
+})();
