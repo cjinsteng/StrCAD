@@ -184,6 +184,7 @@ class StructureReportApp:
         nb.pack(fill="both", expand=True, padx=6, pady=6)
         nb.add(self._parts_panel(nb), text="구역")
         nb.add(self._sources_panel(nb), text="입력 자료")
+        nb.add(self._basis_panel(nb), text="작성 근거")
         nb.add(self._help_panel(nb), text="사용법")
 
         for seq, fn in (("<Control-s>", self.save), ("<Control-o>", self.open), ("<Control-n>", self.new),
@@ -206,27 +207,155 @@ class StructureReportApp:
 
     def _sources_panel(self, nb):
         fr = tk.Frame(nb, bg="white")
+        # 자료 폴더
+        ff = tk.LabelFrame(fr, text=" 자료 폴더 ", font=(FAM, 9, "bold"), bg="white", fg=NAVY)
+        ff.pack(fill="x", padx=8, pady=(8, 2))
+        self.folder_lbl = tk.Label(ff, text="", bg="white", fg=MUTED, font=(FAM, 8), anchor="w", justify="left",
+                                   wraplength=250)
+        self.folder_lbl.pack(fill="x", padx=4)
+        fb = tk.Frame(ff, bg="white")
+        fb.pack(fill="x", padx=4, pady=2)
+        tk.Button(fb, text="만들기·고르기", relief="flat", bg=SURFACE, font=(FAM, 8),
+                  command=self.folder_pick).pack(side="left")
+        tk.Button(fb, text="폴더 열기", relief="flat", bg=SURFACE, font=(FAM, 8),
+                  command=lambda: self.proj.folder and editors.open_path(self.proj.folder)).pack(side="left", padx=3)
+        tk.Button(ff, text="폴더로 보고서 만들기 ▶", command=self.folder_build, relief="flat", cursor="hand2",
+                  bg=NAVY, fg="white", font=(FAM, 9, "bold"), pady=3).pack(fill="x", padx=4, pady=(0, 4))
         tk.Button(fr, text="보고서에 입히기 ▶", command=self.apply_sources, relief="flat", cursor="hand2",
-                  bg=ORANGE, fg="white", font=(FAM, 10, "bold"), pady=5).pack(fill="x", padx=8, pady=(8, 0))
-        tk.Label(fr, text="자료를 넣고 [보고서에 입히기]를 누르면 분석 결과를 보여 줍니다.\n"
-                          "Midas 모델(.mgbx · .mgt) · 슬래브(.msb) · 출력 PDF · 개요 문서", justify="left", bg="white", fg=MUTED,
-                 font=(FAM, 9)).pack(anchor="w", padx=8, pady=6)
+                  bg=ORANGE, fg="white", font=(FAM, 10, "bold"), pady=4).pack(fill="x", padx=8, pady=(4, 0))
+        mb = tk.Frame(fr, bg="white")
+        mb.pack(fill="x", padx=8, pady=(3, 0))
+        tk.Button(mb, text="Midas API 설정", relief="flat", bg=SURFACE, font=(FAM, 8),
+                  command=self.midas_settings).pack(side="left")
+        tk.Button(mb, text="Midas 열린 모델 읽기", relief="flat", bg=SURFACE, font=(FAM, 8),
+                  command=self.midas_read).pack(side="left", padx=3)
         self.src_lb = {}
         for k, name, desc in T.SOURCES:
             lf = tk.LabelFrame(fr, text=f" {name} ", font=(FAM, 9, "bold"), bg="white", fg=NAVY)
-            lf.pack(fill="x", padx=8, pady=4)
-            tk.Label(lf, text=desc, bg="white", fg=MUTED, font=(FAM, 8)).pack(anchor="w", padx=4)
-            lb = tk.Listbox(lf, height=3, font=(FAM, 9), relief="solid", bd=1, activestyle="none")
-            lb.pack(fill="x", padx=4, pady=2)
+            lf.pack(fill="x", padx=8, pady=2)
+            row = tk.Frame(lf, bg="white")
+            row.pack(fill="x", padx=4)
+            lb = tk.Listbox(lf, height=2, font=(FAM, 8), relief="solid", bd=1, activestyle="none")
+            lb.pack(fill="x", padx=4, pady=(0, 3))
             lb.bind("<Double-Button-1>", lambda e, k=k: self.src_open(k))
-            bb = tk.Frame(lf, bg="white")
-            bb.pack(fill="x", padx=4, pady=(0, 4))
-            tk.Button(bb, text="추가", relief="flat", bg=SURFACE, command=lambda k=k: self.src_add(k)).pack(side="left")
-            tk.Button(bb, text="삭제", relief="flat", bg=SURFACE, command=lambda k=k: self.src_del(k)).pack(side="left", padx=4)
-            n = sum(1 for f in T.FIELDS.values() if f.get("source") == k)
-            tk.Label(bb, text=f"연결될 칸 {n}개", bg="white", fg=MUTED, font=(FAM, 8)).pack(side="right")
+            tk.Button(row, text="추가", relief="flat", bg=SURFACE, font=(FAM, 8),
+                      command=lambda k=k: self.src_add(k)).pack(side="left")
+            tk.Button(row, text="삭제", relief="flat", bg=SURFACE, font=(FAM, 8),
+                      command=lambda k=k: self.src_del(k)).pack(side="left", padx=3)
+            tk.Label(row, text=desc, bg="white", fg=MUTED, font=(FAM, 7), anchor="w").pack(side="left", fill="x")
             self.src_lb[k] = lb
         return fr
+
+    def _basis_panel(self, nb):
+        fr = tk.Frame(nb, bg="white")
+        tk.Label(fr, text="자동으로 넣은 칸과 그 근거입니다.\n줄을 두 번 누르면 그 칸으로 갑니다.", justify="left",
+                 bg="white", fg=MUTED, font=(FAM, 9)).pack(anchor="w", padx=8, pady=(8, 4))
+        self.basis_tv = ttk.Treeview(fr, columns=("src",), show="tree headings", selectmode="browse", height=14)
+        self.basis_tv.heading("#0", text="칸")
+        self.basis_tv.heading("src", text="자료")
+        self.basis_tv.column("#0", width=150)
+        self.basis_tv.column("src", width=110)
+        self.basis_tv.tag_configure("edited", foreground="#B45309")
+        self.basis_tv.pack(fill="both", expand=True, padx=6)
+        self.basis_tv.bind("<<TreeviewSelect>>", self._basis_sel)
+        self.basis_tv.bind("<Double-Button-1>", self._basis_go)
+        self.basis_txt = tk.Text(fr, height=8, font=(FAM, 8), wrap="word", relief="flat", bg="#FFF7E0", fg="#5B4A12",
+                                 padx=6, pady=4)
+        self.basis_txt.pack(fill="x", padx=6, pady=4)
+        tk.Button(fr, text="근거 목록 저장 (엑셀 CSV)", relief="flat", bg=SURFACE, font=(FAM, 9),
+                  command=self.basis_export).pack(fill="x", padx=6, pady=(0, 8))
+        return fr
+
+    def _fill_basis(self):
+        tv = self.basis_tv
+        tv.delete(*tv.get_children())
+        names = {p["id"]: p["name"] for p in self.proj.parts}
+        order = {k: i for i, k in enumerate(self.proj.all_keys())}
+        for k in sorted(self.proj.basis, key=lambda k: order.get(k, 9999)):
+            b = self.proj.basis[k]
+            pid = k.split("/")[0] if "/" in k else ""
+            lab = self.proj.field(k).get("label", k) + (f" ({names[pid]})" if pid in names and len(names) > 1 else "")
+            tv.insert("", "end", iid=k, text=("✎ " if b.get("edited") else "") + lab, values=(b["src"],),
+                      tags=("edited",) if b.get("edited") else ())
+
+    def _basis_sel(self, _e=None):
+        s = self.basis_tv.selection()
+        self.basis_txt.delete("1.0", "end")
+        if s:
+            self.basis_txt.insert("1.0", self.proj.basis_text(s[0]))
+
+    def _basis_go(self, _e=None):
+        s = self.basis_tv.selection()
+        if not s:
+            return
+        key = s[0]
+        for pi, pg in enumerate(self.pages):
+            for it in pg.items:
+                if it[0] == "box" and it[5] == key:
+                    self.goto_page(pi, it[2] * self.zoom - 80)
+                    return
+
+    def basis_export(self):
+        from . import folders
+        init = os.path.join(self.proj.folder, folders.OUT_DIR) if self.proj.folder else ""
+        p = filedialog.asksaveasfilename(parent=self.root, title="작성 근거 목록", defaultextension=".csv",
+                                         initialdir=init or None, initialfile="작성근거.csv",
+                                         filetypes=[("CSV (엑셀)", "*.csv")])
+        if p:
+            folders.write_basis_csv(self.proj, p)
+            self.st_msg.config(text=f"저장했습니다: {p}")
+
+    # ── 자료 폴더 · Midas API ──
+    def folder_pick(self):
+        from . import folders
+        d = filedialog.askdirectory(parent=self.root, title="자료 폴더 (없으면 새로 만들 곳)")
+        if not d:
+            return
+        folders.create(d)
+        self.proj.folder = d
+        self.proj.dirty = True
+        self.rebuild()
+        if messagebox.askyesno("자료 폴더", f"{d}\n\n1_개요 · 2_도면 · 3_Midas · 4_계산근거 · 5_참고계산서 폴더를 만들었습니다.\n"
+                               "자료를 넣은 뒤 [폴더로 보고서 만들기]를 누르세요.\n\n지금 폴더를 열까요?", parent=self.root):
+            editors.open_path(d)
+
+    def folder_build(self):
+        from . import folders
+        if not self.proj.folder:
+            self.folder_pick()
+            if not self.proj.folder:
+                return
+        found = folders.scan(self.proj.folder)
+        if not any(found.values()):
+            return messagebox.showinfo("폴더로 보고서 만들기", "폴더에 자료가 없습니다.\n하위 폴더(1_개요 … 5_참고계산서)에 파일을 넣어 주세요.",
+                                       parent=self.root)
+        for k, lst in found.items():
+            cur = self.proj.sources.setdefault(k, [])
+            cur += [f for f in lst if f not in cur]
+        if not self.proj.path:
+            nm = "구조계산서"
+            self.proj.save(os.path.join(self.proj.folder, folders.OUT_DIR, f"{nm}.strpt"))
+        self.proj.dirty = True
+        self.apply_sources()
+
+    def midas_settings(self):
+        editors.MidasSettingsDialog(self.root)
+
+    def midas_read(self):
+        from . import midas_api
+        self.root.config(cursor="watch")
+        self.root.update()
+        try:
+            props, msgs = midas_api.analyze()
+        finally:
+            self.root.config(cursor="")
+        if not props:
+            return messagebox.showinfo("Midas API", "\n".join(msgs) or "먼저 [Midas API 설정]에서 MAPI-Key 를 넣어 주세요.",
+                                       parent=self.root)
+        dlg = editors.ApplyDialog(self.root, self.proj, props, msgs)
+        self.root.wait_window(dlg)
+        if dlg.result:
+            self.rebuild()
 
     def _help_panel(self, nb):
         fr = tk.Frame(nb, bg="white")
@@ -532,6 +661,8 @@ class StructureReportApp:
             lb.delete(0, "end")
             for f in self.proj.sources.get(k, []):
                 lb.insert("end", os.path.basename(f))
+        self.folder_lbl.config(text=self.proj.folder or "아직 없음 — [만들기·고르기]로 폴더를 정하면 하위 폴더가 생깁니다")
+        self._fill_basis()
 
     # ── 마우스 ────────────────────────────────────────────
     def _hit(self, e):
@@ -551,7 +682,9 @@ class StructureReportApp:
             self.cv.create_rectangle(h[0] - 1, h[1] - 1, h[2] + 1, h[3] + 1, outline=ORANGE, width=2, tags="hover")
             self.cv.config(cursor="hand2")
             f = self.proj.field(h[4])
-            self.st_msg.config(text=f"{f.get('label', h[4])} — 클릭하여 입력")
+            b = self.proj.basis.get(h[4])
+            self.st_msg.config(text=f"{f.get('label', h[4])} — 클릭하여 입력"
+                               + (f"   📌 근거: {b['src']} · {b['how'][:80]}" if b else ""))
         else:
             self.cv.config(cursor="")
             self.st_msg.config(text="")
@@ -570,6 +703,9 @@ class StructureReportApp:
 
     # ── 입력 ──────────────────────────────────────────────
     def asset_dir(self):
+        if self.proj.folder:
+            from . import folders
+            return folders.asset_dir(self.proj.folder)
         if not self.proj.path:
             return None
         return os.path.splitext(self.proj.path)[0] + "_자료"
@@ -582,9 +718,13 @@ class StructureReportApp:
             title_part = next((p["name"] for p in self.proj.parts if p["id"] == pid), "")
         if title_part:
             f = dict(f, label=f"{f.get('label', key)}  ({title_part})")
+        if key in self.proj.basis:
+            f = dict(f, _basis=self.proj.basis_text(key))
         v = editors.edit(self.root, key, f, self.proj.get(key), self.asset_dir())
         if v is None:
             return
+        if v != self.proj.get(key):
+            self.proj.mark_edited(key)
         self.proj.set(key, v)
         self.rebuild(keep=True)
 

@@ -27,7 +27,9 @@ class ReportProject:
         self.path = ""
         self.values = {}
         self.parts = copy.deepcopy(T.DEFAULT_PARTS)
-        self.sources = {k: [] for k, _, _ in T.SOURCES}   # 자동 입력용 자료 (다음 단계)
+        self.sources = {k: [] for k, _, _ in T.SOURCES}   # 자동 입력용 자료
+        self.basis = {}       # 칸 key → 작성 근거 {"src", "how", "at", "edited"}
+        self.folder = ""      # 자료 폴더 (이 폴더의 파일로 보고서를 만듦)
         self.dirty = False
 
     # ── 구역 ──
@@ -63,6 +65,37 @@ class ReportProject:
         if self.get(key) != value or key not in self.values:
             self.values[key] = value
             self.dirty = True
+
+    def apply(self, pid, pr):
+        """입력 자료 분석 결과(Proposal) 하나를 칸에 넣고 근거를 남김"""
+        fk = full_key(pid, pr.key)
+        if pr.mode == "add":
+            cur = list(self.get(fk) or [])
+            cur += [x for x in pr.value if x not in cur]
+            self.set(fk, cur)
+        else:
+            self.set(fk, pr.value)
+        now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+        b = {"src": os.path.basename(pr.source), "how": pr.note, "at": now}
+        if pr.mode == "add" and fk in self.basis and self.basis[fk].get("src") != b["src"]:
+            old = self.basis[fk]
+            b = {"src": old["src"] + " · " + b["src"], "how": old["how"] + "\n" + b["how"], "at": now}
+        self.basis[fk] = b
+        self.dirty = True
+        return fk
+
+    def mark_edited(self, key):
+        if key in self.basis:
+            self.basis[key]["edited"] = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    def basis_text(self, key):
+        b = self.basis.get(key)
+        if not b:
+            return ""
+        t = f"자료: {b['src']}\n방법: {b['how']}\n넣은 때: {b['at']}"
+        if b.get("edited"):
+            t += f"  (그 뒤 {b['edited']} 에 직접 고침)"
+        return t
 
     def filled(self, key):
         v = self.get(key)
@@ -137,7 +170,8 @@ class ReportProject:
     def to_dict(self):
         return {"app": "StrCAD Structure Report", "version": VERSION,
                 "saved": _dt.datetime.now().isoformat(timespec="seconds"),
-                "parts": self.parts, "values": self.values, "sources": self.sources}
+                "parts": self.parts, "values": self.values, "sources": self.sources,
+                "basis": self.basis, "folder": self.folder}
 
     def save(self, path=None):
         path = path or self.path
@@ -163,6 +197,8 @@ class ReportProject:
             p.parts = [dict(x) for x in d["parts"]]
         for k, lst in (d.get("sources") or {}).items():
             p.sources[k] = list(lst)
+        p.basis = dict(d.get("basis") or {})
+        p.folder = d.get("folder", "")
         p.path = path
         p.dirty = False
         return p

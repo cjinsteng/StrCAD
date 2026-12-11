@@ -33,6 +33,7 @@ SOURCES = [
     ("drawing", "도면", "구조·건축 도면 (dxf, dwg, pdf)"),
     ("midas", "Midas 파일", "Midas Gen 모델·해석 결과 (mgbx, mgt, XOUT, MSRX, msb, pdf)"),
     ("calc", "계산근거", "하중·부재 계산근거 (xlsx, pdf, hwp)"),
+    ("ref", "참고 계산서", "이전에 낸 구조계산서 PDF — 도면·Midas 에 없는 칸을 채움"),
 ]
 
 _COVER_TEXT = (
