@@ -111,7 +111,7 @@
   function source(e) {                               // → {L, T, C, ox, oy, box} (그림 좌표 = 파일 기준 mm) · 없으면 null
     if (e.dwgf != null && e.box) {
       const F = dwgFiles()[e.dwgf];
-      if (F) return { L: F.l || [], T: F.t || [], C: F.c || [], ox: F.ox || 0, oy: F.oy || 0, box: e.box, whole: true };
+      if (F) return { L: F.l || [], T: F.t || [], C: F.c || [], ox: F.ox || 0, oy: F.oy || 0, box: e.box, whole: true, recog: e.loc === "recog" };
     }
     const d = e.dwg;
     if (d) return { L: d.l || [], T: d.t || [], C: d.c || [], ox: 0, oy: 0, box: [0, 0, d.w, d.h], whole: false, old: true };
@@ -123,7 +123,8 @@
     return boxFrame(src);
   }
   function boxFrame(src) {
-    const [x0, y0, x1, y1] = src.box, mx = src.old ? 0 : (x1 - x0) * 0.04, my = src.old ? 0 : (y1 - y0) * 0.02;
+    const [x0, y0, x1, y1] = src.box, kx = src.recog ? 0.9 : 0.04, ky = src.recog ? 1.3 : 0.02;     // PC '일람표 인식' 칸 = 둘레 넉넉히
+    const mx = src.old ? 0 : (x1 - x0) * kx, my = src.old ? 0 : (y1 - y0) * ky;
     return [x0 - mx, y0 - my, x1 + mx, y1 + my];
   }
 

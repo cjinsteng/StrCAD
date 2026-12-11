@@ -130,7 +130,8 @@ class BdoiApp(CadAnalysisApp):
         b = self._big(g, "📋\n부재\n리스트 ▾", None, 6)
         b.config(command=lambda b=b: self._bd_menu(b, (("📂  불러오기 (Auto Table 에서 저장한 리스트)", self.import_schedule),
                                                       ("✏  새로작성 (Auto Table)", self.edit_in_autotable),
-                                                      ("📋  리스트 보기", self.show_schedule_list))))
+                                                      ("📋  리스트 보기", self.show_schedule_list),
+                                                      ("🔎  일람표 인식 (Story › 일람표 도면에서 부재 찾기)", lambda: self.bd_sched_recog(None)))))
         # ③ 분석
         g = self._grp(p, "분석")
         self._big(g, "▶\n부재 전체\n분석", self.bd_analyze, 7, accent=True)
@@ -366,10 +367,10 @@ class BdoiApp(CadAnalysisApp):
     def bd_goto(self):
         """도면 종류 · 층을 고르면 그 도면을 엶 (없으면 안내 — 만들어 저장하면 이 종류·층으로 들어감)"""
         t, st = self.bd_type.get(), self.bd_story.get()
-        if t == "일람표":
+        hit = self._bd_sheet_of(t, st)
+        if t == "일람표" and hit is None:
             self.show_schedule_list()
             return
-        hit = self._bd_sheet_of(t, st)
         if hit is None:
             self.bd_blank()
             return
@@ -812,6 +813,81 @@ class BdoiApp(CadAnalysisApp):
         self.redraw()
         self.log(f"축 읽기: 고른 선 {len(segs)}개 → 축 {len(axes)}개 — 리본 '축 편집'에서 이름·삭제·간격을 고칠 수 있습니다. 저장을 누르세요" + (
             "" if axes else " (축을 만들지 못했습니다 — 축선을 더 넣어 다시 읽어 보세요)"))
+        if axes and self._bd_axes_targets():               # 다른 층은 이 층 축을 기준으로 복사
+            self.root.after(150, self.bd_axes_copy)
+
+    def _bd_axes_targets(self):
+        """축을 복사할 수 있는 다른 도면 (같은 도면 종류, 지금 도면 빼고) → [(aid, 이름, 층, 축 수)]"""
+        info = self._pinfo()
+        typ = (info.get("bdoi_sheets", {}).get(str(self.db_id)) or {}).get("type") or self.bd_type.get()
+        out = []
+        for k, v in info.get("bdoi_sheets", {}).items():
+            if v.get("type") != typ or str(k) == str(self.db_id):
+                continue
+            try:
+                name, res, _cs = db.load(int(k))
+            except Exception:       # noqa: BLE001
+                continue
+            out.append((int(k), name, v.get("story", ""), len(getattr(res, "axes", None) or [])))
+        lv = self._bd_levels(typ, info)
+        out.sort(key=lambda t: lv.index(t[2]) if t[2] in lv else 999)
+        return out
+
+    def bd_axes_copy(self):
+        """인식된 층(지금 도면)의 축 → 다른 층 도면에 복사 (축 이름 글자 위치로 맞춤, 안 되면 영역 기준)"""
+        from .axes_ui import copy_offset, moved_axes
+        if self.mode != "result" or self.res is None or not self.res.axes:
+            messagebox.showinfo("축 복사", "축이 있는 도면에서 사용합니다 (먼저 '# 축 읽기').", parent=self.root)
+            return
+        tg = self._bd_axes_targets()
+        if not tg:
+            messagebox.showinfo("축 복사", "같은 도면 종류의 다른 층 도면이 없습니다.", parent=self.root)
+            return
+        w = tk.Toplevel(self.root)
+        w.title("축 복사 — 다른 층")
+        w.transient(self.root)
+        f = ttk.Frame(w, padding=12)
+        f.pack(fill="both", expand=True)
+        cur = self.bd_story.get() or self.db_name
+        ttk.Label(f, text=f"'{cur}' 축 {len(self.res.axes)}개를 아래 층 도면에 복사합니다 (다른 층은 따로 읽지 않음)",
+                  font=TH.FONT_B).pack(anchor="w")
+        ttk.Label(f, text="각 층 도면의 축 이름 글자(버블) 위치로 맞춰 놓고, 못 맞추면 도면 영역 기준으로 놓습니다. 이미 축이 있는 층은 바꿉니다.",
+                  foreground=TH.MUTED, wraplength=460, justify="left").pack(anchor="w", pady=(2, 8))
+        vs = []
+        box = ttk.Frame(f)
+        box.pack(fill="both", expand=True)
+        for aid, name, st, nax in tg:
+            v = tk.BooleanVar(value=nax == 0)
+            ttk.Checkbutton(box, variable=v, text=f"{st or name}  —  {name}" + (f"   (축 {nax}개 있음 → 바꿈)" if nax else "")).pack(anchor="w")
+            vs.append((v, aid, name, st))
+        bt = ttk.Frame(f)
+        bt.pack(fill="x", pady=(10, 0))
+        ttk.Button(bt, text="모두", command=lambda: [v.set(True) for v, *_ in vs]).pack(side="left")
+        ttk.Button(bt, text="모두 빼기", command=lambda: [v.set(False) for v, *_ in vs]).pack(side="left", padx=4)
+
+        def go():
+            pick = [(aid, name, st) for v, aid, name, st in vs if v.get()]
+            w.destroy()
+            src, sreg = self.res.axes, tuple(self.res.region) if self.res.region else None
+            logs = []
+            for aid, name, st in pick:
+                try:
+                    nm, res, cs = db.load(aid)
+                    marks = (getattr(res, "orig", None) or {}).get("ax") or []
+                    dx, dy, how = copy_offset(src, marks, sreg, tuple(res.region) if res.region else None)
+                    res.axes = moved_axes(src, dx, dy)
+                    db.save(res, cs if (cs is not None and not cs.is_identity()) else None, nm, aid, project=self.bd_project)
+                    logs.append(f"{st or nm}: {how} (이동 {dx:,.0f}, {dy:,.0f})")
+                except Exception as ex:     # noqa: BLE001
+                    logs.append(f"{st or name}: 실패 — {ex}")
+            for m in logs:
+                self.log("  축 복사 " + m)
+            self.log(f"축 복사: {len(pick)}개 층 — 그 층을 열어 확인하고, 틀리면 '축 편집 › 옮기기'로 맞추세요")
+            self.bd_store.touch(self.bd_proj["id"])
+        ttk.Button(bt, text="취소", command=w.destroy).pack(side="right")
+        ttk.Button(bt, text="복사", style="Accent.TButton", command=go).pack(side="right", padx=6)
+        w.geometry(f"+{self.root.winfo_rootx() + 300}+{self.root.winfo_rooty() + 180}")
+        w.grab_set()
 
     def bd_axes_edit(self):
         if self.mode != "result" or self.res is None:
@@ -1102,6 +1178,24 @@ class BdoiApp(CadAnalysisApp):
             for (name, size), mm in sorted(g.items(), key=lambda kv: (kv[0][0] == "", kv[0][0], kv[0][1])):
                 add(P(f"S:{k}"), f"S:{k}:{name}:{size}", name or "(미표기)", SWATCH, size, len(mm),
                     {"kind": k, "name": name, "dims": dims_of(mm[0]), "members": mm})
+        # 인식 단면 Section — 프로젝트 부재리스트(Auto Table · 일람표 인식) · 일람표 도면 위치 (더블클릭 = 그 칸 확대)
+        from . import sched_recog as SR
+        ses = SR.entries(info)
+        nloc = sum(1 for e in ses if e.get("box"))
+        add("", "SR", "인식 단면 Section", None, f"위치 {nloc}/{len(ses)}" if ses else "오른쪽 클릭 › 일람표 인식", len(ses),
+            {"sr": True})
+        byk = {}
+        for e in ses:
+            byk.setdefault(e.get("kind") or "beam", []).append(e)
+        for k in ("girder", "beam", "column", "wall", "slab", "masonry"):
+            lst = byk.get(k, [])
+            if not lst:
+                continue
+            add(P("SR"), f"SR:{k}", SR.KO.get(k, k), None, f"위치 {sum(1 for e in lst if e.get('box'))}", len(lst), {"sr": True})
+            for i, e in enumerate(sorted(lst, key=lambda e: (SL_nat(e.get("code") or e.get("name") or ""), str(e.get("story") or "")))):
+                add(P(f"SR:{k}"), f"SR:{k}:{i}", e.get("code") or e.get("name") or "?", SWATCH if e.get("box") else None,
+                    " ".join(x for x in (SR.SL.size_text(e), ("📍" + str(e.get("sheet") or e.get("file") or "")) if e.get("box") else "위치 없음") if x),
+                    "", {"sched": e, "sr": True})
         # 부재검토 (현장조사 기록)
         add("", "R", "부재검토")
         recs = [r for r in (res.surveys if res else []) if SV.is_placed(r) or r.get("purpose") == "균열검토"]
@@ -1210,12 +1304,84 @@ class BdoiApp(CadAnalysisApp):
         if "bd_add" in d:
             self.bd_add_story(d["bd_add"])
             return "break"
+        if d.get("sched"):                         # 인식 단면 Section › 부재 = 일람표 도면 팝업 (그 칸 확대)
+            self.bd_sched_show(d["sched"])
+            return "break"
         if d.get("svs") or d.get("sks"):
             if iid not in tv.selection():
                 tv.selection_set(iid)
             self._works_select(tv, focus=True)
             return "break"
         return super()._works_dbl(tv, e)
+
+    def _works_menu(self, tv, e):
+        """BDOI 왼쪽 목록: Story › 일람표 · 인식 단면 Section 에 '일람표 인식'"""
+        iid = tv.identify_row(e.y)
+        d = self._wmap.get(iid) or {}
+        sched_sheet = iid == "B2:ST:일람표" or (d.get("bd_open") or ("",))[0] == "일람표"
+        if len(self.trees) < 2 or tv is not self.trees[1] or not (sched_sheet or d.get("sr")):
+            return super()._works_menu(tv, e)
+        tv.selection_set(iid)
+        mn = tk.Menu(self.root, tearoff=0)
+        if sched_sheet and d.get("bd_open"):
+            aid = self._bd_sheet_of("일람표", d["bd_open"][1])
+            mn.add_command(label=f"🔎 일람표 인식 — {d['bd_open'][1]}", state="normal" if aid is not None else "disabled",
+                           command=lambda: self.bd_sched_recog([aid]))
+        mn.add_command(label="🔎 일람표 인식 — 일람표 도면 전체", command=lambda: self.bd_sched_recog(None))
+        if d.get("sched"):
+            mn.add_separator()
+            mn.add_command(label="📄 일람표 도면에서 보기 (그 칸 확대)", command=lambda: self.bd_sched_show(d["sched"]))
+        mn.add_command(label="📋 리스트 보기", command=self.show_schedule_list)
+        try:
+            mn.tk_popup(e.x_root, e.y_root)
+        finally:
+            mn.grab_release()
+
+    def bd_sched_recog(self, aids=None):
+        """Story › 일람표 도면에서 부재 인식 → 부재리스트에 칸 위치 붙이기 / 없는 부재는 추가 → '인식 단면 Section'"""
+        from . import sched_recog as SR
+        info = self._pinfo()
+        sheets = SR.sched_sheets(info)
+        if aids is None:
+            aids = [a for a, _n in sheets]
+        aids = [a for a in aids if a is not None]
+        if not aids:
+            messagebox.showinfo("일람표 인식", "Story › 일람표 에 넣은 도면이 없습니다.\n도면 종류 '일람표' 로 DXF 영역을 넣은 뒤 사용하세요.",
+                                parent=self.root)
+            return
+        logs = []
+
+        def work():
+            inf = self._pinfo()
+            rep = SR.recognize(inf, aids, log=logs.append)
+            return inf, rep
+
+        def done(r):
+            inf, rep = r
+            for m in logs:
+                self.log(m)
+            self._pinfo_save(inf)
+            msg = (f"일람표 인식: 도면 {rep['sheets']}장 · 읽은 부재 {rep['found']}개 → 리스트와 맞춤 {rep['matched']}개 · 새로 추가 {rep['added']}개"
+                   f" · 위치 있음 {rep['located']}/{rep['total']}")
+            self.log(msg + ("" if not rep["skipped"] else "  (건너뜀: " + ", ".join(rep["skipped"]) + ")"))
+            self.status.config(text=msg)
+            self._works_fill()
+            tv = self.trees[1] if len(self.trees) > 1 else None
+            if tv is not None:
+                self.root.after(300, lambda: tv.exists("B2:SR") and (tv.item("B2:SR", open=True), tv.see("B2:SR")))
+            w = getattr(self, "_sched_win", None)
+            if w is not None and w.winfo_exists():
+                w.refresh()
+        self._run_bg(work, done, "일람표 인식 중… (원본 DXF 읽기)")
+
+    def bd_sched_show(self, e):
+        from . import sched_recog as SR
+        from .story_ui import sched_key, sched_sketches
+        if not e.get("box"):
+            messagebox.showinfo("일람표", f"{e.get('code') or e.get('name')}: 일람표 도면에서 위치를 못 찾았습니다.\n"
+                                "Works › Story › 일람표 (또는 이 목록) 오른쪽 클릭 › 일람표 인식", parent=self.root)
+            return
+        SR.SchedBoxView(self.root, e, sched_sketches(self).get(sched_key(e)))
 
     def _bd_focus_recs(self, ids):
         byid = self.res.by_id()
@@ -1246,6 +1412,11 @@ class BdoiApp(CadAnalysisApp):
                     a, b = self.w2s(min(xs), max(ys)), self.w2s(max(xs), min(ys))
                     self.cv.create_rectangle(a[0] - 6, a[1] - 6, b[0] + 6, b[1] + 6, outline=TH.ORANGE, width=2,
                                              dash=(4, 2), tags=("sketch",))
+
+
+def SL_nat(s):
+    import re
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", str(s))]
 
 
 def _dseg(px, py, x1, y1, x2, y2):

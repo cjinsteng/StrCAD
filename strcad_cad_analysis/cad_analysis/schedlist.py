@@ -192,13 +192,25 @@ def _cluster_rows(items, tol):
     return rows
 
 
-def parse_dxf(path, log=print):
-    """일람표 DXF → entries (보·거더·기둥)."""
-    from .dxf_loader import read_doc
-    doc = read_doc(path)                 # 못 읽는 DXF(이름 없는 표 항목 등)도 고쳐서 읽음
-    msp = doc.modelspace()
-    texts = _texts(msp)
-    dims = _dims(msp)
+def parse_dxf(path, log=print, rect=None, cache=None):
+    """일람표 DXF → entries (보·거더·기둥).
+    rect: (x0, y0, x1, y1) 이 범위의 글자만 (합본 DXF 에서 일람표 도면 영역만 — 평면도 부재 표기를 일람표로 읽지 않게)
+    cache: {} 를 넘기면 같은 파일을 여러 영역으로 읽을 때 한 번만 읽음"""
+    key = os.path.abspath(path)
+    if cache is not None and key in cache:
+        texts, dims = cache[key]
+    else:
+        from .dxf_loader import read_doc
+        doc = read_doc(path)                 # 못 읽는 DXF(이름 없는 표 항목 등)도 고쳐서 읽음
+        msp = doc.modelspace()
+        texts = _texts(msp)
+        dims = _dims(msp)
+        if cache is not None:
+            cache[key] = (texts, dims)
+    if rect:
+        x0, y0, x1, y1 = rect
+        texts = [t for t in texts if x0 <= t[1] <= x1 and y0 <= t[2] <= y1]
+        dims = [d for d in dims if x0 <= d[0] <= x1 and y0 <= d[1] <= y1]
     fname = os.path.basename(path)
     heads = []
     for s, x, y, h in texts:

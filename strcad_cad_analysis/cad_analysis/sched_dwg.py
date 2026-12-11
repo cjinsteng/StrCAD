@@ -139,7 +139,7 @@ def crop(path, box, margin=0.04):
 MAX_WHOLE = 300000   # 파일 하나 최대 선 수
 
 
-def whole(path):
+def whole(path, rect=None):
     """일람표 DXF 전체 → 휴대폰 '일람표 도면 보기'(캡쳐본 위치 이동·인식) 용 벡터 한 묶음
     {"ox", "oy": 기준(파일 왼쪽아래), "l": [x1, y1, x2, y2, …](정수 mm, 기준에서), "t": [[글자, x, y, 높이, 각도, 정렬], …], "c": [[x, y, r], …]}
     부재마다 잘라 보내던 것(crop)을 파일당 한 번만 — 칸 범위(box)는 부재마다 따로. 옆 칸으로 옮겨 맞출 수 있음"""
@@ -149,6 +149,13 @@ def whole(path):
     if not data:
         return None
     segs, texts, cirs = data
+    if rect:                                        # 일람표 도면 영역만 (합본 DXF) — 조금 여유
+        rx0, ry0, rx1, ry1 = rect
+        mx, my = (rx1 - rx0) * 0.03, (ry1 - ry0) * 0.03
+        rx0, ry0, rx1, ry1 = rx0 - mx, ry0 - my, rx1 + mx, ry1 + my
+        segs = [s for s in segs if not (max(s[0], s[2]) < rx0 or min(s[0], s[2]) > rx1 or max(s[1], s[3]) < ry0 or min(s[1], s[3]) > ry1)]
+        texts = [t for t in texts if rx0 <= t[1] <= rx1 and ry0 <= t[2] <= ry1]
+        cirs = [c for c in cirs if rx0 <= c[0] <= rx1 and ry0 <= c[1] <= ry1]
     xs = [v for s in segs for v in (s[0], s[2])] + [t[1] for t in texts]
     ys = [v for s in segs for v in (s[1], s[3])] + [t[2] for t in texts]
     if not xs:

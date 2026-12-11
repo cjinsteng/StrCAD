@@ -71,8 +71,12 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
                 break
         else:
             lines.append({"ang": ang, "ux": ux, "uy": uy, "nx": nx, "ny": ny, "off": off, "t0": t0, "t1": t1})
+    strict = segs_given = segs is not None and min_len <= 1000.0
     longest = max((L["t1"] - L["t0"] for L in lines), default=0)
-    lines = [L for L in lines if L["t1"] - L["t0"] >= max(min_len, 0.1 * longest)]   # 짧은 보조 중심선은 축 아님
+    if strict:                                       # 고른 선 = 그대로 축 (같은 자리 조각만 합침, 아주 짧은 표시선만 뺌)
+        lines = [L for L in lines if L["t1"] - L["t0"] >= 1000.0]
+    else:
+        lines = [L for L in lines if L["t1"] - L["t0"] >= max(min_len, 0.1 * longest)]   # 짧은 보조 중심선은 축 아님
     if not lines:
         return []
     from .classifier import parse_label
@@ -101,6 +105,12 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
             for (tx, ty, s, h, bub) in texts:
                 along = (tx - ex) * L["ux"] * sgn + (ty - ey) * L["uy"] * sgn      # 끝에서 바깥쪽으로
                 across = abs((tx - ex) * L["nx"] + (ty - ey) * L["ny"])
+                if strict and bub:                       # 고른 선: 그 선의 연장선 위 버블 (멀어도 — 축선이 조각으로 끊겨 있음)
+                    if along >= -max(2 * h, 600) and across <= max(1.0 * h, 700):
+                        sc = across + abs(along) * 0.02 - 500
+                        if sc < best:
+                            best, name = sc, s
+                    continue
                 far = max(25 * h, 20000) if bub else max(8 * h, 4000)            # 버블은 치수선 너머 멀리 있기도 함
                 if -max(2 * h, 600) <= along <= far and across <= max(2 * h, 700):
                     sc = across + abs(along) * 0.3 - (500 if bub else 0)
@@ -109,12 +119,36 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
         p1 = (L["ux"] * L["t0"] + L["nx"] * L["off"], L["uy"] * L["t0"] + L["ny"] * L["off"])
         p2 = (L["ux"] * L["t1"] + L["nx"] * L["off"], L["uy"] * L["t1"] + L["ny"] * L["off"])
         out.append({"name": name, "p1": (round(p1[0], 1), round(p1[1], 1)), "p2": (round(p2[0], 1), round(p2[1], 1)),
-                    "ang": round(math.degrees(L["ang"]), 3), "off": L["off"]})
+                    "ang": round(math.degrees(L["ang"]), 3), "off": L["off"], "_sc": best})
+    if not out:
+        return []
     # 방향 묶음: 가장 긴 축과 나란한 것 = A, 나머지 = B
     main = max(out, key=lambda a: math.dist(a["p1"], a["p2"]))["ang"]
     for a in out:
         d = abs(a["ang"] - main) % 180
         a["grp"] = "A" if min(d, 180 - d) < 45 else "B"
+    if segs_given:                                   # 고른 선 하나하나가 축 — 빠뜨리지 않음
+        best_of = {}
+        for a in out:                                # 같은 이름이 둘이면 이름 글자에 더 가까운 쪽만 그 이름
+            if a["name"] and (a["name"] not in best_of or a["_sc"] < best_of[a["name"]]["_sc"]):
+                best_of[a["name"]] = a
+        for a in out:
+            if a["name"] and best_of.get(a["name"]) is not a:
+                a["name"] = ""
+        used = {a["name"] for a in out if a["name"]}
+        k = 0
+        for a in sorted([a for a in out if not a["name"]], key=lambda a: (a["grp"], a["off"])):
+            k += 1                                   # 이름(버블)을 못 찾은 선 = ?1, ?2 … (진짜 이름과 안 겹치게 — 축 편집에서 이름 고치기)
+            while f"?{k}" in used:
+                k += 1
+            a["name"] = f"?{k}"
+            used.add(a["name"])
+        for a in out:
+            a.pop("off", None)
+            a.pop("_sc", None)
+        out.sort(key=lambda a: (a["grp"], _natkey(a["name"])))
+        log(f"중심선 축 {len(out)}개 — 고른 선으로만 (" + ", ".join(a["name"] for a in out[:12]) + (" …" if len(out) > 12 else "") + ")")
+        return out
     # 이름 없는 축: 같은 묶음의 이름 형식을 따라 자동 (X1… / Y1…)
     for g, auto in (("A", "X"), ("B", "Y")):
         grp = sorted([a for a in out if a["grp"] == g], key=lambda a: a["off"])
@@ -134,6 +168,7 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
     out = list(seen.values())
     for a in out:
         a.pop("off", None)
+        a.pop("_sc", None)
     out.sort(key=lambda a: (a["grp"], _natkey(a["name"])))
     log(f"중심선 축 {len(out)}개 (" + ", ".join(a["name"] for a in out[:12]) + (" …" if len(out) > 12 else "") + ")")
     return out

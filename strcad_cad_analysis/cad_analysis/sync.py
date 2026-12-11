@@ -228,21 +228,25 @@ def _schedule_rows(project, sheet_ids, files=None):
                 r["pos"] = pos
             if e.get("box") and e.get("path"):           # 휴대폰 '일람표 도면 보기' — 그 부재 칸 (파일 전체 선 + 칸 범위)
                 path = e["path"]
+                rect = tuple(e["rect"]) if e.get("rect") else None      # BDOI 일람표 도면(합본 DXF 의 한 영역)
                 if files is not None:
-                    if path not in fkeys:
+                    fkk = (path, rect)
+                    if fkk not in fkeys:
                         try:
                             from . import sched_dwg
-                            wd = sched_dwg.whole(path)
+                            wd = sched_dwg.whole(path, rect)
                         except Exception:       # noqa: BLE001
                             wd = None
-                        fkeys[path] = str(len(files)) if wd else None
+                        fkeys[fkk] = str(len(files)) if wd else None
                         if wd:
-                            files[fkeys[path]] = wd
-                    fk = fkeys.get(path)
+                            files[fkeys[fkk]] = wd
+                    fk = fkeys.get(fkk)
                     if fk is not None:
                         ox, oy = files[fk]["ox"], files[fk]["oy"]
                         x0, y0, x1, y1 = e["box"]
                         r["dwgf"], r["box"] = fk, [round(x0 - ox), round(y0 - oy), round(x1 - ox), round(y1 - oy)]
+                        if e.get("loc"):
+                            r["loc"] = e["loc"]
                 else:
                     try:
                         from . import sched_dwg
