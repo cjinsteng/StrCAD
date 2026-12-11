@@ -138,7 +138,7 @@ class StructureReportApp:
         body = tk.Frame(r, bg=LINE)
         body.pack(fill="both", expand=True)
         # 왼쪽: 목차
-        left = tk.Frame(body, bg="white", width=290)
+        left = tk.Frame(body, bg="white", width=320)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
         tk.Label(left, text="보고서 목차", font=(FAM, 10, "bold"), bg="white", fg=NAVY, anchor="w",
@@ -146,12 +146,20 @@ class StructureReportApp:
         self.tree = ttk.Treeview(left, style="SR.Treeview", columns=("st",), show="tree headings", selectmode="browse")
         self.tree.heading("#0", text="쪽")
         self.tree.heading("st", text="입력")
-        self.tree.column("#0", width=210)
+        self.tree.column("#0", width=230)
         self.tree.column("st", width=56, anchor="center")
         self.tree.tag_configure("done", foreground=OKC)
         self.tree.tag_configure("todo", foreground="#B45309")
+        self.tree.tag_configure("hidden", foreground="#A0A7B4")
+        tb = tk.Frame(left, bg="white")
+        tb.pack(fill="x", padx=4, pady=(0, 4))
+        for txt, cmd in (("+ 절 추가", lambda: self.toc_add(None)), ("빼기/넣기", self.toc_hide),
+                         ("제목", self.toc_rename), ("새 쪽", self.toc_newpage), ("삭제", self.toc_delete)):
+            tk.Button(tb, text=txt, relief="flat", bg=SURFACE, font=(FAM, 8), padx=3,
+                      command=cmd).pack(side="left", padx=1)
         self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self._tree_sel)
+        self.tree.bind("<Button-3>", self._tree_menu)
         # 오른쪽: 구역 · 입력 자료
         right = tk.Frame(body, bg=SURFACE, width=300)
         right.pack(side="right", fill="y")
@@ -198,8 +206,10 @@ class StructureReportApp:
 
     def _sources_panel(self, nb):
         fr = tk.Frame(nb, bg="white")
-        tk.Label(fr, text="다음 단계에서 이 자료를 읽어 박스에 자동으로 넣습니다.\n"
-                          "지금은 자료를 모아 두는 곳입니다.", justify="left", bg="white", fg=MUTED,
+        tk.Button(fr, text="보고서에 입히기 ▶", command=self.apply_sources, relief="flat", cursor="hand2",
+                  bg=ORANGE, fg="white", font=(FAM, 10, "bold"), pady=5).pack(fill="x", padx=8, pady=(8, 0))
+        tk.Label(fr, text="자료를 넣고 [보고서에 입히기]를 누르면 분석 결과를 보여 줍니다.\n"
+                          "Midas 모델(.mgbx · .mgt) · 슬래브(.msb) · 출력 PDF · 개요 문서", justify="left", bg="white", fg=MUTED,
                  font=(FAM, 9)).pack(anchor="w", padx=8, pady=6)
         self.src_lb = {}
         for k, name, desc in T.SOURCES:
@@ -226,14 +236,18 @@ class StructureReportApp:
                "4. 첨부 칸에 Midas 출력 PDF·계산근거를 넣으면 Word 내보내기 때 그 위치에 쪽 그림으로 들어갑니다.\n\n"
                "5. 파란 상자는 입력값으로 자동 계산한 줄입니다 (설하중 Sf, 내진능력, 보정계수 Cm, 변위·층간변위 판정).\n\n"
                "6. [다음 빈 칸 ▶] (F3) 으로 아직 안 채운 칸을 차례로 엽니다.\n\n"
-               "7. 저장: Ctrl+S (.strpt). 캡처 그림은 프로젝트 옆 '_자료' 폴더에 보관됩니다.")
+               "7. 목차 편집: 왼쪽 목차에서 절을 고르고 위 버튼이나 오른쪽 클릭으로 절 추가 · 빼기 · 제목 바꾸기 · "
+               "새 쪽에서 시작을 지정합니다. 번호는 자동으로 다시 매겨집니다.\n\n"
+               "8. 절은 장 안에서 이어서 배치되고, 조금 넘치는 쪽은 줄 간격을 줄여 한 쪽에 맞춥니다.\n\n"
+               "9. 저장: Ctrl+S (.strpt). 캡처 그림은 프로젝트 옆 '_자료' 폴더에 보관됩니다.")
         tk.Label(fr, text=txt, justify="left", wraplength=260, bg="white", fg="#1F2937",
                  font=(FAM, 9)).pack(anchor="nw", padx=10, pady=10)
         return fr
 
     # ── 배치·그리기 ────────────────────────────────────────
     def rebuild(self, keep=True):
-        self.pages = L.Builder(self.proj, self.m).build()
+        self.builder = L.Builder(self.proj, self.m)
+        self.pages = self.builder.build()
         self._fill_tree()
         self._fill_side()
         self.redraw(keep=keep)
@@ -316,11 +330,21 @@ class StructureReportApp:
             _, x, y, w, h, fill, outline = it
             cv.create_rectangle(X(x), Y(y), X(x + w), Y(y + h), fill=fill, outline=outline)
         elif k == "box":
-            _, x, y, w, h, key, filled = it
-            if filled:
-                cv.create_rectangle(X(x), Y(y), X(x + w), Y(y + h), outline="#9DB7E8", dash=(2, 3))
+            x, y, w, h, key, filled = it[1:7]
+            edges = it[7] if len(it) > 7 else None          # 여러 줄 글: 줄마다 조각 (t=윗변, b=아랫변)
+            col, dash = ("#9DB7E8", (2, 3)) if filled else (ORANGE, (4, 2))
+            if edges is None:
+                cv.create_rectangle(X(x), Y(y), X(x + w), Y(y + h), fill="" if filled else ORANGE_L,
+                                    outline=col, dash=dash)
             else:
-                cv.create_rectangle(X(x), Y(y), X(x + w), Y(y + h), fill=ORANGE_L, outline=ORANGE, dash=(4, 2))
+                if not filled:
+                    cv.create_rectangle(X(x), Y(y), X(x + w), Y(y + h), fill=ORANGE_L, outline="")
+                cv.create_line(X(x), Y(y), X(x), Y(y + h), fill=col, dash=dash)
+                cv.create_line(X(x + w), Y(y), X(x + w), Y(y + h), fill=col, dash=dash)
+                if "t" in edges:
+                    cv.create_line(X(x), Y(y), X(x + w), Y(y), fill=col, dash=dash)
+                if "b" in edges:
+                    cv.create_line(X(x), Y(y + h), X(x + w), Y(y + h), fill=col, dash=dash)
             self.hits.append((X(x), Y(y), X(x + w), Y(y + h), key))
         elif k == "image":
             _, x, y, w, h, path = it
@@ -335,30 +359,54 @@ class StructureReportApp:
 
     # ── 목차 · 옆 패널 ─────────────────────────────────────
     def _fill_tree(self):
+        """왼쪽 목차 = 보고서 제목 목록 (뺀 절은 회색, 진행률은 그 절 아래 칸 기준)"""
         tr = self.tree
         sel = tr.selection()
         tr.delete(*tr.get_children())
-        parts = {p["id"]: p["name"] for p in self.proj.parts}
-        nodes = {}
-        for i, pg in enumerate(self.pages):
-            if pg.label.endswith("(계속)"):
-                continue
-            parent = ""
-            if pg.part:
-                if pg.part not in nodes:
-                    nodes[pg.part] = tr.insert("", "end", iid=f"part:{pg.part}",
-                                               text=f"※ {parts.get(pg.part, '')}", open=True, values=("",))
-                parent = nodes[pg.part]
-                if pg.label.startswith("※"):
-                    continue
-            keys = pg.keys
-            done = sum(1 for k in keys if self.proj.filled(k))
-            st = "" if not keys else ("✓" if done == len(keys) else f"{done}/{len(keys)}")
-            tag = "" if not keys else ("done" if done == len(keys) else "todo")
-            indent = "    " * max(0, pg.label.split(" ")[0].rstrip(".").count(".") - 0) if pg.label[:1].isdigit() else ""
-            tr.insert(parent, "end", iid=f"pg:{i}", text=indent + pg.label, values=(st,), tags=(tag,))
+        b = self.builder
+        tr.insert("", "end", iid="pg:0", text="표지", values=self._st(self.pages[0].keys))
+        tr.insert("", "end", iid="pg:1", text="목차", values=("",))
+        for part in self.proj.parts:
+            pid = part["id"]
+            pnode = tr.insert("", "end", iid=f"part:{pid}", text=f"※ {part['name']}", open=True, values=("",))
+            parents = {0: pnode}
+            for h in b.streams[pid][1]:
+                lv = h["level"]
+                parent = parents.get(lv - 1, pnode)
+                if h["hidden"] or h["parent_hidden"]:
+                    text = f"{h['title']}   (뺌)"
+                    tags = ("hidden",)
+                    vals = ("",)
+                else:
+                    text = f"{h['no']}{'.' if lv == 1 else ''}  {h['title']}"
+                    keys = b.heading_keys.get((pid, h["id"]), [])
+                    vals = self._st(keys)
+                    tags = (("done" if vals[0] == "✓" else "todo") if keys else "",)
+                if h["newpage"]:
+                    text += "   ⤓새 쪽"
+                iid = f"h:{pid}:{h['id']}"
+                tr.insert(parent, "end", iid=iid, text=text, values=vals, tags=tags, open=lv < 3)
+                parents[lv] = iid
+                for k in range(lv + 1, 4):
+                    parents.pop(k, None)
         if sel and tr.exists(sel[0]):
             tr.selection_set(sel[0])
+            tr.see(sel[0])
+
+    def _st(self, keys):
+        if not keys:
+            return ("",)
+        done = sum(1 for k in keys if self.proj.filled(k))
+        return ("✓" if done == len(keys) else f"{done}/{len(keys)}",)
+
+    def _sel_heading(self):
+        """선택한 목차 줄 → (구역 id, 절 id, 절 정보) 또는 None"""
+        s = self.tree.selection()
+        if not s or not s[0].startswith("h:"):
+            return None
+        _, pid, hid = s[0].split(":", 2)
+        h = next((x for x in self.builder.streams[pid][1] if x["id"] == hid), None)
+        return (pid, hid, h) if h else None
 
     def _tree_sel(self, _e=None):
         s = self.tree.selection()
@@ -372,6 +420,99 @@ class StructureReportApp:
             for i, pg in enumerate(self.pages):
                 if pg.part == pid:
                     return self.goto_page(i)
+        elif iid.startswith("h:"):
+            _, pid, hid = iid.split(":", 2)
+            pos = self.builder.heading_pos.get((pid, hid))
+            if pos:
+                self.goto_page(pos[0], pos[1] * self.zoom)
+
+    def _tree_menu(self, e):
+        iid = self.tree.identify_row(e.y)
+        if not iid:
+            return
+        self.tree.selection_set(iid)
+        sh = self._sel_heading()
+        if not sh:
+            return
+        pid, hid, h = sh
+        m = tk.Menu(self.root, tearoff=0)
+        m.add_command(label="제목 바꾸기…", command=self.toc_rename)
+        m.add_command(label="이 절 다시 넣기" if h["hidden"] else "이 절 빼기 (하위 절 포함)", command=self.toc_hide,
+                      state="disabled" if h["parent_hidden"] else "normal")
+        m.add_separator()
+        m.add_command(label="아래에 같은 수준 절 추가…", command=lambda: self.toc_add(False))
+        if h["level"] < 3:
+            m.add_command(label="이 절의 하위 절 추가…", command=lambda: self.toc_add(True))
+        if h["custom"]:
+            m.add_command(label="추가한 절 삭제", command=self.toc_delete)
+        m.add_separator()
+        m.add_command(label=("새 쪽에서 시작 해제" if h["newpage"] else "새 쪽에서 시작"), command=self.toc_newpage,
+                      state="disabled" if h["level"] == 1 else "normal")
+        m.tk_popup(e.x_root, e.y_root)
+
+    # ── 목차 편집 ─────────────────────────────────────────
+    def _need_heading(self):
+        sh = self._sel_heading()
+        if not sh:
+            messagebox.showinfo("목차 편집", "왼쪽 목차에서 절을 먼저 고르세요.", parent=self.root)
+        return sh
+
+    def toc_rename(self):
+        sh = self._need_heading()
+        if not sh:
+            return
+        pid, hid, h = sh
+        t = simpledialog.askstring("제목 바꾸기", "절 제목", initialvalue=h["title"], parent=self.root)
+        if t and t.strip():
+            self.proj.rename_heading(pid, hid, t.strip())
+            self.rebuild()
+
+    def toc_hide(self):
+        sh = self._need_heading()
+        if not sh or sh[2]["parent_hidden"]:
+            return
+        pid, hid, h = sh
+        if not h["hidden"] and not messagebox.askyesno(
+                "절 빼기", f"'{h['title']}' 절을 보고서에서 뺄까요?\n(입력한 값은 지우지 않고, 다시 넣으면 그대로 나옵니다)",
+                parent=self.root):
+            return
+        self.proj.toggle(pid, "hidden", hid)
+        self.rebuild()
+
+    def toc_add(self, child=None):
+        sh = self._need_heading()
+        if not sh:
+            return
+        pid, hid, h = sh
+        if child is None:
+            child = h["level"] == 1
+        lv = min(3, h["level"] + 1) if child else max(2, h["level"])
+        t = simpledialog.askstring("절 추가", f"새 절 제목 ({'하위 절' if child else '같은 수준'}, 번호는 자동)",
+                                   parent=self.root)
+        if not t or not t.strip():
+            return
+        cid = self.proj.add_custom(pid, hid, t.strip(), lv)
+        self.rebuild()
+        if self.tree.exists(f"h:{pid}:{cid}"):
+            self.tree.selection_set(f"h:{pid}:{cid}")
+
+    def toc_delete(self):
+        sh = self._need_heading()
+        if not sh:
+            return
+        pid, hid, h = sh
+        if not h["custom"]:
+            return messagebox.showinfo("목차 편집", "처음 틀에 있던 절은 삭제 대신 [빼기]를 쓰세요.", parent=self.root)
+        if messagebox.askyesno("절 삭제", f"추가한 절 '{h['title']}' 과 그 안의 입력값을 지울까요?", parent=self.root):
+            self.proj.remove_custom(pid, hid)
+            self.rebuild()
+
+    def toc_newpage(self):
+        sh = self._need_heading()
+        if not sh or sh[2]["level"] == 1:
+            return
+        self.proj.toggle(sh[0], "newpage", sh[1])
+        self.rebuild()
 
     def goto_page(self, i, y_in_page=0):
         if not self.page_tops:
@@ -517,6 +658,33 @@ class StructureReportApp:
             lst += new
             self.proj.dirty = True
             self.rebuild()
+
+    def apply_sources(self):
+        """입력 자료 분석 → 결과 확인 창 → 고른 항목을 칸에 넣기"""
+        from . import sources as SRC
+        if not any(self.proj.sources.values()):
+            return messagebox.showinfo("보고서에 입히기", "먼저 '입력 자료'에 파일을 추가하세요.", parent=self.root)
+        folder = self.asset_dir()
+        if not folder:
+            if not messagebox.askyesno("보고서에 입히기", "Midas 그림을 보관하려면 프로젝트를 먼저 저장해야 합니다.\n지금 저장할까요?",
+                                       parent=self.root) or not self.save_as():
+                return
+            folder = self.asset_dir()
+        self.root.config(cursor="watch")
+        try:
+            props, msgs = SRC.analyze(self.proj.sources, folder,
+                                      log=lambda s: (self.st_msg.config(text=s), self.root.update()))
+        finally:
+            self.root.config(cursor="")
+            self.st_msg.config(text="")
+        if not props:
+            return messagebox.showinfo("보고서에 입히기", "넣을 수 있는 값을 찾지 못했습니다.\n\n" + "\n".join(msgs),
+                                       parent=self.root)
+        dlg = editors.ApplyDialog(self.root, self.proj, props, msgs)
+        self.root.wait_window(dlg)
+        if dlg.result:
+            self.rebuild()
+            self.st_msg.config(text=f"{dlg.result}개 칸에 넣었습니다.")
 
     def src_del(self, k):
         s = self.src_lb[k].curselection()

@@ -97,24 +97,76 @@ class Builder:
         if pg.number is not None:
             it.append(("text", PAGE_W / 2, 812, str(pg.number), "small", INK, "n"))
 
+    def lh(self, font, extra=3):
+        """줄 높이 — 쪽에 맞추려고 줄일 때(sp < 1) 글자가 겹치지 않는 선까지만 줄임"""
+        return self.m.line_h(font) * max(0.9, self.sp) + extra * self.sp
+
     def _place(self, chunks, label, part):
         """chunks: [(높이, draw(x, y, page) )] — 자리가 모자라면 다음 쪽"""
+        real = [h for h, _ in chunks if h > 12]
+        if (len(real) > 2 and self.y > BODY_TOP + 1 and self.y + real[0] <= BODY_BOT
+                and self.y + real[0] + real[1] > BODY_BOT):
+            # 첫 줄만 쪽 끝에 남는 표·글은 통째로 다음 쪽에서 시작
+            self._new_page(label.split(" (계속)")[0] + " (계속)", part, numbered=self.pages[-1].number is not None)
         for h, draw in chunks:
             if self.y + h > BODY_BOT and self.y > BODY_TOP + 1:
-                self._new_page(label + " (계속)", part, numbered=self.pages[-1].number is not None)
+                self._new_page(label.split(" (계속)")[0] + " (계속)", part,
+                               numbered=self.pages[-1].number is not None)
             draw(ML, self.y, self.pages[-1])
             self.y += h
 
+    # ── 쪽 맞춤: 조금 넘치면 간격을 줄여 쪽 수를 줄임 ──
+    SP_STEPS = (1.0, 0.92, 0.84)          # 글자 크기는 그대로, 줄·칸 간격만 최대 16% 줄임
+
+    def _fit(self, run, steps=None):
+        """run() 을 간격 1.0 부터 줄여 가며 해 보고, 쪽 수가 가장 적은 것 중 간격이 가장 넓은 것을 씀"""
+        n0, keep = len(self.pages), (self.y, dict(self.heading_pages), dict(self.heading_pos),
+                                     {k: list(v) for k, v in self.heading_keys.items()})
+        best = None
+        for sp in steps or self.SP_STEPS:
+            del self.pages[n0:]
+            self.y, hp, hpos, hk = keep
+            self.heading_pages, self.heading_pos = dict(hp), dict(hpos)
+            self.heading_keys = {k: list(v) for k, v in hk.items()}
+            self.sp = sp
+            run()
+            used = len(self.pages) - n0
+            if best is None or used < best[1]:
+                best = (sp, used)
+            if sp == 1.0 and used <= 1:
+                break                                   # 한 쪽에 들어가면 그대로
+        if self.sp != best[0]:
+            del self.pages[n0:]
+            self.y, hp, hpos, hk = keep
+            self.heading_pages, self.heading_pos = dict(hp), dict(hpos)
+            self.heading_keys = {k: list(v) for k, v in hk.items()}
+            self.sp = best[0]
+            run()
+        self.sp = 1.0
+
     # ── 전체 ──
     def build(self):
+        from .outline import stream, chapters
+        self.streams = {p["id"]: stream(self.p.part(p["id"])) for p in self.p.parts}
         for _pass in (1, 2):                      # 1회차로 제목 쪽 번호를 얻고 2회차에 목차에 넣음
-            self.pages, self.heading_pages = [], {}
+            self.pages, self.heading_pages, self.heading_pos, self.heading_keys = [], {}, {}, {}
+            self.sp = 1.0
             for label, blocks in T.FRONT_PAGES:
-                self._page(label, blocks, None, numbered=False)
+                if blocks[0][0] == "toc":
+                    # 목차는 줄 사이 여백만 있으므로 더 줄일 수 있음
+                    self._fit(lambda label=label, blocks=blocks: self._page(label, blocks, None, numbered=False),
+                              steps=(1.0, 0.9, 0.8, 0.7, 0.6))
+                else:
+                    self._page(label, blocks, None, numbered=False)
             for part in self.p.parts:
-                self._part_cover(part)
-                for label, blocks in T.PART_PAGES:
-                    self._page(label, blocks, part)
+                blocks, _ = self.streams[part["id"]]
+                self._part_cover(part, blocks)
+                for div, body in chapters(blocks):
+                    if div is not None:
+                        pg = self._new_page(f"{div[1]}. {div[2]}", part["id"])
+                        self._block(div, part, pg.label)
+                    if body:
+                        self._fit(lambda body=body, part=part: self._flow(body, part))
             self.toc_numbers = dict(self.heading_pages)
         return self.pages
 
@@ -125,18 +177,32 @@ class Builder:
         for b in blocks:
             self._block(b, part, label)
 
-    def _part_cover(self, part):
+    def _flow(self, blocks, part):
+        """장 안의 절을 이어서 배치 (절마다 새 쪽 X). '새 쪽에서 시작' 절만 쪽을 넘김"""
+        pid = part["id"]
+        self._new_page(blocks[0][3] if blocks[0][0] == "h" else "", pid)
+        stack = []                                   # 지금 열려 있는 절 (진행률 집계)
+        for b in blocks:
+            if b[0] == "h" and b[1] <= 3:
+                if b[5] and self.y > BODY_TOP + 1:
+                    self._new_page(b[3], pid)
+                stack = [h for h in stack if h[1] < b[1]] + [(b[4], b[1])]
+                self.heading_keys.setdefault((pid, b[4]), [])
+            keys = [full_key(pid, k) for k in T.blocks_keys(b)]
+            for hid, _ in stack:
+                self.heading_keys[(pid, hid)] += keys
+            self.pages[-1].keys += keys
+            self._block(b, part, self.pages[-1].label)
+
+    def _part_cover(self, part, blocks):
         pg = self._new_page(f"※ {part['name']}", part["id"])
         it = pg.items
         it.append(("text", PAGE_W - MR - 20, 300, f"※ {part['name']}", "h2", INK, "ne"))
         y = 360
-        for no, _, t in self._chapters():
-            it.append(("text", PAGE_W - MR - 20, y, f"{no}. {t}", "h4", INK, "ne"))
-            y += 32
-
-    @staticmethod
-    def _chapters():
-        return [(b[1], 1, b[2]) for _, bl in T.PART_PAGES for b in bl if b[0] == "divider"]
+        for b in blocks:
+            if b[0] == "divider":
+                it.append(("text", PAGE_W - MR - 20, y, f"{b[1]}. {b[2]}", "h4", INK, "ne"))
+                y += 32
 
     # ── 블록 ──
     def _block(self, b, part, label):
@@ -151,46 +217,63 @@ class Builder:
             return self._divider(b, part)
         if kind == "h":
             lv, no, title = b[1], b[2], b[3]
-            if no:
-                self.heading_pages[(pid, no, title)] = self.pages[-1].number
             font = {2: "h2", 3: "h3"}.get(lv, "h4")
             txt = f"{no}  {title}" if no else title
             lh = self.m.line_h(font)
-            top = 10 if lv == 2 else 6
-            if lv == 2 and self.y <= BODY_TOP + 1:
+            top = (12 if lv == 2 else 6) * self.sp
+            if self.y <= BODY_TOP + 1:
                 top = 0
+            hid = b[4] if len(b) > 4 else None
 
             def draw(x, y, pg, txt=txt, font=font, top=top):
                 pg.items.append(("text", x + (0 if lv <= 2 else 4), y + top, txt, font, INK, "nw"))
+                if hid:
+                    self.heading_pages[(pid, hid)] = pg.number
+                    self.heading_pos[(pid, hid)] = (len(self.pages) - 1, y)
             # 제목만 쪽 끝에 남지 않게 다음 블록 높이 일부를 함께 확보
-            self._place([(top + lh + 8 + 40, draw)], label, pid or None)
-            self.y -= 40
+            self._place([(top + lh + 8 * self.sp + 60, draw)], label, pid or None)
+            self.y -= 60
             return
-        if kind == "p":
-            return self._place(self._text_chunks(b[1], "body", indent=6), label, pid or None)
-        if kind == "field":
-            return self._place(self._memo_chunks(fk(b[1])), label, pid or None)
-        if kind == "kv":
-            return self._place([self._kv_row(lab, fk(k)) for lab, k in b[1]] + [(10, lambda *a: None)],
-                               label, pid or None)
-        if kind == "table":
-            return self._place(self._table_chunks(fk(b[1])), label, pid or None)
-        if kind == "image":
-            return self._place([self._image_chunk(fk(b[1]))], label, pid or None)
-        if kind == "files":
-            return self._place([self._files_chunk(fk(b[1]))], label, pid or None)
-        if kind == "calc":
-            val = (lambda k: self.p.get(full_key(pid, k)))
-            return self._place(self._calc_chunks(T.calc_lines(b[1], val)), label, pid or None)
+        makers = {
+            "p": lambda: self._text_chunks(b[1], "body", indent=6),
+            "field": lambda: self._memo_chunks(fk(b[1])),
+            "kv": lambda: [self._kv_row(lab, fk(k)) for lab, k in b[1]] + [(10 * self.sp, lambda *a: None)],
+            "table": lambda: self._table_chunks(fk(b[1])),
+            "image": lambda: [self._image_chunk(fk(b[1]))],
+            "files": lambda: [self._files_chunk(fk(b[1]))],
+            "calc": lambda: self._calc_chunks(T.calc_lines(b[1], lambda k: self.p.get(full_key(pid, k)))),
+        }
+        if kind in makers:
+            return self._place(self._fit_block(makers[kind]), label, pid or None)
+
+    def _fit_block(self, make):
+        """블록이 이 쪽에 조금 모자라면 그 블록의 줄·칸 간격만 줄여 이 쪽에 넣음 (글자 크기는 그대로)"""
+        chunks = make()
+        room = BODY_BOT - self.y
+        total = sum(h for h, _ in chunks)
+        if total <= room or self.y <= BODY_TOP + 1 or total > room * 1.35:
+            return chunks
+        keep = self.sp
+        try:
+            for s in self.SP_STEPS:
+                if s >= keep:
+                    continue
+                self.sp = s
+                c2 = make()
+                if sum(h for h, _ in c2) <= room:
+                    return c2
+        finally:
+            self.sp = keep
+        return chunks
 
     # 문단
     def _text_chunks(self, text, font, indent=0, color=INK):
-        lh = self.m.line_h(font) + 3
+        lh = self.lh(font)
         lines = wrap(self.m, text, CW - indent, font)
         out = []
         for ln in lines:
             out.append((lh, lambda x, y, pg, ln=ln: pg.items.append(("text", x + indent, y, ln, font, color, "nw"))))
-        out.append((6, lambda *a: None))
+        out.append((6 * self.sp, lambda *a: None))
         return out
 
     def _label(self, key):
@@ -206,21 +289,21 @@ class Builder:
         filled = self.p.filled(key)
         txt = self.p.get(key) if filled else self._placeholder(key)
         font = "body" if filled else "tbl"
-        lh = self.m.line_h(font) + 3
+        lh = self.lh(font)
         lines = wrap(self.m, txt, CW - 16, font)
         out = []
-        groups = [lines[i:i + 8] for i in range(0, len(lines), 8)]
-        for gi, grp in enumerate(groups):
-            h = len(grp) * lh + (8 if gi == 0 else 0) + (8 if gi == len(groups) - 1 else 0)
+        pad = 7 * self.sp
+        n = len(lines)
+        for i, ln in enumerate(lines):          # 한 줄씩 (쪽이 바뀌어도 줄 단위로 이어짐)
+            top = pad if i == 0 else 0
+            h = lh + top + (pad if i == n - 1 else 0)
+            edges = ("t" if i == 0 else "") + ("b" if i == n - 1 else "")
 
-            def draw(x, y, pg, grp=grp, h=h, gi=gi):
-                pg.items.append(("box", x, y, CW, h, key, filled))
-                yy = y + (6 if gi == 0 else 0)
-                for ln in grp:
-                    pg.items.append(("text", x + 8, yy, ln, font, INK if filled else HINT, "nw"))
-                    yy += lh
+            def draw(x, y, pg, ln=ln, h=h, top=top, edges=edges):
+                pg.items.append(("box", x, y, CW, h, key, filled, edges))
+                pg.items.append(("text", x + 8, y + top, ln, font, INK if filled else HINT, "nw"))
             out.append((h, draw))
-        out.append((10, lambda *a: None))
+        out.append((10 * self.sp, lambda *a: None))
         return out
 
     # 2열 표 한 줄
@@ -236,10 +319,10 @@ class Builder:
         if not filled:
             txt = "클릭하여 입력" + (f" · {self.p.field(key).get('hint')}" if self.p.field(key).get("hint") else "")
         font = "tbl"
-        lh = self.m.line_h(font) + 3
+        lh = self.lh(font)
         lines = wrap(self.m, txt, CW - LW - 16, font)
         llines = wrap(self.m, label, LW - 12, "tbl")
-        h = max(len(lines), len(llines)) * lh + 14
+        h = max(len(lines), len(llines)) * lh + 14 * self.sp
 
         def draw(x, y, pg):
             pg.items.append(("rect", x, y, LW, h, HEAD_BG, ""))
@@ -273,14 +356,14 @@ class Builder:
         ws = [max(w, 40) for w in ws]
         sc = CW / sum(ws)
         ws = [w * sc for w in ws]
-        lh = self.m.line_h("tbl") + 3
+        lh = self.lh("tbl")
 
         def row_chunk(cells, head=False, hint=None):
             fnt = "tblb" if head else "tbl"
             wrapped = [wrap(self.m, str(c), w - 8, fnt) for c, w in zip(cells, ws)]
             if hint:
                 wrapped = [wrap(self.m, hint, CW - 16, "tbl")]
-            h = max(len(w) for w in wrapped) * lh + 10
+            h = max(len(w) for w in wrapped) * lh + 10 * self.sp
 
             def draw(x, y, pg):
                 if head:
@@ -303,12 +386,15 @@ class Builder:
                     xx += w
             return (h, draw)
 
-        out = [row_chunk(cols, head=True)]
+        head = row_chunk(cols, head=True)
         if filled:
-            out += [row_chunk(list(r) + [""] * (n - len(r))) for r in rows]
+            body = [row_chunk(list(r) + [""] * (n - len(r))) for r in rows]
         else:
-            out.append(row_chunk([""] * n, hint=self._placeholder(key)))
-        out.append((12, lambda *a: None))
+            body = [row_chunk([""] * n, hint=self._placeholder(key))]
+        # 제목 줄만 쪽 끝에 남지 않게 첫 행과 묶음
+        (h1, d1), (h2, d2) = head, body[0]
+        out = [(h1 + h2, lambda x, y, pg, d1=d1, d2=d2, h1=h1: (d1(x, y, pg), d2(x, y + h1, pg)))] + body[1:]
+        out.append((12 * self.sp, lambda *a: None))
         return out
 
     def _image_chunk(self, key):
@@ -333,27 +419,40 @@ class Builder:
 
     def _files_chunk(self, key):
         files = self.p.get(key) or []
-        lh = self.m.line_h("tbl") + 3
+        lh = self.lh("tbl")
         filled = bool(files)
         lines = ([f"📎 {self._label(key)} — 첨부 {len(files)}개 (보고서 출력 시 이 위치에 들어감)"]
                  + [f"    {i + 1}. {_short(f)}" for i, f in enumerate(files)]) if filled else \
             [f"[ 첨부: {self._label(key)} ]  클릭하여 파일 첨부 (PDF · 그림 — 출력 시 이 위치에 들어감)"]
-        h = len(lines) * lh + 14
+        h = len(lines) * lh + 14 * self.sp
+        # 첨부 그림은 미리보기로 (Word 에서도 이 위치에 들어감)
+        thumbs = []
+        for f in files:
+            if str(f).lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".gif")) and os.path.exists(f):
+                sz = self.m.image_size(f)
+                if sz:
+                    sc = min((CW - 20) / sz[0], 220 / sz[1])
+                    thumbs.append((f, sz[0] * sc, sz[1] * sc))
+        th = sum(t[2] + 8 for t in thumbs)
 
         def draw(x, y, pg):
-            pg.items.append(("box", x, y, CW, h, key, filled))
+            pg.items.append(("box", x, y, CW, h + th, key, filled))
             yy = y + 7
             for ln in lines:
                 pg.items.append(("text", x + 10, yy, ln, "tbl", INK if filled else HINT, "nw"))
                 yy += lh
-        return (h + 10, draw)
+            yy = y + h
+            for f, w, hh in thumbs:
+                pg.items.append(("image", x + (CW - w) / 2, yy, w, hh, f))
+                yy += hh + 8
+        return (h + th + 10 * self.sp, draw)
 
     def _calc_chunks(self, lines):
-        lh = self.m.line_h("tbl") + 3
+        lh = self.lh("tbl")
         wl = []
         for ln in lines:
             wl += wrap(self.m, ln, CW - 24, "tbl")
-        h = len(wl) * lh + 12
+        h = len(wl) * lh + 12 * self.sp
 
         def draw(x, y, pg):
             pg.items.append(("rect", x, y, CW, h, "#EEF4FF", "#B9CCF0"))
@@ -361,7 +460,7 @@ class Builder:
             for ln in wl:
                 pg.items.append(("text", x + 12, yy, ln, "tbl", "#1E3A8A", "nw"))
                 yy += lh
-        return [(h + 10, draw)]
+        return [(h + 10 * self.sp, draw)]
 
     # 표지
     def _cover(self):
@@ -432,7 +531,7 @@ class Builder:
     # 목차
     def _toc_chunks(self):
         out = []
-        lh = self.m.line_h("body") + 9
+        lh = self.lh("body", 9)
 
         def line(txt, x_ind, font, num=None):
             def draw(x, y, pg):
@@ -446,31 +545,34 @@ class Builder:
                     pg.items.append(("text", x + CW, y, str(num), font, INK, "ne"))
             return (lh, draw)
 
-        out.append((44, lambda x, y, pg: pg.items.append(("text", x, y, "목       차", "h1", INK, "nw"))))
+        out.append((44 * max(0.8, self.sp), lambda x, y, pg: pg.items.append(("text", x, y, "목       차", "h1", INK, "nw"))))
         for part in self.p.parts:
             pid = part["id"]
             out.append(line(f"※ {part['name']}", 0, "h4"))
-            for _, blocks in T.PART_PAGES:
-                for b in blocks:
-                    if b[0] == "divider":
-                        out.append((6, lambda *a: None))
-                        out.append(line(f"{b[1]}. {b[2]}", 0, "h4"))
-                    elif b[0] == "h" and b[2]:
-                        num = self.toc_numbers.get((pid, b[2], b[3]), "")
-                        ind = 14 if b[1] == 2 else 30
-                        out.append(line(f"{b[2]}  {b[3]}", ind, "body", num))
-            out.append((22, lambda *a: None))
+            for b in self.streams[pid][0]:
+                if b[0] == "divider":
+                    out.append((6 * self.sp, lambda *a: None))
+                    out.append(line(f"{b[1]}. {b[2]}", 0, "h4"))
+                elif b[0] == "h" and b[1] <= 3:
+                    num = self.toc_numbers.get((pid, b[4]), "")
+                    ind = 14 if b[1] == 2 else 30
+                    out.append(line(f"{b[2]}  {b[3]}", ind, "body", num))
+            out.append((22 * self.sp, lambda *a: None))
         return out
 
     def _divider(self, b, part):
         pg = self.pages[-1]
-        self.heading_pages[(part["id"], b[1], b[2])] = pg.number
+        pid = part["id"]
+        self.heading_pages[(pid, b[3])] = pg.number
+        self.heading_pos[(pid, b[3])] = (len(self.pages) - 1, BODY_TOP)
         it = pg.items
         it.append(("text", PAGE_W - MR - 20, 300, f"{b[1]}. {b[2]}", "h1", INK, "ne"))
         y = 360
-        for _, bl in T.PART_PAGES:
-            for h in bl:
-                if h[0] == "h" and h[2].startswith(b[1] + ".") and h[1] <= 3:
-                    it.append(("text", PAGE_W - MR - 20, y, f"{h[2]}  {h[3]}",
-                               "h4" if h[1] == 2 else "small", INK, "ne"))
-                    y += 26 if h[1] == 2 else 20
+        inside = False
+        for h in self.streams[pid][0]:
+            if h[0] == "divider":
+                inside = h[3] == b[3]
+            elif inside and h[0] == "h" and h[1] <= 3:
+                it.append(("text", PAGE_W - MR - 20, y, f"{h[2]}  {h[3]}",
+                           "h4" if h[1] == 2 else "small", INK, "ne"))
+                y += 26 if h[1] == 2 else 20

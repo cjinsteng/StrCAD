@@ -377,3 +377,111 @@ def edit(parent, key, field, value, asset_dir=None):
         dlg = cls(parent, key, field, value)
     parent.wait_window(dlg)
     return dlg.result
+
+
+class ApplyDialog(tk.Toplevel):
+    """[보고서에 입히기] — 입력 자료 분석 결과를 칸별로 보여 주고, 고른 것만 넣음"""
+    def __init__(self, parent, project, proposals, messages):
+        super().__init__(parent)
+        from .project import full_key
+        self.full_key = full_key
+        self.p, self.props, self.result = project, proposals, None
+        self.title("보고서에 입히기 — 입력 자료 분석 결과")
+        self.transient(parent)
+        self.configure(bg="#F4F6FA")
+        top = tk.Frame(self, bg=NAVY)
+        top.pack(fill="x")
+        tk.Label(top, text="보고서에 입히기", font=(FAM, 12, "bold"), bg=NAVY, fg="white", padx=14, pady=8).pack(side="left")
+        tk.Label(top, text="넣을 구역", bg=NAVY, fg="#C9D3E3").pack(side="left", padx=(20, 4))
+        self.parts = [(x["id"], x["name"]) for x in project.parts]
+        self.pvar = tk.StringVar(value=self.parts[0][1])
+        cb = ttk.Combobox(top, textvariable=self.pvar, values=[n for _, n in self.parts], state="readonly", width=18)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: self._fill())
+        tk.Label(self, text="✔ 표시한 항목만 넣습니다. 줄을 누르면 넣기/빼기가 바뀝니다. 이미 입력한 칸은 기본으로 빼 두었습니다.",
+                 bg="#F4F6FA", fg=MUTED, anchor="w", padx=12, pady=4).pack(fill="x")
+        fr = tk.Frame(self)
+        fr.pack(fill="both", expand=True, padx=10)
+        cols = ("chk", "field", "new", "cur", "src")
+        self.tv = ttk.Treeview(fr, columns=cols, show="headings", selectmode="browse")
+        for c, t, w in (("chk", "넣기", 50), ("field", "보고서 칸", 200), ("new", "넣을 값", 420), ("cur", "지금 값", 200),
+                        ("src", "자료", 160)):
+            self.tv.heading(c, text=t)
+            self.tv.column(c, width=w, anchor="center" if c == "chk" else "w")
+        sb = ttk.Scrollbar(fr, command=self.tv.yview)
+        self.tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tv.pack(fill="both", expand=True)
+        self.tv.bind("<ButtonRelease-1>", self._toggle)
+        if messages:
+            t = tk.Text(self, height=min(6, len(messages) + 1), font=(FAM, 9), bg="#EEF4FF", relief="flat", padx=8)
+            t.insert("1.0", "\n".join("· " + m for m in messages))
+            t.configure(state="disabled")
+            t.pack(fill="x", padx=10, pady=6)
+        bar = tk.Frame(self, bg="#F4F6FA")
+        bar.pack(fill="x", padx=10, pady=(0, 10))
+        tk.Button(bar, text="모두 선택", relief="flat", command=lambda: self._all(True)).pack(side="left")
+        tk.Button(bar, text="모두 해제", relief="flat", command=lambda: self._all(False)).pack(side="left", padx=4)
+        tk.Button(bar, text="선택 항목 넣기", bg=ORANGE, fg="white", relief="flat", font=(FAM, 10, "bold"), width=14,
+                  command=self._ok).pack(side="right")
+        tk.Button(bar, text="취소", relief="flat", width=8, command=self.destroy).pack(side="right", padx=6)
+        self.chk = {}
+        self._fill()
+        self.update_idletasks()
+        self.geometry("1100x560")
+        self.grab_set()
+
+    def _pid(self):
+        return next(i for i, n in self.parts if n == self.pvar.get())
+
+    @staticmethod
+    def _short(v):
+        if isinstance(v, list):
+            if v and isinstance(v[0], list):
+                return f"표 {len(v)}행: " + " / ".join(" ".join(str(c) for c in r if str(c).strip()) for r in v[:3])
+            return ", ".join(os.path.basename(str(x)) for x in v)
+        s = str(v).replace("\n", " ⏎ ")
+        return s[:200]
+
+    def _fill(self):
+        self.tv.delete(*self.tv.get_children())
+        pid = self._pid()
+        for i, pr in enumerate(self.props):
+            fk = self.full_key(pid, pr.key)
+            f = self.p.field(fk)
+            cur = self.p.get(fk)
+            untouched = fk not in self.p.values
+            self.chk[i] = pr.mode == "add" or untouched or not self.p.filled(fk)
+            lab = f.get("label", pr.key) + (" (추가)" if pr.mode == "add" else "")
+            src = os.path.basename(pr.source) + (f" · {pr.note}" if pr.note else "")
+            self.tv.insert("", "end", iid=str(i), values=("✔" if self.chk[i] else "", lab, self._short(pr.value),
+                                                          self._short(cur) if self.p.filled(fk) else "(비어 있음)", src))
+
+    def _toggle(self, e):
+        iid = self.tv.identify_row(e.y)
+        if iid:
+            i = int(iid)
+            self.chk[i] = not self.chk[i]
+            self.tv.set(iid, "chk", "✔" if self.chk[i] else "")
+
+    def _all(self, v):
+        for i in self.chk:
+            self.chk[i] = v
+            self.tv.set(str(i), "chk", "✔" if v else "")
+
+    def _ok(self):
+        pid = self._pid()
+        n = 0
+        for i, pr in enumerate(self.props):
+            if not self.chk.get(i):
+                continue
+            fk = self.full_key(pid, pr.key)
+            if pr.mode == "add":
+                cur = list(self.p.get(fk) or [])
+                cur += [x for x in pr.value if x not in cur]
+                self.p.set(fk, cur)
+            else:
+                self.p.set(fk, pr.value)
+            n += 1
+        self.result = n
+        self.destroy()

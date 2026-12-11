@@ -31,7 +31,7 @@ REPORT_SUB = "Structural Design Report for"
 SOURCES = [
     ("overview", "개요", "건축 개요·설계 개요 (hwp, pdf, xlsx, txt)"),
     ("drawing", "도면", "구조·건축 도면 (dxf, dwg, pdf)"),
-    ("midas", "Midas 파일", "Midas Gen 모델·출력 (mgb, mgt, txt, pdf)"),
+    ("midas", "Midas 파일", "Midas Gen 모델·해석 결과 (mgbx, mgt, XOUT, MSRX, msb, pdf)"),
     ("calc", "계산근거", "하중·부재 계산근거 (xlsx, pdf, hwp)"),
 ]
 
@@ -172,6 +172,12 @@ FIELDS = {
                       "default": "· 중력하중 및 횡하중에 대한 사용성 평가 및 부재 설계를 위하여 3차원 구조해석을 수행하였다.\n"
                                  "· 해석 모델에 대한 경계조건으로 기초 하부의 기초지점은 고정단으로 고려하였다."},
     "anal_model":    {"label": "3차원 구조해석 모델링", "type": "image", "source": "midas"},
+    "eigen_text":    {"label": "고유치해석 설명", "type": "memo", "source": "midas",
+                      "hint": "총 중량, 1차 고유주기, 누적 질량참여율 (XOUT 파일을 넣으면 자동)"},
+    "eigen_tbl":     {"label": "고유주기 및 질량참여율", "type": "table", "source": "midas",
+                      "columns": ["모드", "주기 (sec)", "진동수 (Hz)", "질량참여 X (%)", "누적 X (%)",
+                                  "질량참여 Y (%)", "누적 Y (%)", "회전 RZ (%)"],
+                      "default": []},
     "eigen_img":     {"label": "모드 형상", "type": "image", "source": "midas"},
     "eigen_files":   {"label": "고유치해석 결과 (Midas 출력)", "type": "files", "source": "midas"},
     "scale_text":    {"label": "보정계수 설명", "type": "memo",
@@ -287,7 +293,7 @@ PART_PAGES = [
     ]),
     ("2.2.1 고유치해석", [
         ("h", 2, "2.2", "구조해석"), ("h", 3, "2.2.1", "고유치해석"),
-        ("image", "eigen_img"), ("files", "eigen_files"),
+        ("field", "eigen_text"), ("table", "eigen_tbl"), ("image", "eigen_img"), ("files", "eigen_files"),
     ]),
     ("2.2.2 보정계수", [
         ("h", 3, "2.2.2", "보정계수"), ("field", "scale_text"), ("table", "scale_tbl"),
@@ -392,3 +398,22 @@ def blocks_keys(b):
 def base_key(key):
     """'p1/site' → 'site', '=project_name' → 'project_name'"""
     return key.split("/")[-1].lstrip("=")
+
+
+# 목차 편집으로 추가한 절(c1, c2 …)의 입력 칸
+CUSTOM_FIELDS = {
+    "text":  {"label": "본문", "type": "memo", "hint": "설명 · 검토 내용"},
+    "tbl":   {"label": "표", "type": "table", "columns": ["구분", "내용", "결과", "비고"], "default": []},
+    "img":   {"label": "그림", "type": "image"},
+    "files": {"label": "첨부 (Midas · 계산근거)", "type": "files", "source": "midas"},
+}
+
+
+def field_def(base):
+    """칸 이름 → 정의 (추가한 절 'c3_tbl' 도 처리)"""
+    if base in FIELDS:
+        return FIELDS[base]
+    head, _, tail = base.partition("_")
+    if head[:1] == "c" and head[1:].isdigit() and tail in CUSTOM_FIELDS:
+        return CUSTOM_FIELDS[tail]
+    return {}

@@ -113,16 +113,20 @@ class DocxWriter:
         for _, blocks in T.FRONT_PAGES:
             for b in blocks:
                 self._block(b, "")
+        from .outline import stream
         for part in self.p.parts:
+            blocks, _ = stream(self.p.part(part["id"]))
             self._page_break()
             self.doc.add_heading(f"※ {part['name']}", level=1)
-            prev_divider = False
-            for _, blocks in T.PART_PAGES:
-                if not prev_divider:                 # 장 표지는 끝에 쪽 나눔을 이미 넣음
+            for b in blocks:
+                if b[0] == "divider":
                     self._page_break()
-                for b in blocks:
-                    self._block(b, part["id"])
-                prev_divider = bool(blocks) and blocks[0][0] == "divider"
+                    self._divider(b, blocks)
+                    self._page_break()
+                    continue
+                if b[0] == "h" and b[1] <= 3 and b[5]:          # '새 쪽에서 시작' 지정한 절
+                    self._page_break()
+                self._block(b, part["id"])
         doc.save(path)
         return path
 
@@ -165,16 +169,8 @@ class DocxWriter:
             self._para("목       차", 18, True)
             _field(self.doc.add_paragraph(), 'TOC \\o "1-3" \\h \\z \\u')
             return
-        if k == "divider":
-            self.doc.add_heading(f"{b[1]}. {b[2]}", level=1)
-            for _, bl in T.PART_PAGES:
-                for h in bl:
-                    if h[0] == "h" and h[2].startswith(b[1] + ".") and h[1] == 2:
-                        self._para(f"{h[2]}  {h[3]}", 10, False, WD_ALIGN_PARAGRAPH.RIGHT)
-            self._page_break()
-            return
         if k == "h":
-            if b[2]:
+            if b[1] <= 3 and b[2]:
                 self.doc.add_heading(f"{b[2]}  {b[3]}", level=min(3, b[1]))
             else:
                 self._para(b[3], 10, True)
@@ -230,6 +226,16 @@ class DocxWriter:
         if k == "files":
             for f in get(b[1]) or []:
                 self._attach(f)
+
+    def _divider(self, b, blocks):
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        self.doc.add_heading(f"{b[1]}. {b[2]}", level=1)
+        inside = False
+        for h in blocks:
+            if h[0] == "divider":
+                inside = h[3] == b[3]
+            elif inside and h[0] == "h" and h[1] == 2:
+                self._para(f"{h[2]}  {h[3]}", 10, False, WD_ALIGN_PARAGRAPH.RIGHT)
 
     def _widths(self, t, ratios):
         from docx.shared import Mm
