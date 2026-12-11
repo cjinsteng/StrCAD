@@ -62,11 +62,12 @@ def _pad_str(b):
 
 
 def _stories(d):
-    """층 레코드: 이름 20바이트(공백 채움) + 레벨(double), 188바이트 간격"""
+    """층 레코드: 이름 20바이트(공백 채움) + 레벨(double). 레코드 간격은 버전마다 달라서
+    (GenNX 188, 220 …) 120~400 바이트 사이에서 가장 길게 이어지는 간격을 고른다."""
     best = []
     for m in re.finditer(rb"(?:B\d+|PIT|\d+F|F\d+|Roof|ROOF|RF|PH\d*|Top|TOP|GL)[ ]{8,}", d):
         i = m.start()
-        for stride in (188,):
+        for stride in range(120, 404, 4):
             chain = []
             j = i
             while j + 28 <= len(d):
@@ -74,7 +75,7 @@ def _stories(d):
                 if not nm:
                     break
                 lv = struct.unpack("<d", d[j + 20:j + 28])[0]
-                if not (-500 < lv < 2000) or (chain and lv < chain[-1][1] - 1e-6):
+                if not (-500 < lv < 2000) or (chain and lv <= chain[-1][1] + 1e-6):
                     break
                 chain.append((nm, round(lv, 4)))
                 j += stride
@@ -197,7 +198,8 @@ def model_proposals(mm, src):
     if st:
         under = [n for n, _ in st if _is_basement(n)]
         above = [n for n, _ in st if not _is_basement(n) and not _is_roof(n)]
-        txt = (f"지하{len(under)}층 / " if under else "") + f"지상{len(above)}층"
+        txt = " / ".join(x for x in ((f"지하{len(under)}층" if under else ""),
+                                      (f"지상{len(above)}층" if above else "")) if x)
         out.append(Proposal("scale", txt, src, f"층 {len(st)}개: " + ", ".join(n for n, _ in st)))
         # 층고: 다음 층 레벨 - 이 층 레벨, 같은 값끼리 묶음
         hs = [(st[i][0], round(st[i + 1][1] - st[i][1], 3)) for i in range(len(st) - 1)]
@@ -414,6 +416,117 @@ def overview_proposals(path):
     return out
 
 
+# ── Midas Gen 해석 결과 (텍스트 출력) ───────────────────────────
+_NUM = r"[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?"
+
+
+class Eigen:
+    def __init__(self):
+        self.weight = None          # kN
+        self.modes = []             # [(no, Hz, sec)]
+        self.mass = {}              # no → (X, sumX, Y, sumY, RZ, sumRZ)  (%)
+
+
+def read_xout(path):
+    """Midas Gen .XOUT (해석 로그): 총 중량, 고유주기, 모드별 질량참여율"""
+    lines = open(path, encoding="cp949", errors="replace").read().splitlines()
+    eg = Eigen()
+    sec = None
+    for ln in lines:
+        t = ln.strip()
+        m = re.match(r"TOTAL WEIGHT \.+:\s*(" + _NUM + ")", t)
+        if m:
+            eg.weight = float(m.group(1))
+            continue
+        if t.startswith("MODE") and "F  R  E  Q" in t:
+            sec = "freq"
+            continue
+        if t.startswith("MODAL PARTICIPATION MASSES"):
+            sec = "mass"
+            continue
+        if t.startswith(("MAJOR MODE", "MODAL EQRTHQUAKE", "MODAL EARTHQUAKE", "EFFECTIVE MODAL",
+                         "MODAL DIRECTION", "EIGEN VALUE ANALYSIS TIME")):
+            sec = None
+            continue
+        nums = re.findall(_NUM, t)
+        if sec == "freq" and len(nums) >= 4 and re.match(r"^\d+\s", t):
+            eg.modes.append((int(nums[0]), float(nums[2]), float(nums[3])))
+        elif sec == "mass" and len(nums) == 13 and re.match(r"^\d+\s", t):
+            v = [float(x) for x in nums[1:]]
+            eg.mass[int(nums[0])] = (v[0], v[1], v[2], v[3], v[10], v[11])
+    return eg
+
+
+def read_msrx(path):
+    """Midas Gen .MSRX (응답스펙트럼 층전단력): 하중케이스별 모드조합 결과
+    → {케이스번호: [(층ID, 레벨, 층전단력X, 층전단력Y)]}"""
+    out, case, comb = {}, None, False
+    for ln in open(path, encoding="cp949", errors="replace").read().splitlines():
+        t = ln.strip()
+        m = re.search(r"RESPONSE SPECTRUM LOADCASE =\s*(\d+)", t)
+        if m:
+            case, comb = int(m.group(1)), False
+            continue
+        if "MODE NUMBER" in t:
+            comb = False
+            continue
+        if "MODAL COMBINATION" in t:
+            comb = True
+            out.setdefault(case, [])
+            continue
+        if comb and re.match(r"^\d+\s+" + _NUM, t):
+            v = re.findall(_NUM, t)
+            if len(v) >= 8:
+                out[case].append((int(v[0]), float(v[1]), float(v[6]), float(v[7])))
+    return out
+
+
+def eigen_proposals(eg, src):
+    out = []
+    if not eg.modes:
+        return out
+    rows = []
+    for no, hz, sec in eg.modes:
+        m = eg.mass.get(no)
+        rows.append([str(no), f"{sec:.3f}", f"{hz:.3f}"]
+                    + ([f"{m[0]:.2f}", f"{m[1]:.2f}", f"{m[2]:.2f}", f"{m[3]:.2f}", f"{m[4]:.2f}"] if m else [""] * 5))
+    out.append(Proposal("eigen_tbl", rows, src, f"모드 {len(rows)}개"))
+    txt = []
+    if eg.weight:
+        txt.append(f"해석 모델의 총 중량은 W = {eg.weight:,.1f} kN 이다.")
+    txt.append(f"고유치해석 결과 1차 고유주기는 T1 = {eg.modes[0][2]:.3f} sec 이다.")
+    last = eg.mass.get(eg.modes[-1][0])
+    if last:
+        sx, sy = last[1], last[3]
+        txt.append(f"고려한 모드 {len(eg.modes)}개의 누적 질량참여율은 X 방향 {sx:.1f}%, Y 방향 {sy:.1f}% 이다.")
+        if min(sx, sy) < 90:
+            txt.append("※ KDS 41 17 00 에 따라 누적 질량참여율이 90% 이상이 되도록 모드 수를 늘려 재해석할 것.")
+        else:
+            txt.append("두 방향 모두 90% 이상으로 KDS 41 17 00 의 모드 수 요건을 만족한다.")
+    out.append(Proposal("eigen_text", "\n".join(txt), src))
+    return out
+
+
+def rs_proposals(rs, src):
+    """밑면전단력 Vt: 각 응답스펙트럼 케이스에서 가장 아래층의 층전단력 (큰 쪽 방향)"""
+    picks = []
+    for case, rows in sorted(rs.items()):
+        if not rows:
+            continue
+        base = min(rows, key=lambda r: r[1])
+        vx, vy = abs(base[2]), abs(base[3])
+        picks.append((case, "X" if vx >= vy else "Y", max(vx, vy)))
+    if not picks:
+        return []
+    if sorted(d for _, d, _ in picks) == ["X", "Y"]:
+        rows = [["", f"{d} 방향", "", f"{v:,.1f}", ""] for _, d, v in sorted(picks, key=lambda p: p[1])]
+        note = "케이스 2개 → X·Y 방향"
+    else:
+        rows = [["", f"{d} 방향 (RS{c})", "", f"{v:,.1f}", ""] for c, d, v in picks]
+        note = "케이스마다 큰 쪽 방향을 넣었으니 방향을 확인하세요"
+    return [Proposal("scale_tbl", rows, src, f"Vt = 모드조합 밑면 층전단력, {note}. V(등가정적)는 직접 입력")]
+
+
 # ── 전체 ────────────────────────────────────────────────
 def analyze(sources, asset_dir=None, log=None):
     """sources: {종류: [경로]} → (Proposal 목록, 메시지 목록)"""
@@ -442,6 +555,21 @@ def analyze(sources, asset_dir=None, log=None):
                     mm = read_mgt(f)
                     props += model_proposals(mm, f)
                     msgs.append(f"{name}: 층 {len(mm.stories)}개 · 재료 {len(mm.materials)}개 · 하중조합 {len(mm.combos)}개")
+                elif low.endswith(".xout"):
+                    eg = read_xout(f)
+                    props += eigen_proposals(eg, f)
+                    msgs.append(f"{name}: 모드 {len(eg.modes)}개"
+                                + (f" · T1 = {eg.modes[0][2]:.3f} sec" if eg.modes else "")
+                                + (f" · 총 중량 {eg.weight:,.0f} kN" if eg.weight else ""))
+                elif low.endswith(".msrx"):
+                    rs = read_msrx(f)
+                    props += rs_proposals(rs, f)
+                    msgs.append(f"{name}: 응답스펙트럼 케이스 {len(rs)}개의 층전단력")
+                elif low.endswith((".gax1", ".gd2", ".geigx", ".sa1", ".gax", ".mrb")):
+                    msgs.append(f"{name}: Midas 결과 바이너리라 아직 읽지 못합니다. "
+                                "층간변위·부재검토는 Midas 표를 엑셀/PDF로 내보내 넣어 주세요")
+                elif low.endswith(".out"):
+                    msgs.append(f"{name}: 해석 진행 기록만 있어 보고서에 넣을 값이 없습니다")
                 elif low.endswith((".msb", ".mfb", ".mdb", ".mcb")):
                     d = open(f, "rb").read()
                     pngs = _pngs(d)
