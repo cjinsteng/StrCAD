@@ -36,7 +36,7 @@ class ReportProject:
         ids = {p["id"] for p in self.parts}
         while f"p{n}" in ids:
             n += 1
-        self.parts.append({"id": f"p{n}", "name": name})
+        self.parts.append({"id": f"p{n}", "name": name, "hidden": [], "titles": {}, "custom": [], "newpage": []})
         self.dirty = True
         return f"p{n}"
 
@@ -49,7 +49,7 @@ class ReportProject:
     # ── 값 ──
     @staticmethod
     def field(key):
-        return T.FIELDS.get(T.base_key(key), {})
+        return T.field_def(T.base_key(key))
 
     def get(self, key):
         if key in self.values:
@@ -80,13 +80,54 @@ class ReportProject:
         return out
 
     def all_keys(self):
+        """보고서에 보이는 입력 칸 (뺀 절은 제외)"""
+        from .outline import stream
         out = []
         for _, blocks in T.FRONT_PAGES:
             out += self.keys_of_page("", blocks)
         for p in self.parts:
-            for _, blocks in T.PART_PAGES:
-                out += [k for k in self.keys_of_page(p["id"], blocks) if k not in out]
+            out += self.keys_of_page(p["id"], stream(p)[0])
         return list(dict.fromkeys(out))
+
+    # ── 목차 편집 (구역별) ──
+    def part(self, pid):
+        p = next(x for x in self.parts if x["id"] == pid)
+        for k, d in (("hidden", []), ("titles", {}), ("custom", []), ("newpage", [])):
+            p.setdefault(k, d)
+        return p
+
+    def toggle(self, pid, what, hid):
+        lst = self.part(pid)[what]
+        if hid in lst:
+            lst.remove(hid)
+        else:
+            lst.append(hid)
+        self.dirty = True
+
+    def rename_heading(self, pid, hid, title):
+        self.part(pid)["titles"][hid] = title
+        self.dirty = True
+
+    def add_custom(self, pid, after, title, level):
+        p = self.part(pid)
+        n = 1
+        ids = {c["id"] for x in self.parts for c in x.get("custom", [])}
+        while f"c{n}" in ids:
+            n += 1
+        p["custom"].append({"id": f"c{n}", "title": title, "level": level, "after": after})
+        self.dirty = True
+        return f"c{n}"
+
+    def remove_custom(self, pid, cid):
+        p = self.part(pid)
+        gone = next((c for c in p["custom"] if c["id"] == cid), {})
+        p["custom"] = [c for c in p["custom"] if c["id"] != cid]
+        for c in p["custom"]:                       # 이 절 뒤에 붙인 절은 이 절이 붙어 있던 곳으로
+            if c.get("after") == cid:
+                c["after"] = gone.get("after")
+        for k in [k for k in self.values if k.startswith(f"{pid}/{cid}_")]:
+            del self.values[k]
+        self.dirty = True
 
     def progress(self):
         ks = self.all_keys()

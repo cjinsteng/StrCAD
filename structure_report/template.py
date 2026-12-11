@@ -392,3 +392,22 @@ def blocks_keys(b):
 def base_key(key):
     """'p1/site' → 'site', '=project_name' → 'project_name'"""
     return key.split("/")[-1].lstrip("=")
+
+
+# 목차 편집으로 추가한 절(c1, c2 …)의 입력 칸
+CUSTOM_FIELDS = {
+    "text":  {"label": "본문", "type": "memo", "hint": "설명 · 검토 내용"},
+    "tbl":   {"label": "표", "type": "table", "columns": ["구분", "내용", "결과", "비고"], "default": []},
+    "img":   {"label": "그림", "type": "image"},
+    "files": {"label": "첨부 (Midas · 계산근거)", "type": "files", "source": "midas"},
+}
+
+
+def field_def(base):
+    """칸 이름 → 정의 (추가한 절 'c3_tbl' 도 처리)"""
+    if base in FIELDS:
+        return FIELDS[base]
+    head, _, tail = base.partition("_")
+    if head[:1] == "c" and head[1:].isdigit() and tail in CUSTOM_FIELDS:
+        return CUSTOM_FIELDS[tail]
+    return {}
