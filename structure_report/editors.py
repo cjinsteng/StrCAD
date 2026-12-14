@@ -533,3 +533,104 @@ class MidasSettingsDialog(tk.Toplevel):
     def _save(self):
         p = self.M.save_settings(self.url.get(), self.key.get())
         self.st.config(text=f"저장했습니다 ({p})", fg="#15803D")
+
+
+class MidasRunDialog(tk.Toplevel):
+    """Midas 해석 → 보고서: 모델 열기 · 해석 · 결과 값 · 그림 (midas_auto). 끝나면 self.result = (제안, 메시지)"""
+    def __init__(self, parent, out_dir, model=None, cd_ie=None, drift_limit=0.015):
+        super().__init__(parent)
+        import queue
+        from . import midas_auto as MX
+        self.MX, self.q, self.out_dir, self.result = MX, queue.Queue(), out_dir, None
+        self.title("Midas 해석 → 보고서")
+        self.transient(parent)
+        self.configure(bg="#F4F6FA")
+        top = tk.Frame(self, bg=NAVY)
+        top.pack(fill="x")
+        tk.Label(top, text="Midas Gen NX 해석 → 보고서", font=(FAM, 12, "bold"), bg=NAVY, fg="white",
+                 padx=14, pady=8).pack(side="left")
+        tk.Label(self, text="Midas Gen NX 를 켜고 API 를 Connected 로 둔 뒤 [실행]. 모델을 비우면 지금 열린 모델로 합니다.\n"
+                            "해석 → 고유치 · 밑면전단력 · 풍하중 변위 · 층간변위비 · 그림(모델 · 모드 형상 · 변형)을 읽어\n"
+                            "2장 칸에 넣을 값으로 보여 줍니다. 받은 값 전부는 midas_결과.json 에 남습니다.",
+                 justify="left", bg="#F4F6FA", fg=MUTED, font=(FAM, 9), padx=14, pady=6).pack(fill="x")
+        g = tk.Frame(self, bg="#F4F6FA")
+        g.pack(fill="x", padx=14)
+        tk.Label(g, text="모델 파일", bg="#F4F6FA").grid(row=0, column=0, sticky="w", pady=3)
+        self.model = tk.StringVar(value=model or "")
+        tk.Entry(g, textvariable=self.model, width=58).grid(row=0, column=1, padx=6)
+        tk.Button(g, text="찾기", relief="flat", command=self._browse).grid(row=0, column=2)
+        tk.Label(g, text="Cd / Ie", bg="#F4F6FA").grid(row=1, column=0, sticky="w", pady=3)
+        self.cdie = tk.StringVar(value=f"{cd_ie:.4g}" if cd_ie else "")
+        tk.Entry(g, textvariable=self.cdie, width=10).grid(row=1, column=1, sticky="w", padx=6)
+        tk.Label(g, text="층간변위비에 곱함 (지진하중 칸 Cd · IE 에서 자동, 비우면 1)", bg="#F4F6FA", fg=MUTED,
+                 font=(FAM, 8)).grid(row=1, column=1, sticky="w", padx=(90, 0))
+        tk.Label(g, text="허용 층간변위비", bg="#F4F6FA").grid(row=2, column=0, sticky="w", pady=3)
+        self.lim = tk.StringVar(value=f"{drift_limit:g}")
+        tk.Entry(g, textvariable=self.lim, width=10).grid(row=2, column=1, sticky="w", padx=6)
+        self.anal = tk.BooleanVar(value=True)
+        self.save = tk.BooleanVar(value=False)
+        cf = tk.Frame(self, bg="#F4F6FA")
+        cf.pack(fill="x", padx=14)
+        tk.Checkbutton(cf, text="해석 실행 (끄면 이미 해석된 결과만 읽음)", variable=self.anal, bg="#F4F6FA").pack(side="left")
+        tk.Checkbutton(cf, text="해석 후 모델 저장", variable=self.save, bg="#F4F6FA").pack(side="left", padx=10)
+        self.logt = tk.Text(self, height=14, width=90, font=(FAM, 9), relief="solid", bd=1)
+        self.logt.pack(fill="both", expand=True, padx=14, pady=6)
+        bar = tk.Frame(self, bg="#F4F6FA")
+        bar.pack(fill="x", padx=14, pady=(0, 12))
+        self.btn = tk.Button(bar, text="실행 ▶", width=10, bg=ORANGE, fg="white", relief="flat",
+                             font=(FAM, 10, "bold"), command=self._start)
+        self.btn.pack(side="right")
+        tk.Button(bar, text="닫기", relief="flat", width=8, command=self.destroy).pack(side="right", padx=6)
+        self.grab_set()
+
+    def _browse(self):
+        p = filedialog.askopenfilename(parent=self, title="Midas Gen 모델",
+                                       filetypes=[("Midas Gen", "*.mgbx *.mgb"), ("모든 파일", "*.*")])
+        if p:
+            self.model.set(p)
+
+    def _log(self, s):
+        self.q.put(("log", s))
+
+    def _start(self):
+        import threading
+        MX = self.MX
+
+        def num(v):
+            try:
+                return float(v)
+            except ValueError:
+                return None
+        opt = MX.Options(model_path=self.model.get().strip() or None, analyse=self.anal.get(),
+                         save_model=self.save.get(), cd_ie=num(self.cdie.get().strip()),
+                         drift_limit=num(self.lim.get().strip()) or 0.015)
+        self.btn.config(state="disabled")
+
+        def work():
+            try:
+                self.q.put(("done", MX.run(self.out_dir, opt, log=self._log)))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("fail", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+        self.after(150, self._poll)
+
+    def _poll(self):
+        import queue
+        try:
+            while True:
+                kind, v = self.q.get_nowait()
+                if kind == "log":
+                    self.logt.insert("end", v + "\n")
+                    self.logt.see("end")
+                elif kind == "fail":
+                    self.logt.insert("end", f"실패: {v}\n")
+                    self.btn.config(state="normal")
+                    return
+                else:
+                    self.result = v
+                    self.destroy()
+                    return
+        except queue.Empty:
+            pass
+        if self.winfo_exists():
+            self.after(150, self._poll)

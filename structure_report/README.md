@@ -56,6 +56,8 @@ StrCAD 런처의 **Structure Report** 카드(예전 CSI Manager 자리)에서 �
 | `reference.py` | 참고 계산서 PDF: 층고 · 바닥구조 · 중력하중표 · 설하중 등 도면에 없는 칸 |
 | `folders.py` | 자료 폴더 만들기 · 읽기, 폴더로 보고서 만들기, 작성근거.csv |
 | `midas_api.py` | Midas Gen NX Open API (Base URL + MAPI-Key, 키는 PC 사용자 설정에만 저장) |
+| `midas_auto.py` | Midas API 로 모델 열기 · 해석 · 결과 표 · 그림 캡처 → 2장 칸 (아래 'Midas 해석 → 보고서') |
+| `tests/fake_midas.py` | Midas 없이 시험하는 가짜 API 서버 (`tests/test_midas_auto.py`) |
 
 ## 보고서에 입히기 (오른쪽 '입력 자료' 탭)
 자료를 넣고 **[보고서에 입히기 ▶]** → 분석 결과 표에서 넣을 항목을 골라 **[선택 항목 넣기]** (이미 입력한 칸은 기본으로 빼 둠).
@@ -94,3 +96,28 @@ Midas 표를 엑셀/PDF 로 내보내 첨부하거나 직접 입력합니다.
 [Midas API 설정] 에 Midas Gen NX 의 Apps > API Settings 의 Base URL · MAPI-Key 를 넣고 [연결 확인] → [Midas 열린 모델 읽기].
 열린 모델의 층 · 재료 · 하중조합을 GET /db/STOR · MATL · STLD · LCOM-GEN 으로 읽습니다.
 키는 `%APPDATA%\StrCAD\structure_report.json` (또는 환경 변수 MIDAS_MAPI_KEY) 에만 저장하고 프로젝트 파일 · 저장소에는 넣지 않습니다.
+
+## Midas 해석 → 보고서 (자동)
+오른쪽 '입력 자료' 탭 **[Midas 해석 → 보고서 ▶]**, 또는 명령줄
+`python -m structure_report midas <자료 폴더> [--model 모델.mgbx] [--no-anal] [--save] [--no-docx]`
+
+Midas Gen NX 를 켜고 API 를 Connected 로 둔 상태에서 (이 프로그램도 같은 PC 에서) 실행하면:
+
+| 단계 | API | 들어가는 칸 |
+|---|---|---|
+| 모델 열기 (모델 파일을 고른 경우, 폴더 명령은 3_Midas 의 최근 .mgbx) | POST /doc/OPEN | |
+| 해석 | POST /doc/ANAL (끝날 때까지 기다림, 최대 1시간) | |
+| 층 · 재료 · 하중조합 | GET /db/STOR · MATL · STLD · LCOM-GEN · SPLC | 1.1 규모 · 층고, 1.4 재료, 1.8 하중조합 |
+| 고유치 | 모델 옆 .XOUT, 없으면 POST /post/table EIGENVALUEMODE | 2.2.1 표 · 설명 (90% 미만이면 경고) |
+| 밑면전단력 | 등가정적 지진(TYPE E) 반력 합 = V, 응답스펙트럼 = 모델 옆 .MSRX (없으면 반력 합) = Vt | 2.2.2 표, Cm 자동 |
+| 풍하중 변위 | STORY_DISPLACEMENT_X/Y (TYPE W 케이스) 최상층 | 2.2.3 (1) 표, H/500 판정 |
+| 층간변위비 | STORY_DRIFT_X/Y (응답스펙트럼 케이스) 최대 × Cd/Ie | 2.2.3 (2) 표, 허용값 판정 |
+| 그림 | POST /view/CAPTURE | 2.1 모델 그림, 2.2.1 모드 1~3 형상, 2.2.3 첨부(풍하중 변형 · 지진 변위) |
+
+- 결과 표는 단위를 kN · m 로 바꿔 읽고 끝나면 원래 단위로 되돌립니다.
+- Cd/Ie 는 1.7 지진하중 칸의 Cd · IE 에서 가져옵니다 (비어 있으면 1 로 두고 알림). 구조도면을 먼저 넣으면 채워집니다.
+- 단계마다 실패해도 다음 단계로 넘어가고 메시지를 남깁니다. 받은 값 · 표 원본은 `보고서/midas_결과.json`, 그림은 `보고서/midas_그림/`.
+- 하중 방향은 이름(EX · WY · RX …)으로, 응답스펙트럼은 이름이 없으면 ANGLE(0/90)으로 정합니다.
+- API 엔드포인트와 JSON 모양은 MIDAS 공식 파이썬 SDK(midas-gen 1.6.6 · midas-civil 1.8.0)에서 확인했습니다.
+  결과 표 열 이름은 이름 일부(Period · TRAN-X · Drift Ratio …)로 찾으므로, 실제 Midas 에서 처음 돌릴 때
+  `midas_결과.json` 의 표 모양을 한 번 확인해 주세요.

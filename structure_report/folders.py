@@ -99,8 +99,16 @@ def write_basis_csv(project, path):
     return path
 
 
-def build(root, log=print, docx=True):
-    """명령줄 · 자동 실행: 폴더 자료로 보고서를 만들고 저장 → (strpt 경로, docx 경로, 메시지)"""
+def find_model(root):
+    """3_Midas 폴더의 Midas Gen 모델 (.mgbx · .mgb) — 가장 최근 것"""
+    ms = [f for f in scan(root).get("midas", []) if f.lower().endswith((".mgbx", ".mgb"))]
+    return max(ms, key=os.path.getmtime) if ms else None
+
+
+def build(root, log=print, docx=True, midas=False, model=None, analyse=True, save_model=False):
+    """명령줄 · 자동 실행: 폴더 자료로 보고서를 만들고 저장 → (strpt 경로, docx 경로, 메시지)
+    midas=True 면 Midas Gen NX API 로 모델을 열고(model, 없으면 3_Midas 폴더 모델 · 그것도 없으면 지금 열린 모델)
+    해석해서 결과 값 · 그림을 2장 칸에 넣는다 (midas_auto)."""
     from .project import ReportProject
     from . import sources as SRC
     create(root)
@@ -115,6 +123,24 @@ def build(root, log=print, docx=True):
     pid = proj.parts[0]["id"]
     for pr in props:
         proj.apply(pid, pr)
+    if midas:
+        from . import midas_auto as MX
+        model = model or find_model(root)
+        opt = MX.Options(model_path=model, analyse=analyse, save_model=save_model,
+                         cd_ie=MX.cd_ie_from(proj, pid))
+        lim = MX._num(proj.get(f"{pid}/sdrift_limit"))
+        if lim:
+            opt.drift_limit = lim
+        log(f"Midas API 해석: {os.path.basename(model) if model else '지금 열린 모델'}")
+        try:
+            mp, mm = MX.run(os.path.join(root, OUT_DIR), opt, log=log)
+        except Exception as e:  # noqa: BLE001  (키 없음 · 연결 실패)
+            mp, mm = [], [f"Midas API: {e}"]
+        for m in mm:
+            log("· " + m)
+        for pr in mp:
+            proj.apply(pid, pr)
+        props, msgs = props + mp, msgs + mm
     name = (proj.get("project_name") or "구조계산서").replace("/", "_").strip() or "구조계산서"
     out = os.path.join(root, OUT_DIR)
     os.makedirs(out, exist_ok=True)
