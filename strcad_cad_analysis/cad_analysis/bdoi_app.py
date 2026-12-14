@@ -197,6 +197,9 @@ class BdoiApp(CadAnalysisApp):
         self._big(g, "🗺\n외관조사\n망도", self.bd_prev_dmg, 8)
         self._big(g, "🖼\n현장조사\n사진첩", self.bd_prev_photo, 8)
         self._big(g, "📋\n분석\n결과", self.bd_prev_show, 6)
+        self._big(g, "🧩\n평면도에\n겹치기", self.bd_prev_overlay, 8)
+        self.show_prev_ov = tk.BooleanVar(value=True)
+        ttk.Checkbutton(g, text="전차도면\n겹쳐 보기", variable=self.show_prev_ov, command=self.redraw).pack(side="left", padx=(4, 0))
         # ── 현장조사 시 : 현장조사 현황 · 검토자 협업
         p = T["on"]
         # ④ 현장조사 현황 (작업자별)
@@ -706,8 +709,10 @@ class BdoiApp(CadAnalysisApp):
             old = info.get("prev_report") or {}
             photos = old.get("photos", [])
             PR.link_photos(items, photos)
+            live = {int(k) for k in info.get("bdoi_sheets", {})}
+            ovs = [o for o in old.get("overlays", []) if o.get("src") in live]       # 지운 전차도면의 겹치기는 버림
             info["prev_report"] = {"src": path, "photo_src": old.get("photo_src", ""), "scale": scale,
-                                   "floors": floors, "items": items, "photos": photos}
+                                   "floors": floors, "items": items, "photos": photos, "overlays": ovs}
             self._pinfo_save(info)
             self._works_fill()
             npl = sum(1 for it in items if it.get("pts"))
@@ -771,6 +776,201 @@ class BdoiApp(CadAnalysisApp):
             pass
         self._prev_win = PrevResultWindow(self)
         return self._prev_win
+
+    # ------------------------------------------------------------------ 전차도면 → 구조/건축평면도 겹치기
+    def _prev_ovs(self, aid=None):
+        ovs = ((self._pinfo().get("prev_report") or {}).get("overlays") or [])
+        return [o for o in ovs if aid is None or o.get("dst") == aid]
+
+    def _draw_result(self):
+        super()._draw_result()
+        if not getattr(self, "show_prev_ov", None) or not self.show_prev_ov.get() or self.db_id is None:
+            return
+        try:
+            ovs = self._prev_ovs(self.db_id)
+        except Exception:       # noqa: BLE001
+            return
+        if not ovs:
+            return
+        import types as _ty
+        from . import sheets as SH
+        cv = self.cv
+        x0, y0, x1, y1 = self._view_box()
+        cache = self.__dict__.setdefault("_pv_ovimg", {})
+        for o in ovs:
+            if not os.path.exists(o.get("file", "")):
+                continue
+            bi = cache.get(o["file"])
+            if bi is None:
+                bi = cache[o["file"]] = SH.BgImage(mode="RGBA", tag="pvov")
+            bi.draw(cv, _ty.SimpleNamespace(bg_image=o["file"], bg_rect=tuple(o["rect"])), self.w2s, (x0, y0, x1, y1),
+                    cv.winfo_width(), cv.winfo_height())
+
+    def _prev_targets(self):
+        """겹칠 수 있는 평면도 (구조평면도 · 건축평면도 · 그 밖의 평면도) → [(이름, aid)]"""
+        info = self._pinfo()
+        out = []
+        for k, tg in info.get("bdoi_sheets", {}).items():
+            t = tg.get("type", "")
+            if t == self.PREV_TYPE or "일람표" in t:
+                continue
+            out.append((f"{t} › {tg.get('story', '')}", int(k), tg.get("story", "")))
+        for r in info.get("stories", []):
+            if r.get("drawing") and not any(a == r["drawing"] for _n, a, _s in out):
+                out.append((f"구조평면도 › {r.get('name')}", int(r["drawing"]), r.get("name", "")))
+        out.sort(key=lambda x: (not x[0].startswith("구조평면도"), not x[0].startswith("건축평면도"), x[0]))
+        return out
+
+    @staticmethod
+    def _norm_story(s):
+        import re as _re
+        s = (s or "").replace(" ", "")
+        m = _re.search(r"지하(\d*)층?", s)
+        if m:
+            return "B" + (m.group(1) or "1")
+        m = _re.match(r"B(\d+)F?", s, _re.I)
+        if m:
+            return "B" + m.group(1)
+        if _re.search(r"지붕|옥상|^RF|Roof|PH", s, _re.I):
+            return "RF"
+        m = _re.search(r"(\d+)층", s) or _re.match(r"(\d+)F", s, _re.I)
+        return (m.group(1) + "F") if m else s
+
+    def bd_prev_overlay(self):
+        """전차도면을 구조평면도/건축평면도에 겹치기: ① 전차도면에서 기준점 2개 → ② 평면도에서 같은 점 2개 → 색 있는 부분만 그림으로"""
+        if self.busy:
+            return
+        info = self._pinfo()
+        pr = info.get("prev_report") or {}
+        srcs = [(f"{tg.get('story')}", int(k)) for k, tg in info.get("bdoi_sheets", {}).items() if tg.get("type") == self.PREV_TYPE]
+        if not srcs:
+            messagebox.showinfo("겹치기", "전차도면이 없습니다 — '외관조사 망도' 로 먼저 분석하세요.", parent=self.root)
+            return
+        tg_list = self._prev_targets()
+        if not tg_list:
+            messagebox.showinfo("겹치기", "겹칠 구조평면도 · 건축평면도가 없습니다.", parent=self.root)
+            return
+        from tkinter import ttk as _t
+        w = tk.Toplevel(self.root)
+        w.title("전차도면 → 평면도에 겹치기")
+        w.transient(self.root)
+        w.resizable(False, False)
+        f = _t.Frame(w, padding=14)
+        f.pack()
+        cur_src = self.db_id if any(a == self.db_id for _n, a in srcs) else srcs[0][1]
+        sv = tk.StringVar(value=next(n for n, a in srcs if a == cur_src))
+        _t.Label(f, text="전차도면 :").grid(row=0, column=0, sticky="w", pady=3)
+        cb1 = _t.Combobox(f, textvariable=sv, values=[n for n, _a in srcs], state="readonly", width=26)
+        cb1.grid(row=0, column=1, padx=4)
+        dv = tk.StringVar()
+        _t.Label(f, text="겹칠 평면도 :").grid(row=1, column=0, sticky="w", pady=3)
+        cb2 = _t.Combobox(f, textvariable=dv, values=[n for n, _a, _s in tg_list], state="readonly", width=26)
+        cb2.grid(row=1, column=1, padx=4)
+
+        def guess(_e=None):
+            st = self._norm_story(sv.get().split(" (")[0].split("-")[0])
+            hit = next((n for n, _a, s2 in tg_list if self._norm_story(s2) == st), None)
+            dv.set(hit or tg_list[0][0])
+        cb1.bind("<<ComboboxSelected>>", guess)
+        guess()
+        done_n = {o.get("src") for o in pr.get("overlays", [])}
+        _t.Label(f, text="① 전차도면에서 기준점 2개 (축 교차점 등) → ② 평면도에서 같은 점 2개 를 클릭합니다.\n"
+                         "   전차도면의 회색 도면선은 지우고 색 있는 부분(번호 · 손상 표시)만 평면도 위에 그림으로 올립니다."
+                 + ("\n   (이미 겹친 전차도면은 다시 하면 바뀝니다)" if done_n else ""),
+                 foreground=TH.MUTED, font=TH.FONT_S, justify="left").grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def go():
+            src = next(a for n, a in srcs if n == sv.get())
+            dst = next(a for n, a, _s in tg_list if n == dv.get())
+            w.destroy()
+            self._prev_ov_step1(src, dst)
+        b = _t.Frame(f)
+        b.grid(row=3, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        _t.Button(b, text="기준점 찍기 시작", style="Accent.TButton", command=go).pack(side="right")
+        _t.Button(b, text="취소", command=w.destroy).pack(side="right", padx=6)
+        w.geometry(f"+{self.root.winfo_rootx() + 240}+{self.root.winfo_rooty() + 150}")
+        w.grab_set()
+        self._prev_ov_dlg = w
+        return w
+
+    def _prev_ov_step1(self, src, dst):
+        from .axes_ui import RefPicker
+        if self.db_id != src:
+            if not self._confirm_discard():
+                return
+            self._open_db_id(src)
+        RefPicker(self, ["기준점 1", "기준점 2"], lambda pts: self._prev_ov_step2(src, dst, pts),
+                  title="전차도면 겹치기 — ① 전차도면에서 기준점 2개 (예: 축 교차점)")
+
+    def _prev_ov_step2(self, src, dst, sp):
+        from .axes_ui import RefPicker
+        if len(sp) < 2:
+            messagebox.showinfo("겹치기", "기준점 2개가 필요합니다.", parent=self.root)
+            return
+        if not self._confirm_discard():
+            return
+        self._open_db_id(dst)
+        RefPicker(self, ["기준점 1", "기준점 2"], lambda pts: self._prev_ov_make(src, dst, sp, pts),
+                  title="전차도면 겹치기 — ② 평면도에서 같은 점 2개 (같은 순서로)")
+
+    def _prev_ov_make(self, src, dst, sp, dp):
+        from . import prev_overlay as PO
+        from . import sheets as SH
+        if len(dp) < 2:
+            messagebox.showinfo("겹치기", "기준점 2개가 필요합니다.", parent=self.root)
+            return
+        try:
+            T = PO.similarity(sp[0], sp[1], dp[0], dp[1])
+            _n, sres, _cs = db.load(src)
+        except Exception as e:      # noqa: BLE001
+            messagebox.showerror("겹치기", str(e), parent=self.root)
+            return
+        clip = tuple(self.res.extents) if self.res is not None and getattr(self.res, "extents", None) else None
+
+        def work():
+            img, R = PO.build(sres.bg_image, tuple(sres.bg_rect), T, clip=clip)
+            os.makedirs(SH.SHEET_DIR, exist_ok=True)
+            uid = "ov_" + SH.new_uid()
+            fp = os.path.join(SH.SHEET_DIR, uid + ".png")
+            img.save(fp)
+            return uid, fp, R
+
+        def done(r):
+            uid, fp, R = r
+            info = self._pinfo()
+            pr = info.setdefault("prev_report", {})
+            ovs = pr.setdefault("overlays", [])
+            for o in [o for o in ovs if o.get("src") == src and o.get("dst") == dst]:
+                ovs.remove(o)
+                try:
+                    os.remove(o.get("file", ""))
+                except OSError:
+                    pass
+            a, b = T
+            ovs.append({"uid": uid, "src": src, "dst": dst, "file": fp, "rect": [round(v, 1) for v in R],
+                        "T": [a.real, a.imag, b.real, b.imag], "ref_src": [list(p) for p in sp], "ref_dst": [list(p) for p in dp]})
+            n = 0
+            for it in pr.get("items", []):                  # 손상 위치도 평면도 좌표로 (어플 '현재위치' 가 평면도에서도)
+                pts = [q for q in it.get("pts", []) if q[4] != dst]
+                add = []
+                for q in pts:
+                    if q[4] == src:
+                        x, y = PO.apply(T, q[0], q[1])
+                        lx, ly = PO.apply(T, q[2], q[3])
+                        add.append([round(x, 1), round(y, 1), round(lx, 1), round(ly, 1), dst])
+                it["pts"] = pts + add
+                n += 1 if add else 0
+            self._pinfo_save(info)
+            self.show_prev_ov.set(True)
+            self.redraw()
+            sc = abs(a)
+            rot = __import__("math").degrees(__import__("cmath").phase(a))
+            self.log(f"전차도면 겹치기: 크기 ×{sc:.3f} · 회전 {rot:.1f}° · 손상 {n}개 위치를 이 평면도에도 — "
+                     "리본 '전차도면 겹쳐 보기' 로 켜고 끔, 어긋나면 다시 '평면도에 겹치기'")
+            messagebox.showinfo("전차도면 겹치기", f"겹쳤습니다 (크기 ×{sc:.3f} · 회전 {rot:.1f}°).\n"
+                                "어긋나 보이면 '🧩 평면도에 겹치기' 로 기준점을 다시 찍으세요.\n어플로 내보내면 '전차' 버튼으로 켜고 끕니다.",
+                                parent=self.root)
+        self._run_bg(work, done, "전차도면 겹치는 중… (색 있는 부분만)")
 
     def bd_rename_story(self, t, old):
         """Works › Story 층/종류 이름 바꾸기 — 빈 층(도면 없음)을 고르면 그 층으로 옮김, 새 이름이면 이름만 바꿈 (도면 이름도)"""

@@ -834,3 +834,7 @@ td.small { font-size: 11px; color: #475569; }
 .bigbtn.lock-btn { background: var(--navy); color: #fff; }
 .bigbtn.lock-btn.off { background: var(--orange); }
 .pv-tag.grow { background: #dc2626; }
+#btnPrevOv { font-size: 12px; font-weight: 700; color: #b91c1c; width: auto; min-width: 44px; padding: 0 8px; border-radius: 20px; order: 3; margin-left: 0; }
+#btnPrevOv.off { background: #e2e8f0; color: #94a3b8; text-decoration: line-through; }
+#btnPrevOv.hidden { display: none; }
+@media (max-width: 520px) { #btnPrevOv { min-width: 36px; padding: 0 5px; font-size: 11px; } }

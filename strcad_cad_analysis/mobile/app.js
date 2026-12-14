@@ -705,6 +705,7 @@ function draw() {
       }
       ctx.restore();
     } }
+  if (window.PV) PV.drawOverlay(ctx);                  // 전차도면 겹치기 (색 있는 부분만) — '전차' 버튼으로 켬/끔
   const pcSk = window.SK && SK.hasPc && SK.hasPc();          // PC 부재가 스케치로 들어와 있으면 스케치로만 그림 (겹치지 않게)
   for (const k of pcSk ? [] : ["w", "g", "b"]) {
     ctx.strokeStyle = KIND_COL[k]; ctx.lineWidth = k === "w" ? 3 : 2; ctx.beginPath();
@@ -2751,6 +2752,7 @@ function paintOrig() { $("#btnOrig").classList.toggle("off", !!S.noOrig); $("#bt
 $("#btnOrig").onclick = () => { S.noOrig = !S.noOrig; try { localStorage.setItem("noOrig", S.noOrig ? "1" : "0"); } catch (e) { /* ignore */ }
   paintOrig(); draw(); toast(S.noOrig ? "원본 도면 끔 — 부재·검측·스케치만" : "원본 도면 켬", 1300); };
 paintOrig();
+$("#btnPrevOv").onclick = () => { if (window.PV) PV.toggleOverlay(); };
 $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.toggleHidden(); };
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;

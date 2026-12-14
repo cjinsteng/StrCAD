@@ -137,11 +137,12 @@ def rescale(res, f: float, ox=0.0, oy=0.0):
 class BgImage:
     """캔버스에 배경 이미지 그리기 (보이는 부분만 잘라서 확대/축소, 결과 캐시)."""
 
-    def __init__(self):
+    def __init__(self, mode="RGB", tag="bgimg"):
         self.path = None
         self.img = None
         self.key = None
         self.photo = None
+        self.mode, self.tag = mode, tag                 # 'RGBA' = 투명 그림 (전차도면 겹치기)
 
     def draw(self, cv, res, w2s, view_box, W, H):
         path = getattr(res, "bg_image", "") if res else ""
@@ -155,7 +156,7 @@ class BgImage:
         if path != self.path:
             self.path, self.key, self.photo = path, None, None
             try:
-                self.img = Image.open(path).convert("RGB")
+                self.img = Image.open(path).convert(self.mode)
             except OSError:
                 self.img = None
         if self.img is None:
@@ -181,5 +182,7 @@ class BgImage:
                                if sw > 3 * crop.size[0] else Image.BILINEAR)
             self.photo = ImageTk.PhotoImage(crop)
             self.key = key
-        cv.create_image(a[0], a[1], image=self.photo, anchor="nw", tags=("bgimg",))
-        cv.tag_lower("bgimg")
+        cv.create_image(a[0], a[1], image=self.photo, anchor="nw", tags=(self.tag,))
+        cv.tag_lower(self.tag)
+        if self.tag != "bgimg" and cv.find_withtag("bgimg"):
+            cv.tag_raise(self.tag, "bgimg")            # 배경 사진 바로 위

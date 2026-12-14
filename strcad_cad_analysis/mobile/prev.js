@@ -449,10 +449,39 @@
     if (!ro && isPlaced(rec)) f.append(el("button", { class: "val wide", onclick: () => startPlacing(rec) }, "↻ 이 위치 다시 지정"));
   };
 
+  // ---- 전차도면 겹치기 (PC '평면도에 겹치기' — 색 있는 부분만 투명 그림) · '전차' 버튼으로 켬/끔
+  const ovImgs = new Map();
+  function ovsHere() { const a = curAid(); return (data().overlays || []).filter((o) => o.dst === a && o.rect); }
+  PV.hasOverlay = () => ovsHere().length > 0;
+  PV.drawOverlay = function (c) {
+    if (S.noPrevOv) return;
+    for (const o of ovsHere()) {
+      let im = ovImgs.get(o.uid);
+      if (!im) { const u = phURL(o.uid); if (!u) continue; im = new Image(); im.onload = () => draw(); im.src = u; ovImgs.set(o.uid, im); }
+      if (!im.complete || !im.naturalWidth) continue;
+      const [x0, y0, x1, y1] = o.rect, a = w2s(...P(x0, y1)), b = w2s(...P(x1, y0));
+      const iw = im.naturalWidth, ih = im.naturalHeight, kx = iw / (b[0] - a[0]), ky = ih / (b[1] - a[1]);
+      const vx0 = Math.max(0, a[0]), vy0 = Math.max(0, a[1]), vx1 = Math.min(VW, b[0]), vy1 = Math.min(VH, b[1]);
+      if (vx1 <= vx0 || vy1 <= vy0) continue;
+      c.drawImage(im, (vx0 - a[0]) * kx, (vy0 - a[1]) * ky, (vx1 - vx0) * kx, (vy1 - vy0) * ky, vx0, vy0, vx1 - vx0, vy1 - vy0);
+    }
+  };
+  try { S.noPrevOv = localStorage.getItem("noPrevOv") === "1"; } catch (e) { S.noPrevOv = false; }
+  PV.paintOvBtn = function () {
+    const b = document.getElementById("btnPrevOv"); if (!b) return;
+    b.classList.toggle("hidden", !PV.hasOverlay()); b.classList.toggle("off", !!S.noPrevOv);
+    b.title = S.noPrevOv ? "전차도면 겹쳐 보기 켜기" : "전차도면 겹쳐 보기 끄기";
+  };
+  PV.toggleOverlay = function () {
+    S.noPrevOv = !S.noPrevOv; try { localStorage.setItem("noPrevOv", S.noPrevOv ? "1" : "0"); } catch (e) { /* ignore */ }
+    PV.paintOvBtn(); draw(); toast(S.noPrevOv ? "전차도면 겹쳐 보기 끔" : "전차도면 겹쳐 보기 켬", 1300);
+  };
+
   // ---- 도면 바뀜 → 전차도면이면 목록 = 전차비교
   PV.onSheet = function () {
     const b = document.querySelector('#listTabs [data-t="prev"]');
     if (b) b.classList.toggle("hidden", !PV.has());
+    PV.paintOvBtn();
     if (PV.isPrevSheet() && PV.has()) { S.listTab = "prev"; st.inited = false; }
     else if (S.listTab === "prev" && !PV.has()) S.listTab = null;
   };

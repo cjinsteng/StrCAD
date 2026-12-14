@@ -413,7 +413,7 @@ PREV_KEYS = ("key", "story", "no", "member", "cmem", "content", "ctype", "size",
 def _prev_export(con, pinfo, meta):
     """전차보고서(외관조사망도 · 사진첩) → meta 'prev_report' + prev_photos 표 (어플 '전차비교')"""
     pr = (pinfo or {}).get("prev_report") or {}
-    if not pr.get("items") and not pr.get("photos"):
+    if not pr.get("items") and not pr.get("photos") and not pr.get("overlays"):
         return 0
     con.execute("CREATE TABLE IF NOT EXISTS prev_photos (uid TEXT PRIMARY KEY, name TEXT, mime TEXT, data BLOB)")
     photos = []
@@ -425,7 +425,16 @@ def _prev_export(con, pinfo, meta):
             con.execute("INSERT OR REPLACE INTO prev_photos VALUES (?,?,?,?)",
                         (ph["uid"], os.path.basename(fp), mimetypes.guess_type(fp)[0] or "image/jpeg", f.read()))
         photos.append({k: ph.get(k) for k in ("uid", "no", "loc", "content")})
-    out = {"floors": [{"story": f.get("story"), "sheets": f.get("sheets", [])} for f in pr.get("floors", [])],
+    ovs = []                                # 전차도면 겹치기 (색 있는 부분만 · 평면도 좌표)
+    for o in pr.get("overlays", []):
+        fp = o.get("file", "")
+        if not fp or not os.path.exists(fp):
+            continue
+        with open(fp, "rb") as f:
+            con.execute("INSERT OR REPLACE INTO prev_photos VALUES (?,?,?,?)", (o["uid"], os.path.basename(fp), "image/png", f.read()))
+        ovs.append({"uid": o["uid"], "src": o.get("src"), "dst": o.get("dst"), "rect": o.get("rect")})
+    out = {"overlays": ovs,
+           "floors": [{"story": f.get("story"), "sheets": f.get("sheets", [])} for f in pr.get("floors", [])],
            "items": [{k: it.get(k) for k in PREV_KEYS if it.get(k) not in (None, "", [])} for it in pr.get("items", [])],
            "photos": photos}
     meta["prev_report"] = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
