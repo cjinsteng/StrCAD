@@ -192,6 +192,11 @@ class BdoiApp(CadAnalysisApp):
         self._big(g, "#\n축\n읽기", self.bd_axes_only, 5)
         self._big(g, "✎\n축\n편집", self.bd_axes_edit, 5)
         self._big(g, "🧱\n부재\n편집", lambda: self.toggle_member(), 5)
+        # ③-2 전차보고서 (이전 정밀안전진단 — 외관조사망도 · 현장조사 사진첩 → 어플 '전차비교')
+        g = self._grp(p, "전차보고서")
+        self._big(g, "🗺\n외관조사\n망도", self.bd_prev_dmg, 8)
+        self._big(g, "🖼\n현장조사\n사진첩", self.bd_prev_photo, 8)
+        self._big(g, "📋\n분석\n결과", self.bd_prev_show, 6)
         # ── 현장조사 시 : 현장조사 현황 · 검토자 협업
         p = T["on"]
         # ④ 현장조사 현황 (작업자별)
@@ -550,6 +555,222 @@ class BdoiApp(CadAnalysisApp):
                 self._open_db_id(first[0])
             self.status.config(text=msg)
         self._run_bg(work, done, f"PDF {len(pages)}장 넣는 중… (원본 그대로)")
+
+    # ------------------------------------------------------------------ 전차보고서 (외관조사망도 · 사진첩)
+    PREV_TYPE = "전차도면"
+
+    def _prev_ready(self):
+        from . import pdf_plan as PD
+        ok, why = PD.available()
+        if not ok and self._offer_install("pypdfium2", "PDF 쪽 그림 만들기"):
+            ok, why = PD.available()
+        import importlib.util
+        if importlib.util.find_spec("pdfminer") is None and not self._offer_install("pdfminer.six", "PDF 글자 읽기"):
+            ok, why = False, "pdfminer.six 가 없습니다."
+        if not ok:
+            messagebox.showwarning("전차보고서", why, parent=self.root)
+        return ok
+
+    def _prev_ask_pdf(self, title):
+        path = filedialog.askopenfilename(parent=self.root, title=title, initialdir=self.cfg.get("last_dir") or None,
+                                          filetypes=[("PDF", "*.pdf"), ("모든 파일", "*.*")])
+        if path:
+            self.cfg["last_dir"] = os.path.dirname(path)
+            self._save_cfg()
+        return path
+
+    def bd_prev_dmg(self):
+        """외관조사망도 PDF → 야장도면(손상위치도) ↔ 손상물량표 짝 → 분석"""
+        if self.busy or not self._prev_ready():
+            return
+        path = self._prev_ask_pdf("전차보고서 — 외관조사망도 PDF")
+        if not path:
+            return
+        from . import prev_report as PR
+        from .prev_ui import PrevOpenDialog
+        try:
+            kinds = PR.page_kinds(path)
+        except Exception as e:      # noqa: BLE001
+            messagebox.showerror("외관조사망도", str(e), parent=self.root)
+            return
+        sc = self.cfg.get("prev_scale", self.cfg.get("pdf_scale", 100))
+        self._prev_dlg = PrevOpenDialog(self.root, path, kinds, self._bd_prev_go,
+                                        scale=str(int(sc)) if float(sc).is_integer() else str(sc))
+
+    def _prev_drop_old(self, info):
+        """다시 분석 → 예전 전차도면(검측 기록이 없는 것) 지우기"""
+        t = self.PREV_TYPE
+        tags = info.get("bdoi_sheets", {})
+        gone, kept = [], []
+        for k, tg in list(tags.items()):
+            if tg.get("type") != t:
+                continue
+            try:
+                _n, res, _cs = db.load(int(k))
+                has = bool(res.surveys)
+            except Exception:       # noqa: BLE001
+                has = False
+            if has:
+                kept.append(tg.get("story"))
+                continue
+            try:
+                db.delete(int(k))
+            except Exception:       # noqa: BLE001
+                pass
+            tags.pop(k, None)
+            gone.append(tg.get("story"))
+        lv = info.setdefault("bdoi_levels", {}).setdefault(t, [])
+        lv[:] = [x for x in lv if x not in gone]
+        return gone, kept
+
+    def _bd_prev_go(self, o):
+        from . import pdf_plan as PD
+        from . import prev_report as PR
+        from . import sheets as SH
+        path, pairs, scale = o["path"], o["pairs"], float(o["scale"])
+        self.cfg["prev_scale"] = scale
+        self._save_cfg()
+        info = self._pinfo()
+        if (info.get("prev_report") or {}).get("items") and not messagebox.askyesno(
+                "외관조사망도", "이미 분석한 전차보고서가 있습니다.\n새로 분석한 내용으로 바꿀까요?\n"
+                "(예전 전차도면은 지우고 새로 넣음 · 어플에서 조사한 기록이 있는 도면은 남김)", parent=self.root):
+            return
+
+        def work():
+            out = []
+            os.makedirs(SH.SHEET_DIR, exist_ok=True)
+            for dw, tb in pairs:
+                items, st = [], ""
+                for p in tb:
+                    t, its = PR.parse_table(path, p)
+                    st = st or t
+                    items += its
+                dws = []
+                for p in dw:
+                    pil, mm_px = PD.render(path, p, 6000)
+                    uid = SH.new_uid()
+                    fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
+                    pil.save(fp)
+                    rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
+                    dws.append({"page": p, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, p)})
+                if not st and dw:
+                    try:
+                        st = PR.drawing_title(PR.text_lines(path, dw[0])[0])
+                    except Exception:       # noqa: BLE001
+                        st = ""
+                PR.place_items(items, [(d["page"], d["bub"]) for d in dws], scale)
+                out.append({"story": PR.story_name(st), "dw": dw, "tb": tb, "dws": dws, "items": items})
+            return out
+
+        def done(out):
+            from .model import AnalysisResult
+            t = self.PREV_TYPE
+            info = self._pinfo()
+            gone, kept = self._prev_drop_old(info) if (info.get("prev_report") or {}).get("floors") else ([], [])
+            self._pinfo_save(info)
+            types = self.cfg.setdefault("bdoi_types", [])
+            if t not in types and t not in TYPES:
+                types.append(t)
+                self._save_cfg()
+            self.bd_type_cb.config(values=list(TYPES) + types)
+            floors, items = [], []
+            have = set(self._bd_levels(t))
+            for k, pr in enumerate(out, 1):
+                page_aid = {}
+                for j, dd in enumerate(pr["dws"]):
+                    story = pr["story"] if j == 0 else f"{pr['story']}-{j + 1}"
+                    nm, n2 = story, 2
+                    while nm in have:
+                        nm, n2 = f"{story} ({n2})", n2 + 1
+                    have.add(nm)
+                    inf = self._pinfo()
+                    lv = inf.setdefault("bdoi_levels", {}).setdefault(t, [])
+                    if nm not in lv:
+                        lv.append(nm)
+                    self._pinfo_save(inf)
+                    res = AnalysisResult(extents=tuple(dd["rect"]), source_file=path, kind="struct")
+                    res.region, res.axes, res.layer_roles = tuple(dd["rect"]), [], {}
+                    res.bg_image, res.bg_rect, res.sheet_uid = dd["fp"], tuple(dd["rect"]), dd["uid"]
+                    res.pdf_page, res.pdf_scale = dd["page"], scale
+                    aid = self._bd_save_new(res, f"{nm} {t}", t, nm)
+                    if aid is not None:
+                        page_aid[dd["page"]] = aid
+                for i, it in enumerate(pr["items"], 1):
+                    it["key"] = f"{k}-{i}"
+                    it["story"] = pr["story"]
+                    it["pts"] = [[x, y, lx, ly, page_aid.get(pg)] for x, y, lx, ly, pg in it.get("pts", []) if page_aid.get(pg)]
+                    it.pop("dwg_page", None)
+                floors.append({"story": pr["story"], "sheets": list(page_aid.values()), "dwg": pr["dw"], "table": pr["tb"]})
+                items += pr["items"]
+            info = self._pinfo()
+            old = info.get("prev_report") or {}
+            photos = old.get("photos", [])
+            PR.link_photos(items, photos)
+            info["prev_report"] = {"src": path, "photo_src": old.get("photo_src", ""), "scale": scale,
+                                   "floors": floors, "items": items, "photos": photos}
+            self._pinfo_save(info)
+            self._works_fill()
+            npl = sum(1 for it in items if it.get("pts"))
+            self.log(f"외관조사망도 분석: 층 {len(floors)} · 손상 {len(items)}개 (위치 {npl}개) · 전차도면 {sum(len(f['sheets']) for f in floors)}장"
+                     + (f" · 예전 전차도면 {len(gone)}장 지움" if gone else "") + (f" · 기록이 있어 남김 {len(kept)}장" if kept else ""))
+            self.bd_prev_show()
+        self._run_bg(work, done, f"외관조사망도 분석 중… ({len(pairs)}개 층)")
+
+    def bd_prev_photo(self):
+        """현장조사 사진첩 PDF → 사진(한 쪽 6장) + 'No.n / 위치 · 내용' → No.n = 손상물량표 사진번호에 연결"""
+        if self.busy or not self._prev_ready():
+            return
+        path = self._prev_ask_pdf("전차보고서 — 현장조사 사진첩 PDF")
+        if not path:
+            return
+        from . import prev_report as PR
+        from . import sheets as SH
+        out_dir = os.path.join(SH.SHEET_DIR, "prev")
+
+        def work():
+            kinds = PR.page_kinds(path)
+            pages = [i for i, (k, _t) in enumerate(kinds) if k == "photo"] or list(range(len(kinds)))
+            return PR.parse_photos(path, out_dir, pages)
+
+        def done(photos):
+            info = self._pinfo()
+            d = info.setdefault("prev_report", {})
+            for ph in d.get("photos", []):                 # 예전 사진 파일 지우기
+                try:
+                    if ph.get("file") and os.path.exists(ph["file"]) and ph["file"] not in {p["file"] for p in photos}:
+                        os.remove(ph["file"])
+                except OSError:
+                    pass
+            d["photos"], d["photo_src"] = photos, path
+            n = PR.link_photos(d.setdefault("items", []), photos)
+            self._pinfo_save(info)
+            nn = sum(1 for p in photos if p.get("no") is not None)
+            self.log(f"현장조사 사진첩: 사진 {len(photos)}장 (번호 No. {nn}장 · 외관사진 {len(photos) - nn}장) · 손상 {n}개에 연결")
+            w = self.bd_prev_show()
+            if w is not None:
+                try:
+                    w.nb.select(1)
+                except Exception:       # noqa: BLE001
+                    pass
+        self._run_bg(work, done, "현장조사 사진첩 읽는 중… (사진·설명)")
+
+    def bd_prev_show(self):
+        from .prev_ui import PrevResultWindow
+        d = self._pinfo().get("prev_report") or {}
+        if not d.get("items") and not d.get("photos"):
+            messagebox.showinfo("전차보고서", "아직 분석한 전차보고서가 없습니다.\n'외관조사 망도' · '현장조사 사진첩' 을 먼저 여세요.",
+                                parent=self.root)
+            return None
+        w = getattr(self, "_prev_win", None)
+        try:
+            if w is not None and w.winfo_exists():
+                w.fill()
+                w.lift()
+                return w
+        except tk.TclError:
+            pass
+        self._prev_win = PrevResultWindow(self)
+        return self._prev_win
 
     def bd_rename_story(self, t, old):
         """Works › Story 층/종류 이름 바꾸기 — 빈 층(도면 없음)을 고르면 그 층으로 옮김, 새 이름이면 이름만 바꿈 (도면 이름도)"""

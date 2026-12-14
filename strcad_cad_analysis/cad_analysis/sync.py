@@ -317,6 +317,7 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
         levels["구조평면도"] = sts + [x for x in levels.get("구조평면도", []) if x not in sts]
         meta["sheet_cats"] = json.dumps(types, ensure_ascii=False)
         meta["sheet_levels"] = json.dumps(levels, ensure_ascii=False)
+    n_prev = _prev_export(con, pinfo2, meta)
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
     for k, aid in enumerate(sheet_ids, 1):
@@ -369,8 +370,70 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
     con.commit()
     con.close()
     log(f"모바일 내보내기: 도면 {len(sheet_ids)}장, 검측위치 {n_rec}개, 사진 {n_ph}장"
-        + (f", 스케치 {n_sk}개" if n_sk else "") + f" → {path}")
-    return {"sheets": len(sheet_ids), "records": n_rec, "photos": n_ph, "sketches": n_sk}
+        + (f", 스케치 {n_sk}개" if n_sk else "") + (f", 전차보고서 손상 {n_prev}개" if n_prev else "") + f" → {path}")
+    return {"sheets": len(sheet_ids), "records": n_rec, "photos": n_ph, "sketches": n_sk, "prev": n_prev}
+
+
+def apply_prev_marks(project, meta, log=print):
+    """meta 'prev_marks' = {uid(사진·손상 key): {'aid': 도면, 'x', 'y'(mm)}} → 전차보고서 사진 pos · 손상 pts 첫 자리"""
+    try:
+        mk = json.loads(meta.get("prev_marks") or "{}") or {}
+    except ValueError:
+        mk = {}
+    if not mk or not project:
+        return 0
+    info = db.project_info(project)
+    pr = info.get("prev_report") or {}
+    n = 0
+    for ph in pr.get("photos", []):
+        m = mk.get(ph.get("uid"))
+        if m and m.get("x") is not None:
+            ph["pos"] = [m["x"], m["y"], m.get("aid")]
+            n += 1
+    for it in pr.get("items", []):
+        m = mk.get(it.get("key"))
+        if m and m.get("x") is not None:
+            pts = it.setdefault("pts", [])
+            p0 = [m["x"], m["y"], m["x"], m["y"], m.get("aid")]
+            if pts:
+                pts[0][0], pts[0][1], pts[0][4] = m["x"], m["y"], m.get("aid")
+            else:
+                pts.append(p0)
+            n += 1
+    if n:
+        db.save_project_info(project, info)
+        log(f"전차보고서: 휴대폰에서 찍은 위치 {n}개 반영")
+    return n
+
+
+PREV_KEYS = ("key", "story", "no", "member", "cmem", "content", "ctype", "size", "skind", "cw", "b", "d", "ea", "qty", "cmp",
+             "repair", "cause", "part", "photos", "ph", "pts")
+
+
+def _prev_export(con, pinfo, meta):
+    """전차보고서(외관조사망도 · 사진첩) → meta 'prev_report' + prev_photos 표 (어플 '전차비교')"""
+    pr = (pinfo or {}).get("prev_report") or {}
+    if not pr.get("items") and not pr.get("photos"):
+        return 0
+    con.execute("CREATE TABLE IF NOT EXISTS prev_photos (uid TEXT PRIMARY KEY, name TEXT, mime TEXT, data BLOB)")
+    photos = []
+    for ph in pr.get("photos", []):
+        fp = ph.get("file", "")
+        if not fp or not os.path.exists(fp):
+            continue
+        with open(fp, "rb") as f:
+            con.execute("INSERT OR REPLACE INTO prev_photos VALUES (?,?,?,?)",
+                        (ph["uid"], os.path.basename(fp), mimetypes.guess_type(fp)[0] or "image/jpeg", f.read()))
+        photos.append({k: ph.get(k) for k in ("uid", "no", "loc", "content")})
+    out = {"floors": [{"story": f.get("story"), "sheets": f.get("sheets", [])} for f in pr.get("floors", [])],
+           "items": [{k: it.get(k) for k in PREV_KEYS if it.get(k) not in (None, "", [])} for it in pr.get("items", [])],
+           "photos": photos}
+    meta["prev_report"] = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+    mk = {ph["uid"]: {"aid": ph["pos"][2], "x": ph["pos"][0], "y": ph["pos"][1]}
+          for ph in pr.get("photos", []) if ph.get("pos") and len(ph["pos"]) >= 3}
+    if mk:                                  # 휴대폰에서 찍은 외관사진 위치 → 다시 휴대폰으로
+        meta["prev_marks"] = json.dumps(mk, separators=(",", ":"))
+    return len(out["items"])
 
 
 def read_meta(path):
@@ -733,6 +796,10 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
         report["sched_sketch"] = apply_sched_marks(project, meta, log)
     except Exception as ex:     # noqa: BLE001
         log(f"일람표 스케치 반영 실패: {ex}")
+    try:                                    # 휴대폰 '전차비교' 외관사진 위치 찍기 · 전차 손상 위치 옮김 → 프로젝트 전차보고서에
+        report["prev_marks"] = apply_prev_marks(project, meta, log)
+    except Exception as ex:     # noqa: BLE001
+        log(f"전차보고서 위치 반영 실패: {ex}")
     photos = {u: (n, d) for u, n, d in con.execute("SELECT uid, name, data FROM photos")}
     rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid FROM sheets ORDER BY seq").fetchall()
     for sid, aid, name, origin, extents, bgj, gridj in rows:

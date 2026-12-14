@@ -150,7 +150,21 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         placed = next((x for x in lst if SV.is_placed(x)), None)
         it["axis"] = axis_loc(res, *rec_point(placed, byid)) if placed else ""
         it["member"] = (fl.get("cmem") if ct else "") or r.get("name") or (m.name if m is not None and getattr(m, "name", "") else "") or MEMBER_FROM_TYPE.get(ct, "")
-        if ct:
+        if ct and fl.get("prev_key"):                      # 전차보고서 손상 다시 조사 (어플 '전차비교' — ORB1 …) : B·D(mm)
+            sk = fl.get("prev_skind")
+            it["desc"] = fl.get("prev_txt") or ct
+            if sk == "cw":
+                it.update(E="cw=", F=_num(fl.get("cx_b")), H="/", I=_mm2m(fl.get("cx_d")), kind="crack")
+            elif sk == "L":
+                it.update(E="L=", F=_mm2m(fl.get("cx_d")), H=None, I=None, J=None, kind="length")
+            elif fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):
+                it.update(E="A=", F=_mm2m(fl.get("cx_b")), H="x", I=_mm2m(fl.get("cx_d")), kind="area")
+            else:
+                it.update(J=None, kind="etc")
+            if fl.get("prev_cmp"):
+                it["desc"] += f" (전차비교: {fl['prev_cmp']})"
+            it["repair"], it["cause"] = classify(ct, it["member"], _num(fl.get("cx_b")) if sk == "cw" else None, "")
+        elif ct:
             shape = shape_text(fl.get("shape"))
             kinds = " ".join(x.strip() for x in str(fl.get("ckind") or "").split(",") if x.strip())     # 종류: 미장 · 개구부 주변 · 이격 …
             if ct == "균열":                                   # '수직 및 수평 균열' (형태 여러 개)

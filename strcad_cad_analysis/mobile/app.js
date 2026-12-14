@@ -186,6 +186,7 @@ const CRACK_CHIPS = { crack_w: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 2.0], crack_l
 function crackSize(fl) {
   const t = CRACK_BY[(fl || {}).ctype];
   const v = (k) => (fl[k] !== "" && fl[k] != null ? fl[k] : "?");
+  if (fl && fl.prev_key) return `${v("cx_b")} × ${v("cx_d")}mm`;          // 전차비교 (B·D mm)
   if (!t || t.custom) return fl && (fl.cx_b || fl.cx_d) ? `${v("cx_b")} × ${v("cx_d")}mm` : "";
   if (t.f[0] === "crack_w") return `${v("crack_w")}mm × ${v("crack_l")}m`;
   if (t.f[0] === "leak_w") return `${v("leak_w")}m × ${v("leak_l")}m`;
@@ -369,6 +370,7 @@ function loadSheet(i) {
   if (window.SK) SK.load();
   $("#pgLbl").textContent = `${S.sheetIdx + 1}/${S.sheets.length}`;
   $("#floorBtn").textContent = sheetLabel(sh.name);
+  if (window.PV) PV.onSheet();                          // 전차도면 → 목록 '전차비교'
   closePanel(); fit(); renderList();
 }
 
@@ -753,6 +755,7 @@ function draw() {
     if (S.polyDraft.length > 2) { const fl = S.polyDraft.flat(); ctx.font = "bold 12px sans-serif"; ctx.fillText(`${(polyArea(fl) / 1e6).toFixed(1)} m²`, pts[0][0] + 12, pts[0][1] - 10); }
     ctx.restore(); }
   if (S.spanStart) { const a = w2s(...S.spanStart.p); ctx.fillStyle = purposeColor(S.purpose); ctx.beginPath(); ctx.arc(a[0], a[1], 7, 0, 7); ctx.fill(); }
+  if (window.PV) PV.draw(ctx);                       // 전차비교: 고른 전차 손상 · 외관사진 위치
   if (window.NS) NS.drawCalib();
 }
 function arrowHead(px, py, ux, uy, L = 13, W = 5.5) {
@@ -927,6 +930,7 @@ function endPtr(e) {
   if (gesture.type === "lead") {
     const g = gesture; gesture = null; const d = S.leadDraft; S.leadDraft = null;
     if (!d || e.type === "pointercancel") { draw(); return; }
+    if (S.pvPlace && window.PV) { PV.placeAt(d.a, g.moved ? d.b : null); draw(); return; }      // 전차비교 '위치 찍기'
     if (!g.moved && !S.leadAct) { draw(); hint("검측점: 점을 누른 채 끌어서 번호(지시선) 위치에 놓으세요"); setTimeout(() => hint(""), 2200); return; }
     leadFinish(d.a, g.moved ? d.b : null); return;
   }
@@ -1213,7 +1217,7 @@ function crackNextNo(code) {
   return mx + 1;
 }
 // 균열·누수·파손·철근노출 추가: 종류 → 크기 → 사진(여러 장, crack_번호_00) → 저장 / 도면에 배치
-function crackAdd(at) {
+function crackAdd(at, opt) {
   if (!guardEdit()) return;
   if (!inspector() && !S.askedInsp) { S.askedInsp = true; askInspector(); }
   const purpose = Object.keys(S.purposes).find((k) => S.purposes[k].crack) || "균열검토";
@@ -1221,15 +1225,22 @@ function crackAdd(at) {
     purpose, member: null, t0: null, t1: null, x: null, y: null, bx: 26 / S.view.s, by: 30 / S.view.s,
     name: "", size_b: "", size_h: "", length: "", rebar: {}, exist: "", fields: {}, photos: [], memo: "", date: today(), mobile: true, inspector: inspector() };
   if (window.CO) CO.stamp(rec);
-  let type = null, typePick = null, page2 = false;
+  let type = null, typePick = null, page2 = false, prevPick = false, prevItem = null;
+  if (opt && opt.prev && window.PV) { prevItem = opt.prev; type = CRACK_BY[PV.initRec(rec, prevItem)] || CRACK_BY["기타"]; }
   const close = () => $("#modal").classList.remove("show");
   const drop = () => { for (const id of rec.photos) { run("DELETE FROM photos WHERE uid=?", [id]); run("DELETE FROM orig WHERE uid=?", [id]); } };
+  const save = (place) => {
+    if (at) { const [ax, ay] = A(...at.p); Object.assign(rec, { member: at.m ? at.m.i : null, t0: at.t ?? null, x: ax, y: ay, name: at.m ? memberName(at.m) : "" }); if (at.dxy) { rec.dx = at.dxy[0]; rec.dy = at.dxy[1]; } applyLead(rec, at.lead); if (at.sk) applySk(rec, at.sk); }
+    saveRec(rec); close(); renderList(); draw();
+    toast(`${rec.label} ${type.k} ${crackSize(rec.fields)} 저장` + (rec.photos.length ? ` · 사진 ${rec.photos.length}장` : ""));
+    if (place) startPlacing(rec);
+  };
   sheet((b) => {
     const render = () => {
       b.innerHTML = "";
       if (!type && typePick) {                     // 종류를 고르면: 새로 만들기 + 그 종류의 기존 번호 목록
         const t = typePick;
-        const ex = [...new Map(S.recs.filter((r) => r.label && isMine(r) && (S.purposes[r.purpose] || {}).crack && (r.fields || {}).ctype === t.k).map((r) => [r.label, r])).values()]
+        const ex = [...new Map(S.recs.filter((r) => r.label && isMine(r) && (S.purposes[r.purpose] || {}).crack && (r.fields || {}).ctype === t.k && !(r.fields || {}).prev_key).map((r) => [r.label, r])).values()]
           .sort((a, c) => a.label.localeCompare(c.label, "ko", { numeric: true }));
         b.append(el("h3", {}, `${t.k}`),
           el("button", { class: "bigbtn navy", onclick: () => { type = t; rec.fields.ctype = t.k; rec.label = t.code + crackNextNo(t.code); render(); } }, `＋ 새로 만들기`, el("small", {}, ` ${t.code}${crackNextNo(t.code)}`)));
@@ -1240,13 +1251,25 @@ function crackAdd(at) {
         b.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { page2 = !!t.custom; typePick = null; render(); } }, "‹ 종류"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
+      if (prevItem && window.PV) {                 // 전차보고서 손상 다시 조사 (ORB1 · (OLD)철근노출 …)
+        PV.oldForm(b, rec, prevItem, { at: !!at, render, onSave: (place) => save(place), onCancel: () => { drop(); close(); },
+          onBack: () => { prevItem = null; type = null; delete rec.label; rec.fields = {}; prevPick = !(opt && opt.prev); render(); } });
+        return;
+      }
+      if (!type && prevPick && window.PV) {
+        PV.pickPage(b, { onPick: (it) => { prevItem = it; type = CRACK_BY[PV.initRec(rec, it)] || CRACK_BY["기타"]; render(); },
+          onBack: () => { prevPick = false; render(); }, onClose: close });
+        return;
+      }
       if (!type && page2) { customTypePage(b, { onPick: (t) => { page2 = false; typePick = t; render(); }, onBack: () => { page2 = false; render(); }, onClose: close }); return; }
       if (!type) {
         const nc = customTypes().length;
         b.append(el("h3", {}, "균열·손상 종류"), el("div", { class: "grid crack-types" }, CRACK_TYPES.map((t) => {
-          const n = new Set(S.recs.filter((r) => r.label && isMine(r) && (r.fields || {}).ctype === t.k).map((r) => r.label)).size;
+          const n = new Set(S.recs.filter((r) => r.label && isMine(r) && (r.fields || {}).ctype === t.k && !(r.fields || {}).prev_key).map((r) => r.label)).size;
           return el("button", { class: "opt", onclick: () => { typePick = t; render(); } }, el("b", {}, t.k), el("small", {}, n ? `기존 ${n}개` : t.code));
         }), el("button", { class: "opt next", onclick: () => { page2 = true; render(); } }, el("b", {}, "다음 ›"), el("small", {}, nc ? `직접 추가 ${nc}개` : "직접 추가"))),
+          window.PV && PV.has() ? el("button", { class: "opt pv-entry", onclick: () => { prevPick = true; render(); } },
+            el("b", {}, "전차보고서 내용 ›"), el("small", {}, `${PV.countFor()}개`)) : "",
           el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
@@ -1275,12 +1298,6 @@ function crackAdd(at) {
       b.append(el("div", { class: "row two" }, el("div", { class: "lab" }, `사진 ${rec.photos.length}장`),
         el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
         el("p", { class: "small" }, `사진 이름: crack_${rec.label}_01, _02 …`), cam, gal, ph, notesBox(rec, true, () => rec, render));
-      const save = (place) => {
-        if (at) { const [ax, ay] = A(...at.p); Object.assign(rec, { member: at.m ? at.m.i : null, t0: at.t ?? null, x: ax, y: ay, name: at.m ? memberName(at.m) : "" }); if (at.dxy) { rec.dx = at.dxy[0]; rec.dy = at.dxy[1]; } applyLead(rec, at.lead); if (at.sk) applySk(rec, at.sk); }
-        saveRec(rec); close(); renderList(); draw();
-        toast(`${rec.label} ${type.k} ${crackSize(rec.fields)} 저장` + (rec.photos.length ? ` · 사진 ${rec.photos.length}장` : ""));
-        if (place) startPlacing(rec);
-      };
       b.append(el("div", { class: "btns" },
         el("button", { class: "b gray", onclick: () => { page2 = !!type.custom; type = null; delete rec.label; render(); } }, "‹ 종류"),
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { drop(); close(); } }, "취소"),
@@ -1625,7 +1642,9 @@ function renderForm() {
   row("용도", vbtn("purpose", { choices: Object.keys(S.purposes) }));
   if (P.crack && rec.label) row("균열번호", el("div", { class: "val dim" }, rec.label));
   else row("번호", vbtn("no"));
-  if (P.crack) {                                   // 균열검토: 손상종류 8 · 부재 8 버튼
+  const isPrev = P.crack && window.PV && PV.isPrev(rec);     // 전차보고서 손상 다시 조사 → 부재 · B/D · 개소 · 전차비교 · 전차/현재사진
+  if (isPrev) PV.panel(f, rec, editing, ro);
+  else if (P.crack) {                                   // 균열검토: 손상종류 8 · 부재 8 버튼
     const fl = rec.fields || {};
     const grid8 = (key, items) => key === "cmem" ? memGrid(fl.cmem, editing, (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields.cmem = v; renderForm(); })
       : el("div", { class: "btn8" }, items.map((t) => el("button", { class: (fl[key] === t ? "on" : "") + (editing ? "" : " dim"),
@@ -1656,8 +1675,8 @@ function renderForm() {
   if (rec.design) row("설계(일람표)", el("div", { class: "val dim", style: "white-space:normal;font-size:12px" },
     `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
   if (P.exist) row("부재\n유무", vbtn("exist"));
-  const ctT = P.crack ? CRACK_BY[(rec.fields || {}).ctype] : null;
-  for (const [k, lab, unit, ch] of P.fields || []) {
+  const ctT = P.crack && !isPrev ? CRACK_BY[(rec.fields || {}).ctype] : null;
+  for (const [k, lab, unit, ch] of isPrev ? [] : P.fields || []) {
     if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
     row(lab, vbtn(k, { field: true, unit, choices: ch || FIELD_CHOICES[k] || (CRACK_CHIPS[k] && CRACK_CHIPS[k].map(String)) }));
@@ -1671,9 +1690,9 @@ function renderForm() {
     if (ctT.f[0] === "crack_w") f.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "형태"), shapeChips(fl.shape, can, setF("shape"))));
     f.append(kindRow(fl.ckind, can, setF("ckind")));
   }
-  if (P.crack && rec.label) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner)}곳`),
+  if (P.crack && rec.label && !isPrev) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner)}곳`),
     el("small", {}, "같은 번호를 여러 곳에 표시하면 개수가 집계됩니다 (크기·형태는 모든 위치 공통, 사진은 위치마다 따로 — 이 위치 사진만 여기에)")));
-  if (P.crack && !ro) {
+  if (P.crack && !ro && !isPrev) {
     if (isPlaced(rec)) f.append(el("div", { class: "btn-pair" }, el("button", { class: "val", onclick: () => startPlacing(rec, true) }, "📍＋ 같은 번호 위치 추가"),
       el("button", { class: "val", onclick: () => startPlacing(rec) }, "↻ 이 위치 다시 지정")));
     else f.append(el("button", { class: "val wide", onclick: () => startPlacing(rec) }, "📍 도면에 배치"));
@@ -1695,11 +1714,11 @@ function renderForm() {
   const onFiles = async (ev) => { if (!beginEdit()) return; const ids = await addPhotoFiles([...ev.target.files], S.edit);
     S.edit.photos.push(...ids); ev.target.value = ""; renderForm(); toast(`사진 ${ids.length}장 — 저장을 누르세요`); };
   cam.onchange = onFiles; gal.onchange = onFiles;
-  if (P.crack && TRACE_TYPES.includes((rec.fields || {}).ctype)) f.append(traceRow((rec.fields || {}).trace, editing && !ro,
+  if (P.crack && !isPrev && TRACE_TYPES.includes((rec.fields || {}).ctype)) f.append(traceRow((rec.fields || {}).trace, editing && !ro,
     (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields.trace = S.edit.fields.trace === v ? "" : v; renderForm(); }));
-  if (!ro) f.append(el("div", { class: "row two" }, el("div", { class: "lab" }, "사진"),
+  if (!ro && !isPrev) f.append(el("div", { class: "row two" }, el("div", { class: "lab" }, "사진"),
     el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")), cam, gal);
-  f.append(ph);
+  if (!isPrev) f.append(ph);
   f.append(notesBox(rec, !ro, () => { if (!beginEdit()) return null; return S.edit; }, () => renderForm()));
   f.append(el("div", { class: "row", style: "margin-top:10px" }, el("div", { class: "lab" }, "조사일"), vbtn("date", { choices: [today()] })));
   const cres = (rec.calc || {}).result;
@@ -2240,8 +2259,9 @@ function paintListTabs() {
   const box = $("#listTabs"); if (!box) return;
   for (const b of box.children) b.classList.toggle("on", b.dataset.t === listTab());
   const t = listTab();
-  $("#listTitle").textContent = t === "sk" ? "스케치 목록" : t === "sched" ? "일람표" : "조사 목록";
+  $("#listTitle").textContent = t === "sk" ? "스케치 목록" : t === "sched" ? "일람표" : t === "prev" ? "전차비교" : "조사 목록";
   $("#filters").classList.toggle("hidden", t !== "rec" || S.mode === "sketch");
+  const pb = box.querySelector('[data-t="prev"]'); if (pb) pb.classList.toggle("hidden", !(window.PV && PV.has()));
 }
 function setListTab(t) { S.listTab = t; S.rowMenu = null; paintListTabs(); renderList(); }
 const SCHED_KIND = { column: "기둥", girder: "거더", beam: "보", wall: "벽", masonry: "벽", slab: "슬래브", footing: "기초" };
@@ -2290,6 +2310,7 @@ function useSched(e) {
 }
 function renderList() {
   paintListTabs();
+  if (listTab() === "prev" && window.PV) { PV.render(); return; }      // 전차비교 (전차보고서 손상 · 외관사진) — prev.js
   if (window.TR) { TR.render(listTab()); return; }          // 부재 SECTION 목록 (조사·스케치·일람표 공통) — tree.js
   if (listTab() === "sched") { renderSchedList(); return; }
   if (listTab() === "sk" && window.SK) { SK.renderList(); return; }
@@ -2798,7 +2819,7 @@ function backStep() {
   if (top) { const c = top.querySelector("[data-close], .b.gray"); if (top.classList.contains("ce-ov") && c) c.click(); else top.remove(); return true; }   // 겹친 창 (철근·추가사항 등)
   if ($("#modal").classList.contains("show")) { $("#modal").classList.remove("show"); if (S.leadPick) { S.leadPick = null; draw(); } return true; }
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
-  if (S.leadAct || S.areaPending || S.placing || S.spanStart || S.polyDraft) { S.leadAct = null; S.areaPending = null; S.placing = null; S.spanStart = null; S.polyDraft = null; hint(""); buildPointOpts(); draw(); return true; }
+  if (S.leadAct || S.areaPending || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }
   if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; $("#welcome").classList.add("show"); return true; }   // 작업 화면 → 시작 화면

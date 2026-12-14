@@ -753,3 +753,48 @@ td.small { font-size: 11px; color: #475569; }
 .ea-ctl b { min-width: 14px; text-align: center; }
 .sh-tag { color: #64748b; font-size: 11px; white-space: nowrap; }
 .sh-tag.cur { color: #1d4ed8; font-weight: 700; }
+/* ---- 전차비교 (prev.js) */
+.list-tabs button.hidden { display: none; }
+.opt.pv-entry { display: flex; width: 100%; align-items: center; justify-content: space-between; margin-top: 8px; padding: 14px 16px; background: #fff; color: var(--navy); border: 2px solid #1e3a8a; border-radius: 10px; font-size: 15px; }
+.opt.pv-entry small { color: #475569; font-size: 13px; }
+#lt-b tr.pv-top td { background: #eef2f7; font-weight: 700; color: var(--navy); padding: 6px 8px; }
+#lt-b tr.pv-grp td { background: #f8fafc; padding: 7px 10px; color: #1e3a8a; cursor: pointer; border-top: 1px solid #e2e8f0; }
+#lt-b tr.pv-grp.open td { background: #fff7ed; }
+#lt-b tr.pv-row td { padding: 7px 6px; }
+#lt-b tr.pv-row.sel td { background: #dbeafe; }
+#lt-b tr.pv-row.done td.c-no { color: #15803d; font-weight: 700; }
+#lt-b tr.pv-row.nopos td { color: #94a3b8; }
+#lt-b tr.pv-sub td { background: #f0fdf4; font-size: 12px; padding: 4px 6px; color: #166534; }
+#lt-b tr.pv-photo td.c-no { color: #0f766e; font-weight: 700; }
+.pv-tag { background: #166534; color: #fff; border-radius: 4px; padding: 0 5px; font-size: 11px; }
+.pv-big { width: 100%; border-radius: 8px; display: block; }
+.pv-cap { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+.pv-cap th { width: 64px; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 6px; }
+.pv-cap td { border: 1px solid #cbd5e1; padding: 6px; text-align: center; }
+.pv-none { display: flex; align-items: center; justify-content: center; min-height: 70px; min-width: 90px; color: #94a3b8; background: #f1f5f9; border-radius: 6px; font-size: 12px; }
+.pv-none.big { min-height: 200px; }
+.pv-pick { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow: auto; }
+.pv-pick .opt { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; }
+.pv-pick .opt b { min-width: 34px; }
+.pv-pick .opt span { flex: 1; }
+.pv-pick .opt small { color: var(--muted); }
+.pv-pick .opt.done { border-color: #16a34a; }
+.pv-title { color: var(--navy); }
+.pv-title2 { font-weight: 700; color: var(--navy); margin: 4px 0 6px; font-size: 15px; }
+.pv-old-info { font-size: 12px; color: #475569; background: #f8fafc; border-radius: 6px; padding: 6px 8px; margin: 4px 0; }
+.pv-lab { white-space: pre-line; background: #1e3a8a; color: #fff; border-radius: 6px; padding: 6px 8px; font-weight: 700; font-size: 13px; text-align: center; line-height: 1.2; }
+.pv-cmp { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; padding: 6px; background: #f1f5f9; border-radius: 8px; }
+.pv-cb { border: 0; background: #334e86; color: #fff; border-radius: 8px; padding: 10px 12px; font-weight: 700; font-size: 13px; }
+.pv-cb.on { background: #ea580c; }
+.pv-cb.add { background: #fff; color: #1e3a8a; border: 1px solid #94a3b8; }
+.pv-cb.dim { opacity: .6; }
+.pv-phrow { display: grid; grid-template-columns: auto 1fr auto 1fr auto; gap: 6px; align-items: center; margin: 10px 0; padding: 6px; background: #f8fafc; border-radius: 8px; }
+.pv-old img, .pv-cur img { width: 100%; max-height: 120px; object-fit: cover; border-radius: 6px; display: block; }
+.pv-old small { color: var(--muted); font-size: 11px; }
+.pv-cur { display: flex; flex-direction: column; gap: 4px; }
+.pv-cur .ph { position: relative; }
+.pv-cur .ph .del { position: absolute; right: 2px; top: 2px; border: 0; background: rgba(0,0,0,.55); color: #fff; border-radius: 50%; width: 22px; height: 22px; }
+.pv-cambtns { display: flex; flex-direction: column; gap: 4px; }
+.pv-shot { white-space: pre-line; border: 0; background: #334e86; color: #fff; border-radius: 10px; padding: 10px 10px; font-weight: 700; line-height: 1.2; }
+.pv-alb { border: 1px solid #94a3b8; background: #fff; color: #1e3a8a; border-radius: 8px; padding: 6px 4px; font-size: 11px; }
+.pv-cap th { color: #1e293b; }

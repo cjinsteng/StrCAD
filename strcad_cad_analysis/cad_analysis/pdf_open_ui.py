@@ -48,8 +48,163 @@ def format_pages(pages):
     return ",".join(out)
 
 
+class PageGrid(ttk.Frame):
+    """PDF 쪽 그림 목록 (3열) — 클릭 = 고르기, multi() 가 참이면 Ctrl = 더하기·빼기, Shift = 범위.
+    tags = {쪽: '위치도'} 처럼 번호 옆에 작은 글"""
+    TW, TH_, GAP, COLS = 104, 78, 10, 3
+
+    def __init__(self, master, path, n, on_change=None, multi=lambda: False, height=470, title="페이지", tags=None):
+        super().__init__(master)
+        self.path, self.n, self.on_change, self.multi, self.tags = path, n, on_change, multi, dict(tags or {})
+        self.sel, self.anchor, self.thumbs = [0], 0, {}
+        self._doc, self._job, self.on = None, None, False
+        hd = ttk.Frame(self)
+        hd.pack(fill="x")
+        tk.Label(hd, text=title, fg="#E0452B", bg=TH.SURFACE, font=TH.FONT_B).pack(side="left")
+        self.hint = ttk.Label(hd, text="", foreground=TH.MUTED, font=TH.FONT_S)
+        self.hint.pack(side="left", padx=8)
+        cw = self.COLS * (self.TW + self.GAP) + self.GAP
+        box = tk.Frame(self, bg="white", highlightthickness=1, highlightbackground=TH.LINE)
+        box.pack(fill="both", expand=True, pady=(4, 0))
+        self.cv = tk.Canvas(box, width=cw, height=height, bg="white", highlightthickness=0)
+        ys = ttk.Scrollbar(box, orient="vertical", command=self.cv.yview)
+        self.cv.configure(yscrollcommand=ys.set)
+        self.cv.pack(side="left", fill="both", expand=True)
+        ys.pack(side="right", fill="y")
+        self.cv.bind("<Button-1>", self._click)
+        self.cv.bind("<MouseWheel>", lambda e: self.cv.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        self.cv.bind("<Button-4>", lambda e: self.cv.yview_scroll(-1, "units"))
+        self.cv.bind("<Button-5>", lambda e: self.cv.yview_scroll(1, "units"))
+        self.bind("<Destroy>", lambda e: self.stop() if e.widget is self else None)
+
+    def start(self):
+        self.on = True
+        self.layout()
+        if self._job is None and len(self.thumbs) < self.n:
+            self._job = self.after(30, self._render_next)
+
+    def stop(self):
+        if self._job is not None:
+            try:
+                self.after_cancel(self._job)
+            except Exception:       # noqa: BLE001
+                pass
+            self._job = None
+        if self._doc is not None:
+            try:
+                self._doc.close()
+            except Exception:       # noqa: BLE001
+                pass
+            self._doc = None
+
+    def _cell(self, i):
+        r, c = divmod(i, self.COLS)
+        return self.GAP + c * (self.TW + self.GAP), self.GAP + r * (self.TH_ + 30)
+
+    def layout(self):
+        self.cv.delete("all")
+        for i in range(self.n):
+            x, y = self._cell(i)
+            self.cv.create_rectangle(x, y, x + self.TW, y + self.TH_, outline="#C9D0DC", fill="#F3F5F9")
+            if self.thumbs.get(i) is not None:
+                self.cv.create_image(x + self.TW / 2, y + self.TH_ / 2, image=self.thumbs[i], tags=("img",))
+            self.cv.create_text(x + self.TW / 2, y + self.TH_ + 11, text=str(i + 1), fill=TH.MUTED, font=TH.FONT, tags=(f"n{i}",))
+            if self.tags.get(i):
+                self.cv.create_text(x + self.TW, y + self.TH_ + 11, anchor="e", text=self.tags[i], fill="#2563EB", font=TH.FONT_S)
+        rows = (self.n + self.COLS - 1) // self.COLS
+        self.cv.configure(scrollregion=(0, 0, self.COLS * (self.TW + self.GAP) + self.GAP, self.GAP + rows * (self.TH_ + 30)))
+        self.draw_sel()
+
+    def set_tags(self, tags):
+        self.tags = dict(tags or {})
+        if self.on:
+            self.layout()
+
+    def _render_next(self):
+        self._job = None
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        todo = [i for i in range(self.n) if i not in self.thumbs]
+        if not todo:
+            self.stop()
+            return
+        i = todo[0]
+        try:
+            from PIL import ImageTk
+            from . import pdf_plan as PD
+            if self._doc is None:
+                self._doc = PD._doc(self.path)
+            pg = self._doc[i]
+            w, h = pg.get_size()
+            k = min((self.TW - 6) / w, (self.TH_ - 6) / h)
+            img = pg.render(scale=k * 4, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")      # 크게 그려 줄이기 (가는 선이 까맣게 뭉치지 않게)
+            from PIL import Image
+            img = img.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+            self.thumbs[i] = ImageTk.PhotoImage(img, master=self)
+            x, y = self._cell(i)
+            self.cv.create_image(x + self.TW / 2, y + self.TH_ / 2, image=self.thumbs[i], tags=("img",))
+            self.cv.tag_raise("sel")
+        except Exception:       # noqa: BLE001
+            self.thumbs[i] = None
+        self._job = self.after(10, self._render_next)
+
+    def set_sel(self, sel, scroll=False):
+        self.sel = sorted(set(sel))
+        if self.sel:
+            self.anchor = self.sel[0]
+        self.draw_sel(scroll)
+
+    def draw_sel(self, scroll=False):
+        if not self.on:
+            return
+        self.cv.delete("sel")
+        for i in range(self.n):
+            self.cv.itemconfigure(f"n{i}", fill=TH.MUTED, font=TH.FONT)
+        for i in self.sel:
+            x, y = self._cell(i)
+            self.cv.create_rectangle(x - 3, y - 3, x + self.TW + 3, y + self.TH_ + 3, outline="#E0452B", width=2, tags=("sel",))
+            cx = x + self.TW / 2
+            self.cv.create_rectangle(cx - 9, y + self.TH_ + 3, cx + 9, y + self.TH_ + 19, fill="#E0452B", outline="", tags=("sel",))
+            self.cv.itemconfigure(f"n{i}", fill="white", font=TH.FONT_B)
+            self.cv.tag_raise(f"n{i}")
+        if scroll and self.sel:
+            rows = max(1, (self.n + self.COLS - 1) // self.COLS)
+            self.cv.yview_moveto(max(0.0, (self.sel[0] // self.COLS - 1) / rows))
+
+    def index_at(self, x, y):
+        c = int((x - self.GAP / 2) // (self.TW + self.GAP))
+        r = int((y - self.GAP / 2) // (self.TH_ + 30))
+        if not (0 <= c < self.COLS) or r < 0:
+            return None
+        i = r * self.COLS + c
+        return i if i < self.n else None
+
+    def _click(self, e):
+        i = self.index_at(self.cv.canvasx(e.x), self.cv.canvasy(e.y))
+        if i is None:
+            return
+        self.pick(i, bool(e.state & 0x4), bool(e.state & 0x1))
+
+    def pick(self, i, ctrl=False, shift=False):
+        multi = self.multi()
+        if multi and shift:
+            a, b = sorted((self.anchor, i))
+            rng = set(range(a, b + 1))
+            self.sel = sorted(rng | set(self.sel)) if ctrl else sorted(rng)
+        elif multi and ctrl:
+            self.sel = sorted(set(self.sel) ^ {i}) or [i]
+            self.anchor = i
+        else:
+            self.sel, self.anchor = [i], i
+        self.draw_sel()
+        if self.on_change:
+            self.on_change(list(self.sel))
+
+
 class PdfOpenDialog(tk.Toplevel):
-    TW, TH_, GAP, COLS = 104, 78, 10, 3                 # 미리보기 칸 (그림 가로·세로, 간격, 열 수)
 
     def __init__(self, master, path, sizes, on_ok, types, levels, add_type=None, add_story=None,
                  cur_type="", cur_story="", scale="100"):
@@ -62,9 +217,6 @@ class PdfOpenDialog(tk.Toplevel):
         self.levels, self.add_type_cb, self.add_story_cb = levels, add_type, add_story
         self.sel = [0]                                 # 고른 쪽 (0부터)
         self.anchor = 0
-        self.thumbs = {}                               # 쪽 → PhotoImage
-        self._doc = None
-        self._job = None
         self.pv_on = False
 
         f = ttk.Frame(self, padding=16)
@@ -118,25 +270,8 @@ class PdfOpenDialog(tk.Toplevel):
         ttk.Button(b, text="취소", command=self.close).pack(side="right")
         ttk.Button(b, text="열기", style="Accent.TButton", width=10, command=self._ok).pack(side="right", padx=6)
         # 미리보기 (오른쪽 — 처음엔 숨김)
-        pv = ttk.Frame(self, padding=(0, 16, 16, 16))
-        self.pv = pv
-        hd = ttk.Frame(pv)
-        hd.pack(fill="x")
-        tk.Label(hd, text="페이지", fg="#E0452B", bg=TH.SURFACE, font=TH.FONT_B).pack(side="left")
-        self.pv_hint = ttk.Label(hd, text="", foreground=TH.MUTED, font=TH.FONT_S)
-        self.pv_hint.pack(side="left", padx=8)
-        cw = self.COLS * (self.TW + self.GAP) + self.GAP
-        box = tk.Frame(pv, bg="white", highlightthickness=1, highlightbackground=TH.LINE)
-        box.pack(fill="both", expand=True, pady=(4, 0))
-        self.cv = tk.Canvas(box, width=cw, height=470, bg="white", highlightthickness=0)
-        ys = ttk.Scrollbar(box, orient="vertical", command=self.cv.yview)
-        self.cv.configure(yscrollcommand=ys.set)
-        self.cv.pack(side="left", fill="both", expand=True)
-        ys.pack(side="right", fill="y")
-        self.cv.bind("<Button-1>", self._click)
-        self.cv.bind("<MouseWheel>", lambda e: self.cv.yview_scroll(-1 if e.delta > 0 else 1, "units"))
-        self.cv.bind("<Button-4>", lambda e: self.cv.yview_scroll(-1, "units"))
-        self.cv.bind("<Button-5>", lambda e: self.cv.yview_scroll(1, "units"))
+        self.pv = PageGrid(self, path, self.n, on_change=self._grid_pick, multi=lambda: self.mode.get() == "multi")
+        self.pv.configure(padding=(0, 16, 16, 16))
         self._fill_lv(keep=True)
         self._mode()
         self.protocol("WM_DELETE_WINDOW", self.close)
@@ -169,7 +304,7 @@ class PdfOpenDialog(tk.Toplevel):
             self.lv_btn.grid(row=8, column=3, sticky="w")
         self._paper()
         self._draw_sel()
-        self.pv_hint.config(text="Ctrl·Shift + 클릭 = 여러 장" if multi else "클릭 = 그 쪽 고르기")
+        self.pv.hint.config(text="Ctrl·Shift + 클릭 = 여러 장" if multi else "클릭 = 그 쪽 고르기")
 
     def _spin(self):
         try:
@@ -231,100 +366,32 @@ class PdfOpenDialog(tk.Toplevel):
         if self.pv_on:
             self.pv.grid(row=0, column=1, sticky="ns")
             self.pv_btn.config(text="◂ 미리보기 닫기")
-            self._layout()
-            if self._job is None and len(self.thumbs) < self.n:
-                self._job = self.after(30, self._render_next)
+            self.pv.start()
+            self.pv.set_sel(self.sel, scroll=True)
         else:
             self.pv.grid_remove()
+            self.pv.on = False
             self.pv_btn.config(text="선택 장 미리보기 ▸")
 
-    def _cell(self, i):
-        r, c = divmod(i, self.COLS)
-        x = self.GAP + c * (self.TW + self.GAP)
-        y = self.GAP + r * (self.TH_ + 30)
-        return x, y
-
-    def _layout(self):
-        self.cv.delete("all")
-        for i in range(self.n):
-            x, y = self._cell(i)
-            self.cv.create_rectangle(x, y, x + self.TW, y + self.TH_, outline="#C9D0DC", fill="#F3F5F9", tags=("cell", f"c{i}"))
-            if i in self.thumbs:
-                self.cv.create_image(x + self.TW / 2, y + self.TH_ / 2, image=self.thumbs[i], tags=("img",))
-            self.cv.create_text(x + self.TW / 2, y + self.TH_ + 11, text=str(i + 1), fill=TH.MUTED, font=TH.FONT, tags=("num", f"n{i}"))
-        rows = (self.n + self.COLS - 1) // self.COLS
-        self.cv.configure(scrollregion=(0, 0, self.COLS * (self.TW + self.GAP) + self.GAP, self.GAP + rows * (self.TH_ + 30)))
-        self._draw_sel()
-
-    def _render_next(self):
-        self._job = None
-        if not self.winfo_exists():
-            return
-        todo = [i for i in range(self.n) if i not in self.thumbs]
-        if not todo:
-            self._close_doc()
-            return
-        i = todo[0]
-        try:
-            from PIL import ImageTk
-            from . import pdf_plan as PD
-            if self._doc is None:
-                self._doc = PD._doc(self.path)
-            pg = self._doc[i]
-            w, h = pg.get_size()
-            k = min((self.TW - 6) / w, (self.TH_ - 6) / h)
-            img = pg.render(scale=k, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
-            self.thumbs[i] = ImageTk.PhotoImage(img, master=self)
-            x, y = self._cell(i)
-            self.cv.create_image(x + self.TW / 2, y + self.TH_ / 2, image=self.thumbs[i], tags=("img",))
-            self.cv.tag_raise("sel")
-        except Exception:       # noqa: BLE001
-            self.thumbs[i] = None
-        self._job = self.after(10, self._render_next)
-
     def _draw_sel(self, scroll=False):
-        if not self.pv_on:
-            return
-        self.cv.delete("sel")
-        for i in range(self.n):
-            self.cv.itemconfigure(f"n{i}", fill=TH.MUTED, font=TH.FONT)
-        for i in self.sel:
-            x, y = self._cell(i)
-            self.cv.create_rectangle(x - 3, y - 3, x + self.TW + 3, y + self.TH_ + 3, outline="#E0452B", width=2, tags=("sel",))
-            cx = x + self.TW / 2
-            self.cv.create_rectangle(cx - 9, y + self.TH_ + 3, cx + 9, y + self.TH_ + 19, fill="#E0452B", outline="", tags=("sel",))
-            self.cv.itemconfigure(f"n{i}", fill="white", font=TH.FONT_B)
-            self.cv.tag_raise(f"n{i}")
-        if scroll and self.sel:
-            rows = max(1, (self.n + self.COLS - 1) // self.COLS)
-            r = self.sel[0] // self.COLS
-            self.cv.yview_moveto(max(0.0, (r - 1) / rows))
+        if self.pv_on:
+            self.pv.set_sel(self.sel, scroll)
 
-    def _click(self, e):
-        x, y = self.cv.canvasx(e.x), self.cv.canvasy(e.y)
-        c = int((x - self.GAP / 2) // (self.TW + self.GAP))
-        r = int((y - self.GAP / 2) // (self.TH_ + 30))
-        if not (0 <= c < self.COLS) or r < 0:
-            return
-        i = r * self.COLS + c
-        if i >= self.n:
-            return
-        ctrl, shift = bool(e.state & 0x4), bool(e.state & 0x1)
-        if self.mode.get() == "multi" and shift:
-            a, b = sorted((self.anchor, i))
-            rng = set(range(a, b + 1))
-            self.sel = sorted(rng | set(self.sel)) if ctrl else sorted(rng)
-        elif self.mode.get() == "multi" and ctrl:
-            self.sel = sorted(set(self.sel) ^ {i}) or [i]
-            self.anchor = i
-        else:
-            self.sel, self.anchor = [i], i
+    def _cell(self, i):
+        return self.pv._cell(i)
+
+    def _click(self, e):                       # (시험용) 미리보기 좌표 클릭
+        i = self.pv.index_at(e.x, e.y)
+        if i is not None:
+            self.pv.pick(i, bool(e.state & 0x4), bool(e.state & 0x1))
+
+    def _grid_pick(self, sel):
+        self.sel = list(sel)
         if self.mode.get() == "multi":
             self.pages.set(format_pages(self.sel))
         else:
-            self.page.set(i + 1)
+            self.page.set(self.sel[0] + 1)
         self._paper()
-        self._draw_sel()
 
     # ------------------------------------------------------------------ 열기 · 닫기
     def _ok(self):
@@ -349,22 +416,8 @@ class PdfOpenDialog(tk.Toplevel):
         self.close()
         self.on_ok(o)
 
-    def _close_doc(self):
-        if self._doc is not None:
-            try:
-                self._doc.close()
-            except Exception:       # noqa: BLE001
-                pass
-            self._doc = None
-
     def close(self):
-        if self._job is not None:
-            try:
-                self.after_cancel(self._job)
-            except Exception:       # noqa: BLE001
-                pass
-            self._job = None
-        self._close_doc()
+        self.pv.stop()
         try:
             self.grab_release()
         except Exception:       # noqa: BLE001

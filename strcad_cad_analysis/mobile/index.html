@@ -73,7 +73,7 @@
   <section id="list">
     <div class="list-head" id="listHead">
       <button class="icon" id="listToggle" title="목록 숨기기">▾</button>
-      <div id="listTabs" class="list-tabs"><button data-t="rec" onclick="setListTab('rec')">조사목록</button><button data-t="sk" onclick="setListTab('sk')">스케치목록</button><button data-t="sched" onclick="setListTab('sched')">일람표</button></div>
+      <div id="listTabs" class="list-tabs"><button data-t="rec" onclick="setListTab('rec')">조사목록</button><button data-t="sk" onclick="setListTab('sk')">스케치목록</button><button data-t="sched" onclick="setListTab('sched')">일람표</button><button data-t="prev" class="hidden" onclick="setListTab('prev')">전차비교</button></div>
       <b id="listTitle" class="hidden">조사 목록</b> <span id="listCount"></span>
       <div id="filters" class="hidden"></div>
       <select id="ltFilter" class="lt-filter"></select>
@@ -138,6 +138,7 @@
 <script src="sketch.js"></script>
 <script src="tree.js"></script>
 <script src="schedview.js"></script>
+<script src="prev.js"></script>
 <script src="newsheet.js"></script>
 <script src="collab.js"></script>
 </body>

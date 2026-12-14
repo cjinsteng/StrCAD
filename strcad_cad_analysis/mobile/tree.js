@@ -396,7 +396,7 @@
     const out = [];
     (S.sheets || []).forEach((sh, i) => {
       const rs = i === S.sheetIdx ? S.recs : q("SELECT rec FROM surveys WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => { try { return JSON.parse(x.rec); } catch (e) { return null; } }).filter(Boolean);
-      for (const r of rs) { SI.set(r, i); out.push(r); allIdx.set(r.uid, r); }
+      for (const r of rs) { if ((r.fields || {}).prev_key) continue; SI.set(r, i); out.push(r); allIdx.set(r.uid, r); }      // 전차비교 기록 빼고
     });
     return out.filter(ownerVisible);
   }
@@ -425,7 +425,7 @@
     if (!S.db || !S.sheet) { tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "조사 파일을 열면 목록이 나옵니다"))); return; }
     const data = build(tab), f = curFilter(tab);
     if (tab === "rec") {
-      const recs = S.recs.filter(ownerVisible);
+      const recs = S.recs.filter(ownerVisible).filter((r) => !(r.fields || {}).prev_key);      // 전차비교 기록은 전차비교 탭에만
       const P = S.purposes[f] || {};
       const all = listScope("rec") === "all";
       if (all) {                                   // 전체 목록 = 모든 도면(층)의 조사 기록을 제원(부재 SECTION · 용도)별로
