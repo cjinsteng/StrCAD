@@ -70,6 +70,9 @@
     return out;
   }
   function recsOf(key, all) { return (all || cmpRecs()).filter((x) => x.r.fields.prev_key === key); }
+  // 상태: 검측 완료 = 초록 · 범위확대 = 빨강 · 아직 = 회색
+  function statusOf(rs) { if (!rs.length) return ""; return rs.some((x) => /확대/.test((x.r.fields || {}).prev_cmp || "")) ? "grow" : "done"; }
+  PV.recColor = (r) => (/확대/.test((r.fields || {}).prev_cmp || "") ? "#dc2626" : "#16a34a");
   PV.countFor = () => { const cs = curStory(), its = data().items || []; const n = its.filter((it) => normSt(it.story) === cs).length; return n || its.length; };
 
   // ---- 외관사진 위치 (어플에서 찍음) — meta prev_marks {uid: {aid, x, y}}
@@ -97,8 +100,9 @@
     const fsel = S.pvFloor || "(전체)";
     const done = items.filter((it) => recsOf(it.key, all).length).length;
     $("#listCount").textContent = `총 ${items.length} / 조사 ${done}`;
-    const grp = (id, title, open) => {
-      const tr = el("tr", { class: "pv-grp" + (open ? " open" : "") }, el("td", { colspan: "4" }, el("b", {}, `${open ? "▾" : "▸"} ${title}`)));
+    const grp = (id, title, open, all) => {
+      const tr = el("tr", { class: "pv-grp" + (open ? " open" : "") }, el("td", { colspan: "4" }, el("b", {}, `${open ? "▾" : "▸"} ${title}`),
+        all ? el("button", { class: "pv-all", onclick: (e) => { e.stopPropagation(); all(); } }, "🖼 전체보기") : ""));
       tr.addEventListener("click", () => { if (st.shut.has(id)) st.shut.delete(id); else st.shut.add(id); PV.render(); });
       tb.append(tr);
     };
@@ -111,7 +115,8 @@
       if (!open) continue;
       for (const it of its) {
         const rs = recsOf(it.key, all), on = st.sel === it.key;
-        const tr = el("tr", { class: "pv-row" + (on ? " sel" : "") + (rs.length ? " done" : "") + (it.pts && it.pts.length ? "" : " nopos") },
+        const stt = statusOf(rs);
+        const tr = el("tr", { class: "pv-row" + (on ? " sel" : "") + (stt ? " " + stt : "") + (it.pts && it.pts.length ? "" : " nopos") },
           el("td", { class: "c-no" }, it.no || "-"), el("td", { class: "c-nm" }, it.member || ""),
           el("td", { class: "c-ct" }, it.content || "", it.ph && it.ph.length ? el("span", { class: "pv-cam" }, " 📷") : ""),
           el("td", { class: "c-ea" }, sizeShort(it)));
@@ -120,18 +125,18 @@
         for (const { r, si } of rs) {
           const sh = (S.sheets || [])[si], fl = r.fields || {};
           const sub = el("tr", { class: "pv-sub" }, el("td", { class: "c-no" }, "↳"), el("td", { class: "c-nm" }, r.label || ""),
-            el("td", { class: "c-ct" }, el("b", { class: "pv-tag" }, fl.prev_cmp || "비교 안함"), ` ${[fl.cmem, fl.cx_b && fl.cx_d ? fl.cx_b + "×" + fl.cx_d : ""].filter(Boolean).join(" ")}`),
+            el("td", { class: "c-ct" }, el("b", { class: "pv-tag" + (/확대/.test(fl.prev_cmp || "") ? " grow" : "") }, fl.prev_cmp || "비교 안함"), ` ${[fl.cmem, fl.cx_b && fl.cx_d ? fl.cx_b + "×" + fl.cx_d : ""].filter(Boolean).join(" ")}`),
             el("td", { class: "c-ea" }, sh ? sheetLabel(sh.name) : ""));
           sub.addEventListener("click", () => openRec(r, si));
           tb.append(sub);
         }
-        if (st.menu === it.key) tb.append(menuRow(() => showItemPhoto(it), () => placeItem(it)));
+        if (st.menu === it.key) tb.append(menuRow("📋 정보보기", () => infoItem(it), () => placeMenu(it)));
       }
     }
     const phs = (d.photos || []).filter((p) => p.no == null);
     if (phs.length && (fsel === "(전체)" || fsel === "외관사진")) {
       const open = !st.shut.has("P");
-      grp("P", `외관사진 (총 ${phs.length})`, open);
+      grp("P", `외관사진 (총 ${phs.length})`, open, () => gallery(phs));
       if (open) {
         const mk = marks();
         for (const p of phs) {
@@ -142,15 +147,15 @@
           rowGestures(tr, () => { st.sel = on ? null : p.uid; st.menu = null; if (!on && m) PV.focusMark(p.uid); else { PV.render(); draw(); } },
             () => { st.sel = p.uid; st.menu = p.uid; PV.render(); draw(); });
           tb.append(tr);
-          if (st.menu === p.uid) tb.append(menuRow(() => showPhotoCard(p), () => placePhoto(p)));
+          if (st.menu === p.uid) tb.append(menuRow("🖼 사진보기", () => showPhotoCard(p, phs), () => placePhoto(p)));
         }
       }
     }
   };
-  function menuRow(onPhoto, onPlace) {
+  function menuRow(lab1, onInfo, onPlace) {
     return el("tr", { class: "sk-rowmenu" }, el("td", { colspan: "4" },
-      el("button", { class: "b edit", onclick: (e) => { e.stopPropagation(); onPhoto(); } }, "🖼 사진보기"),
-      el("button", { class: "b ok", onclick: (e) => { e.stopPropagation(); st.menu = null; onPlace(); } }, "📍 위치 찍기"),
+      el("button", { class: "b edit pv-info", onclick: (e) => { e.stopPropagation(); st.menu = null; onInfo(); } }, lab1),
+      el("button", { class: "b ok", onclick: (e) => { e.stopPropagation(); st.menu = null; onPlace(); } }, "📍 위치지정"),
       el("button", { class: "b gray", onclick: (e) => { e.stopPropagation(); st.menu = null; PV.render(); } }, "닫기")));
   }
   function openRec(r, si) {
@@ -196,8 +201,12 @@
     const mk = marks();
     for (const p of d.photos || []) {
       const m = mk[p.uid]; if (!m || m.aid !== aid) continue;
-      const [sx, sy] = w2s(...P(m.x, m.y)), on = st.sel === p.uid;
-      c.fillStyle = on ? "#2563eb" : "#0f766e"; c.beginPath(); c.arc(sx, sy, on ? 11 : 9, 0, 7); c.fill();
+      const [px, py] = w2s(...P(m.x, m.y)), on = st.sel === p.uid;
+      const [sx, sy] = m.bx != null ? w2s(...P(m.bx, m.by)) : [px, py];
+      const col = on ? "#2563eb" : "#0f766e";
+      if (m.bx != null) { c.strokeStyle = col; c.lineWidth = 1.6; c.beginPath(); c.moveTo(px, py); c.lineTo(sx, sy); c.stroke();
+        c.fillStyle = col; c.beginPath(); c.arc(px, py, 3.5, 0, 7); c.fill(); }
+      c.fillStyle = col; c.beginPath(); c.arc(sx, sy, on ? 12 : 10, 0, 7); c.fill();
       c.font = "11px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillStyle = "#fff"; c.fillText("📷", sx, sy + 1);
       c.textAlign = "start"; c.textBaseline = "alphabetic";
     }
@@ -205,41 +214,133 @@
   };
 
   // ---- 사진 보기
-  function showPhotoCard(p) {
+  // 사진 보기 — 좌우로 넘기면 이전/다음 사진 · [외관사진 전체보기] [위치지정] [닫기]
+  function showPhotoCard(p, list) {
     if (!p) { toast("사진없음"); return; }
-    const u = phURL(p.uid);
+    list = list && list.length ? list : [p];
+    let i = Math.max(0, list.findIndex((x) => x.uid === p.uid));
     overlay((b, close) => {
-      b.append(u ? el("img", { src: u, class: "pv-big", onclick: () => zoomPhoto(u) }) : el("div", { class: "pv-none big" }, "사진없음"),
-        el("table", { class: "pv-cap" }, el("tr", {}, el("th", {}, p.no != null ? `No.${p.no}` : "위 치"), el("td", {}, p.loc || "")),
-          el("tr", {}, el("th", {}, "내 용"), el("td", {}, p.content || ""))),
+      const paint = () => {
+        const q2 = list[i], u = phURL(q2.uid);
+        b.innerHTML = "";
+        const img = u ? el("img", { src: u, class: "pv-big", draggable: "false", onclick: () => { if (!moved) zoomPhoto(u); } }) : el("div", { class: "pv-none big" }, "사진없음");
+        const box = el("div", { class: "pv-swipe" }, img,
+          list.length > 1 ? el("button", { class: "pv-nav l", onclick: () => go(-1) }, "‹") : "",
+          list.length > 1 ? el("button", { class: "pv-nav r", onclick: () => go(1) }, "›") : "",
+          list.length > 1 ? el("div", { class: "pv-cnt" }, `${i + 1} / ${list.length}`) : "");
+        let x0 = null, moved = false;
+        box.addEventListener("pointerdown", (e) => { x0 = e.clientX; moved = false; });
+        box.addEventListener("pointermove", (e) => { if (x0 != null && Math.abs(e.clientX - x0) > 12) moved = true; });
+        box.addEventListener("pointerup", (e) => { if (x0 == null) return; const dx = e.clientX - x0; x0 = null; if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1); });
+        box.addEventListener("pointercancel", () => { x0 = null; });
+        const mk = marks()[q2.uid];
+        b.append(box,
+          el("table", { class: "pv-cap" }, el("tr", {}, el("th", {}, q2.no != null ? `No.${q2.no}` : "위 치"), el("td", {}, q2.loc || "")),
+            el("tr", {}, el("th", {}, "내 용"), el("td", {}, q2.content || ""))),
+          el("div", { class: "btns" },
+            q2.no == null ? el("button", { class: "b edit", onclick: () => { close(); gallery(outerPhotos()); } }, "외관사진\n전체보기") : "",
+            el("span", { class: "sp" }),
+            el("button", { class: "b ok", onclick: () => { document.querySelectorAll(".ov2").forEach((o) => o.remove()); placePhoto(q2); } }, mk ? "📍 위치 다시" : "📍 위치지정"),
+            el("button", { class: "b gray", onclick: close }, "닫기")));
+      };
+      const go = (d) => { i = (i + d + list.length) % list.length; paint(); };
+      paint();
+    });
+  }
+  function outerPhotos() { return (data().photos || []).filter((p) => p.no == null); }
+  // 외관사진 전체보기 — 미리보기처럼 목록 (누르면 크게 · 좌우로 넘기기)
+  function gallery(list) {
+    list = list || outerPhotos();
+    if (!list.length) { toast("외관사진 없음"); return; }
+    overlay((b, close) => {
+      const mk = marks();
+      b.append(el("h3", {}, `외관사진 전체보기 (${list.length}장)`),
+        el("div", { class: "pv-gal" }, list.map((p, k) => { const u = phURL(p.uid);
+          return el("button", { class: "pv-gi" + (mk[p.uid] ? " done" : ""), onclick: () => showPhotoCard(p, list) },
+            u ? el("img", { src: u, loading: "lazy" }) : el("div", { class: "pv-none" }, "사진없음"),
+            el("small", {}, `${k + 1}. ${p.content || p.loc || ""}`), mk[p.uid] ? el("i", {}, "📍") : ""); })),
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
     });
   }
+  PV.gallery = gallery;
   function zoomPhoto(u) { overlay((b, close) => b.append(el("img", { src: u, style: "width:100%;border-radius:8px", onclick: close }), el("button", { class: "bigbtn ghost", onclick: close }, "닫기"))); }
   function showItemPhoto(it) {
     const p = (it.ph || []).map(photoOf).find(Boolean);
     if (!p) { toast(`${it.story} ${it.no}번 — 전차 사진 없음`); return; }
-    showPhotoCard(p);
+    showPhotoCard(p, (it.ph || []).map(photoOf).filter(Boolean));
   }
   PV.showPhotoCard = showPhotoCard;
 
-  // ---- 위치 찍기
-  function placeItem(it) {
+  // ---- 정보보기 · 위치지정 (현재위치 / 위치변경)
+  function ptOf(it) { const pts = it.pts || []; return pts.find((p) => p[4] === curAid()) || pts[0] || null; }
+  function onSheetOf(aid, fn) {                  // 그 도면으로 가서 fn
+    if (aid == null || aid === curAid()) { fn(); return; }
+    const i = idxOfAid(aid); if (i < 0) { fn(); return; }
+    loadSheet(i); S.listTab = "prev"; renderList(); setTimeout(fn, 80);
+  }
+  function recAt(it) { const rs = recsOf(it.key); return rs[0] || null; }
+  function openExisting(x) {
+    const go = () => { const r = S.recs.find((y) => y.uid === x.r.uid); if (r) { S.listTab = "prev"; showRec(r.uid, true); } };
+    if (x.si >= 0 && x.si !== S.sheetIdx) { loadSheet(x.si); S.listTab = "prev"; setTimeout(go, 80); } else go();
+  }
+  function atRecog(it) {                         // 인식된 위치 → 검측점 자리 (점 + 번호 동그라미 쪽 지시선)
+    const p = ptOf(it); if (!p) return null;
+    const a = P(p[0], p[1]); let bb = P(p[2], p[3]);
+    if (Math.hypot(bb[0] - a[0], bb[1] - a[1]) < 1) bb = [a[0] + 26 / S.view.s, a[1] + 30 / S.view.s];
+    return Object.assign({}, locate(a[0], a[1]), { lead: { bub: bb, mark: "dot" } });
+  }
+  function infoItem(it) {                        // 정보보기 = 입력창 (저장 = 검측 완료)
+    const x = recAt(it);
+    if (x) { openExisting(x); return; }
+    const p = ptOf(it);
+    onSheetOf(p ? p[4] : null, () => { if (p) { center(p[0], p[1]); draw(); } crackAdd(atRecog(it), { prev: it }); });
+  }
+  function placeMenu(it) {
+    overlay((b, close) => {
+      const x = recAt(it), p = ptOf(it);
+      b.append(el("h3", {}, `${it.story} ${it.no}번 — 위치지정`),
+        el("p", { class: "small" }, x ? `${x.r.label} 의 위치를 바꿉니다.` : "위치를 정하면 바로 입력창이 열립니다 (저장 = 검측 완료)."),
+        el("div", { class: "pv-place" },
+          el("button", { class: "bigbtn" + (p ? "" : " dis"), onclick: () => { if (!p) { toast("인식된 위치가 없습니다 — 위치변경으로 찍으세요"); return; } close(); placeRecog(it, x); } },
+            el("b", {}, "📍 현재위치"), el("small", {}, "지금 인식된 위치에")),
+          el("button", { class: "bigbtn ghost", onclick: () => { close(); placeDrag(it, x); } }, el("b", {}, "✋ 위치변경"), el("small", {}, "도면에서 끌어서"))),
+        el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
+    });
+  }
+  function placeRecog(it, x) {
+    const p = ptOf(it);
+    onSheetOf(p[4], () => {
+      center(p[0], p[1]);
+      if (!x) { crackAdd(atRecog(it), { prev: it }); draw(); return; }
+      const r = S.recs.find((y) => y.uid === x.r.uid);
+      if (!r) { toast(`${x.r.label} 은 다른 도면에 있습니다 — 위치변경을 쓰세요`); return; }
+      if (!guardEdit()) return;
+      const a = atRecog(it), [ax, ay] = A(...a.p);
+      r.x = ax; r.y = ay; r.member = a.m ? a.m.i : r.member; applyLead(r, a.lead); r.updated = nowIso(); saveRec(r);
+      st.sel = it.key; renderList(); draw(); toast(`${r.label} — 인식된 위치로 옮겼습니다`);
+    });
+  }
+  function placeDrag(it, x) {
+    if (x) {
+      const go = () => { const r = S.recs.find((y) => y.uid === x.r.uid); if (r) startPlacing(r); };
+      if (x.si >= 0 && x.si !== S.sheetIdx) { loadSheet(x.si); S.listTab = "prev"; setTimeout(go, 80); } else go();
+      return;
+    }
     if (S.mode !== "point" && typeof setMode === "function") { setMode("point"); S.listTab = "prev"; }
     S.pvPlace = { item: it }; renderList(); draw();
-    hint(`${it.story} ${it.no}번(${it.content}) — 지금 상태를 조사할 위치를 누르세요 (끌면 번호 위치)`);
+    hint(`${it.story} ${it.no}번(${it.content}) — 도면에서 누른 채 끌어서 위치를 정하세요`);
   }
   function placePhoto(p) {
     if (S.mode !== "point" && typeof setMode === "function") { setMode("point"); S.listTab = "prev"; }
     S.pvPlace = { photo: p }; renderList(); draw();
-    hint(`외관사진 '${p.content || p.loc}' — 찍은 위치를 누르세요`);
+    hint(`외관사진 '${p.content || p.loc}' — 찍은 자리를 누른 채 끌어서 사진 표시 위치에 놓으세요`);
   }
   PV.placeAt = function (a, b) {
     const pl = S.pvPlace; S.pvPlace = null; hint("");
     if (!pl) return false;
     if (pl.photo) {
-      const mk = marks(), [x, y] = A(a[0], a[1]);
-      mk[pl.photo.uid] = { aid: curAid(), x: +x.toFixed(1), y: +y.toFixed(1) };
+      const mk = marks(), [x, y] = A(a[0], a[1]), bb = b ? A(b[0], b[1]) : null;
+      mk[pl.photo.uid] = Object.assign({ aid: curAid(), x: +x.toFixed(1), y: +y.toFixed(1) }, bb ? { bx: +bb[0].toFixed(1), by: +bb[1].toFixed(1) } : {});
       saveMeta("prev_marks", JSON.stringify(mk)); st.sel = pl.photo.uid; renderList(); draw();
       toast(`외관사진 위치 저장 — ${pl.photo.content || pl.photo.loc}`); return true;
     }

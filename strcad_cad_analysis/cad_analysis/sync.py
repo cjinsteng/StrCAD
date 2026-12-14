@@ -388,7 +388,7 @@ def apply_prev_marks(project, meta, log=print):
     for ph in pr.get("photos", []):
         m = mk.get(ph.get("uid"))
         if m and m.get("x") is not None:
-            ph["pos"] = [m["x"], m["y"], m.get("aid")]
+            ph["pos"] = [m["x"], m["y"], m.get("aid")] + ([m["bx"], m["by"]] if m.get("bx") is not None else [])
             n += 1
     for it in pr.get("items", []):
         m = mk.get(it.get("key"))
@@ -429,7 +429,8 @@ def _prev_export(con, pinfo, meta):
            "items": [{k: it.get(k) for k in PREV_KEYS if it.get(k) not in (None, "", [])} for it in pr.get("items", [])],
            "photos": photos}
     meta["prev_report"] = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
-    mk = {ph["uid"]: {"aid": ph["pos"][2], "x": ph["pos"][0], "y": ph["pos"][1]}
+    mk = {ph["uid"]: dict({"aid": ph["pos"][2], "x": ph["pos"][0], "y": ph["pos"][1]},
+                          **({"bx": ph["pos"][3], "by": ph["pos"][4]} if len(ph["pos"]) >= 5 else {}))
           for ph in pr.get("photos", []) if ph.get("pos") and len(ph["pos"]) >= 3}
     if mk:                                  # 휴대폰에서 찍은 외관사진 위치 → 다시 휴대폰으로
         meta["prev_marks"] = json.dumps(mk, separators=(",", ":"))

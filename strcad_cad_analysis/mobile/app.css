@@ -762,7 +762,11 @@ td.small { font-size: 11px; color: #475569; }
 #lt-b tr.pv-grp.open td { background: #fff7ed; }
 #lt-b tr.pv-row td { padding: 7px 6px; }
 #lt-b tr.pv-row.sel td { background: #dbeafe; }
+#lt-b tr.pv-row.done td { background: #dcfce7; }
 #lt-b tr.pv-row.done td.c-no { color: #15803d; font-weight: 700; }
+#lt-b tr.pv-row.grow td { background: #fee2e2; }
+#lt-b tr.pv-row.grow td.c-no { color: #b91c1c; font-weight: 700; }
+#lt-b tr.pv-row.sel td { box-shadow: inset 0 0 0 9999px rgba(37,99,235,.12); }
 #lt-b tr.pv-row.nopos td { color: #94a3b8; }
 #lt-b tr.pv-sub td { background: #f0fdf4; font-size: 12px; padding: 4px 6px; color: #166534; }
 #lt-b tr.pv-photo td.c-no { color: #0f766e; font-weight: 700; }
@@ -789,7 +793,7 @@ td.small { font-size: 11px; color: #475569; }
 .pv-cb.add { background: #fff; color: #1e3a8a; border: 1px solid #94a3b8; }
 .pv-cb.dim { opacity: .6; }
 .pv-phrow { display: grid; grid-template-columns: auto 1fr auto 1fr auto; gap: 6px; align-items: center; margin: 10px 0; padding: 6px; background: #f8fafc; border-radius: 8px; }
-.pv-old img, .pv-cur img { width: 100%; max-height: 120px; object-fit: cover; border-radius: 6px; display: block; }
+.pv-old img, .pv-cur img { width: 100%; max-height: 150px; object-fit: contain; background: #e2e8f0; border-radius: 6px; display: block; }
 .pv-old small { color: var(--muted); font-size: 11px; }
 .pv-cur { display: flex; flex-direction: column; gap: 4px; }
 .pv-cur .ph { position: relative; }
@@ -798,3 +802,35 @@ td.small { font-size: 11px; color: #475569; }
 .pv-shot { white-space: pre-line; border: 0; background: #334e86; color: #fff; border-radius: 10px; padding: 10px 10px; font-weight: 700; line-height: 1.2; }
 .pv-alb { border: 1px solid #94a3b8; background: #fff; color: #1e3a8a; border-radius: 8px; padding: 6px 4px; font-size: 11px; }
 .pv-cap th { color: #1e293b; }
+
+#lt-b tr.pv-grp td { position: relative; }
+.pv-all { float: right; border: 1px solid #94a3b8; background: #fff; color: #1e3a8a; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
+.pv-swipe { position: relative; touch-action: pan-y; user-select: none; }
+.pv-swipe .pv-big { -webkit-user-drag: none; max-height: 60vh; object-fit: contain; background: #0f172a; }
+.pv-nav { position: absolute; top: 50%; transform: translateY(-50%); border: 0; background: rgba(15,23,42,.55); color: #fff; font-size: 26px; width: 38px; height: 56px; border-radius: 8px; }
+.pv-nav.l { left: 4px; } .pv-nav.r { right: 4px; }
+.pv-cnt { position: absolute; right: 8px; bottom: 8px; background: rgba(15,23,42,.6); color: #fff; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
+.btns .b.edit { white-space: pre-line; line-height: 1.15; }
+.pv-gal { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; max-height: 66vh; overflow: auto; padding: 2px; }
+.pv-gi { position: relative; border: 2px solid #e2e8f0; background: #fff; border-radius: 8px; padding: 3px; display: flex; flex-direction: column; gap: 3px; text-align: left; }
+.pv-gi img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 5px; display: block; }
+.pv-gi small { font-size: 11px; color: #334155; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.pv-gi.done { border-color: #16a34a; }
+.pv-gi i { position: absolute; right: 6px; top: 6px; font-style: normal; }
+.pv-place { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.pv-place .bigbtn { display: flex; flex-direction: column; align-items: center; gap: 2px; margin: 0; }
+.pv-place .bigbtn small { font-weight: 400; font-size: 12px; opacity: .85; }
+.pv-place .bigbtn.dis { opacity: .45; }
+/* 목록 크기 손잡이 (잠금 해제) */
+#listGrip { display: flex; align-items: center; justify-content: center; gap: 10px; background: #fff7ed; border: 1px dashed var(--orange); touch-action: none; cursor: ns-resize; z-index: 5; }
+#listGrip.grip-bottom { height: 22px; }
+#listGrip .gl { width: 56px; height: 5px; border-radius: 3px; background: var(--orange); }
+#listGrip.grip-left, #listGrip.grip-right { position: absolute; top: 0; bottom: 0; width: 18px; flex-direction: column; cursor: ew-resize; }
+#listGrip.grip-left { right: -9px; } #listGrip.grip-right { left: -9px; }
+#listGrip.grip-left .gl, #listGrip.grip-right .gl { width: 5px; height: 56px; }
+#listGrip .glock { border: 1px solid var(--orange); background: #fff; color: var(--orange-d); border-radius: 6px; font-size: 11px; padding: 1px 6px; }
+#listGrip.grip-left .glock, #listGrip.grip-right .glock { writing-mode: vertical-rl; padding: 4px 1px; }
+#list.dock-left, #list.dock-right { position: relative; }
+.bigbtn.lock-btn { background: var(--navy); color: #fff; }
+.bigbtn.lock-btn.off { background: var(--orange); }
+.pv-tag.grow { background: #dc2626; }

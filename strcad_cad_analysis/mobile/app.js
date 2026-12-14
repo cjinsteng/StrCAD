@@ -741,7 +741,7 @@ function draw() {
     ctx.stroke(); }
   if (window.SK) SK.draw();
   // survey bubbles
-  for (const rec of S.recs) if (purposeVisible(rec.purpose) && ownerVisible(rec) && isPlaced(cur && rec.uid === cur.uid ? (S.edit || rec) : rec)) drawRec(rec, cur && rec.uid === cur.uid ? (S.edit || rec) : rec, cur && rec.uid === cur.uid);
+  for (const rec of S.recs) if (recVisible(rec) && ownerVisible(rec) && isPlaced(cur && rec.uid === cur.uid ? (S.edit || rec) : rec)) drawRec(rec, cur && rec.uid === cur.uid ? (S.edit || rec) : rec, cur && rec.uid === cur.uid);
   drawLeadDraft();
   if (S.areaDraft) { const [x0, y0, x1, y1] = S.areaDraft, a = w2s(Math.min(x0, x1), Math.max(y0, y1)), b = w2s(Math.max(x0, x1), Math.min(y0, y1));
     ctx.save(); ctx.strokeStyle = purposeColor(S.purpose); ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
@@ -779,7 +779,7 @@ function drawLeadDraft() {
 function drawRec(_r, rec, hl) {
   const sel = S.edit || S.sel;
   if (!hl && sel && rec.label && sel.label === rec.label && String(sel.owner || "") === String(rec.owner || "")) hl = "sib";
-  const col = purposeColor(rec.purpose), g = geom(rec);
+  const col = window.PV && PV.isPrev(rec) ? PV.recColor(rec) : purposeColor(rec.purpose), g = geom(rec);     // 전차검토: 초록(검측) · 빨강(범위확대)
   let px, py;
   ctx.strokeStyle = col; ctx.fillStyle = col;
   const [bx, by] = w2s(...bubble(rec)), R = hl ? 15 : 13;
@@ -953,7 +953,7 @@ cv.addEventListener("wheel", (e) => { e.preventDefault(); const k = e.deltaY < 0
 function bubbleHit(x, y) {
   for (let i = S.recs.length - 1; i >= 0; i--) {
     const r = S.edit && S.edit.uid === S.recs[i].uid ? S.edit : S.recs[i];
-    if (!purposeVisible(r.purpose) || !ownerVisible(r) || !isPlaced(r)) continue;
+    if (!recVisible(r) || !ownerVisible(r) || !isPlaced(r)) continue;
     const [bx, by] = bubble(r);
     if (Math.hypot(x - bx, y - by) * S.view.s <= 18) return S.recs[i];
   }
@@ -1328,6 +1328,8 @@ function newAreaRec(d, poly) {
 // ---- 용도별 도면 표시 (부재검측 / 균열검토 / 하중조사 … 따로 또는 같이)
 function hiddenPurposes() { try { return new Set(JSON.parse(localStorage.getItem("hidePurposes") || "[]")); } catch (e) { return new Set(); } }
 function purposeVisible(p) { return !hiddenPurposes().has(p); }
+const PREV_LAYER = "전차검토";                      // 전차비교 기록(ORB1 …) — 균열검토와 따로 켬/끔
+function recVisible(r) { return purposeVisible(window.PV && PV.isPrev(r) ? PREV_LAYER : r.purpose); }
 // ---- 검토자별 보기 켬/끔 (👤 버튼)
 function ownerKey(o) { return o.owner ? "@" + o.owner : "~" + (o.inspector || ""); }
 let _hidOwn = null;
@@ -1371,9 +1373,12 @@ function showLayers() {
     const hid = hiddenPurposes();
     const render = () => {
       box.innerHTML = "";
-      for (const p of Object.keys(S.purposes)) {
-        const on = !hid.has(p), n = S.recs.filter((r) => r.purpose === p).length;
-        box.append(el("button", { class: "lay" + (on ? " on" : ""), style: `--c:${purposeColor(p)}`, onclick: () => {
+      const isPv = (r) => window.PV && PV.isPrev(r);
+      const keys = Object.keys(S.purposes);
+      if (S.recs.some(isPv) || (window.PV && PV.has())) keys.splice(keys.indexOf("균열검토") + 1 || keys.length, 0, PREV_LAYER);
+      for (const p of keys) {
+        const on = !hid.has(p), n = p === PREV_LAYER ? S.recs.filter(isPv).length : S.recs.filter((r) => r.purpose === p && !isPv(r)).length;
+        box.append(el("button", { class: "lay" + (on ? " on" : ""), style: `--c:${p === PREV_LAYER ? "#16a34a" : purposeColor(p)}`, onclick: () => {
           on ? hid.add(p) : hid.delete(p); try { localStorage.setItem("hidePurposes", JSON.stringify([...hid])); } catch (e) { /* ignore */ }
           render(); draw(); } }, el("i"), `${p}`, el("small", {}, `${n}건`)));
       }
@@ -2517,6 +2522,7 @@ function applyDock(d) {
   const L = $("#list");
   if (d === "bottom") { $("#app").append(L); } else { $("#main").append(L); }
   L.classList.remove("dock-bottom", "dock-left", "dock-right"); L.classList.add("dock-" + d);
+  if (typeof applyListSize === "function") applyListSize();
   toggleIcon(); renderList(); setTimeout(resize, 0);
 }
 function setDock(d) { try { localStorage.setItem("listDock", d); } catch (e) { /* ignore */ } $("#list").classList.remove("collapsed", "auto"); applyDock(d); }
@@ -2527,8 +2533,49 @@ $("#listDock").onclick = () => sheet((b) => {
     el("div", { class: "dock-pick" }, Object.entries(DOCKS).map(([k, t]) => el("button", { class: "dock-opt" + (k === cur ? " on" : ""),
       onclick: () => { $("#modal").classList.remove("show"); setDock(k); } }, el("i", { class: "dk dk-" + k }), t))),
     el("p", { class: "small" }, "태블릿은 옆에 두면 도면과 목록을 같이 보기 편합니다."),
+    el("button", { class: "bigbtn lock-btn" + (listLocked() ? "" : " off"), onclick: () => { $("#modal").classList.remove("show"); setListLock(!listLocked()); } },
+      listLocked() ? "🔓 목록 크기 잠금 해제 — 끌어서 늘리기 · 줄이기" : "🔒 목록 크기 잠그기"),
+    listSize() ? el("button", { class: "bigbtn ghost", onclick: () => { $("#modal").classList.remove("show"); setListSize(null); } }, "↺ 목록 크기 처음대로") : "",
     el("button", { class: "bigbtn ghost", onclick: () => $("#modal").classList.remove("show") }, "닫기"));
 });
+// ---- 목록 크기: 잠금 해제하면 목록 가장자리 손잡이를 끌어서 늘리기 · 줄이기 (아래 = 높이, 옆 = 너비) — 기기마다 기억
+function listLocked() { try { return localStorage.getItem("listLock") !== "0"; } catch (e) { return true; } }
+function listSize() { try { return +localStorage.getItem("listSize_" + (listDock() === "bottom" ? "h" : "w")) || 0; } catch (e) { return 0; } }
+function setListSize(v) { try { const k = "listSize_" + (listDock() === "bottom" ? "h" : "w"); if (v) localStorage.setItem(k, String(Math.round(v))); else localStorage.removeItem(k); } catch (e) { /* ignore */ } applyListSize(); }
+function applyListSize() {
+  const L = $("#list"), B = $("#listBody"), d = listDock(), v = listSize();
+  L.style.width = ""; B.style.height = ""; B.style.maxHeight = "";
+  if (v && d === "bottom") { B.style.height = v + "px"; B.style.maxHeight = v + "px"; }
+  else if (v) L.style.width = v + "px";
+  let g = $("#listGrip");
+  if (listLocked()) { if (g) g.remove(); }
+  else {
+    if (!g) {
+      g = el("div", { id: "listGrip", title: "끌어서 목록 크기 조절" }, el("span", { class: "gl" }), el("button", { class: "glock", onclick: (e) => { e.stopPropagation(); setListLock(true); } }, "🔒 잠금"));
+      g.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".glock")) return;
+        e.preventDefault(); const dk = listDock(), r0 = (dk === "bottom" ? B : L).getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+        const mv = (ev) => {
+          let v2;
+          if (dk === "bottom") v2 = r0.height - (ev.clientY - y0);
+          else if (dk === "left") v2 = r0.width + (ev.clientX - x0);
+          else v2 = r0.width - (ev.clientX - x0);
+          const max = dk === "bottom" ? window.innerHeight * 0.8 : window.innerWidth * 0.85;
+          setListSize(Math.max(dk === "bottom" ? 60 : 160, Math.min(max, v2))); resize();
+        };
+        const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); setTimeout(resize, 0); };
+        window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+      });
+    }
+    L.prepend(g); g.className = "grip-" + d;
+  }
+}
+function setListLock(lock) {
+  try { localStorage.setItem("listLock", lock ? "1" : "0"); } catch (e) { /* ignore */ }
+  if (!lock) $("#list").classList.remove("collapsed", "auto");
+  applyListSize(); setTimeout(resize, 0);
+  toast(lock ? "목록 크기 잠금" : "목록 가장자리의 손잡이를 끌어서 크기를 바꾸세요");
+}
 applyDock(listDock());
 
 function addPurpose() {
