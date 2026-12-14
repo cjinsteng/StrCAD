@@ -27,7 +27,8 @@ jobs:
         working-directory: strcad_cad_analysis/android-app/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          # Maven Central 이 가끔 429(요청 많음)로 막음 → 잠시 쉬고 두 번 더
+          ./gradlew assembleDebug --no-daemon || (sleep 60 && ./gradlew assembleDebug --no-daemon) || (sleep 120 && ./gradlew assembleDebug --no-daemon)
       - name: Rename
         run: cp strcad_cad_analysis/android-app/android/app/build/outputs/apk/debug/app-debug.apk StrCAD_survey.apk
       - uses: actions/upload-artifact@v4
