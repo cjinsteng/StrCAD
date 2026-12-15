@@ -52,7 +52,8 @@ CATALOG = [
              "open": "basic_design.steel.section_list:open_section_list"},
         ]},
         {"id": "beam_col", "title": "철골보 / 기둥", "sub": "휨 · 전단 · 압축 · 조합력", "modes": [
-            {"id": "lite", "title": "Lite", "sub": "철골보 · 기둥 단면 검토"},
+            {"id": "lite", "title": "Lite", "sub": "H형강 · 각형강관 · 원형강관 · ㄷ · ㄱ\n압축 · 휨 · 전단 · 조합력 검토",
+             "open": "basic_design.steel.beam_column:open_beam_column"},
         ]},
         {"id": "comp_exposed", "title": "노출형 합성보", "sub": "데크 · 스터드 합성보", "modes": [
             {"id": "lite", "title": "Lite", "sub": "노출형 합성보 설계"},

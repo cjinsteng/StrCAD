@@ -250,31 +250,79 @@ def _entry(fam, name, dims, pr, extra=None, cls=None):
     return e
 
 
+def h_torsion(H, B, t1, t2, r):
+    """압연 H형강 비틀림상수 (필릿 포함, El Darwish–Johnston 식)"""
+    j1 = B * t2 ** 3 * (1 / 3.0 - 0.21 * t2 / B * (1 - t2 ** 4 / (12 * B ** 4)))
+    j2 = (H - 2 * t2) * t1 ** 3 / 3.0
+    alpha = min(t1, t2) / max(t1, t2) * (0.15 + 0.1 * r / t2)
+    dd = ((t2 + r) ** 2 + t1 * (r + t1 / 4)) / (2 * r + t2)
+    return 2 * j1 + j2 + 2 * alpha * dd ** 4
+
+
+def h_entry(H, B, t1, t2, r, cls=None):
+    pr = props_of([(p, 1) for p in h_outline(H, B, t1, t2, r)], (-B / 2, B / 2, -H / 2, H / 2))
+    j = h_torsion(H, B, t1, t2, r)
+    cw = pr["Iy"] * (H - t2) ** 2 / 4.0
+    return _entry("H", f"H-{_fmt(H)}×{_fmt(B)}×{_fmt(t1)}×{_fmt(t2)}", {"H": H, "B": B, "t1": t1, "t2": t2, "r": r},
+                  pr, {"J": j / 1e4, "Cw": cw / 1e6, "bt": B / 2 / t2, "htw": (H - 2 * t2 - 2 * r) / t1}, cls)
+
+
 def build_h():
-    out = []
-    for cls, lst in (("HW", H_HW), ("HM", H_HM), ("HN", H_HN)):
-        for H, B, t1, t2, r in lst:
-            pr = props_of([(p, 1) for p in h_outline(H, B, t1, t2, r)], (-B / 2, B / 2, -H / 2, H / 2))
-            j = (2 * B * t2 ** 3 + (H - 2 * t2) * t1 ** 3) / 3.0
-            cw = pr["Iy"] * (H - t2) ** 2 / 4.0
-            out.append(_entry("H", f"H-{_fmt(H)}×{_fmt(B)}×{_fmt(t1)}×{_fmt(t2)}",
-                              {"H": H, "B": B, "t1": t1, "t2": t2, "r": r}, pr,
-                              {"J": j / 1e4, "Cw": cw / 1e6, "bt": B / 2 / t2, "htw": (H - 2 * t2 - 2 * r) / t1},
-                              cls))
-    return out
+    return [h_entry(*d, cls=cls) for cls, lst in (("HW", H_HW), ("HM", H_HM), ("HN", H_HN)) for d in lst]
+
+
+def pipe_entry(D, t):
+    d = D - 2 * t
+    a = math.pi / 4 * (D ** 2 - d ** 2)
+    i = math.pi / 64 * (D ** 4 - d ** 4)
+    pr = {"A": a, "Ix": i, "Iy": i, "Zx": i / (D / 2), "Zy": i / (D / 2), "Zpx": (D ** 3 - d ** 3) / 6,
+          "Zpy": (D ** 3 - d ** 3) / 6, "rx": math.sqrt(i / a), "ry": math.sqrt(i / a)}
+    return _entry("PIPE", f"P-{_fmt(D)}×{_fmt(t)}", {"D": D, "t": t}, pr, {"J": 2 * i / 1e4, "Dt": D / t})
+
+
+def box_entry(H, B, t):
+    ro, ri = 2 * t, t
+    pr = props_of([(rrect(H, B, ro), 1), (rrect(H - 2 * t, B - 2 * t, ri), -1)], (-B / 2, B / 2, -H / 2, H / 2))
+    am = (H - t) * (B - t)
+    j = 4 * am ** 2 * t / (2 * ((H - t) + (B - t)))
+    return _entry("BOX", f"□-{_fmt(H)}×{_fmt(B)}×{_fmt(t)}", {"H": H, "B": B, "t": t, "r": ro}, pr,
+                  {"J": j / 1e4, "bt": (max(H, B) - 3 * t) / t})
+
+
+def channel_entry(H, B, t1, t2, r):
+    pr = props_of([(p, 1) for p in channel_outline(H, B, t1, t2, r)], (0, B, -H / 2, H / 2))
+    return _entry("C", f"C-{_fmt(H)}×{_fmt(B)}×{_fmt(t1)}×{_fmt(t2)}", {"H": H, "B": B, "t1": t1, "t2": t2, "r": r},
+                  pr, {"Cy": pr["cx"] / 10})
+
+
+def angle_entry(A, B, t, r):
+    pr = props_of([(p, 1) for p in angle_outline(A, B, t, r)], (0, B, 0, A))
+    return _entry("L", f"L-{_fmt(A)}×{_fmt(B)}×{_fmt(t)}", {"A": A, "B": B, "t": t, "r": r}, pr,
+                  {"Cx": pr["cx"] / 10, "Cy": pr["cy"] / 10, "rv": pr["rv"] / 10, "eq": A == B})
+
+
+def make(fam, dims):
+    """사용자 치수 → 단면 (dims: 종류별 키)"""
+    d = dims
+    if fam == "H":
+        return h_entry(d["H"], d["B"], d["t1"], d["t2"], d["r"])
+    if fam == "BOX":
+        return box_entry(d["H"], d["B"], d["t"])
+    if fam == "PIPE":
+        return pipe_entry(d["D"], d["t"])
+    if fam == "C":
+        return channel_entry(d["H"], d["B"], d["t1"], d["t2"], d["r"])
+    if fam == "L":
+        return angle_entry(d["A"], d["B"], d["t"], d["r"])
+    raise KeyError(fam)
+
+
+def find(fam, name):
+    return next((e for e in sections(fam) if e["name"] == name), None)
 
 
 def build_pipe():
-    out = []
-    for D, t in PIPE:
-        d = D - 2 * t
-        a = math.pi / 4 * (D ** 2 - d ** 2)
-        i = math.pi / 64 * (D ** 4 - d ** 4)
-        pr = {"A": a, "Ix": i, "Iy": i, "Zx": i / (D / 2), "Zy": i / (D / 2), "Zpx": (D ** 3 - d ** 3) / 6,
-              "Zpy": (D ** 3 - d ** 3) / 6, "rx": math.sqrt(i / a), "ry": math.sqrt(i / a)}
-        out.append(_entry("PIPE", f"P-{_fmt(D)}×{_fmt(t)}", {"D": D, "t": t}, pr,
-                          {"J": 2 * i / 1e4, "Dt": D / t}))
-    return out
+    return [pipe_entry(D, t) for D, t in PIPE]
 
 
 def build_bar():
@@ -289,34 +337,15 @@ def build_bar():
 
 
 def build_box():
-    out = []
-    for H, B, t in BOX:
-        ro, ri = 2 * t, t
-        pr = props_of([(rrect(H, B, ro), 1), (rrect(H - 2 * t, B - 2 * t, ri), -1)], (-B / 2, B / 2, -H / 2, H / 2))
-        am = (H - t) * (B - t)
-        j = 4 * am ** 2 * t / (2 * ((H - t) + (B - t)))
-        out.append(_entry("BOX", f"□-{_fmt(H)}×{_fmt(B)}×{_fmt(t)}", {"H": H, "B": B, "t": t, "r": ro}, pr,
-                          {"J": j / 1e4, "bt": (max(H, B) - 3 * t) / t}))
-    return out
+    return [box_entry(*d) for d in BOX]
 
 
 def build_channel():
-    out = []
-    for H, B, t1, t2, r in CHANNEL:
-        pr = props_of([(p, 1) for p in channel_outline(H, B, t1, t2, r)], (0, B, -H / 2, H / 2))
-        out.append(_entry("C", f"C-{_fmt(H)}×{_fmt(B)}×{_fmt(t1)}×{_fmt(t2)}",
-                          {"H": H, "B": B, "t1": t1, "t2": t2, "r": r}, pr, {"Cy": pr["cx"] / 10}))
-    return out
+    return [channel_entry(*d) for d in CHANNEL]
 
 
 def build_angle():
-    out = []
-    for A, B, t, r in ANGLE:
-        pr = props_of([(p, 1) for p in angle_outline(A, B, t, r)], (0, B, 0, A))
-        out.append(_entry("L", f"L-{_fmt(A)}×{_fmt(B)}×{_fmt(t)}", {"A": A, "B": B, "t": t, "r": r}, pr,
-                          {"Cx": pr["cx"] / 10, "Cy": pr["cy"] / 10, "rv": pr["rv"] / 10,
-                           "eq": A == B}))
-    return out
+    return [angle_entry(*d) for d in ANGLE]
 
 
 _cache = {}
