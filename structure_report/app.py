@@ -229,6 +229,8 @@ class StructureReportApp:
                   command=self.midas_settings).pack(side="left")
         tk.Button(mb, text="Midas 열린 모델 읽기", relief="flat", bg=SURFACE, font=(FAM, 8),
                   command=self.midas_read).pack(side="left", padx=3)
+        tk.Button(fr, text="Midas 해석 → 보고서 ▶", command=self.midas_run, relief="flat", cursor="hand2",
+                  bg=NAVY, fg="white", font=(FAM, 9, "bold"), pady=3).pack(fill="x", padx=8, pady=(3, 0))
         self.src_lb = {}
         for k, name, desc in T.SOURCES:
             lf = tk.LabelFrame(fr, text=f" {name} ", font=(FAM, 9, "bold"), bg="white", fg=NAVY)
@@ -355,6 +357,36 @@ class StructureReportApp:
         dlg = editors.ApplyDialog(self.root, self.proj, props, msgs)
         self.root.wait_window(dlg)
         if dlg.result:
+            self.rebuild()
+
+    def midas_run(self):
+        """Midas API 로 모델 열기 · 해석 · 결과 값 · 그림 → 보고서에 입히기"""
+        from . import folders, midas_auto as MX
+        if self.proj.folder:
+            out = os.path.join(self.proj.folder, folders.OUT_DIR)
+        elif self.proj.path:
+            out = os.path.dirname(self.proj.path)
+        else:
+            if not messagebox.askyesno("Midas 해석", "Midas 그림을 보관하려면 프로젝트를 먼저 저장해야 합니다.\n지금 저장할까요?",
+                                       parent=self.root):
+                return
+            self.save_as()
+            if not self.proj.path:
+                return
+            out = os.path.dirname(self.proj.path)
+        pid = self.proj.parts[0]["id"]
+        model = folders.find_model(self.proj.folder) if self.proj.folder else None
+        lim = MX._num(self.proj.get(f"{pid}/sdrift_limit")) or 0.015
+        dlg = editors.MidasRunDialog(self.root, out, model, MX.cd_ie_from(self.proj, pid), lim)
+        self.root.wait_window(dlg)
+        if not dlg.result:
+            return
+        props, msgs = dlg.result
+        if not props:
+            return messagebox.showinfo("Midas 해석", "\n".join(msgs) or "넣을 값이 없습니다.", parent=self.root)
+        ad = editors.ApplyDialog(self.root, self.proj, props, msgs)
+        self.root.wait_window(ad)
+        if ad.result:
             self.rebuild()
 
     def _help_panel(self, nb):

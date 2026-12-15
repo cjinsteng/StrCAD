@@ -72,24 +72,48 @@ class Client:
         if not self.key:
             raise MidasAPIError("MAPI-Key 가 없습니다. [Midas API 설정]에서 키를 넣어 주세요.")
 
-    def _req(self, method, path, body=None):
+    def _req(self, method, path, body=None, timeout=None):
         data = json.dumps(body).encode() if body is not None else None
         rq = urllib.request.Request(self.base + path, data=data, method=method,
                                     headers={"MAPI-Key": self.key, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(rq, timeout=self.timeout, context=ssl.create_default_context()) as r:
+            with urllib.request.urlopen(rq, timeout=timeout or self.timeout, context=ssl.create_default_context()) as r:
                 return json.loads(r.read().decode("utf-8") or "{}")
         except urllib.error.HTTPError as e:
             msg = e.read().decode("utf-8", "replace")[:300]
+            if e.code == 401:
+                msg = "MAPI-Key 가 맞지 않습니다. Midas Gen NX 의 API Settings 에서 키를 다시 복사하세요. " + msg
+            elif e.code == 404:
+                msg = "Midas Gen NX 가 연결되어 있지 않습니다 (Apps > API Settings 에서 Connect). " + msg
             raise MidasAPIError(f"{path}: HTTP {e.code} {msg}") from e
         except urllib.error.URLError as e:
             raise MidasAPIError(f"연결 실패 ({e.reason}). Midas Gen NX 가 켜져 있고 API 가 Connected 인지 확인하세요.") from e
 
+    def post(self, path, body=None, timeout=None):
+        return self._check(path, self._req("POST", path, body if body is not None else {}, timeout))
+
+    def put(self, path, body):
+        return self._check(path, self._req("PUT", path, body))
+
+    @staticmethod
+    def _check(path, d):
+        """Midas 는 오류를 HTTP 200 + {"error": …} 로도 돌려준다. 결과를 기대한 요청(/db · /post · /view)에
+        {"message": …} 만 오면 그것도 오류 (/doc 명령은 성공 메시지가 message 로 옴)"""
+        if not isinstance(d, dict):
+            return d
+        bad = "error" in d or ("message" in d and len(d) == 1 and not path.lower().startswith("/doc"))
+        if isinstance(d, dict) and bad:
+            e = d.get("error") or d.get("message")
+            if isinstance(e, dict):
+                e = e.get("message") or json.dumps(e, ensure_ascii=False)
+            raise MidasAPIError(f"{path}: {str(e)[:300]}")
+        return d
+
     def get(self, name):
         """GET /db/{name} → {id: {...}}"""
-        d = self._req("GET", f"/db/{name}")
+        d = self._check(f"/db/{name}", self._req("GET", f"/db/{name}"))
         for k, v in d.items():
-            if k.upper() == name.upper().replace("-", "-") and isinstance(v, dict):
+            if k.upper() == name.upper() and isinstance(v, dict):
                 return v
         return next((v for v in d.values() if isinstance(v, dict)), {})
 
