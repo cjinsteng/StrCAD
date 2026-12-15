@@ -35,7 +35,8 @@ CATALOG = [
              "open": "basic_design.rc.beam_pro:open_beam_pro"},
         ]},
         {"id": "column", "title": "Column", "sub": "기둥", "modes": [
-            {"id": "lite", "title": "Lite", "sub": "P-M 상관도 단면 검토"},
+            {"id": "lite", "title": "Lite", "sub": "사각 기둥 P-M 상관도\n2축 휨 · 세장효과 · 전단",
+             "open": "basic_design.rc.column_lite:open_column_lite"},
         ]},
         {"id": "footing", "title": "Footing", "sub": "기초", "modes": [
             {"id": "lite", "title": "Lite", "sub": "독립기초 설계"},
