@@ -1594,7 +1594,7 @@ function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) �
   const t = summary(r) || r.memo || ""; return t.length > 14 ? t.slice(0, 14) + "…" : t;
 }
 function detailRow(r, ncol) {       // 선택한 줄 아래: 입력 내용 전체
-  const parts = [summary(r), r.memo].filter(Boolean), nn = notesOf(r).filter((x) => x.t === "sketch").length;
+  const parts = [summary(r), r.memo].filter(Boolean), nn = notesOf(r).filter((x) => x.t === "sketch" || x.t === "photo").length;
   return el("tr", { class: "detail-row" }, el("td", { colspan: String(ncol) },
     el("div", {}, parts.join(" · ") || "(입력 내용 없음)"), el("small", {}, [r.name, r.inspector, r.date, (r.photos || []).length ? `사진 ${r.photos.length}` : "", nn ? `스케치 ${nn}` : ""].filter(Boolean).join(" · "))));
 }
@@ -1765,11 +1765,19 @@ function notesBox(rec, canEdit, getTarget, after) {
   const list = notesOf(rec);
   box.append(el("div", { class: "notes-head" }, el("b", {}, `추가사항${list.length ? ` ${list.length}` : ""}`),
     canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; typeNote(t, null, after); } }, "＋ 타이핑") : "",
-    canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; sketchNote(t, after); } }, "＋ 스케치") : ""));
+    canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; sketchNote(t, after); } }, "＋ 스케치") : "",
+    canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; photoSketchNew(t, after); } }, "＋ 촬영본 스케치") : ""));
   const thumbs = el("div", { class: "note-thumbs" });
   list.forEach((n, i) => {
     const delFn = () => { const t = getTarget(); if (!t) return; t.notes = notesOf(t).slice(); t.notes.splice(i, 1); syncMemo(t); after(); };
     const del = canEdit ? el("button", { class: "del", onclick: (e) => { e.stopPropagation(); delFn(); } }, "✕") : "";
+    if (n.t === "photo") {                              // 촬영본 스케치: 스케치 그림이 작게 (📷 표시) — 누르면 원본/스케치 보기 · 수정
+      const pdel = canEdit ? el("button", { class: "del", onclick: (e) => { e.stopPropagation(); const t = getTarget(); if (t) photoSketchDel(t, i, after); } }, "✕") : "";
+      const u = photoURL(psRef(rec, n, "sk")) || photoURL(psRef(rec, n, "ph"));
+      thumbs.append(el("div", { class: "note-th ps", onclick: () => viewPhotoSketch(rec, n, canEdit, () => { const t = getTarget(); if (t) photoSketchEdit(t, i, after); },
+        () => { const t = getTarget(); if (t) photoSketchDel(t, i, after); }) }, u ? el("img", { src: u }) : el("span", { class: "small" }, "사진 없음"), el("b", { class: "ps-tag" }, "📷 촬영본"), pdel));
+      return;
+    }
     if (n.t === "sketch") thumbs.append(el("div", { class: "note-th", onclick: () => viewSketchNote(n, canEdit, () => { const t = getTarget(); if (t) sketchNote(t, after, i); }, delFn) },
       el("img", { src: n.img }), del));                 // 작게 보이고, 누르면 크게 · 수정
     else box.append(el("div", { class: "note", onclick: () => { if (!canEdit) return; const t = getTarget(); if (t) typeNote(t, i, after); } }, el("span", {}, n.text), del));
@@ -1944,6 +1952,150 @@ function sketchNote(t, after, idx) {
           const note = { t: "sketch", img: c.toDataURL("image/png"), d: today(), strokes: strokes.map((s0) => ({ c: s0.c, w: s0.w, p: s0.p.map(([x, y]) => [+(x / W).toFixed(4), +(y / H).toFixed(4)]) })) };
           t.notes = notesOf(t).slice(); if (old) t.notes[idx] = note; else t.notes.push(note); syncMemo(t); close(); after(); } }, "확인")));
   });
+}
+// ---- 추가사항: 촬영본 스케치 — 찍은 사진 위에 스케치. 원본 사진과 스케치 사진은 따로 (둘 다 이 기록의 사진, 스케치 = '원본이름_스케치.jpg')
+//   note = { t: "photo", ph: 원본 uid, sk: 스케치 uid, pn: 원본 이름, sn: 스케치 이름, d, strokes: [{c, w(사진 폭 비율), p: [[x,y] 0~1]}], texts: [{x, y, s, c, text}] }
+//   PC 로 갔다 오면 uid 가 바뀌므로 이름(pn · sn)으로도 찾음
+function psRef(r, n, key) {
+  const ids = (r && r.photos) || [], u = n[key];
+  if (u && ids.includes(u)) return u;
+  const nm = String(n[key === "ph" ? "pn" : "sn"] || "").replace(/\.[^.]+$/, "");
+  if (!nm) return u && q("SELECT 1 FROM photos WHERE uid=?", [u]).length ? u : null;
+  for (const id of ids) { const row = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (row && String(row.name).replace(/\.[^.]+$/, "").endsWith(nm)) return id; }
+  return null;
+}
+function photoName(id) { const r = q("SELECT name FROM photos WHERE uid=?", [id])[0]; return r ? r.name : ""; }
+function photoSketchNew(t, after) {
+  const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+  const gal = el("input", { type: "file", accept: "image/*", hidden: "" });
+  overlay((b, close) => {
+    const go = async (ev) => {
+      const f = ev.target.files && ev.target.files[0]; if (!f) return; close();
+      const ids = await addPhotoFiles([f], t); if (!ids.length) return;
+      t.photos = (t.photos || []).concat(ids);                   // 원본 사진 = 이 기록의 사진으로 따로 저장
+      after(); photoSketchPad(t, ids[0], null, after);
+    };
+    cam.onchange = go; gal.onchange = go;
+    const have = (t.photos || []).filter((id) => !notesOf(t).some((n) => n.t === "photo" && psRef(t, n, "sk") === id));
+    const pick = el("div", { class: "photos" });
+    for (const id of have) { const u = photoURL(id); if (u) pick.append(el("div", { class: "ph", onclick: () => { close(); photoSketchPad(t, id, null, after); } }, el("img", { src: u }))); }
+    b.append(el("h3", {}, "추가사항 — 촬영본 스케치"), el("p", { class: "small" }, "사진을 찍거나 고르면 그 위에 스케치합니다. 원본 사진과 스케치 사진은 따로 저장됩니다."),
+      el("div", { class: "btn-pair" }, el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
+      have.length ? el("p", { class: "small" }, "또는 이 기록의 사진에 그리기:") : "", have.length ? pick : "", cam, gal,
+      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
+  });
+}
+function photoSketchEdit(t, idx, after) {
+  const n = notesOf(t)[idx]; if (!n) return;
+  const ph = psRef(t, n, "ph");
+  if (!ph) { toast("원본 사진이 없어 수정할 수 없습니다 (사진이 지워졌습니다)", 3000); return; }
+  photoSketchPad(t, ph, idx, after);
+}
+function photoSketchDel(t, idx, after) {
+  const n = notesOf(t)[idx]; if (!n) return;
+  if (!confirm("촬영본 스케치를 지울까요?\n(스케치 사진만 지우고 원본 사진은 남겨 둡니다)")) return;
+  const sk = psRef(t, n, "sk");
+  t.notes = notesOf(t).slice(); t.notes.splice(idx, 1);
+  if (sk) { t.photos = (t.photos || []).filter((x) => x !== sk); run("DELETE FROM photos WHERE uid=?", [sk]); S.photoURL.delete(sk); }
+  syncMemo(t); persistSoon(); after();
+}
+function viewPhotoSketch(r, n, canEdit, onEdit, onDel) {
+  overlay((b, close) => {
+    const pu = photoURL(psRef(r, n, "ph")), su = photoURL(psRef(r, n, "sk"));
+    let show = su ? "sk" : "ph";
+    const img = el("img", { class: "note-big" }), tg = el("div", { class: "seg" });
+    const paintV = () => { img.src = (show === "sk" ? su : pu) || ""; tg.innerHTML = "";
+      tg.append(el("button", { class: show === "sk" ? "on" : "", onclick: () => { show = "sk"; paintV(); } }, "✎ 스케치"),
+        el("button", { class: show === "ph" ? "on" : "", onclick: () => { show = "ph"; paintV(); } }, "📷 원본")); };
+    paintV();
+    b.append(el("h3", {}, "추가사항 — 촬영본 스케치" + (n.d ? ` (${n.d})` : "")), tg, img,
+      el("div", { class: "btns" }, canEdit ? el("button", { class: "b danger", onclick: () => { close(); onDel(); } }, "삭제") : "", el("span", { class: "sp" }),
+        el("button", { class: "b gray", onclick: close }, "닫기"), canEdit && pu ? el("button", { class: "b ok", onclick: () => { close(); onEdit(); } }, "✎ 수정") : ""));
+  });
+}
+// 사진 위 그리기 판: 펜(색·굵기) · 글자 · 지우개(획 단위) · 되돌리기 — [저장] = 사진 크기 그대로 합쳐서 '원본이름_스케치.jpg'
+function photoSketchPad(t, phId, idx, after) {
+  const url = photoURL(phId); if (!url) { toast("사진을 열 수 없습니다"); return; }
+  const old = idx != null ? notesOf(t)[idx] : null;
+  const img = new Image();
+  img.onload = () => overlay((b, close) => {
+    b.classList.add("ps-sheet");
+    const IW = img.naturalWidth, IH = img.naturalHeight;
+    const maxW = Math.min(900, window.innerWidth - 40), maxH = Math.max(240, window.innerHeight * 0.6), k = Math.min(maxW / IW, maxH / IH);
+    const W = Math.round(IW * k), H = Math.round(IH * k), dpr = window.devicePixelRatio || 1;
+    const c = el("canvas", { class: "note-pad ps-pad" }); c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px";
+    const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const strokes = old && old.strokes ? old.strokes.map((s0) => ({ c: s0.c, w: s0.w, p: s0.p.map((pt) => pt.slice()) })) : [];
+    const texts = old && old.texts ? old.texts.map((x) => ({ ...x })) : [];
+    const hist = strokes.map(() => "s").concat(texts.map(() => "t"));    // 되돌리기: ["s"|"t"|["del", kind, item, at]] (수정 = 예전 획도 되돌림)
+    let col = "#ef4444", wid = 0.006, tool = "pen", cur = null;
+    const drawAll = (ctx, w, h) => {
+      ctx.drawImage(img, 0, 0, w, h); ctx.lineCap = "round"; ctx.lineJoin = "round";
+      for (const s0 of strokes) { ctx.strokeStyle = s0.c; ctx.lineWidth = Math.max(1, s0.w * w); ctx.beginPath(); s0.p.forEach(([x, y], i) => (i ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h))); if (s0.p.length === 1) ctx.lineTo(s0.p[0][0] * w + 0.1, s0.p[0][1] * h); ctx.stroke(); }
+      for (const x of texts) { const fs = Math.max(10, x.s * w); ctx.font = `bold ${fs}px sans-serif`; ctx.textBaseline = "top";
+        ctx.lineWidth = Math.max(2, fs / 6); ctx.strokeStyle = x.c === "#ffffff" ? "#000" : "#fff"; ctx.strokeText(x.text, x.x * w, x.y * h); ctx.fillStyle = x.c; ctx.fillText(x.text, x.x * w, x.y * h); }
+    };
+    const paintP = () => { g.clearRect(0, 0, W, H); drawAll(g, W, H); };
+    const pos = (e) => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+    const erase = ([x, y]) => {                         // 지우개 = 닿은 획 · 글자를 통째로
+      const R = 16 / W;
+      for (let i = strokes.length - 1; i >= 0; i--) if (strokes[i].p.some(([a, bb]) => Math.hypot(a - x, (bb - y) * H / W) < R + strokes[i].w)) { hist.push(["del", "s", strokes[i], i]); strokes.splice(i, 1); }
+      for (let i = texts.length - 1; i >= 0; i--) { const tx = texts[i], tw = tx.s * tx.text.length * 0.9, th = tx.s * IW / IH * 1.2;
+        if (x > tx.x - R && x < tx.x + tw + R && y > tx.y - R && y < tx.y + th + R) { hist.push(["del", "t", tx, i]); texts.splice(i, 1); } }
+      paintP();
+    };
+    c.style.touchAction = "none";
+    c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); const p = pos(e);
+      if (tool === "eraser") { cur = "erase"; erase(p); return; }
+      if (tool === "text") { addText(p); return; }
+      cur = { c: col, w: e.pointerType === "pen" ? wid * 0.85 : wid, p: [p] }; strokes.push(cur); hist.push("s"); paintP(); });
+    c.addEventListener("pointermove", (e) => { if (!cur) return; if (cur === "erase") { erase(pos(e)); return; } cur.p.push(pos(e).map((v) => +v.toFixed(4))); paintP(); });
+    for (const ev of ["pointerup", "pointercancel"]) c.addEventListener(ev, () => { cur = null; });
+    const addText = (p) => overlay((b2, close2) => {
+      const inp = el("input", { type: "text", placeholder: "예: cw=0.3mm, L=1.5m" });
+      const ok = () => { const v = inp.value.trim(); close2(); if (!v) return; texts.push({ x: +p[0].toFixed(4), y: +p[1].toFixed(4), s: wid * 5, c: col, text: v }); hist.push("t"); paintP(); };
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
+      b2.append(el("h3", {}, "글자 넣기", penBtn(inp, "✍ 펜글씨")), inp, el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close2 }, "취소"), el("button", { class: "b ok", onclick: ok }, "넣기")));
+      setTimeout(() => inp.focus(), 50);
+    });
+    const undo = () => { const h = hist.pop(); if (!h) return;
+      if (h === "s") strokes.pop(); else if (h === "t") texts.pop(); else (h[1] === "s" ? strokes : texts).splice(h[3], 0, h[2]); paintP(); };
+    const cols = el("div", { class: "sk-chips" }), tools = el("div", { class: "sk-chips" });
+    const PAL = [["#ef4444", "빨강"], ["#facc15", "노랑"], ["#3b82f6", "파랑"], ["#22c55e", "초록"], ["#111827", "검정"], ["#ffffff", "흰색"]];
+    const drawUI = () => { cols.innerHTML = ""; tools.innerHTML = "";
+      for (const [cc, nm] of PAL) cols.append(el("button", { class: col === cc && tool !== "eraser" ? "on" : "", onclick: () => { col = cc; if (tool === "eraser") tool = "pen"; drawUI(); } }, el("i", { class: "sk-dot", style: `background:${cc};border:1px solid #94a3b8` }), nm));
+      for (const [w, nm] of [[0.003, "가늘게"], [0.006, "보통"], [0.012, "굵게"]]) tools.append(el("button", { class: wid === w ? "on" : "", onclick: () => { wid = w; drawUI(); } }, nm));
+      tools.append(el("button", { class: tool === "pen" ? "on" : "", onclick: () => { tool = "pen"; drawUI(); } }, "✎ 펜"),
+        el("button", { class: tool === "text" ? "on" : "", onclick: () => { tool = "text"; drawUI(); toast("사진에서 글자 넣을 곳을 누르세요", 1500); } }, "T 글자"),
+        el("button", { class: tool === "eraser" ? "on" : "", onclick: () => { tool = "eraser"; drawUI(); } }, "🧽 지우개")); };
+    drawUI(); paintP();
+    const save = async () => {
+      if (!strokes.length && !texts.length) { toast("그린 것이 없습니다"); return; }
+      const out = document.createElement("canvas"); out.width = IW; out.height = IH; drawAll(out.getContext("2d"), IW, IH);
+      const blob = await new Promise((res) => out.toBlob(res, "image/jpeg", 0.88));
+      const data = new Uint8Array(await blob.arrayBuffer());
+      const pn = photoName(phId) || "사진.jpg", sn = pn.replace(/\.[^.]+$/, "") + "_스케치.jpg";
+      const oldSk = old ? psRef(t, old, "sk") : null;
+      const skId = "ph_" + uid().slice(0, 16);
+      run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [skId, t.uid, sn, "image/jpeg", data, nowIso()]);
+      if (window.CO) CO.mark("ph", skId);
+      if (NATIVE) { try { await saveToDevice(`StrCAD/사진/${safeName(S.meta.project)}/${sn}`, data); } catch (e) { console.warn("스케치 사진 저장 실패", e); } }
+      let ph = (t.photos || []).slice();
+      if (oldSk) { const at = ph.indexOf(oldSk); if (at >= 0) ph[at] = skId; else ph.push(skId); run("DELETE FROM photos WHERE uid=?", [oldSk]); S.photoURL.delete(oldSk); }
+      else { const at = ph.indexOf(phId); if (at >= 0) ph.splice(at + 1, 0, skId); else ph.push(phId, skId); }
+      t.photos = ph;
+      const note = { t: "photo", ph: phId, sk: skId, pn, sn, d: today(),
+        strokes: strokes.map((s0) => ({ c: s0.c, w: +s0.w.toFixed(5), p: s0.p.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]) })), texts };
+      t.notes = notesOf(t).slice(); if (old) t.notes[idx] = note; else t.notes.push(note);
+      syncMemo(t); persistSoon(); close(); after(); toast("촬영본 스케치 저장 — 원본 · 스케치 사진 따로" + (S.edit === t ? " (저장을 누르세요)" : ""), 2200);
+    };
+    b.append(el("h3", {}, old ? "촬영본 스케치 — 수정" : "촬영본 스케치"), c, el("div", { class: "note-tools" }, cols), el("div", { class: "note-tools" }, tools,
+      el("button", { class: "b gray", onclick: undo }, "↶"), el("button", { class: "b gray", onclick: () => { if (!strokes.length && !texts.length) return; strokes.length = 0; texts.length = 0; hist.length = 0; paintP(); } }, "지우기")),
+      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { close(); if (!old) toast("원본 사진만 저장했습니다", 1800); } }, "취소"),
+        el("button", { class: "b ok", onclick: save }, "저장")));
+  });
+  img.onerror = () => toast("사진을 열 수 없습니다");
+  img.src = url;
 }
 function delCurrent() {
   const r = S.sel; if (!r) return;

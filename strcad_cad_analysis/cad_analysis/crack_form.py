@@ -1,6 +1,6 @@
 """PC 검측 입력창 — 어플과 같은 균열·손상 입력 (손상종류 · 부재 버튼 · 종류별 크기 · 개소 ＋/－ · 형태 · 진행성 · 흔적)
 전차보고서 손상 다시 조사(ORB1 …)는 (OLD)내용 · B/D(mm) · 개소 · 전차비교 · 전차사진/현재사진.
-추가사항(어플에서 타이핑 · 스케치한 것) 보기 — notes_view.
+추가사항(어플에서 타이핑 · 스케치 · 촬영본 스케치한 것) 보기 — notes_view.
 """
 from __future__ import annotations
 
@@ -277,8 +277,9 @@ def notes_view(app, f, rec, r):
     notes = rec.get("notes") if isinstance(rec.get("notes"), list) else ([{"t": "text", "text": rec["memo"]}] if rec.get("memo") else [])
     if not notes:
         return r
-    texts = [n for n in notes if n.get("t") != "sketch" and n.get("text")]
+    texts = [n for n in notes if n.get("t") not in ("sketch", "photo") and n.get("text")]
     sks = [n for n in notes if n.get("t") == "sketch" and n.get("img")]
+    pss = [n for n in notes if n.get("t") == "photo"]
     for n in texts:
         tk.Label(f, text="✍ " + n["text"][:300], bg="#FFFBEB", fg="#444", font=(TH.FAM, 10), wraplength=340, justify="left",
                  anchor="w", padx=6, pady=3).grid(row=r, column=0, columnspan=4, sticky="ew", pady=1)
@@ -297,4 +298,83 @@ def notes_view(app, f, rec, r):
             lb.pack(side="left", padx=2)
             lb.bind("<Button-1>", lambda e, d=data: _big(app, d, "추가사항 스케치"))
         r += 1
+    if pss:                                                  # 촬영본 스케치 — 스케치 사진 (누르면 크게 · 원본/스케치 전환)
+        row = tk.Frame(f, bg=TH.SURFACE)
+        row.grid(row=r, column=0, columnspan=4, sticky="w", pady=(2, 0))
+        for k, n in enumerate(pss):
+            sk, ph = photo_of(rec, n, "sk"), photo_of(rec, n, "ph")
+            src = sk or ph
+            cell = tk.Frame(row, bg=TH.SURFACE)
+            cell.pack(side="left", padx=2)
+            try:
+                im = _thumb(src, (100, 75)) if src else None
+            except Exception:       # noqa: BLE001
+                im = None
+            if im is not None:
+                _IMGS[("ps", id(f), k)] = im
+                lb = tk.Label(cell, image=im, bg="white", relief="solid", bd=1, cursor="hand2")
+            else:
+                lb = tk.Label(cell, text="사진 없음", bg="#E2E8F0", fg="#94A3B8", width=12, height=4)
+            lb.pack()
+            tk.Label(cell, text="📷 촬영본 스케치", bg=TH.SURFACE, fg="#475569", font=(TH.FAM, 8)).pack()
+            if src:
+                lb.bind("<Button-1>", lambda e, a=sk, b=ph: big_pair(app, a, b))
+        r += 1
     return r
+
+
+def photo_of(rec, n, key):
+    """촬영본 스케치 note → 이 기록 사진 중 원본(ph) / 스케치(sk) 파일 경로 (어플 uid 가 PC 에서 바뀌므로 이름으로)"""
+    import os
+    paths = [p for p in rec.get("photos", []) if isinstance(p, str)]
+    u = n.get(key)
+    if u in paths and os.path.exists(u):
+        return u
+    stem = os.path.splitext(os.path.basename(n.get("pn" if key == "ph" else "sn") or ""))[0]
+    if not stem:
+        return None
+    for p in paths:
+        if os.path.splitext(os.path.basename(p))[0].endswith(stem) and os.path.exists(p):
+            return p
+    return None
+
+
+def big_pair(app, sk, ph):
+    """촬영본 스케치 크게 — [✎ 스케치] [📷 원본] 전환 (원본 사진 불러오기를 했으면 원본 화질)"""
+    try:
+        from PIL import Image, ImageTk
+    except Exception:       # noqa: BLE001
+        return
+    w = tk.Toplevel(app.root)
+    w.title("촬영본 스케치")
+    bar = tk.Frame(w)
+    bar.pack(fill="x")
+    lb = tk.Label(w, bg="black")
+    lb.pack()
+    sw, sh = app.root.winfo_screenwidth() * 0.8, app.root.winfo_screenheight() * 0.75
+    btns = {}
+
+    def show(which):
+        p = sk if which == "sk" else ph
+        if not p:
+            return
+        try:
+            im = Image.open(p).convert("RGB")
+        except Exception:       # noqa: BLE001
+            return
+        k = min(1.0, sw / im.width, sh / im.height)
+        im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))))
+        lb.image = ImageTk.PhotoImage(im, master=w)
+        lb.configure(image=lb.image)
+        for key, b in btns.items():
+            b.configure(relief="sunken" if key == which else "raised", bg="#0F172A" if key == which else "#F1F5F9",
+                        fg="white" if key == which else "#0F172A")
+        w.title("촬영본 스케치 — " + ("스케치" if which == "sk" else "원본") + "  ·  " + __import__("os").path.basename(p))
+
+    for key, txt, p in (("sk", "✎ 스케치", sk), ("ph", "📷 원본", ph)):
+        b = tk.Button(bar, text=txt, font=(TH.FAM, 10), padx=10, state="normal" if p else "disabled", command=lambda k=key: show(k))
+        b.pack(side="left", padx=2, pady=2)
+        btns[key] = b
+    tk.Button(bar, text="닫기", font=(TH.FAM, 10), command=w.destroy).pack(side="right", padx=2)
+    w.bind("<Escape>", lambda e: w.destroy())
+    show("sk" if sk else "ph")

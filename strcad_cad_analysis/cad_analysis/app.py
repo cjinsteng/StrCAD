@@ -3917,8 +3917,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         def save(t):
             e["memo"] = t
-            if isinstance(e.get("notes"), list):            # 어플 추가사항(글·스케치) — 글만 바꾸고 스케치는 그대로
-                e["notes"] = [n for n in e["notes"] if n.get("t") == "sketch"] + ([{"t": "text", "text": t}] if t.strip() else [])
+            if isinstance(e.get("notes"), list):            # 어플 추가사항(글·스케치·촬영본) — 글만 바꾸고 그림은 그대로
+                e["notes"] = [n for n in e["notes"] if n.get("t") in ("sketch", "photo")] + ([{"t": "text", "text": t}] if t.strip() else [])
             self._sv_fill_form()
         SV.MemoDialog(self.root, e, save)
 
