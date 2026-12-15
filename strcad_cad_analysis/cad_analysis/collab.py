@@ -1,7 +1,8 @@
-"""StrCAD 협업 서버 — 여러 검토자가 같은 현장조사를 함께 (실시간 공유 · 오프라인 후 공유).
+"""StrCAD 서버 — PC 런처 로그인 · 관리자 페이지 · 여러 검토자가 같은 현장조사를 함께 (실시간 공유 · 오프라인 후 공유).
 
-· 개인 계정(아이디·비밀번호) + 처음 가입할 때 팀 코드. 처음 가입한 사람이 관리자.
-· 관리자: 계정 추가 · 사용 중지 · 비밀번호 초기화 · 관리자 지정 · 팀 코드 변경 (휴대폰 앱 › 👥 협업 › 인원 관리)
+· 계정·등급·사용 기간·모듈 권한·기기·접속/사용 기록은 auth_store.py (AuthMixin). 처음 가입한 사람이 최고관리자.
+· 관리자 페이지: /admin (strcad_cad_analysis/admin/) · API: /api/auth/* (PC 런처) · /api/admin/* (관리자 페이지)
+· 휴대폰 앱 › 👥 협업 › 인원 관리 도 같은 계정 (예전 API /api/login · /api/users 그대로)
 · 기록(검측위치·균열·하중조사)·스케치·도면은 만든 사람만 고칠 수 있음 (서버가 거부). 다른 사람 것은 보기만.
 · 동기화: POST /api/sync — 내가 바꾼 것(push)을 올리고, since(rev) 이후 바뀐 것을 받음. 번호가 겹치면 뒤에 올린 쪽을 다음 번호로.
 · 프로젝트 올리기/받기는 휴대폰·PC 공용 .strsv 패키지 그대로 (POST /api/projects, GET /api/package).
@@ -27,20 +28,21 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, unquote
 
+from .auth_store import AuthMixin, CollabError, now_iso, ID_RE  # noqa: F401  (계정·권한)
+
 FORMAT = "strcad-survey"
-ITER = 200_000
-TOKEN_DAYS = 120
-ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,20}$")
 CRACK_CODES = ("PB", "PC", "PW", "CR", "LK", "DM", "RB", "ET")
-
-
-def now_iso():
-    return datetime.now().isoformat(timespec="seconds")
 
 
 def _mobile_dir():
     base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, "mobile")
+
+
+def _admin_dir():
+    """관리자 웹페이지 (strcad_cad_analysis/admin) — 브라우저에서 http://서버:8780/admin"""
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "admin")
 
 
 SCHEMA = """
@@ -78,21 +80,7 @@ CREATE TABLE IF NOT EXISTS collab (key TEXT PRIMARY KEY, value TEXT);
 """
 
 
-class CollabError(Exception):
-    def __init__(self, msg, code=400):
-        super().__init__(msg)
-        self.code = code
-
-
-def _hash(pw: str, salt: bytes) -> str:
-    return hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), salt, ITER).hex()
-
-
-def _th(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-class Store:
+class Store(AuthMixin):
     """서버 데이터 (SQLite 한 파일)."""
 
     def __init__(self, path):
@@ -106,6 +94,7 @@ class Store:
             self.con.execute("ALTER TABLE sheets ADD COLUMN aid INTEGER")        # PC 분석 번호 (PC 가져오기 때 같은 도면 찾기)
         if not self.kv("team_code"):
             self.set_kv("team_code", "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6)))
+        self._auth_init()           # 계정 칸 추가 · 업체 · 기기 · 기록 표 (auth_store.py)
         self.con.commit()
 
     # ---------------------------------------------------------------- basics
@@ -127,145 +116,7 @@ class Store:
         self.set_kv("rev", r)
         return r
 
-    # ---------------------------------------------------------------- accounts
-    @staticmethod
-    def public(u):
-        return {"id": u["id"], "login": u["login"], "name": u["name"], "role": u["role"], "active": bool(u["active"]),
-                "created": u["created"], "last_seen": u["last_seen"]}
-
-    def _new_user(self, login, pw, name, role="member"):
-        login, name = (login or "").strip(), (name or "").strip()
-        if not ID_RE.match(login):
-            raise CollabError("아이디는 영문·숫자·_ . - 로 3~20자입니다.")
-        if len(pw or "") < 4:
-            raise CollabError("비밀번호는 4자 이상이어야 합니다.")
-        if not name:
-            raise CollabError("이름을 입력하세요.")
-        if self.one("SELECT 1 FROM users WHERE login=?", (login,)):
-            raise CollabError("이미 있는 아이디입니다.")
-        salt = secrets.token_bytes(16)
-        cur = self.con.execute("INSERT INTO users (login, name, salt, hash, role, active, created) VALUES (?,?,?,?,?,1,?)",
-                               (login, name, salt.hex(), _hash(pw, salt), role, now_iso()))
-        return self.one("SELECT * FROM users WHERE id=?", (cur.lastrowid,))
-
-    def signup(self, login, pw, name, team_code):
-        with self.lock:
-            first = not self.one("SELECT 1 FROM users")
-            if not first and (team_code or "").strip().upper() != self.kv("team_code").upper():
-                raise CollabError("팀 코드가 맞지 않습니다. 관리자에게 팀 코드를 받으세요.", 403)
-            u = self._new_user(login, pw, name, "admin" if first else "member")
-            self.con.commit()
-            return self._issue(u)
-
-    def login(self, login, pw):
-        with self.lock:
-            u = self.one("SELECT * FROM users WHERE login=?", ((login or "").strip(),))
-            if not u or not hmac.compare_digest(u["hash"], _hash(pw or "", bytes.fromhex(u["salt"]))):
-                time.sleep(0.6)
-                raise CollabError("아이디 또는 비밀번호가 맞지 않습니다.", 401)
-            if not u["active"]:
-                raise CollabError("사용이 중지된 계정입니다. 관리자에게 문의하세요.", 403)
-            return self._issue(u)
-
-    def _issue(self, u):
-        tok = secrets.token_urlsafe(32)
-        self.con.execute("INSERT INTO tokens (th, user_id, created, last) VALUES (?,?,?,?)", (_th(tok), u["id"], now_iso(), now_iso()))
-        self.con.commit()
-        return {"token": tok, "user": self.public(u)}
-
-    def auth(self, token):
-        if not token:
-            raise CollabError("로그인이 필요합니다.", 401)
-        with self.lock:
-            r = self.one("SELECT u.*, t.created AS tc FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.th=?", (_th(token),))
-            if not r:
-                raise CollabError("로그인이 만료되었습니다. 다시 로그인하세요.", 401)
-            if not r["active"]:
-                raise CollabError("사용이 중지된 계정입니다.", 403)
-            try:
-                if (datetime.now() - datetime.fromisoformat(r["tc"])).days > TOKEN_DAYS:
-                    raise CollabError("로그인이 만료되었습니다. 다시 로그인하세요.", 401)
-            except ValueError:
-                pass
-            self.con.execute("UPDATE users SET last_seen=? WHERE id=?", (now_iso(), r["id"]))
-            self.con.commit()
-            return r
-
-    def logout(self, token):
-        with self.lock:
-            self.con.execute("DELETE FROM tokens WHERE th=?", (_th(token or ""),))
-            self.con.commit()
-
-    def users(self, me):
-        self._admin(me)
-        return [self.public(u) for u in self.q("SELECT * FROM users ORDER BY role='admin' DESC, name")]
-
-    def _admin(self, me):
-        if me["role"] != "admin":
-            raise CollabError("관리자만 할 수 있습니다.", 403)
-
-    def admin_user(self, me, body):
-        """관리자: add / active / role / reset / delete"""
-        self._admin(me)
-        with self.lock:
-            act = body.get("action")
-            if act == "add":
-                u = self._new_user(body.get("login"), body.get("password"), body.get("name"),
-                                   "admin" if body.get("role") == "admin" else "member")
-                self.con.commit()
-                return self.public(u)
-            u = self.one("SELECT * FROM users WHERE id=?", (int(body.get("id") or 0),))
-            if not u:
-                raise CollabError("없는 계정입니다.", 404)
-            admins = self.one("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND active=1")["n"]
-            if act == "active":
-                on = 1 if body.get("value") else 0
-                if not on and u["role"] == "admin" and admins <= 1:
-                    raise CollabError("마지막 관리자는 중지할 수 없습니다.")
-                self.con.execute("UPDATE users SET active=? WHERE id=?", (on, u["id"]))
-                if not on:
-                    self.con.execute("DELETE FROM tokens WHERE user_id=?", (u["id"],))
-            elif act == "role":
-                role = "admin" if body.get("value") == "admin" else "member"
-                if role == "member" and u["role"] == "admin" and admins <= 1:
-                    raise CollabError("관리자가 한 명은 있어야 합니다.")
-                self.con.execute("UPDATE users SET role=? WHERE id=?", (role, u["id"]))
-            elif act == "reset":
-                pw = body.get("password") or ""
-                if len(pw) < 4:
-                    raise CollabError("새 비밀번호는 4자 이상")
-                salt = secrets.token_bytes(16)
-                self.con.execute("UPDATE users SET salt=?, hash=? WHERE id=?", (salt.hex(), _hash(pw, salt), u["id"]))
-                self.con.execute("DELETE FROM tokens WHERE user_id=?", (u["id"],))
-            elif act == "name":
-                if not (body.get("value") or "").strip():
-                    raise CollabError("이름을 입력하세요.")
-                self.con.execute("UPDATE users SET name=? WHERE id=?", (body["value"].strip(), u["id"]))
-            else:
-                raise CollabError("알 수 없는 작업")
-            self.con.commit()
-            return self.public(self.one("SELECT * FROM users WHERE id=?", (u["id"],)))
-
-    def change_password(self, me, old, new):
-        with self.lock:
-            if not hmac.compare_digest(me["hash"], _hash(old or "", bytes.fromhex(me["salt"]))):
-                raise CollabError("현재 비밀번호가 맞지 않습니다.", 403)
-            if len(new or "") < 4:
-                raise CollabError("새 비밀번호는 4자 이상")
-            salt = secrets.token_bytes(16)
-            self.con.execute("UPDATE users SET salt=?, hash=? WHERE id=?", (salt.hex(), _hash(new, salt), me["id"]))
-            self.con.commit()
-
-    def team_code(self, me, new=None):
-        self._admin(me)
-        with self.lock:
-            if new is not None:
-                new = re.sub(r"\s", "", new).upper()
-                if len(new) < 4:
-                    raise CollabError("팀 코드는 4자 이상")
-                self.set_kv("team_code", new)
-                self.con.commit()
-            return self.kv("team_code")
+    # 계정 · 로그인 · 권한 · 관리자 기능은 auth_store.AuthMixin (auth_store.py)
 
     # ---------------------------------------------------------------- projects
     def projects(self, me):
@@ -285,7 +136,7 @@ class Store:
             p = self.one("SELECT * FROM projects WHERE id=?", (pid,))
             if not p:
                 raise CollabError("없는 프로젝트", 404)
-            if me["role"] != "admin" and p["owner"].lower() != me["login"].lower():
+            if not self.is_admin(me) and p["owner"].lower() != me["login"].lower():
                 raise CollabError("관리자나 프로젝트를 올린 사람만 지울 수 있습니다.", 403)
             self.con.execute("UPDATE projects SET deleted=1 WHERE id=?", (pid,))
             self.con.commit()
@@ -446,7 +297,7 @@ class Store:
         """번호 정리: 도면마다 검토자별로 000번대 · 100번대 · 200번대 … (사람이 많거나 100건 넘으면 1000번대 단위).
         사진 이름의 번호도 함께 바뀜 → 휴대폰은 받을 때 원본 사진 이름도 바꿈."""
         p = self._project(pid)
-        if me["role"] != "admin" and (p["owner"] or "").lower() != me["login"].lower():
+        if not self.is_admin(me) and (p["owner"] or "").lower() != me["login"].lower():
             raise CollabError("번호 정리는 관리자나 프로젝트를 올린 사람만 할 수 있습니다.", 403)
         with self.lock:
             rows = self.q("SELECT rowid, uid, suid, owner, rec FROM records WHERE project_id=? AND deleted=0 ORDER BY rowid", (pid,))
@@ -627,6 +478,7 @@ class CollabServer:
     def start(self, background=True):
         outer = self
         mobile = _mobile_dir()
+        admin = _admin_dir()
 
         class H(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -657,10 +509,15 @@ class CollabServer:
                 n = int(self.headers.get("Content-Length") or 0)
                 return self.rfile.read(n) if n else b""
 
-            def _me(self):
+            def _tok(self):
                 h = self.headers.get("Authorization") or ""
-                tok = h[7:] if h.startswith("Bearer ") else parse_qs(urlparse(self.path).query).get("t", [""])[0]
-                return outer.store.auth(tok)
+                return h[7:] if h.startswith("Bearer ") else parse_qs(urlparse(self.path).query).get("t", [""])[0]
+
+            def _me(self):
+                return outer.store.auth(self._tok())
+
+            def _ip(self):
+                return (self.headers.get("X-Forwarded-For") or self.client_address[0] or "").split(",")[0].strip()
 
             def do_OPTIONS(self):
                 self.send_response(204)
@@ -678,10 +535,32 @@ class CollabServer:
                 g = lambda k: qs.get(k, [""])[0]         # noqa: E731
                 try:
                     if u.path == "/api/ping":
-                        return self._json(200, {"ok": True, "app": "StrCAD 협업 서버", "collab": True,
+                        return self._json(200, {"ok": True, "app": "StrCAD 협업 서버", "collab": True, "auth": True,
                                                 "first": not outer.store.one("SELECT 1 FROM users")})
-                    if u.path == "/api/me":
-                        return self._json(200, {"user": outer.store.public(self._me())})
+                    if u.path == "/api/auth/info":
+                        return self._json(200, outer.store.server_info())
+                    if u.path == "/api/me" or u.path == "/api/auth/me":
+                        me = self._me()
+                        r = {"user": outer.store.public(me)}
+                        r.update(outer.store.grant(me))
+                        return self._json(200, r)
+                    if u.path == "/api/admin/overview":
+                        return self._json(200, outer.store.admin_overview(self._me()))
+                    if u.path == "/api/admin/online":
+                        return self._json(200, {"online": outer.store.admin_online(self._me())})
+                    if u.path == "/api/admin/events":
+                        return self._json(200, {"events": outer.store.admin_events(self._me(), g("limit") or 300, g("user"), g("kind"))})
+                    if u.path == "/api/admin/usage":
+                        return self._json(200, outer.store.admin_usage(self._me(), g("days") or 30))
+                    if u.path == "/api/admin/devices":
+                        return self._json(200, {"devices": outer.store.admin_devices(self._me())})
+                    if u.path == "/api/admin/export":
+                        what = g("what") or "events"
+                        data = outer.store.admin_export(self._me(), what, g("days") or 30)
+                        fn = f"strcad_{'사용기록' if what == 'usage' else '접속기록'}_{datetime.now():%Y%m%d}.csv"
+                        from urllib.parse import quote as _q
+                        return self._send(200, data, "text/csv; charset=utf-8",
+                                          {"Content-Disposition": f"attachment; filename*=UTF-8''{_q(fn)}"})
                     if u.path == "/api/projects":
                         return self._json(200, {"projects": outer.store.projects(self._me())})
                     if u.path == "/api/package":
@@ -720,21 +599,38 @@ class CollabServer:
                         outer.log(f"협업: {me['name']} 님이 프로젝트 '{r['name']}' 올림")
                         return self._json(200, r)
                     body = json.loads(raw.decode("utf-8") or "{}") if raw else {}
-                    if u.path == "/api/signup":
-                        r = outer.store.signup(body.get("login"), body.get("password"), body.get("name"), body.get("team_code"))
-                        outer.log(f"협업: 새 계정 {r['user']['name']} ({r['user']['login']}, {r['user']['role']})")
+                    if u.path in ("/api/signup", "/api/auth/signup"):
+                        extra = {k: body.get(k) for k in ("email", "phone", "dept") if body.get(k)}
+                        r = outer.store.signup(body.get("login"), body.get("password"), body.get("name"), body.get("team_code"),
+                                               extra, ip=self._ip(), client=body.get("client") or "mobile")
+                        outer.log(f"서버: 새 계정 {r['user']['name']} ({r['user']['login']}, {r['user']['role']})"
+                                  + (" — 승인 대기" if r.get("pending") else ""))
                         return self._json(200, r)
-                    if u.path == "/api/login":
-                        return self._json(200, outer.store.login(body.get("login"), body.get("password")))
+                    if u.path in ("/api/login", "/api/auth/login"):
+                        return self._json(200, outer.store.login(body.get("login"), body.get("password"),
+                                                                 device=(body.get("device") or "")[:40],
+                                                                 client=(body.get("client") or "mobile")[:20],
+                                                                 ip=self._ip(), label=(body.get("label") or "")[:40]))
                     if u.path == "/api/logout":
-                        h = self.headers.get("Authorization") or ""
-                        outer.store.logout(h[7:] if h.startswith("Bearer ") else "")
+                        outer.store.logout(self._tok())
                         return self._json(200, {"ok": True})
                     me = self._me()
+                    if u.path == "/api/auth/heartbeat":
+                        return self._json(200, outer.store.heartbeat(me, self._tok(), body.get("open"), bool(body.get("closing"))))
+                    if u.path == "/api/auth/usage":
+                        return self._json(200, outer.store.usage(me, self._tok(), body))
+                    if u.path == "/api/admin/user":
+                        return self._json(200, {"user": outer.store.admin_user(me, body, self._ip())})
+                    if u.path == "/api/admin/device":
+                        return self._json(200, outer.store.admin_device(me, body, self._ip()))
+                    if u.path == "/api/admin/settings":
+                        return self._json(200, {"settings": outer.store.admin_settings(me, body, self._ip())})
+                    if u.path == "/api/admin/company":
+                        return self._json(200, {"companies": outer.store.admin_company(me, body, self._ip())})
                     if u.path == "/api/sync":
                         return self._json(200, outer.store.sync(me, body))
                     if u.path == "/api/users":
-                        return self._json(200, {"user": outer.store.admin_user(me, body)})
+                        return self._json(200, {"user": outer.store.admin_user(me, body, self._ip())})
                     if u.path == "/api/team_code":
                         return self._json(200, {"team_code": outer.store.team_code(me, body.get("team_code"))})
                     if u.path == "/api/password":
@@ -757,8 +653,13 @@ class CollabServer:
             def _static(self, path):
                 """휴대폰 앱(웹)도 같은 주소에서 — 브라우저로 열어도 됨"""
                 rel = unquote(path).lstrip("/") or "index.html"
-                full = os.path.normpath(os.path.join(mobile, rel))
-                if not full.startswith(os.path.normpath(mobile)) or not os.path.isfile(full):
+                root = mobile
+                if rel == "admin":                      # /admin → /admin/ (상대 경로가 맞도록)
+                    return self._send(301, b"", "text/plain", {"Location": "/admin/"})
+                if rel.startswith("admin/"):
+                    root, rel = admin, rel[6:] or "index.html"
+                full = os.path.normpath(os.path.join(root, rel))
+                if not full.startswith(os.path.normpath(root)) or not os.path.isfile(full):
                     return self._send(404, b"not found", "text/plain")
                 with open(full, "rb") as f:
                     data = f.read()

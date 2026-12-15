@@ -274,6 +274,7 @@ const CO = (() => {
 
   // ------------------------------------------------------------------ UI
   function closeModal() { $("#modal").classList.remove("show"); }
+  const isAdm = (u) => !!u && (u.role === "admin" || u.role === "owner");      // 관리자 · 최고관리자
   // 로그인·가입 폼 — 시작 화면(전체 화면)과 협업 창이 같이 씀
   function loginForm(box, opts) {
     let mode = "login";
@@ -290,7 +291,7 @@ const CO = (() => {
       for (const [m, t] of [["login", "로그인"], ["signup", "가입"]]) tabs.append(el("button", { class: mode === m ? "on" : "", onclick: () => { mode = m; render(); } }, t));
       form.innerHTML = "";
       form.append(url, id, pw);
-      if (mode === "signup") form.append(nm, code, el("p", { class: "small" }, "처음 가입하는 사람은 관리자가 되고 팀 코드 없이 가입됩니다."));
+      if (mode === "signup") form.append(nm, code, el("p", { class: "small" }, "팀 코드를 넣으면 바로 사용, 없으면 관리자 승인 후 사용합니다. (처음 가입하는 사람은 최고관리자)"));
       if (opts.full) form.append(el("p", { class: "small" }, "앱을 닫고 1시간 안에 다시 열면 로그인 없이 이어서 씁니다."));
     };
     const go = async () => {
@@ -302,11 +303,12 @@ const CO = (() => {
         if (!ping.collab) throw new Error("StrCAD 협업 서버가 아닙니다 (PC Wi-Fi 연결 주소와 다름)");
         const r = mode === "login" ? await api("api/login", { url: u, body: { login: id.value.trim(), password: pw.value } })
           : await api("api/signup", { url: u, body: { login: id.value.trim(), password: pw.value, name: nm.value.trim(), team_code: code.value.trim() } });
+        if (r.pending) { mode = "login"; render(); pw.value = ""; msg.textContent = r.message || "가입 신청 완료 — 관리자 승인 후 로그인하세요."; return; }
         st.auth = { url: u, token: r.token, user: r.user, lastLogin: r.user.login }; saveAuth();
         try { localStorage.setItem("inspector", r.user.name); localStorage.setItem("collabUrlHint", u); localStorage.setItem("offlineStart", "0"); } catch (e) { /* ignore */ }
         touchActive();
         if (window.showInspector) showInspector();
-        toast(`${r.user.name} 님 로그인${r.user.role === "admin" ? " (관리자)" : ""}`);
+        toast(`${r.user.name} 님 로그인${isAdm(r.user) ? ` (${r.user.role_name || "관리자"})` : ""}`);
         opts.done(r.user);
       } catch (e) { msg.textContent = (e.name === "AbortError" || e instanceof TypeError ? "서버에 연결할 수 없습니다 — 주소·Wi-Fi를 확인하거나 오프라인으로 시작하세요" : e.message) + ""; }
     };
@@ -374,7 +376,7 @@ const CO = (() => {
     sheet((b) => {
       const u = me();
       b.append(el("h3", {}, "👥 검토자 협업"),
-        el("div", { class: "co-me" }, el("b", {}, `${u.name}`), ` (${u.login}${u.role === "admin" ? " · 관리자" : ""})`, el("small", {}, base())));
+        el("div", { class: "co-me" }, el("b", {}, `${u.name}`), ` (${u.login}${isAdm(u) ? " · " + (u.role_name || "관리자") : ""})`, el("small", {}, base())));
       if (active()) {
         b.append(el("div", { class: "grp" }, `지금 프로젝트: ${st.name}`),
           el("div", { class: "co-people" }, st.people.length ? st.people.map((p) => el("span", { class: String(p.login).toLowerCase() === u.login.toLowerCase() ? "me" : "" }, `${p.name} ${p.records}건`)) : "아직 공유 기록 없음"),
@@ -393,7 +395,7 @@ const CO = (() => {
       if (projects && !projects.length) list.append(el("p", { class: "small" }, "아직 없습니다. 조사 파일을 열고 '협업 프로젝트로 올리기'를 누르세요."));
       b.append(list);
       const row = el("div", { class: "btns co-btns" });
-      if (u.role === "admin") row.append(el("button", { class: "b edit", onclick: () => people() }, "👥 인원 관리"));
+      if (isAdm(u)) row.append(el("button", { class: "b edit", onclick: () => people() }, "👥 인원 관리"));
       row.append(el("button", { class: "b gray", onclick: () => changePw() }, "비밀번호 변경"),
         el("button", { class: "b gray", onclick: () => logout(true) }, "로그아웃"));
       if (active()) row.append(el("button", { class: "b gray", onclick: () => { if (!confirm("이 파일의 협업 연결을 끊을까요? (내 휴대폰의 파일은 그대로, 더 이상 공유하지 않음)")) return;
@@ -440,7 +442,7 @@ const CO = (() => {
 
   function changePw() {
     sheet((b) => {
-      const o = el("input", { type: "password", class: "sk-input", placeholder: "현재 비밀번호" }), n = el("input", { type: "password", class: "sk-input", placeholder: "새 비밀번호 (4자 이상)" });
+      const o = el("input", { type: "password", class: "sk-input", placeholder: "현재 비밀번호" }), n = el("input", { type: "password", class: "sk-input", placeholder: "새 비밀번호 (6자 이상)" });
       b.append(el("h3", {}, "비밀번호 변경"), o, n, el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "취소"),
         el("button", { class: "b ok", onclick: async () => { try { await api("api/password", { body: { old: o.value, new: n.value } }); closeModal(); toast("비밀번호를 바꿨습니다"); } catch (e) { alert(e.message); } } }, "변경")));
     });
@@ -461,19 +463,20 @@ const CO = (() => {
       const tb = el("div", { class: "co-users" });
       for (const u of users) {
         tb.append(el("div", { class: "co-user" + (u.active ? "" : " off") },
-          el("div", {}, el("b", {}, u.name), ` ${u.login}`, u.role === "admin" ? el("span", { class: "tag" }, "관리자") : "", u.active ? "" : el("span", { class: "tag off" }, "중지"),
+          el("div", {}, el("b", {}, u.name), ` ${u.login}`, isAdm(u) ? el("span", { class: "tag" }, u.role_name || "관리자") : "", u.pending ? el("span", { class: "tag off" }, "승인 대기") : u.active ? "" : el("span", { class: "tag off" }, "중지"),
             el("small", {}, u.last_seen ? `최근 ${u.last_seen.replace("T", " ").slice(0, 16)}` : "접속 기록 없음")),
           el("div", { class: "co-acts" },
             el("button", { onclick: () => act({ action: "active", id: u.id, value: !u.active }, u.active ? `${u.name} 사용 중지` : `${u.name} 사용 재개`) }, u.active ? "중지" : "재개"),
-            el("button", { onclick: () => act({ action: "role", id: u.id, value: u.role === "admin" ? "member" : "admin" }, "권한 변경") }, u.role === "admin" ? "일반으로" : "관리자로"),
-            el("button", { onclick: () => { const p = prompt(`${u.name} 님의 새 비밀번호 (4자 이상)`); if (p) act({ action: "reset", id: u.id, password: p }, "비밀번호 초기화"); } }, "비번 초기화"),
+            u.pending ? el("button", { onclick: () => act({ action: "approve", id: u.id }, `${u.name} 승인`) }, "승인") : "",
+            u.role === "owner" ? "" : el("button", { onclick: () => act({ action: "role", id: u.id, value: u.role === "admin" ? "member" : "admin" }, "권한 변경") }, u.role === "admin" ? "일반으로" : "관리자로"),
+            el("button", { onclick: () => { const p = prompt(`${u.name} 님의 새 비밀번호 (6자 이상)`); if (p) act({ action: "reset", id: u.id, password: p }, "비밀번호 초기화"); } }, "비번 초기화"),
             el("button", { onclick: () => { const v = prompt("이름", u.name); if (v) act({ action: "name", id: u.id, value: v }, "이름 변경"); } }, "이름"))));
       }
       b.append(tb, el("div", { class: "btns" },
         el("button", { class: "b edit", onclick: () => {
           const login = prompt("새 계정 아이디 (영문·숫자 3~20자)"); if (!login) return;
           const name = prompt("이름"); if (!name) return;
-          const pw = prompt("처음 비밀번호 (4자 이상, 본인이 나중에 변경)"); if (!pw) return;
+          const pw = prompt("처음 비밀번호 (6자 이상, 본인이 나중에 변경)"); if (!pw) return;
           act({ action: "add", login, name, password: pw }, `${name} 계정을 만들었습니다`); } }, "＋ 계정 추가"),
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => hub() }, "‹ 협업"), el("button", { class: "b ok", onclick: closeModal }, "닫기")));
     });

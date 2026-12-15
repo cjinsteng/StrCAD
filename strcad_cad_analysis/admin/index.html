@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StrCAD 서버 관리</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<!-- 로그인 -->
+<section id="login" class="login hidden">
+  <form class="card login-card" id="loginForm" autocomplete="on">
+    <h1>StrCAD 서버 관리</h1>
+    <p class="muted" id="srvName">관리자·최고관리자 계정으로 로그인하세요.</p>
+    <label>아이디<input id="lgId" autocomplete="username" required></label>
+    <label>비밀번호<input id="lgPw" type="password" autocomplete="current-password" required></label>
+    <p class="err" id="lgErr"></p>
+    <button class="btn primary" type="submit">로그인</button>
+  </form>
+</section>
+
+<!-- 관리 화면 -->
+<section id="app" class="hidden">
+  <header class="top">
+    <div class="brand"><b id="hdName">StrCAD 서버</b><span class="muted" id="hdCompany"></span></div>
+    <nav id="tabs">
+      <button data-tab="users" class="on">사용자 <span class="pill" id="cntPending"></span></button>
+      <button data-tab="online">접속 중 <span class="pill green" id="cntOnline"></span></button>
+      <button data-tab="usage">프로그램 사용</button>
+      <button data-tab="events">접속 기록</button>
+      <button data-tab="devices">기기</button>
+      <button data-tab="settings">설정</button>
+    </nav>
+    <div class="me"><span id="hdMe"></span><button class="btn ghost" id="btnLogout">로그아웃</button></div>
+  </header>
+
+  <main>
+    <!-- 사용자 -->
+    <div class="tab" id="tab-users">
+      <div class="bar">
+        <div class="seg" id="userFilter">
+          <button data-f="all" class="on">전체</button>
+          <button data-f="pending">승인 대기</button>
+          <button data-f="online">접속 중</button>
+          <button data-f="soon">만료 임박(30일)</button>
+          <button data-f="off">중지·만료</button>
+        </div>
+        <input id="userSearch" placeholder="이름·아이디·부서 검색">
+        <span class="sp"></span>
+        <button class="btn primary" id="btnAdd">＋ 계정 추가</button>
+      </div>
+      <table class="grid" id="userTable">
+        <thead><tr><th></th><th>이름 / 아이디</th><th>부서 · 업체</th><th>등급</th><th>사용 기간</th><th>사용 모듈</th><th>기기</th><th>마지막 접속</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <!-- 접속 중 -->
+    <div class="tab hidden" id="tab-online">
+      <div class="bar"><b>지금 접속 중</b><span class="muted">최근 3분 안에 신호가 온 연결 · 20초마다 새로고침</span><span class="sp"></span>
+        <button class="btn" data-refresh="online">새로고침</button></div>
+      <table class="grid" id="onlineTable">
+        <thead><tr><th>이름</th><th>프로그램</th><th>열려 있는 모듈</th><th>기기</th><th>IP</th><th>로그인</th><th>마지막 신호</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <!-- 프로그램 사용 -->
+    <div class="tab hidden" id="tab-usage">
+      <div class="bar">
+        <b>모듈 사용 시간</b>
+        <select id="usageDays"><option value="7">최근 7일</option><option value="30" selected>최근 30일</option><option value="90">최근 90일</option><option value="365">최근 1년</option></select>
+        <span class="sp"></span>
+        <button class="btn" data-export="usage">엑셀(CSV) 받기</button>
+      </div>
+      <div class="two">
+        <div><h3>사람 · 모듈별 합계</h3>
+          <table class="grid" id="usageTotals"><thead><tr><th>이름</th><th>모듈</th><th>횟수</th><th>사용 시간</th><th></th></tr></thead><tbody></tbody></table></div>
+        <div><h3>최근 사용</h3>
+          <table class="grid" id="usageRecent"><thead><tr><th>이름</th><th>모듈</th><th>시작</th><th>사용</th></tr></thead><tbody></tbody></table></div>
+      </div>
+    </div>
+
+    <!-- 접속 기록 -->
+    <div class="tab hidden" id="tab-events">
+      <div class="bar">
+        <select id="evKind">
+          <option value="">모든 기록</option><option value="login">로그인</option><option value="login_fail">로그인 실패</option>
+          <option value="logout">로그아웃</option><option value="signup">가입</option><option value="admin">관리 작업</option>
+        </select>
+        <input id="evUser" placeholder="아이디로 거르기">
+        <span class="sp"></span>
+        <button class="btn" data-export="events">엑셀(CSV) 받기</button>
+      </div>
+      <table class="grid" id="evTable">
+        <thead><tr><th>시각</th><th>아이디</th><th>종류</th><th>내용</th><th>기기</th><th>IP</th><th>프로그램</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <!-- 기기 -->
+    <div class="tab hidden" id="tab-devices">
+      <div class="bar"><b>등록된 PC</b><span class="muted">'해제'하면 기기 수 한도에서 빠집니다 (PC 교체). '차단'하면 그 PC로는 로그인할 수 없습니다 (분실).</span></div>
+      <table class="grid" id="devTable">
+        <thead><tr><th>이름</th><th>기기 코드</th><th>PC 이름</th><th>처음 등록</th><th>마지막 사용</th><th>IP</th><th>상태</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <!-- 설정 -->
+    <div class="tab hidden" id="tab-settings">
+      <div class="two">
+        <form class="card" id="setForm">
+          <h3>서버 설정</h3>
+          <p class="muted" id="setNote"></p>
+          <label>회사(사내) 이름<input name="home_company"></label>
+          <label>서버 이름<input name="server_name"></label>
+          <label class="chk"><input type="checkbox" name="signup_approval"> 회원가입 후 관리자 승인이 있어야 사용 (팀 코드로 가입하면 바로 사용)</label>
+          <label>팀 코드<input name="team_code"></label>
+          <label>오프라인 사용 유예 (일) <small class="muted">서버가 꺼져 있거나 현장에서 연결이 안 될 때</small><input name="grace_days" type="number" min="0"></label>
+          <label>1인당 PC 수 (0 = 제한 없음)<input name="max_devices" type="number" min="0"></label>
+          <label>관리자 페이지 자동 로그아웃 (분)<input name="admin_idle_min" type="number" min="5"></label>
+          <button class="btn primary" type="submit">저장</button>
+        </form>
+        <div class="card">
+          <h3>업체</h3>
+          <p class="muted">지금은 사내 한 곳만 씁니다. 나중에 외부 판매 때 업체별로 계정을 나눌 수 있도록 미리 만들어 둔 칸입니다.</p>
+          <table class="grid" id="compTable"><thead><tr><th>#</th><th>이름</th><th>메모</th><th>계정 수</th><th></th></tr></thead><tbody></tbody></table>
+          <div class="bar"><button class="btn" id="btnComp">＋ 업체 추가</button></div>
+          <h3>서버 정보</h3>
+          <div class="kv" id="srvInfo"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+</section>
+
+<!-- 편집 창 -->
+<div class="modal hidden" id="modal"><div class="card modal-card" id="modalBody"></div></div>
+<div class="toast hidden" id="toast"></div>
+
+<script src="admin.js"></script>
+</body>
+</html>

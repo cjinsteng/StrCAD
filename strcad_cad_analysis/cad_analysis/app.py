@@ -4228,17 +4228,25 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
     # ---------------------------------------------------------------- 검토자 협업 (StrCAD 협업 서버)
     def collab_dialog(self):
-        """이 PC에서 협업 서버 열기 · 서버 프로젝트를 PC DB로 가져오기 · PC 프로젝트를 서버에 올리기."""
+        """이 PC에서 협업 서버 열기 · 서버 프로젝트를 PC DB로 가져오기 · PC 프로젝트를 서버에 올리기.
+        런처에서 서버 계정으로 로그인했으면(session.py) 서버 주소·로그인 없이 바로 프로젝트 목록."""
         import json as _json
         import tempfile
         import urllib.request
         import urllib.parse
         from . import collab as CB, sync
+        try:
+            from . import session as SS
+            sess = SS.current()
+        except Exception:      # noqa: BLE001
+            sess = None
+        if sess and (sess.get("offline") or not sess.get("token")):
+            sess = None
         w = tk.Toplevel(self.root)
-        w.title("검토자 협업 — StrCAD 협업 서버")
-        w.geometry("720x640")
+        w.title("검토자 협업 — StrCAD 서버")
+        w.geometry("720x640" if not sess else "720x520")
         w.transient(self.root)
-        st = {"token": self.cfg.get("collab_token", ""), "projects": []}
+        st = {"token": sess["token"] if sess else self.cfg.get("collab_token", ""), "projects": []}
         # --- 서버 열기
         f1 = ttk.LabelFrame(w, text=" ① 이 PC를 협업 서버로 (회사 PC·서버에서 켜 두기) ", padding=8)
         f1.pack(fill="x", padx=10, pady=(10, 6))
@@ -4294,18 +4302,25 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         btn.pack(anchor="w", pady=4)
         info.pack(fill="x")
         show()
+        if sess and sess["user"].get("role") != "owner":
+            f1.pack_forget()                    # 서버 계정으로 로그인 → 서버 켜기는 최고관리자만 (보통 서버 PC에서 bat 로 실행)
         # --- 서버 ↔ PC
         f2 = ttk.LabelFrame(w, text=" ② 협업 서버 ↔ 이 PC DB ", padding=8)
         f2.pack(fill="both", expand=True, padx=10, pady=6)
         g = ttk.Frame(f2)
         g.pack(fill="x")
-        url = tk.StringVar(value=self.cfg.get("collab_url") or f"http://localhost:{port.get()}/")
+        url = tk.StringVar(value=sess["url"] if sess else (self.cfg.get("collab_url") or f"http://localhost:{port.get()}/"))
         uid_ = tk.StringVar(value=self.cfg.get("collab_login", ""))
         pw = tk.StringVar()
         for i, (lab, var, show_) in enumerate((("서버 주소", url, ""), ("아이디", uid_, ""), ("비밀번호", pw, "*"))):
             ttk.Label(g, text=lab).grid(row=i, column=0, sticky="w", pady=2)
             ttk.Entry(g, textvariable=var, show=show_, width=48).grid(row=i, column=1, sticky="ew", pady=2)
         g.columnconfigure(1, weight=1)
+        if sess:                                # 런처 로그인 그대로 사용
+            u_ = sess["user"]
+            ttk.Label(f2, text=f"👤 {u_.get('name')} ({u_.get('login')}) — {sess['url']} 에 로그인되어 있습니다 (런처 로그인과 같음)",
+                      foreground=TH.NAVY_L).pack(anchor="w", pady=(0, 4), before=g)
+            g.pack_forget()
         lb = tk.Listbox(f2, height=8, font=(TH.FAM, 10))
         msg = ttk.Label(f2, text="", foreground=TH.NAVY_L)
 
@@ -4331,6 +4346,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                     raise RuntimeError(str(e))
 
         def login():
+            if sess:
+                msg.config(text="서버 로그인이 끝났습니다 — 런처에서 로그아웃 후 다시 로그인하세요.")
+                return False
             try:
                 r = api("api/login", {"login": uid_.get().strip(), "password": pw.get()})
             except Exception as e:      # noqa: BLE001
@@ -4407,15 +4425,18 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         b = ttk.Frame(f2)
         b.pack(fill="x", pady=6)
-        ttk.Button(b, text="로그인 · 프로젝트 목록", command=lambda: (login() and load())).pack(side="left")
+        ttk.Button(b, text="프로젝트 목록 새로고침" if sess else "로그인 · 프로젝트 목록",
+                   command=(load if sess else lambda: (login() and load()))).pack(side="left")
         ttk.Button(b, text="⬇ 골라서 PC DB로 가져오기", command=pull).pack(side="left", padx=6)
         ttk.Button(b, text="⬆ 지금 PC 프로젝트를 협업 프로젝트로 올리기", command=push).pack(side="left")
         lb.pack(fill="both", expand=True)
         msg.pack(anchor="w", pady=(4, 0))
         ttk.Label(f2, text="가져오기는 여러 검토자의 기록을 PC DB에 합칩니다 (휴대폰 DB 가져오기와 같음). "
-                           "계정·인원 관리는 휴대폰 앱 › 👥 협업 › 인원 관리(관리자)에서 합니다.",
+                           "계정·인원 관리는 관리자 페이지(서버주소/admin) 또는 휴대폰 앱 › 👥 협업 › 인원 관리에서 합니다.",
                   foreground="#555", wraplength=680, font=(TH.FAM, 8)).pack(anchor="w", pady=(4, 0))
         ttk.Button(w, text="닫기", command=w.destroy).pack(pady=8)
+        if sess:
+            w.after(150, load)                  # 협업만 누르면 바로 목록
 
     # ---------------------------------------------------------------- compat / misc
     def survey_edit(self, sid):
@@ -4991,7 +5012,23 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                                 ("DB", db.DB_PATH), ("설정", S.PATH),
                                 ("Ollama", f"{self.host.get()}  ·  모델 {self.model.get() or '-'}")])
 
+    def _server_session(self):
+        """런처에서 회사 서버 계정으로 로그인했으면 그 세션 (라이선스 키 대신 서버 권한)"""
+        try:
+            from . import session as SS
+            return SS, SS.current()
+        except Exception:  # noqa: BLE001
+            return None, None
+
     def help_license(self):
+        SS, sess = self._server_session()
+        if sess:
+            st = SS.license_status(sess)
+            g = sess["grant"]
+            messagebox.showinfo("사용 권한 (회사 서버 계정)",
+                                f"서버: {sess['url']}\n계정: {g.get('name')} ({g.get('login')})\n\n{st.get('message', '')}\n\n"
+                                "기간 연장·모듈 추가는 관리자에게 요청하세요.", parent=self.root)
+            return
         from .licensing_ui import LicenseDialog
         dlg = LicenseDialog(self.root)
         self.root.wait_window(dlg)
@@ -4999,6 +5036,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
     def _show_license(self):
         from . import licensing as LC
+        SS, sess = self._server_session()
+        if sess:
+            st = SS.license_status(sess)
+            self.hd_lic.config(text=SS.short_text(st), fg="#7EE0A1" if st.get("ok") else "#F3A3A3")
+            return
         try:
             st = LC.status()
         except Exception:  # noqa: BLE001
@@ -5178,7 +5220,13 @@ def open_window(master=None, path=None):
         TH.apply(root)
         TH.set_icon(root)
         from .licensing_ui import ensure_license
-        if ensure_license(root, "cad_analysis") is None:      # 체험 종료·만료 → 키 등록 전에는 실행 안 함
+        try:                                                     # 런처에서 서버 계정으로 로그인한 PC → 서버 권한으로
+            from . import session as SS
+            sess = SS.current()
+            server_ok = bool(sess) and SS.allows(SS.license_status(sess), "cad_analysis")
+        except Exception:  # noqa: BLE001
+            server_ok = False
+        if not server_ok and ensure_license(root, "cad_analysis") is None:   # 체험 종료·만료 → 키 등록 전에는 실행 안 함
             root.destroy()
             return None
         root.deiconify()

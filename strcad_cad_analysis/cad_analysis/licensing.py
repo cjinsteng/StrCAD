@@ -38,7 +38,7 @@ MODULES = {                          # 런처 모듈 id → 표시 이름
     "basic_design": "Basic Design",
     "report_design": "Report Design",
     "bdoi": "BDOI Manager",
-    "csi": "CSI Manager",
+    "csi": "Structure Report",          # 예전 CSI Manager 자리 (키 id 는 csi 그대로)
     "spe": "SPE Manager",
 }
 # 이름이 바뀐 모듈: 예전에 발급된 키(mods 에 옛 id)도 그대로 인정

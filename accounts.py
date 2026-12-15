@@ -3,7 +3,7 @@
 저장: %USERPROFILE%\\.strcad\\users.json
   {"users": {"아이디": {"name", "company", "email", "phone", "salt", "hash", "created", "last_login"}}}
 비밀번호는 저장하지 않고 PBKDF2-SHA256(20만 회) 해시만 저장.
-기본 계정(_BUILTIN)은 코드에 해시로 들어 있음.
+서버 계정은 cad_analysis/session.py (회사 StrCAD 서버). 이 파일은 서버 없이 쓸 때만.
 """
 from __future__ import annotations
 
@@ -18,11 +18,9 @@ from datetime import datetime
 PATH = os.path.join(os.path.expanduser("~"), ".strcad", "users.json")
 ITER = 200_000
 
-# 기본 계정 (sha256, 이전 버전 호환)
-_BUILTIN = {
-    "1234": hashlib.sha256(b"1234").hexdigest(),
-    "user1": hashlib.sha256(b"pass1234").hexdigest(),
-}
+# 예전 기본 계정(1234/1234, user1/pass1234)은 누구나 아는 비밀번호라 삭제 (2026-12-15).
+# 회사에서는 StrCAD 서버 계정을 쓰고, 이 파일은 서버 없이 쓰는 PC(외부 판매·오프라인)용.
+_BUILTIN: dict = {}
 
 ID_RE = re.compile(r"^[A-Za-z0-9_.\-]{4,20}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
