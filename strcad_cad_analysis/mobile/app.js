@@ -2691,6 +2691,7 @@ $("#btnFit").onclick = fit;
 $("#modeSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; setMode(b.dataset.mode); });
 $("#btnMenu").onclick = () => { $("#menuInfo").textContent = S.db ? `${S.fileName} · 내보낸 날짜 ${S.meta.exported || "-"}` : ""; $("#menu").classList.add("show"); };
 $("#menu").addEventListener("click", (e) => { if (e.target.id === "menu" || e.target.hasAttribute("data-close")) $("#menu").classList.remove("show"); });
+$("#miOrig").onclick = () => { $("#menu").classList.remove("show"); exportOriginals(); };
 $("#miSave").onclick = () => { $("#menu").classList.remove("show"); if (!S.db || !guardEdit()) return; saveMenu(); };
 function peopleList() {             // 이 조사 파일의 검토자 (검측·스케치 수)
   const meKey = window.CO && CO.me() ? "@" + CO.me().login : "~" + inspector();
@@ -2818,6 +2819,59 @@ async function pcPut() {
     toast(`PC 반영: 추가 ${j.added}, 수정 ${j.updated}, 삭제 ${j.deleted}, 사진 ${j.photos}`, 4000);
     if (NATIVE) await sendOriginals();
   } catch (e) { alert("PC로 보내기 실패: " + e.message); }
+}
+// ---- 원본 사진 따로 내보내기 (용량이 커서 조사 파일과 따로) → PC 'BDOI › 원본 사진 불러오기'
+async function exportOriginals() {
+  if (!S.db) return;
+  if (!NATIVE) { alert("원본 사진은 설치한 어플에서만 따로 저장됩니다 (웹에서는 축소본만 있습니다)."); return; }
+  const all = q("SELECT uid, path, dir, sent FROM orig");
+  if (!all.length) { toast("원본 사진이 없습니다"); return; }
+  const unsent = all.filter((r) => !r.sent);
+  const pick = await new Promise((res) => {
+    const close = sheet((b) => b.append(el("h3", {}, "📷 원본 사진 내보내기"),
+      el("p", { class: "small" }, `원본 사진 ${all.length}장 (아직 안 보낸 것 ${unsent.length}장). 조사 파일(.strsv)과 따로 저장합니다 — PC 'BDOI › 현장조사 시 › 원본 사진 불러오기' 로 넣으면 PC 사진이 원본으로 바뀝니다.`),
+      el("button", { class: "bigbtn", onclick: () => { close(); res(unsent); }, disabled: unsent.length ? null : "" }, `아직 안 보낸 것만 (${unsent.length}장)`),
+      el("button", { class: "bigbtn ghost", onclick: () => { close(); res(all); } }, `전부 (${all.length}장)`),
+      el("button", { class: "bigbtn ghost", onclick: () => { close(); res(null); } }, "취소")));
+  });
+  if (!pick || !pick.length) return;
+  const LIM = 150e6, parts = [];
+  let db2 = null, size = 0, done = [], fail = 0;
+  const open2 = () => {
+    db2 = new S.SQL.Database(); size = 0;
+    db2.run("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)");
+    db2.run("CREATE TABLE orig_photos (uid TEXT PRIMARY KEY, name TEXT, data BLOB)");
+    db2.run("INSERT INTO meta VALUES ('kind','originals'), ('project',?), ('created',?)", [S.meta.project || "", nowIso()]);
+  };
+  const close2 = () => { if (db2 && size) parts.push(db2.export()); if (db2) db2.close(); db2 = null; };
+  const bz = busy("원본 사진 모으는 중…");
+  try {
+    open2();
+    for (const [i, r] of pick.entries()) {
+      bz.set("원본 사진 모으는 중…", `${i + 1} / ${pick.length}장`, i / pick.length);
+      try {
+        const f = await FSP().readFile({ path: r.path, directory: r.dir });
+        const bin = atob(f.data), bytes = new Uint8Array(bin.length);
+        for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+        if (size && size + bytes.length > LIM) { close2(); open2(); }
+        db2.run("INSERT OR REPLACE INTO orig_photos VALUES (?,?,?)", [r.uid, r.path.split("/").pop(), bytes]);
+        size += bytes.length; done.push(r.uid);
+      } catch (e) { fail++; }
+    }
+    close2();
+  } finally { bz.close(); }
+  if (!parts.length) { alert("원본 사진을 읽지 못했습니다" + (fail ? ` (${fail}장)` : "")); return; }
+  const base = `${safeName(S.meta.project || "현장조사")}_원본사진_${today()}`;
+  let last = null, where = [];
+  for (const [k, bytes] of parts.entries()) {
+    const fname = parts.length > 1 ? `${base}_${k + 1}.strsv` : `${base}.strsv`;
+    last = await withBusy("저장하는 중…", () => saveToDevice(`StrCAD/${fname}`, bytes), fname);
+    where.push(fname);
+  }
+  for (const u of done) run("UPDATE orig SET sent=1 WHERE uid=?", [u]);
+  persistSoon();
+  savedSheet(last, where[where.length - 1], `원본 사진 ${done.length}장 → 파일 ${parts.length}개 (${where.join(", ")})` + (fail ? ` · 못 읽은 사진 ${fail}장` : "") +
+    " — PC 'BDOI › 현장조사 시 › 📷 원본 사진 불러오기' 로 여세요.");
 }
 async function sendOriginals() {
   const rows = q("SELECT uid, path, dir FROM orig WHERE sent=0");

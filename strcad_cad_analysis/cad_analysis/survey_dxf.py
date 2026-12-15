@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import math
+import os
 
 from . import survey as SV
 
@@ -82,8 +83,28 @@ def axis_gaps(sketches, off):
     return out
 
 
-def export(path, res, P, include_base=True):
-    """res: AnalysisResult (surveys · sketches · members), P: 용도 정의. → 저장한 레이어 수"""
+def _add_image(doc, msp, png, rect, dxf_path, layer, tag):
+    """그림(PNG)을 DXF 옆에 복사하고 IMAGE 로 넣음 (DXF 와 같은 폴더 — 상대 경로)"""
+    import shutil
+    from PIL import Image
+    if not png or not os.path.exists(png) or not rect:
+        return False
+    stem = os.path.splitext(dxf_path)[0]
+    dst = f"{stem}_{tag}{os.path.splitext(png)[1] or '.png'}"
+    if os.path.abspath(dst) != os.path.abspath(png):
+        shutil.copyfile(png, dst)
+    with Image.open(dst) as im:
+        w, h = im.size
+    x0, y0, x1, y1 = rect
+    idef = doc.add_image_def(filename=os.path.basename(dst), size_in_pixel=(w, h))
+    msp.add_image(idef, insert=(x0, y0), size_in_units=(x1 - x0, y1 - y0), dxfattribs={"layer": layer})
+    return True
+
+
+def export(path, res, P, include_base=True, extra_images=()):
+    """res: AnalysisResult (surveys · sketches · members), P: 용도 정의. → 저장한 레이어 수
+    include_base: 바탕 = 원본 DXF 선·글자(BASE-ORIG) · PDF/사진 그림(BASE-IMAGE, DXF 옆에 PNG) · 분석 부재 · 격자
+    extra_images: [(png, (x0,y0,x1,y1), 레이어, 파일 꼬리말)] — 예: 겹친 전차도면"""
     import ezdxf
     from ezdxf.enums import TextEntityAlignment as TA
     doc = ezdxf.new("R2010")
@@ -93,7 +114,7 @@ def export(path, res, P, include_base=True):
             doc.linetypes.add(name, [x * 1000 for x in pat], description=name)
     msp = doc.modelspace()
     x0, y0, x1, y1 = res.extents
-    H = min(500.0, max(120.0, max(x1 - x0, y1 - y0, 1000) / 200))
+    H = max(120.0, max(x1 - x0, y1 - y0, 1000) / 180)          # 글자·번호 동그라미 = 도면 크기에 맞게 (실제 축척)
 
     def lay(name, color, lt="CONTINUOUS"):
         if name not in doc.layers:
@@ -107,6 +128,25 @@ def export(path, res, P, include_base=True):
 
     # ---- 바탕
     if include_base:
+        org = getattr(res, "orig", None) or {}
+        if org.get("l") or org.get("t"):                    # 원본 DXF (담아 둔 선 · 글자)
+            Lo = lay("BASE-ORIG", 8)
+            ln = org.get("l") or []
+            for i in range(0, len(ln) - 3, 4):
+                msp.add_line((ln[i], ln[i + 1]), (ln[i + 2], ln[i + 3]), dxfattribs=Lo)
+            Lot = lay("BASE-ORIG-TXT", 8)
+            for t in org.get("t") or []:
+                try:
+                    s0, tx, ty, th, tr = t[:5]
+                    msp.add_text(str(s0), height=float(th or 100), dxfattribs={**Lot, "rotation": float(tr or 0), "insert": (tx, ty)})
+                except Exception:       # noqa: BLE001
+                    continue
+        if getattr(res, "bg_image", None) and getattr(res, "bg_rect", None):     # PDF · 사진 도면 = 그림 그대로
+            lay("BASE-IMAGE", 8)
+            _add_image(doc, msp, res.bg_image, tuple(res.bg_rect), path, "BASE-IMAGE", "바탕")
+        for k, (png, rect, layer, tag) in enumerate(extra_images or ()):
+            lay(layer, 1)
+            _add_image(doc, msp, png, tuple(rect), path, layer, tag or f"그림{k + 1}")
         Lg, Lb = lay("BASE-GRID", 8, "CENTER"), lay("BASE-LINE", 9)
         for s in res.grid:
             msp.add_line((s.x1, s.y1), (s.x2, s.y2), dxfattribs=Lg)

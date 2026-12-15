@@ -159,7 +159,7 @@
       el("button", { class: "b gray", onclick: (e) => { e.stopPropagation(); st.menu = null; PV.render(); } }, "닫기")));
   }
   function openRec(r, si) {
-    const go = () => { const x = S.recs.find((y) => y.uid === r.uid); if (x) { S.listTab = "prev"; showRec(x.uid, true); } };
+    const go = () => { const x = S.recs.find((y) => y.uid === r.uid); if (x) { S.listTab = "prev"; selectRec(x.uid, true); } };
     if (si >= 0 && si !== S.sheetIdx) { loadSheet(si); setTimeout(go, 60); } else go();
   }
 
@@ -280,7 +280,7 @@
   }
   function recAt(it) { const rs = recsOf(it.key); return rs[0] || null; }
   function openExisting(x) {
-    const go = () => { const r = S.recs.find((y) => y.uid === x.r.uid); if (r) { S.listTab = "prev"; showRec(r.uid, true); } };
+    const go = () => { const r = S.recs.find((y) => y.uid === x.r.uid); if (r) { S.listTab = "prev"; selectRec(r.uid, true); } };
     if (x.si >= 0 && x.si !== S.sheetIdx) { loadSheet(x.si); S.listTab = "prev"; setTimeout(go, 80); } else go();
   }
   function atRecog(it) {                         // 인식된 위치 → 검측점 자리 (점 + 번호 동그라미 쪽 지시선)

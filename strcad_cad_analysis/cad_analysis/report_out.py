@@ -61,6 +61,7 @@ def shape_text(shape):
     return " 및 ".join(sh)
 
 
+PREV_PURPOSE = "전차검토"          # 어플 '전차비교' 로 다시 조사한 전차보고서 손상 (균열검토 기록 중 prev_key 있는 것) — 따로 고름
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "templates", "손상물량표_양식.xlsx")
 
 
@@ -123,8 +124,11 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
     항목마다 key(고르기 기억용)·uids(묶인 검측위치) 포함."""
     out, groups = [], {}
     byid = res.by_id()
+    def eff(r):                                            # 실제 고르는 용도 (전차검토 = 균열검토 중 전차보고서 손상)
+        fl = r.get("fields") or {}
+        return PREV_PURPOSE if fl.get("prev_key") and (P.get(r.get("purpose"), {}) or {}).get("crack") else r.get("purpose")
     for r in sorted(res.surveys, key=lambda r: int(r.get("no") or 0)):
-        if r.get("purpose") not in purposes:
+        if eff(r) not in purposes:
             continue
         if not with_unplaced and not SV.is_placed(r):
             continue
@@ -144,7 +148,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         ea = _ea(r)
         it = {"no": r.get("label") or SV.no_text(r), "seq": 0, "member": "", "desc": "", "E": None, "F": None, "H": None, "I": None,
               "J": "m", "count": sum(_ea(x) for x in pl_) if pl_ else ea, "ea": ea, "kind": "", "photos": [], "memo": r.get("memo", ""),
-              "sheet": sheet, "inspector": r.get("inspector", ""), "purpose": r.get("purpose"),
+              "sheet": sheet, "inspector": r.get("inspector", ""), "purpose": eff(r), "cmp": "",
               "uids": [x["uid"] for x in lst], "key": f"{sheet}|" + "|".join(str(v) for v in (key if isinstance(key, tuple) else (key,)))}
         m = byid.get(r.get("member"))
         placed = next((x for x in lst if SV.is_placed(x)), None)
@@ -161,10 +165,10 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
                 it.update(E="A=", F=_mm2m(fl.get("cx_b")), H="x", I=_mm2m(fl.get("cx_d")), kind="area")
             else:
                 it.update(J=None, kind="etc")
-            if fl.get("prev_cmp"):
-                it["desc"] += f" (전차비교: {fl['prev_cmp']})"
+            it["cmp"] = fl.get("prev_cmp") or ""                # 전차비교 칸 (손상내용에는 안 넣음)
             it["repair"], it["cause"] = classify(ct, it["member"], _num(fl.get("cx_b")) if sk == "cw" else None, "")
         elif ct:
+            it["cmp"] = "신규"                                  # 전차보고서에 없던 손상
             shape = shape_text(fl.get("shape"))
             kinds = " ".join(x.strip() for x in str(fl.get("ckind") or "").split(",") if x.strip())     # 종류: 미장 · 개구부 주변 · 이격 …
             if ct == "균열":                                   # '수직 및 수평 균열' (형태 여러 개)
@@ -191,6 +195,11 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
             it["repair"], it["cause"] = classify(ct, it["member"], _num(fl.get("crack_w")), kinds)
             if fl.get("progress") and fl["progress"] != "없음":
                 it["desc"] += f" 진행성 {fl['progress']}"
+        elif p.get("size"):                                # 부재검측: '사이즈, 철근조사완료' (철근 없으면 사이즈만)
+            sz = f"{r.get('size_b') or '?'}×{r.get('size_h') or '?'}" if (r.get("size_b") or r.get("size_h")) else ""
+            rb = "철근조사완료" if p.get("rebar") and SV.rebar_filled(r) else ""
+            it["desc"] = ", ".join(x for x in (sz, rb) if x) or " ".join(x for x in (fl.get("item"), fl.get("desc")) if x) or r.get("purpose", "")
+            it.update(J=None, kind="etc")
         else:
             it["desc"] = " ".join(x for x in (fl.get("item"), fl.get("desc")) if x) or SV.summary(r, P) or r.get("purpose", "")
             it.update(J=None, kind="etc")
@@ -299,14 +308,31 @@ def _safe_title(t, used):
     return t
 
 
+# 손상물량표 열 (A 구분 · B 야장넘버 · … · L 손상물량 · M 전차비교 · N 보수방안 · O 발생요인 · P~ 사진)
+XL_HEAD = {1: "구분", 2: "야장넘버", 3: "부재", 4: "손 상 내 용", 5: "손  상  규  모", 11: "개소", 12: "손상물량", 13: "전차비교",
+           14: "보수방안", 15: "발생요인", 16: "사진\n번호"}
+XL_PH = 16                                                     # 첫 사진 열 (P)
+_XL_SRC = {1: 2, 2: 2, 13: 12, 14: 13, 15: 14}                   # 새 열 ← 양식(옛 배치)의 서식 열
+
+
+def _src_col(c):
+    if c in _XL_SRC:
+        return _XL_SRC[c]
+    return c - 1 if c >= XL_PH else c
+
+
 def write_excel(path, groups, template=None, log=print):
-    """groups: [(도면명, items)] → 시트마다 한 도면. 반환: 줄 수 합계"""
+    """groups: [(도면명, items)] → 시트마다 한 도면. 반환: 줄 수 합계
+    열: A 구분 · B 야장넘버 · C 부재 · D 손상내용 · E~J 손상규모 · K 개소 · L 손상물량 · M 전차비교 · N 보수방안 · O 발생요인 · P~ 사진
+    머리줄 = 굵은 테두리, 기입한 칸 = 모두 실선"""
     from copy import copy
+    from openpyxl.styles import Border, Side, Alignment
     from openpyxl.utils import get_column_letter as CL
     wb = _load_wb(template or TEMPLATE)
     base = next((w for w in wb.worksheets if w.sheet_state == "visible"), wb.worksheets[0])
     originals = list(wb.worksheets)
-    style = {c.column: c for c in base[2]}                     # 2행 서식을 모든 줄에
+    style = {c.column: c for c in base[2]}                     # 2행 서식 (옛 배치)
+    hstyle = {c.column: c for c in base[1]}
     from openpyxl.utils import column_index_from_string as CI
     widths = {}                                                # 양식의 열 너비 (A:B 처럼 묶인 범위도 펼침)
     for key, cd in base.column_dimensions.items():
@@ -315,52 +341,58 @@ def write_excel(path, groups, template=None, log=print):
             hi = cd.max or lo
             for col in range(lo, min(hi, 60) + 1):
                 widths[col] = cd.width
-    ocol = style.get(15)
-    h2 = base.row_dimensions[2].height
+    h1, h2 = base.row_dimensions[1].height, base.row_dimensions[2].height
+    med, thin = Side(style="medium", color="000000"), Side(style="thin", color="000000")
+    HB = Border(left=med, right=med, top=med, bottom=med)
     used, total = set(), 0
     for name, its in groups:
-        ws = wb.copy_worksheet(base)
-        ws.title = _safe_title(name, used)
-        ws.sheet_state = "visible"
-        for rg in list(ws.merged_cells.ranges):
-            if rg.min_row > 1:
-                ws.unmerge_cells(str(rg))
-        if ws.max_row > 1:
-            ws.delete_rows(2, ws.max_row)
-        for c in ws[1]:
-            if c.column > 15:
-                c.value = None
+        ws = wb.create_sheet(_safe_title(name, used))
+        try:                                                    # 인쇄 설정 = 양식 그대로
+            ws.page_margins = copy(base.page_margins)
+            for k in ("orientation", "paperSize", "fitToWidth", "fitToHeight", "scale"):
+                setattr(ws.page_setup, k, getattr(base.page_setup, k))
+            ws.sheet_properties.pageSetUpPr = copy(base.sheet_properties.pageSetUpPr)
+        except Exception:       # noqa: BLE001
+            pass
         maxph = max([len(it["photos"]) for it in its] + [1])
-        for k in range(maxph):                                  # 사진 열 머리글
-            c = ws.cell(row=1, column=15 + k)
-            if k:
-                c.value = f"사진{k + 1}"
-                src = base.cell(row=1, column=15)
-                c.font, c.alignment, c.border, c.fill = copy(src.font), copy(src.alignment), copy(src.border), copy(src.fill)
-        # 열 너비 = 양식 그대로 (사진 열이 양식보다 많으면 O열 너비로)
-        from openpyxl.worksheet.dimensions import ColumnDimension, DimensionHolder
-        ws.column_dimensions = DimensionHolder(worksheet=ws)        # 겹치는 열 범위(G:H 등) 없이 한 열씩 새로
-        for col in range(1, max(20, 15 + maxph)):
-            w = widths.get(col)
-            if w is None and col > 15:
-                w = widths.get(15)
-            if w:
-                ws.column_dimensions[CL(col)] = ColumnDimension(ws, index=CL(col), width=w, customWidth=True)
+        last = XL_PH + maxph - 1
+        # 열 너비 (새 배치 ← 양식)
+        for col in range(1, max(20, last + 1)):
+            wv = widths.get(_src_col(col)) or widths.get(_src_col(min(col, XL_PH)))
+            if col == 13:
+                wv = max(wv or 0, 10)
+            if wv:
+                ws.column_dimensions[CL(col)].width = wv
+        # 머리줄
+        if h1:
+            ws.row_dimensions[1].height = h1
+        hs = hstyle.get(12) or hstyle.get(2)
+        for col in range(1, last + 1):
+            c = ws.cell(row=1, column=col)
+            src = hstyle.get(_src_col(col)) or hs
+            if src is not None and src.has_style:
+                c.font, c.fill, c.number_format = copy(src.font), copy(src.fill), src.number_format
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            c.value = XL_HEAD.get(col) or (f"사진{col - XL_PH + 1}" if col > XL_PH else None)
+        ws.merge_cells(start_row=1, start_column=5, end_row=1, end_column=10)
+        for col in range(1, last + 1):
+            ws.cell(row=1, column=col).border = HB
         for i, it in enumerate(its):
             r = 2 + i
-            for col, src in style.items():
+            for col in range(1, last + 1):
                 c = ws.cell(row=r, column=col)
-                if src.has_style:
+                src = style.get(_src_col(col))
+                if src is not None and src.has_style:
                     c._style = copy(src._style)
-            for k in range(1, maxph):
-                if ocol is not None:
-                    ws.cell(row=r, column=15 + k)._style = copy(ocol._style)
+                inner = 5 <= col <= 10                          # 손상규모 칸 안쪽은 세로줄 없이
+                c.border = Border(left=thin if (not inner or col == 5) else None, right=thin if (not inner or col == 10) else None,
+                                  top=thin, bottom=thin)
             if h2:
                 ws.row_dimensions[r].height = h2
-            vals = {1: it["no"], 2: it["seq"], 3: it["member"], 4: it["desc"], 5: it["E"], 6: it["F"],
+            vals = {1: it["seq"], 2: it["no"], 3: it["member"], 4: it["desc"], 5: it["E"], 6: it["F"],
                     7: f'=IF(LEFT(E{r},1)="c","mm","m")' if it["E"] else None, 8: it["H"], 9: it["I"], 10: it["J"],
-                    11: it["count"] if it["count"] > 1 else None,
-                    13: it.get("repair") or None, 14: it.get("cause") or None}     # 보수방안 · 발생요인
+                    11: it["count"] if it["count"] > 1 else None, 13: it.get("cmp") or None,
+                    14: it.get("repair") or None, 15: it.get("cause") or None}     # 전차비교 · 보수방안 · 발생요인
             if it["kind"] == "crack":                       # 균열: 길이 × 개소 (양식과 같음)
                 vals[12] = f"=I{r}*IF(K{r}>0,K{r},1)"
             elif it["kind"] == "area":                      # 면적: F × I × 개소
@@ -370,8 +402,9 @@ def write_excel(path, groups, template=None, log=print):
             for col, v in vals.items():
                 ws.cell(row=r, column=col).value = v
             for k, ph in enumerate(it["photos"]):
-                ws.cell(row=r, column=15 + k).value = photo_stem(ph)
-        ws.print_area = f"B1:{CL(max(15, 14 + maxph))}{max(2, len(its) + 1)}"
+                ws.cell(row=r, column=XL_PH + k).value = photo_stem(ph)
+        ws.print_area = f"A1:{CL(last)}{max(2, len(its) + 1)}"
+        ws.freeze_panes = "A2"
         total += len(its)
         log(f"  엑셀 '{ws.title}': {len(its)}줄")
     try:

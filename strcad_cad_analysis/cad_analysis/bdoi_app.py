@@ -224,6 +224,7 @@ class BdoiApp(CadAnalysisApp):
         self._big(g, "👥\n검토자\n협업", self.collab_dialog, 7)
         self._big(g, "📱\n모바일로\n내보내기", self.mobile_export, 9)
         self._big(g, "📥\n어플 자료\n불러오기", self.mobile_import, 9)
+        self._big(g, "📷\n원본 사진\n불러오기", self.originals_import, 9)
         self.wifi_btn = self._big(g, "📶\nWi-Fi\n연결", self.mobile_wifi, 7)     # 연결 중 표시도 이 버튼에
         # ── 현장조사 후 : 수정 · 내보내기
         p = T["post"]
@@ -777,6 +778,51 @@ class BdoiApp(CadAnalysisApp):
         self._prev_win = PrevResultWindow(self)
         return self._prev_win
 
+    # ------------------------------------------------------------------ 축척 맞추기 → 전차보고서 위치도 같이 (저장할 때 반영)
+    def _after_rescale(self, f, ox, oy):
+        self._pv_rescale = list(getattr(self, "_pv_rescale", [])) + [(self.db_id, f, ox, oy)]
+
+    def _pv_apply_rescale(self, old_id, new_id):
+        pend = [p for p in getattr(self, "_pv_rescale", []) if p[0] == old_id and old_id is not None]
+        self._pv_rescale = []
+        if not pend or new_id != old_id:
+            return
+        info = self._pinfo()
+        pr = info.get("prev_report") or {}
+        if not pr:
+            return
+        aid = old_id
+        n = 0
+        for _a, f, ox, oy in pend:
+            P = lambda x, y: (round(ox + (x - ox) * f, 1), round(oy + (y - oy) * f, 1))     # noqa: E731
+            for it in pr.get("items", []):
+                for q in it.get("pts", []):
+                    if q[4] == aid:
+                        q[0], q[1] = P(q[0], q[1])
+                        q[2], q[3] = P(q[2], q[3])
+                        n += 1
+            for ph in pr.get("photos", []):
+                pos = ph.get("pos")
+                if pos and len(pos) >= 3 and pos[2] == aid:
+                    pos[0], pos[1] = P(pos[0], pos[1])
+                    if len(pos) >= 5:
+                        pos[3], pos[4] = P(pos[3], pos[4])
+            for o in pr.get("overlays", []):
+                if o.get("dst") == aid and o.get("rect"):           # 이 평면도에 겹친 그림 → 범위도 같이
+                    r = o["rect"]
+                    o["rect"] = [*P(r[0], r[1]), *P(r[2], r[3])]
+                    o["ref_dst"] = [list(P(*p)) for p in o.get("ref_dst", [])]
+                if o.get("src") == aid and o.get("T"):              # 이 전차도면을 겹친 것 → 변환식만 고침 (그림은 그대로)
+                    a = complex(o["T"][0], o["T"][1])
+                    b = complex(o["T"][2], o["T"][3])
+                    zo = complex(ox, oy)
+                    a2, b2 = a / f, a * zo - a * zo / f + b
+                    o["T"] = [a2.real, a2.imag, b2.real, b2.imag]
+                    o["ref_src"] = [list(P(*p)) for p in o.get("ref_src", [])]
+        self._pinfo_save(info)
+        if n:
+            self.log(f"축척 맞추기: 전차보고서 손상 위치 {n}곳도 같이 옮겼습니다")
+
     # ------------------------------------------------------------------ 전차도면 → 구조/건축평면도 겹치기
     def _prev_ovs(self, aid=None):
         ovs = ((self._pinfo().get("prev_report") or {}).get("overlays") or [])
@@ -805,6 +851,15 @@ class BdoiApp(CadAnalysisApp):
                 bi = cache[o["file"]] = SH.BgImage(mode="RGBA", tag="pvov")
             bi.draw(cv, _ty.SimpleNamespace(bg_image=o["file"], bg_rect=tuple(o["rect"])), self.w2s, (x0, y0, x1, y1),
                     cv.winfo_width(), cv.winfo_height())
+
+    def _dxf_extra_images(self):
+        if self.db_id is None:
+            return []
+        try:
+            return [(o["file"], o["rect"], "BASE-전차도면", f"전차도면{k + 1}") for k, o in enumerate(self._prev_ovs(self.db_id))
+                    if os.path.exists(o.get("file", ""))]
+        except Exception:       # noqa: BLE001
+            return []
 
     def _prev_targets(self):
         """겹칠 수 있는 평면도 (구조평면도 · 건축평면도 · 그 밖의 평면도) → [(이름, aid)]"""
@@ -1100,6 +1155,7 @@ class BdoiApp(CadAnalysisApp):
 
     def _open_db_id(self, aid):
         self._bd_carry = None
+        self._pv_rescale = []                              # 저장 안 한 축척 맞추기는 버림
         super()._open_db_id(aid)
         tag = self._bd_tags().get(str(aid))
         if tag:
@@ -1130,6 +1186,7 @@ class BdoiApp(CadAnalysisApp):
             return False
         self.db_name = name
         self._bd_tag(self.db_id, name, self.bd_type.get(), self.bd_story.get())
+        self._pv_apply_rescale(aid, self.db_id)            # 축척 맞추기 → 전차 인식 위치도 같이
         self._set_dirty(False)
         self._sv_refresh_pager()
         self.log(f"저장: {self.bd_task['name']} / {self.bd_proj['name']} — '{name}' ({self.bd_story.get() or '-'} · {self.bd_type.get()})")

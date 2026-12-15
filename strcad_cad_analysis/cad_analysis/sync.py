@@ -477,6 +477,75 @@ def originals_index(base, depth=4):
     return out
 
 
+def apply_original(cfg, project, uid, name, data):
+    """휴대폰 원본 사진 1장 → 가져오기로 만든 축소본(이름에 uid)을 원본으로 바꿈. → (경로, 연결됨)"""
+    name = os.path.basename(name or "") or f"{uid}.jpg"
+    cur = find_photo_file(cfg, project, uid, name if not PH_RE.search(name) else None)
+    ext = os.path.splitext(name)[1].lower() or ".jpg"
+    if cur is None:
+        folder = os.path.join(os.path.dirname(SV.photo_folder(cfg, project, "x")), "_원본(미연결)")
+        os.makedirs(folder, exist_ok=True)
+        dst = os.path.join(folder, name)
+    else:
+        dst = os.path.splitext(cur)[0] + ext
+    with open(dst, "wb") as f:
+        f.write(data)
+    if cur is not None and dst != cur:
+        _repoint_photo(project, cur, dst)
+        try:
+            os.remove(cur)
+        except OSError:
+            pass
+    return dst, cur is not None
+
+
+def is_originals_package(path):
+    try:
+        con = sqlite3.connect(path)
+        kind = con.execute("SELECT value FROM meta WHERE key='kind'").fetchone()
+        con.close()
+        return bool(kind and kind[0] == "originals")
+    except sqlite3.Error:
+        return False
+
+
+def import_originals(paths, cfg, project=None, log=print, progress=None):
+    """원본 사진 불러오기: 어플 '원본 사진 따로 내보내기' 파일(.strsv) 여러 개 또는 사진 폴더 → 축소본을 원본으로.
+    → {'ok': 바꾼 수, 'loose': 연결 못 함(_원본(미연결) 폴더), 'files': 처리한 파일 수}"""
+    ok = loose = nfile = 0
+    for path in paths:
+        if os.path.isdir(path):                               # 폴더 (어플 StrCAD/사진/… 를 통째로 옮긴 것)
+            idx = originals_index(path)
+            for k, (key, fp) in enumerate(idx.items()):
+                if not key.startswith("ph_"):
+                    continue
+                with open(fp, "rb") as f:
+                    _dst, hit = apply_original(cfg, project or "", key, os.path.basename(fp), f.read())
+                ok, loose = ok + hit, loose + (not hit)
+                if progress:
+                    progress(k + 1, len(idx))
+            nfile += 1
+            continue
+        con = sqlite3.connect(path)
+        try:
+            meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+            proj = project or meta.get("project") or ""
+            rows = con.execute("SELECT uid, name, data FROM orig_photos").fetchall()
+        finally:
+            con.close()
+        for k, (uid, name, data) in enumerate(rows):
+            if not data:
+                continue
+            _dst, hit = apply_original(cfg, proj, uid, name, data)
+            ok, loose = ok + hit, loose + (not hit)
+            if progress:
+                progress(k + 1, len(rows))
+        nfile += 1
+        log(f"원본 사진 불러오기: {os.path.basename(path)} — {len(rows)}장")
+    log(f"원본 사진: {ok}장을 원본으로 바꿈" + (f" · 연결 못 한 {loose}장은 사진 폴더 '_원본(미연결)'" if loose else ""))
+    return {"ok": ok, "loose": loose, "files": nfile}
+
+
 def find_photo_file(cfg, project, uid, name=None):
     """프로젝트 사진 폴더에서 이름에 uid가 들어간 파일 — 새 이름 규칙(프로젝트_도면_날짜_번호_용도_순번)은 이름으로."""
     base = os.path.dirname(SV.photo_folder(cfg, project, "x"))
@@ -779,6 +848,9 @@ def apply_sched_edits(project, edits, log=print):
 def import_package(path, cfg, log=print, originals_dir="auto"):
     """Merge a .strsv edited on the phone back into the local DB. Returns a report dict.
     originals_dir: 휴대폰 원본 사진을 찾을 폴더 ('auto' = .strsv 가 있는 폴더, None = 찾지 않음)"""
+    if is_originals_package(path):              # 어플 '원본 사진 따로 내보내기' 파일
+        r = import_originals([path], cfg, log=log)
+        return {"originals": r["ok"], "added": 0, "updated": 0, "deleted": 0, "photos": r["ok"], "sheets": 0, "only_originals": True}
     originals = originals_index(os.path.dirname(os.path.abspath(path)) if originals_dir == "auto" else originals_dir)
     con = sqlite3.connect(path)
     meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
@@ -1001,22 +1073,7 @@ class LinkServer:
                 if not PH_RE.fullmatch(uid) or not data:
                     return self._json(400, {"error": "bad photo"})
                 with outer.lock:
-                    cur = find_photo_file(outer.cfg, project, uid, name if not PH_RE.search(name) else None)
-                    ext = os.path.splitext(name)[1].lower() or ".jpg"
-                    if cur is None:
-                        folder = os.path.join(os.path.dirname(SV.photo_folder(outer.cfg, project, "x")), "_원본(미연결)")
-                        os.makedirs(folder, exist_ok=True)
-                        dst = os.path.join(folder, name)
-                    else:
-                        dst = os.path.splitext(cur)[0] + ext
-                    with open(dst, "wb") as f:
-                        f.write(data)
-                    if cur is not None and dst != cur:
-                        _repoint_photo(project, cur, dst)
-                        try:
-                            os.remove(cur)
-                        except OSError:
-                            pass
+                    dst, _ok = apply_original(outer.cfg, project, uid, name, data)
                 outer.log(f"원본 사진 수신: {os.path.basename(dst)} ({len(data) / 1e6:.1f} MB)")
                 return self._json(200, {"ok": True, "path": dst})
 

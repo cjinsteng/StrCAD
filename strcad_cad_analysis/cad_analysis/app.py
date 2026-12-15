@@ -776,6 +776,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         g = self._grp(p, "휴대폰·패드")
         self._big(g, "📱\n모바일로\n내보내기", self.mobile_export, 9)
         self._big(g, "📥\n모바일 DB\n가져오기", self.mobile_import, 9)
+        self._big(g, "📷\n원본 사진\n불러오기", self.originals_import, 9)
         self.wifi_btn = self._big(g, "📶\nWi-Fi\n연결", self.mobile_wifi, 7)
         self._big(g, "👥\n검토자\n협업", self.collab_dialog, 7)
         g = self._grp(p, "안내")
@@ -1542,6 +1543,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         if o["mode"] != "blank":
             self.log("축척이 다르면 현장조사 › 📏 축척 맞추기로 아는 길이 두 점을 찍어 맞추세요.")
 
+    def _after_rescale(self, f, ox, oy):
+        """축척 맞추기 뒤 (BDOI 에서 씀)"""
+        return None
+
     def calibrate_scale(self):
         if not self.res:
             messagebox.showinfo("축척 맞추기", "먼저 조사 도면을 여세요.", parent=self.root)
@@ -1576,6 +1581,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         f = v * 1000 / cur
         SH.rescale(self.res, f, ax, ay)
+        self._after_rescale(f, ax, ay)                   # (BDOI: 전차보고서 인식 위치도 같이)
         self.osnap = OSnap(self.res.background + self.res.grid)
         self._grid_intersections()
         self._set_dirty(True)
@@ -3473,6 +3479,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 self.redraw()
         self._draw_selection()
         self._sv_fill_form()
+        if getattr(self, "sv_scroll", None) is not None:
+            self.sv_scroll.yview_moveto(0)
         self._sv_refresh_list()
 
     def _sv_delete(self, rec):
@@ -3502,8 +3510,26 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         # 아래 고정 버튼줄 (위치 삭제 · 편집/저장 · 닫기) — 입력 칸이 길어도 항상 보이게 먼저 아래에 붙임
         self.sv_act = tk.Frame(box, bg=SV_BG)
         self.sv_act.pack(fill="x", side="bottom", padx=8, pady=(4, 8))
-        self.sv_form = tk.Frame(box, bg=SV_BG)
-        self.sv_form.pack(fill="both", expand=True, padx=8, pady=4)
+        # 입력 칸 — 길어지면 굴려서 (균열·손상 입력 · 추가사항 그림)
+        sc = tk.Frame(box, bg=SV_BG)
+        sc.pack(fill="both", expand=True, padx=(8, 0), pady=4)
+        cvs = tk.Canvas(sc, bg=SV_BG, highlightthickness=0)
+        ysb = ttk.Scrollbar(sc, orient="vertical", command=cvs.yview)
+        cvs.configure(yscrollcommand=ysb.set)
+        ysb.pack(side="right", fill="y")
+        cvs.pack(side="left", fill="both", expand=True)
+        self.sv_form = tk.Frame(cvs, bg=SV_BG)
+        win = cvs.create_window(0, 0, window=self.sv_form, anchor="nw")
+        self.sv_form.bind("<Configure>", lambda e: cvs.configure(scrollregion=cvs.bbox("all")))
+        cvs.bind("<Configure>", lambda e: cvs.itemconfigure(win, width=e.width - 4))
+
+        def _wheel(e, c=cvs):
+            if c.winfo_exists() and c.bbox("all") and c.bbox("all")[3] > c.winfo_height():
+                c.yview_scroll(-1 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1, "units")
+        for w_ in (cvs, self.sv_form):
+            w_.bind("<Enter>", lambda e, c=cvs: (c.bind_all("<MouseWheel>", _wheel), c.bind_all("<Button-4>", _wheel), c.bind_all("<Button-5>", _wheel)))
+            w_.bind("<Leave>", lambda e, c=cvs: (c.unbind_all("<MouseWheel>"), c.unbind_all("<Button-4>"), c.unbind_all("<Button-5>")))
+        self.sv_scroll = cvs
         self._sv_edit = None          # working copy while editing
         self._sv_fill_form()
         self._sched_on = False
@@ -3651,7 +3677,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                                                   "#dc2626" if calc else "#111"),
                        font=(TH.FAM, 13 if not calc else 11, "bold"), relief="flat", height=2,
                        cursor="hand2", command=self._sv_detail)
-        if not area:
+        if not area and not P.get("crack"):
             ib.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=4)
             r += 1
         if P.get("size"):
@@ -3673,7 +3699,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
             val_btn("exist", r)
             r += 1
-        for key, lab, unit, choices in P.get("fields", []):
+        if P.get("crack"):                                   # 균열·손상 = 어플과 같은 입력 (crack_form.py)
+            from . import crack_form as CF
+            r = CF.build(self, f, rec, editing, r)
+        for key, lab, unit, choices in ([] if P.get("crack") else P.get("fields", [])):
             self._pill(f, lab, r, lambda k=key, c=choices: self._sv_pick(k, True, c))
             v = rec.get("fields", {}).get(key, "")
             b = self._sv_button(f, f"{v}{unit if v and unit else ''}" if v else "선택",
@@ -3693,13 +3722,12 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         SU.add_drop(pb, self._sv_drop_photos)
         r += 1
         memo = rec.get("memo", "")
-        self._sv_button(f, "추가사항" + (" ✓" if memo else ""), self._sv_memo).grid(
+        nn = len(rec["notes"]) if isinstance(rec.get("notes"), list) else (1 if memo else 0)
+        self._sv_button(f, "추가사항" + (f" ({nn})" if nn else ""), self._sv_memo).grid(
             row=r, column=0, columnspan=4, sticky="nsew", pady=3)
         r += 1
-        if memo:
-            tk.Label(f, text=memo[:120], bg=SV_BG, fg="#444", font=FONT, wraplength=340, justify="left").grid(
-                row=r, column=0, columnspan=4, sticky="w")
-            r += 1
+        from . import crack_form as CF
+        r = CF.notes_view(self, f, rec, r)                  # 어플에서 타이핑 · 스케치한 것
         dr = tk.Frame(f, bg=SV_BG)
         dr.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(8, 0))
         tk.Label(dr, text="조사일", bg=SV_BG, font=FONT).pack(side="left")
@@ -3889,6 +3917,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         def save(t):
             e["memo"] = t
+            if isinstance(e.get("notes"), list):            # 어플 추가사항(글·스케치) — 글만 바꾸고 스케치는 그대로
+                e["notes"] = [n for n in e["notes"] if n.get("t") == "sketch"] + ([{"t": "text", "text": t}] if t.strip() else [])
             self._sv_fill_form()
         SV.MemoDialog(self.root, e, save)
 
@@ -4084,6 +4114,41 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                             "이 파일을 휴대폰/패드로 옮겨(카카오톡·메일·드라이브·USB) 현장조사 앱에서 여세요.",
                             parent=self.root)
 
+    def originals_import(self, paths=None):
+        """원본 사진 불러오기 — 어플 '📷 원본 사진 따로 내보내기' 파일(.strsv, 여러 개) 또는 어플 사진 폴더 → PC 사진을 원본으로"""
+        from . import sync
+        if not paths:
+            paths = list(filedialog.askopenfilenames(parent=self.root, title="원본 사진 파일 (어플 '원본 사진 따로 내보내기')",
+                                                     filetypes=[("원본 사진 파일", "*.strsv"), ("모든 파일", "*.*")]))
+            if not paths:
+                if not messagebox.askyesno("원본 사진 불러오기", "파일을 고르지 않았습니다.\n어플의 'StrCAD/사진' 폴더를 통째로 옮겼으면 그 폴더를 고를까요?",
+                                           parent=self.root):
+                    return
+                d = filedialog.askdirectory(parent=self.root, title="원본 사진 폴더")
+                if not d:
+                    return
+                paths = [d]
+        bad = [p for p in paths if os.path.isfile(p) and not sync.is_originals_package(p)]
+        if bad:
+            messagebox.showinfo("원본 사진 불러오기", "원본 사진 파일이 아닙니다 (조사 파일은 '어플 자료 불러오기'로):\n" +
+                                "\n".join(os.path.basename(p) for p in bad), parent=self.root)
+            paths = [p for p in paths if p not in bad]
+            if not paths:
+                return
+        proj = self.project or getattr(self, "bd_project", None)
+
+        def work():
+            return sync.import_originals(paths, self.cfg, project=proj, log=lambda m: self.root.after(0, self.log, m))
+
+        def done(r):
+            if isinstance(getattr(self, "_photo_cache", None), dict):
+                self._photo_cache.clear()
+            self.redraw()
+            messagebox.showinfo("원본 사진 불러오기", f"원본으로 바꾼 사진 {r['ok']}장" +
+                                (f"\n연결 못 한 사진 {r['loose']}장 → 사진 폴더 '_원본(미연결)'" if r["loose"] else "") +
+                                "\n\n이제 PC에서 사진을 열면 원본이 보입니다.", parent=self.root)
+        self._run_bg(work, done, f"원본 사진 불러오는 중… (파일 {len(paths)}개)")
+
     def mobile_import(self, path=None, confirmed=False):
         if not confirmed and not self._confirm_discard():
             return
@@ -4092,6 +4157,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                                                   filetypes=[("현장조사 파일", "*.strsv"), ("모든 파일", "*.*")])
         if not path:
             return
+        if sync.is_originals_package(path):                  # 어플 '원본 사진 따로 내보내기' 파일 → 원본 사진 불러오기
+            return self.originals_import([path])
         try:
             rep = sync.import_package(path, self.cfg, log=self.log)
         except Exception as e:      # noqa: BLE001
@@ -4383,15 +4450,18 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self.log(f"조사표 저장: 검측위치 {n}개 → {path}")
 
     def damage_report(self):
-        """조사 내용 → 손상물량표(엑셀, 회사 양식) · 현황조사 사진첩(한글, 한 쪽 6칸)."""
+        """조사 내용 → 손상물량표(엑셀, 회사 양식) · 현황조사 사진첩(한글, 한 쪽 6칸).
+        왼쪽: 넣을 조사 용도(전차검토 따로) · 넣을 범위(도면 → 오른쪽으로 옮겨 [보기]) · 추출 방식
+        오른쪽: 목록(용도 칸 · 여러 줄 고르기 Ctrl/Shift · Sorting · ↑↓ 순서) — 목록 순서 그대로 엑셀·사진첩에"""
         from . import report_out as RO
+        import re as _re
         if not self.res:
             messagebox.showinfo("손상물량표·사진첩", "도면을 먼저 여세요.", parent=self.root)
             return
         w = tk.Toplevel(self.root)
         w.title("손상물량표 · 현황조사 사진첩")
-        w.geometry("1280x720")
-        w.minsize(1000, 560)
+        w.geometry("1360x760")
+        w.minsize(1060, 600)
         w.transient(self.root)
         pw = ttk.PanedWindow(w, orient="horizontal")
         pw.pack(fill="both", expand=True)
@@ -4399,53 +4469,107 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         right = ttk.Frame(pw, padding=(6, 12, 12, 12))
         pw.add(f, weight=0)
         pw.add(right, weight=1)
+        ON, OFF = (TH.ORANGE, "white"), ("#E5E7EB", "#1F2937")
+
+        def tbtn(parent, text, var, cmd=None, width=10):
+            b = tk.Label(parent, text=text, width=width, pady=5, cursor="hand2", font=TH.FONT_B)
+
+            def paint():
+                bg, fg = ON if var.get() else OFF
+                b.config(bg=bg, fg=fg)
+
+            def click(_e=None):
+                var.set(not var.get())
+                paint()
+                if cmd:
+                    cmd()
+            b.bind("<Button-1>", click)
+            paint()
+            return b
+        # ---- 넣을 조사 용도 (전차검토 = 전차보고서 손상 다시 조사한 것, 균열검토와 따로)
         ttk.Label(f, text="넣을 조사 용도", font=(TH.FAM, 10, "bold")).pack(anchor="w")
         pf = ttk.Frame(f)
         pf.pack(fill="x", pady=(2, 8))
         pvars = {}
-        for k, name in enumerate(self.P):
-            v = tk.BooleanVar(value=name in ("균열검토", "기타") or self.P[name].get("crack", False))
+        names = list(self.P) + [RO.PREV_PURPOSE]
+        for k, name in enumerate(names):
+            v = tk.BooleanVar(value=name in ("균열검토", "기타", RO.PREV_PURPOSE) or self.P.get(name, {}).get("crack", False))
             pvars[name] = v
-            ttk.Checkbutton(pf, text=name, variable=v, command=lambda: reload()).grid(row=k // 3, column=k % 3, sticky="w", padx=(0, 12))
-        scope = tk.StringVar(value="all" if self.project else "cur")
-        sf = ttk.Frame(f)
-        sf.pack(fill="x")
-        ttk.Label(sf, text="범위").grid(row=0, column=0, sticky="w")
-        ttk.Radiobutton(sf, text=f"지금 도면 ({self.db_name or '열린 도면'})", variable=scope, value="cur",
-                        command=lambda: reload()).grid(row=0, column=1, sticky="w", padx=6)
-        if self.project:
-            ttk.Radiobutton(sf, text=f"프로젝트 전체 도면 ({self.project})", variable=scope, value="all",
-                            command=lambda: reload()).grid(row=1, column=1, sticky="w", padx=6)
+            tbtn(pf, name, v, lambda: reload(), width=9).grid(row=k // 3, column=k % 3, padx=2, pady=2, sticky="ew")
+        # ---- 넣을 범위 : 도면 목록 → (→) → 넣을 도면 → [보기]
+        ttk.Label(f, text="넣을 범위", font=(TH.FAM, 10, "bold")).pack(anchor="w", pady=(4, 0))
+        rf = ttk.Frame(f)
+        rf.pack(fill="x", pady=(2, 4))
+        sheets = list(db.project_sheets(self.project)) if self.project else []
+        if not sheets or not any(a == self.db_id for a, _n in sheets):
+            sheets = [(self.db_id, self.db_name or "도면")] + sheets
+        lb_l = tk.Listbox(rf, selectmode="extended", height=8, width=18, exportselection=False, font=TH.FONT)
+        lb_r = tk.Listbox(rf, selectmode="extended", height=8, width=18, exportselection=False, font=TH.FONT)
+        mid = ttk.Frame(rf)
+        lb_l.grid(row=0, column=0, sticky="nsew")
+        mid.grid(row=0, column=1, padx=6)
+        lb_r.grid(row=0, column=2, sticky="nsew")
+        chosen = [self.db_id]                                   # 처음 = 지금 도면
+
+        def fill_lists():
+            lb_l.delete(0, "end")
+            lb_r.delete(0, "end")
+            for aid, nm in sheets:
+                if aid not in chosen:
+                    lb_l.insert("end", nm)
+            for aid in chosen:
+                lb_r.insert("end", next((nm for a, nm in sheets if a == aid), "도면"))
+
+        def move(to_right):
+            src, lst = (lb_l, [a for a, _n in sheets if a not in chosen]) if to_right else (lb_r, list(chosen))
+            pick = [lst[i] for i in src.curselection()]
+            if to_right:
+                chosen.extend(a for a in pick if a not in chosen)
+                chosen.sort(key=lambda a: [x for x, _n in sheets].index(a))
+            else:
+                for a in pick:
+                    chosen.remove(a)
+            fill_lists()
+        ttk.Button(mid, text="→", width=3, command=lambda: move(True)).pack(pady=2)
+        ttk.Button(mid, text="←", width=3, command=lambda: move(False)).pack(pady=2)
+        ttk.Button(mid, text="⇉", width=3, command=lambda: (chosen.clear(), chosen.extend(a for a, _n in sheets), fill_lists())).pack(pady=(8, 2))
+        lb_l.bind("<Double-1>", lambda e: move(True))
+        lb_r.bind("<Double-1>", lambda e: move(False))
+        fill_lists()
+        bv = ttk.Frame(f)
+        bv.pack(fill="x")
+        ttk.Button(bv, text="보기", style="Accent.TButton", command=lambda: reload()).pack(side="right")
+        ttk.Label(bv, text="왼쪽에서 고르고(Ctrl·Shift) → 로 옮긴 뒤 [보기]", foreground="#666", font=(TH.FAM, 8)).pack(side="left")
         ttk.Separator(f).pack(fill="x", pady=8)
+        # ---- 추출 방식
+        ttk.Label(f, text="추출 방식", font=(TH.FAM, 10, "bold")).pack(anchor="w")
         do_x, do_h = tk.BooleanVar(value=True), tk.BooleanVar(value=True)
-        ttk.Checkbutton(f, text="📊 손상물량표 (엑셀)", variable=do_x).pack(anchor="w")
-        ttk.Label(f, text="   D~K 조사 내용 · O열부터 사진 이름 · L 손상물량·G 단위는 식", foreground="#666",
-                  font=(TH.FAM, 8)).pack(anchor="w")
+        tbtn(f, "손상물량표(엑셀) 뽑기", do_x, width=24).pack(anchor="w", pady=(4, 2))
         tf = ttk.Frame(f)
-        tf.pack(fill="x", padx=(22, 0), pady=(2, 2))
+        tf.pack(fill="x", padx=(4, 0), pady=(0, 2))
         tpl = tk.StringVar(value=self.cfg.get("damage_xlsx_template") or "")
-        ttk.Label(tf, text="양식").pack(side="left")
-        ttk.Entry(tf, textvariable=tpl, width=30).pack(side="left", padx=4, fill="x", expand=True)
+        ttk.Label(tf, text="양식", foreground="#666").pack(side="left")
+        ttk.Entry(tf, textvariable=tpl, width=24).pack(side="left", padx=4, fill="x", expand=True)
         ttk.Button(tf, text="…", width=3, command=lambda: tpl.set(filedialog.askopenfilename(
             parent=w, filetypes=[("엑셀", "*.xlsx")]) or tpl.get())).pack(side="left")
-        ttk.Label(f, text="   (비우면 기본 양식)", foreground="#666", font=(TH.FAM, 8)).pack(anchor="w")
-        ttk.Checkbutton(f, text="🖼 현황조사 사진첩 (한글)", variable=do_h).pack(anchor="w", pady=(8, 0))
-        ttk.Label(f, text="   한 쪽 6칸 · 칸마다 사진·위치·내용 · 넘치면 쪽 추가", foreground="#666",
-                  font=(TH.FAM, 8)).pack(anchor="w")
+        tbtn(f, "현황조사 사진첩(한글) 뽑기", do_h, width=24).pack(anchor="w", pady=(6, 2))
+        ttk.Label(f, text="  한 쪽 6칸 · 칸마다 사진·위치·내용 · 넘치면 쪽 추가", foreground="#666", font=(TH.FAM, 8)).pack(anchor="w")
         hf = ttk.Frame(f)
-        hf.pack(fill="x", padx=(22, 0), pady=2)
-        title = tk.StringVar(value=self.cfg.get("album_title") or f"{self.project or ''} 정밀안전진단 용역".strip())
-        header = tk.StringVar(value=self.cfg.get("album_header") or f"현황조사 사진첩({self.project or ''})")
+        hf.pack(fill="x", pady=2)
+        task = (getattr(self, "bd_task", None) or {}).get("name") if isinstance(getattr(self, "bd_task", None), dict) else None
+        title = tk.StringVar(value=task or self.cfg.get("album_title") or f"{self.project or ''} 정밀안전진단 용역".strip())
+        header = tk.StringVar(value=self.cfg.get("album_header") or "현황조사 사진첩")
         sect = tk.StringVar(value=self.cfg.get("album_section") or "손상현황")
         nophoto = tk.BooleanVar(value=False)
-        for i, (lab, var) in enumerate((("제목(●)", title), ("머리말", header), ("구분 <>", sect))):
+        for i, (lab, var) in enumerate((("제목(●)", title), ("머리말", header), ("구 분", sect))):
             ttk.Label(hf, text=lab).grid(row=i, column=0, sticky="w", pady=1)
             ttk.Entry(hf, textvariable=var, width=30).grid(row=i, column=1, sticky="ew", pady=1)
         ttk.Checkbutton(hf, text="사진 없는 항목도 칸 넣기", variable=nophoto).grid(row=3, column=1, sticky="w")
         msg = ttk.Label(f, text="", foreground=TH.NAVY_L, wraplength=330)
 
-        # ---------------------------------------------------------------- 오른쪽: 조사 목록 (고르기)
-        st = {"rows": [], "off": set(), "ph_off": set(), "cache": {}, "imgs": []}
+        # ---------------------------------------------------------------- 오른쪽: 조사 목록 (고르기 · 정렬 · 순서)
+        st = {"rows": [], "off": set(), "ph_off": set(), "cache": {}, "imgs": [],
+              "sort": list(self.cfg.get("damage_sort") or ["도면", "용도", "번호"])}
         group = tk.BooleanVar(value=self.cfg.get("damage_group", True))
         hd = ttk.Frame(right)
         hd.pack(fill="x")
@@ -4455,24 +4579,25 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         ttk.Checkbutton(hd, text="같은 균열 묶기", variable=group, command=lambda: reload()).pack(side="right")
         bar = ttk.Frame(right)
         bar.pack(fill="x", pady=(4, 4))
-        cols = ("chk", "sheet", "no", "member", "desc", "size", "count", "repair", "ph", "axis")
-        heads = {"chk": "✓", "sheet": "도면", "no": "번호", "member": "부재", "desc": "손상내용", "size": "크기",
-                 "count": "개소", "repair": "보수방안 (구조/비구조)", "ph": "사진", "axis": "위치(축)"}
-        widths = {"chk": 34, "sheet": 90, "no": 70, "member": 70, "desc": 170, "size": 140, "count": 44, "repair": 150,
-                  "ph": 60, "axis": 110}
+        cols = ("chk", "purpose", "sheet", "no", "member", "desc", "size", "count", "cmp", "repair", "ph", "axis")
+        heads = {"chk": "✓", "purpose": "용도", "sheet": "도면", "no": "번호", "member": "부재", "desc": "손상내용", "size": "크기",
+                 "count": "개소", "cmp": "전차비교", "repair": "보수방안 (구조/비구조)", "ph": "사진", "axis": "위치(축)"}
+        widths = {"chk": 34, "purpose": 70, "sheet": 100, "no": 60, "member": 70, "desc": 170, "size": 130, "count": 40, "cmp": 70,
+                  "repair": 140, "ph": 50, "axis": 100}
+        SORT_COLS = [heads[c] for c in cols if c != "chk"]
         lf = ttk.Frame(right)
         lf.pack(fill="both", expand=True)
-        tv = ttk.Treeview(lf, columns=cols, show="headings", selectmode="browse", height=12)
+        tv = ttk.Treeview(lf, columns=cols, show="headings", selectmode="extended", height=12)
         for c in cols:
             tv.heading(c, text=heads[c])
-            tv.column(c, width=widths[c], anchor="center" if c in ("chk", "count", "ph", "no") else "w",
+            tv.column(c, width=widths[c], anchor="center" if c in ("chk", "count", "ph", "no", "purpose", "cmp") else "w",
                       stretch=c in ("desc", "axis"))
         vs = ttk.Scrollbar(lf, orient="vertical", command=tv.yview)
         tv.configure(yscrollcommand=vs.set)
         tv.pack(side="left", fill="both", expand=True)
         vs.pack(side="right", fill="y")
         tv.tag_configure("off", foreground="#A0A7B4")
-        # 사진 고르기 (고른 줄의 사진 — 체크한 사진만 엑셀 O열·사진첩에)
+        # 사진 고르기
         phf = ttk.LabelFrame(right, text=" 사진 — 줄을 고르면 그 항목 사진이 보입니다. 넣을 사진만 체크 ", padding=6)
         phf.pack(fill="x", pady=(8, 0))
         phbar = ttk.Frame(phf)
@@ -4500,8 +4625,18 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             c = it["count"] if len(on_u) == len(it["uids"]) else f"{len(on_u)}/{it['count']}"
             rp = it.get("repair") or ""
             rp = f"{rp} ({'구' if it.get('struct') else '비'})" if rp else "-"
-            return ("☑" if is_on(it) else "☐", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c, rp,
-                    f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or "")
+            return ("☑" if is_on(it) else "☐", it.get("purpose") or "", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c,
+                    it.get("cmp") or "", rp, f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or "")
+
+        def nat(v):
+            return [int(t) if t.isdigit() else t for t in _re.split(r"(\d+)", str(v or ""))]
+
+        def sort_key(row):
+            nm, it = row
+            vals = dict(zip(SORT_COLS, row_vals(nm, it)[1:]))
+            vals["도면"] = [a for a, _n in sheets].index(it.get("_aid")) if it.get("_aid") in [a for a, _n in sheets] else 999
+            vals["용도"] = names.index(it.get("purpose")) if it.get("purpose") in names else 99
+            return [nat(vals.get(k)) if k not in ("도면", "용도") else vals.get(k) for k in st["sort"]]
 
         def refresh_counts():
             on = [it for _nm, it in st["rows"] if is_on(it)]
@@ -4514,41 +4649,128 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             if not purposes:
                 return out
             g = group.get()
-            if scope.get() == "all" and self.project:
-                for aid, nm in db.project_sheets(self.project):
-                    if aid == self.db_id:
-                        res = self.res
-                    else:
-                        if aid not in st["cache"]:
-                            try:
-                                st["cache"][aid] = db.load(aid)[:2]
-                            except Exception:  # noqa: BLE001
-                                st["cache"][aid] = None
-                        if not st["cache"][aid]:
-                            continue
-                        nm, res = st["cache"][aid]
-                    its = RO.items(res, self.P, purposes, sheet=nm, group=g)
-                    if its:
-                        out.append((nm, its))
-            else:
-                its = RO.items(self.res, self.P, purposes, sheet=self.db_name, group=g)
+            for aid in list(chosen):
+                if aid == self.db_id:
+                    nm, res = self.db_name or "도면", self.res
+                else:
+                    if aid not in st["cache"]:
+                        try:
+                            st["cache"][aid] = db.load(aid)[:2]
+                        except Exception:  # noqa: BLE001
+                            st["cache"][aid] = None
+                    if not st["cache"][aid]:
+                        continue
+                    nm, res = st["cache"][aid]
+                its = RO.items(res, self.P, purposes, sheet=nm, group=g)
+                for it in its:
+                    it["_aid"] = aid
                 if its:
-                    out.append((self.db_name or "도면", its))
+                    out.append((nm, its))
             return out
 
-        def reload():
-            sel = tv.selection()
-            keep = tv.item(sel[0], "values")[1:3] if sel else None
-            st["rows"] = [(nm, it) for nm, its in load_groups() for it in its]
+        def paint_rows(sel_keys=()):
             tv.delete(*tv.get_children())
             for i, (nm, it) in enumerate(st["rows"]):
                 tv.insert("", "end", iid=str(i), values=row_vals(nm, it), tags=() if is_on(it) else ("off",))
             refresh_counts()
-            again = next((str(i) for i, (nm, it) in enumerate(st["rows"]) if keep and (nm, str(it["no"])) == tuple(map(str, keep))), None)
+            again = [str(i) for i, (nm, it) in enumerate(st["rows"]) if it["key"] in sel_keys]
             if again:
                 tv.selection_set(again)
-                tv.see(again)
+                tv.see(again[0])
             show_photos()
+
+        def reload():
+            keep = {st["rows"][int(i)][1]["key"] for i in tv.selection()} if st["rows"] else set()
+            st["rows"] = [(nm, it) for nm, its in load_groups() for it in its]
+            st["rows"].sort(key=sort_key)
+            paint_rows(keep)
+
+        def sel_keys():
+            return {st["rows"][int(i)][1]["key"] for i in tv.selection()}
+
+        def move_rows(d):
+            idx = sorted(int(i) for i in tv.selection())
+            if not idx:
+                return
+            keys = sel_keys()
+            rows = st["rows"]
+            if d < 0 and idx[0] > 0:
+                for i in idx:
+                    rows[i - 1], rows[i] = rows[i], rows[i - 1]
+            elif d > 0 and idx[-1] < len(rows) - 1:
+                for i in reversed(idx):
+                    rows[i + 1], rows[i] = rows[i], rows[i + 1]
+            paint_rows(keys)
+
+        def sorting():
+            sw = tk.Toplevel(w)
+            sw.title("Sorting Information")
+            sw.transient(w)
+            sw.resizable(False, False)
+            fr = ttk.Frame(sw, padding=12)
+            fr.pack()
+            ttk.Label(fr, text="Table Columns").grid(row=0, column=0)
+            ttk.Label(fr, text="Sort Key Columns").grid(row=0, column=2)
+            la = tk.Listbox(fr, height=10, width=16, exportselection=False, font=TH.FONT)
+            lk = tk.Listbox(fr, height=10, width=16, exportselection=False, font=TH.FONT)
+            la.grid(row=1, column=0, sticky="ns")
+            lk.grid(row=1, column=2, sticky="ns")
+            keys = list(st["sort"])
+
+            def fill():
+                la.delete(0, "end")
+                lk.delete(0, "end")
+                for c in SORT_COLS:
+                    if c not in keys:
+                        la.insert("end", c)
+                for c in keys:
+                    lk.insert("end", c)
+
+            def add():
+                for i in la.curselection():
+                    keys.append(la.get(i))
+                fill()
+
+            def rem():
+                for i in reversed(lk.curselection()):
+                    keys.pop(i)
+                fill()
+
+            def pri(dd):
+                s2 = lk.curselection()
+                if not s2:
+                    return
+                i = s2[0]
+                j = i + dd
+                if 0 <= j < len(keys):
+                    keys[i], keys[j] = keys[j], keys[i]
+                    fill()
+                    lk.selection_set(j)
+            mc = ttk.Frame(fr)
+            mc.grid(row=1, column=1, padx=8)
+            ttk.Button(mc, text="→", width=3, command=add).pack(pady=2)
+            ttk.Button(mc, text="←", width=3, command=rem).pack(pady=2)
+            ttk.Label(mc, text="Priority", foreground="#666").pack(pady=(10, 0))
+            ttk.Button(mc, text="Up", width=5, command=lambda: pri(-1)).pack(pady=2)
+            ttk.Button(mc, text="Down", width=5, command=lambda: pri(1)).pack(pady=2)
+            la.bind("<Double-1>", lambda e: add())
+            lk.bind("<Double-1>", lambda e: rem())
+            fill()
+
+            def do_sort():
+                st["sort"] = list(keys) or ["도면", "용도", "번호"]
+                self.cfg["damage_sort"] = st["sort"]
+                S.save(self.cfg)
+                k2 = sel_keys()
+                st["rows"].sort(key=sort_key)
+                paint_rows(k2)
+            bb = ttk.Frame(fr)
+            bb.grid(row=2, column=0, columnspan=3, sticky="e", pady=(10, 0))
+            ttk.Button(bb, text="닫기", command=sw.destroy).pack(side="right")
+            ttk.Button(bb, text="Sort", style="Accent.TButton", command=do_sort).pack(side="right", padx=6)
+            ttk.Button(bb, text="기본값", command=lambda: (keys.clear(), keys.extend(["도면", "용도", "번호"]), fill())).pack(side="left")
+            sw.grab_set()
+            return sw
 
         def update_row(i):
             nm, it = st["rows"][int(i)]
@@ -4573,7 +4795,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             if tv.identify_region(e.x, e.y) == "cell" and tv.identify_column(e.x) == "#1":
                 i = tv.identify_row(e.y)
                 if i:
-                    toggle(i)
+                    sel = tv.selection()
+                    for j in (sel if i in sel and len(sel) > 1 else (i,)):    # 여러 줄 골라 놓고 ✓ = 한꺼번에
+                        toggle(j)
                     return "break"
             return None
 
@@ -4587,14 +4811,14 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         tv.bind("<Double-1>", lambda e: (tv.identify_column(e.x) != "#1" and tv.identify_row(e.y)
                                           and toggle(tv.identify_row(e.y))) or "break")
         tv.bind("<<TreeviewSelect>>", lambda e: show_photos())
+        tv.bind("<Alt-Up>", lambda e: (move_rows(-1), "break")[1])
+        tv.bind("<Alt-Down>", lambda e: (move_rows(1), "break")[1])
 
         def set_photos(on):
-            sel = tv.selection()
-            if not sel:
-                return
-            _nm, it = st["rows"][int(sel[0])]
-            (st["ph_off"].difference_update if on else st["ph_off"].update)(it["photos"])
-            update_row(sel[0])
+            for i in tv.selection():
+                _nm, it = st["rows"][int(i)]
+                (st["ph_off"].difference_update if on else st["ph_off"].update)(it["photos"])
+                update_row(i)
             show_photos()
 
         def show_photos():
@@ -4608,6 +4832,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             i = sel[0]
             _nm, it = st["rows"][int(i)]
             phinfo.config(text=f"[{it['no']}] {it['member']} {it['desc']} — 사진 {len(it['photos'])}장"
+                               + (f"  (고른 줄 {len(sel)}개 — 첫 줄 사진)" if len(sel) > 1 else "")
                                + (" · 묶음: 사진첩에 넣을 사진을 고르세요" if len(it["uids"]) > 1 else ""))
             if not it["photos"]:
                 tk.Label(phin, text="(사진 없음)", bg="white", fg="#888").pack(padx=20, pady=40)
@@ -4620,9 +4845,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 cell = tk.Frame(phin, bg="white", bd=1, relief="solid")
                 cell.grid(row=0, column=k, padx=4, pady=4, sticky="n")
                 img = None
-                if Image is not None and os.path.isfile(str(ph)):
+                src = self._photo_best(ph) if hasattr(self, "_photo_best") else ph
+                if Image is not None and os.path.isfile(str(src)):
                     try:
-                        im = Image.open(ph)
+                        im = Image.open(src)
                         im.thumbnail((170, 120))
                         img = ImageTk.PhotoImage(im)
                         st["imgs"].append(img)
@@ -4645,7 +4871,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         ttk.Button(bar, text="모두 선택", command=lambda: set_all(True)).pack(side="left")
         ttk.Button(bar, text="모두 해제", command=lambda: set_all(False)).pack(side="left", padx=4)
-        ttk.Label(bar, text="✓칸 클릭 / 더블클릭 / Space = 넣기·빼기", foreground="#666", font=(TH.FAM, 8)).pack(side="left", padx=8)
+        ttk.Label(bar, text="✓칸 클릭 / 더블클릭 / Space = 넣기·빼기 · Ctrl·Shift = 여러 줄", foreground="#666",
+                  font=(TH.FAM, 8)).pack(side="left", padx=8)
+        ttk.Button(bar, text="↓", width=3, command=lambda: move_rows(1)).pack(side="right")
+        ttk.Button(bar, text="↑", width=3, command=lambda: move_rows(-1)).pack(side="right", padx=2)
+        ttk.Button(bar, text="Sorting", command=sorting).pack(side="right", padx=6)
         ttk.Button(phbar, text="사진 모두 해제", command=lambda: set_photos(False)).pack(side="right")
         ttk.Button(phbar, text="사진 모두 선택", command=lambda: set_photos(True)).pack(side="right", padx=4)
 
@@ -4655,9 +4885,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 msg.config(text="용도를 하나 이상 고르세요")
                 return
             if not (do_x.get() or do_h.get()):
+                msg.config(text="추출 방식(엑셀 · 사진첩)을 하나 이상 고르세요")
                 return
             order, grouped = [], {}
-            for nm, it in st["rows"]:
+            for nm, it in st["rows"]:                       # 목록 순서 그대로 (도면별로 모음)
                 if nm not in grouped:
                     order.append(nm)
                     grouped[nm] = []
@@ -4707,16 +4938,21 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             except Exception:  # noqa: BLE001
                 pass
 
-        ttk.Button(f, text="만들기", command=go).pack(anchor="e", pady=(12, 4))
+        ttk.Button(f, text="만들기", style="Accent.TButton", command=go).pack(anchor="e", pady=(12, 4))
         msg.pack(anchor="w")
-        ttk.Label(f, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만 들어갑니다\n"
-                          "· '같은 균열 묶기'를 켜면 같은 균열번호(PW1 등)는 한 줄,\n  개소 = 표시한 위치 수 (끄면 위치마다 한 줄)\n"
-                          "· M(보수방안)·N(발생요인)은 비워 둡니다\n"
-                          "· 위치는 '도면명 축(X1~X2, Y1) 부재' — 스케치 축이 있으면 들어갑니다",
+        ttk.Label(f, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만, 목록 순서대로 들어갑니다\n"
+                          "· '같은 균열 묶기'를 켜면 같은 균열번호(CR1 등)는 한 줄, 개소 = 위치 수",
                   foreground="#666", font=(TH.FAM, 8), justify="left").pack(anchor="w", pady=(6, 0))
         reload()
         if tv.get_children():
             tv.selection_set(tv.get_children()[0])
+        w._dr = {"tv": tv, "st": st, "reload": reload, "sorting": sorting, "move": move_rows, "move_sheet": move,
+                 "lb_l": lb_l, "lb_r": lb_r, "chosen": chosen, "pvars": pvars, "go": go, "title": title}      # (시험용)
+        return w
+
+    def _dxf_extra_images(self):
+        """검측·스케치 DXF 에 같이 넣을 그림 (BDOI: 겹친 전차도면)"""
+        return []
 
     def survey_dxf(self):
         """검측점(용도별 레이어) · 스케치(종류·색별 레이어) → DXF (원래 도면 좌표)."""
@@ -4727,11 +4963,13 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         path = filedialog.asksaveasfilename(parent=self.root, defaultextension=".dxf", initialfile=base, filetypes=[("DXF", "*.dxf")])
         if not path:
             return
-        base_too = messagebox.askyesno("DXF", "바탕 도면(분석한 부재·격자선)도 함께 넣을까요?\n"
-                                       "(아니요 = 검측점·스케치만 — 원본 DXF에 겹쳐 쓸 때)", parent=self.root)
+        base_too = messagebox.askyesno("DXF", "바탕 도면도 함께 넣을까요?\n"
+                                       "· 원본 DXF 선·글자 (BASE-ORIG)\n· PDF·사진 도면 = 그림 (BASE-IMAGE — DXF 옆에 PNG 같이 저장)\n"
+                                       "· 분석한 부재·격자선\n\n(아니요 = 검측점·스케치만 — 원본 DXF에 겹쳐 쓸 때)", parent=self.root)
         try:
             from . import survey_dxf
-            n = survey_dxf.export(path, self.res, self.P, include_base=base_too)
+            extra = self._dxf_extra_images() if base_too else []
+            n = survey_dxf.export(path, self.res, self.P, include_base=base_too, extra_images=extra)
         except Exception as e:      # noqa: BLE001
             messagebox.showerror("DXF", str(e), parent=self.root)
             return
