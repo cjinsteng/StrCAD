@@ -46,7 +46,30 @@ CATALOG = [
             {"id": "buttress", "title": "Buttress", "sub": "부벽(버트레스) 설계"},
         ]},
     ]},
-    {"id": "steel", "title": "Steel", "sub": "강구조", "color": "#60a5fa", "members": []},
+    {"id": "steel", "title": "Steel", "sub": "강구조", "color": "#60a5fa", "members": [
+        {"id": "list", "title": "철골부재 LIST", "sub": "H형강 · 강관 · 강봉 · 박스 · C · L", "modes": [
+            {"id": "list", "title": "List", "sub": "강재 단면 성능 일람\nH형강 기둥용 · 보용 구분",
+             "open": "basic_design.steel.section_list:open_section_list"},
+        ]},
+        {"id": "beam_col", "title": "철골보 / 기둥", "sub": "휨 · 전단 · 압축 · 조합력", "modes": [
+            {"id": "lite", "title": "Lite", "sub": "철골보 · 기둥 단면 검토"},
+        ]},
+        {"id": "comp_exposed", "title": "노출형 합성보", "sub": "데크 · 스터드 합성보", "modes": [
+            {"id": "lite", "title": "Lite", "sub": "노출형 합성보 설계"},
+        ]},
+        {"id": "comp_embedded", "title": "매립형 합성보", "sub": "콘크리트 매립 강재보", "modes": [
+            {"id": "lite", "title": "Lite", "sub": "매립형 합성보 설계"},
+        ]},
+        {"id": "connection", "title": "보 접합", "sub": "전단접합 · 모멘트접합", "modes": [
+            {"id": "lite", "title": "Lite", "sub": "볼트 · 용접 접합 설계"},
+        ]},
+        {"id": "base_plate", "title": "베이스플레이트", "sub": "기둥 주각 · 앵커볼트", "modes": [
+            {"id": "lite", "title": "Lite", "sub": "베이스플레이트 · 앵커 설계"},
+        ]},
+        {"id": "stair", "title": "계단", "sub": "철골 계단 측판 · 디딤판", "modes": [
+            {"id": "lite", "title": "Lite", "sub": "철골 계단 설계"},
+        ]},
+    ]},
     {"id": "other", "title": "Other", "sub": "기타", "color": "#a78bfa", "members": []},
 ]
 
@@ -61,15 +84,15 @@ class BasicDesignHub(tk.Toplevel):
         self._mem = None
         self.title("Basic Design" + (f"  ─  {username}" if username else ""))
         self.configure(bg=T.BG)
-        self.geometry("860x610")
-        self.minsize(780, 560)
+        self.geometry("880x680")
+        self.minsize(780, 640)
         T.set_icon(self)
         self._build()
         self.update_idletasks()
         try:
             px = parent.winfo_rootx() + parent.winfo_width() // 2
             py = parent.winfo_rooty() + parent.winfo_height() // 2
-            self.geometry(f"+{max(px - 430, 0)}+{max(py - 305, 0)}")
+            self.geometry(f"+{max(px - 440, 0)}+{max(py - 340, 0)}")
         except tk.TclError:
             pass
         self.bind("<Escape>", lambda _: self.destroy())
@@ -107,21 +130,22 @@ class BasicDesignHub(tk.Toplevel):
         box.pack(fill="both", expand=True, padx=12, pady=10)
         return lbl, box
 
-    def _item(self, parent, title, sub, on_click, selected=False, ready=True, accent=None, badge=None, arrow=False):
-        """선택 카드 한 개"""
+    def _item(self, parent, title, sub, on_click, selected=False, ready=True, accent=None, badge=None, arrow=False,
+              compact=False):
+        """선택 카드 한 개 (compact: 부재가 많을 때 낮은 카드)"""
         bg = T.BG5 if selected else (T.BG4 if ready else T.BG3)
         fg = T.WHI if ready else T.DIS
         card = tk.Frame(parent, bg=bg, highlightthickness=1,
                         highlightbackground=(accent or T.ACCH) if selected else T.BDR,
                         cursor="hand2" if ready else "arrow")
-        card.pack(fill="x", pady=4)
+        card.pack(fill="x", pady=2 if compact else 4)
         if accent:
             tk.Frame(card, bg=accent if ready else T.DIS, width=4).pack(side="left", fill="y")
         inn = tk.Frame(card, bg=bg)
-        inn.pack(side="left", fill="both", expand=True, padx=12, pady=8)
+        inn.pack(side="left", fill="both", expand=True, padx=12, pady=3 if compact else 8)
         top = tk.Frame(inn, bg=bg)
         top.pack(fill="x")
-        tk.Label(top, text=title, font=(T.FAM, 12, "bold"), bg=bg, fg=fg, anchor="w").pack(side="left")
+        tk.Label(top, text=title, font=(T.FAM, 11 if compact else 12, "bold"), bg=bg, fg=fg, anchor="w").pack(side="left")
         if badge:
             tk.Label(top, text=f" {badge} ", font=(T.FAM, 7, "bold"), bg=T.GRN if ready else T.BG5,
                      fg=T.WHI if ready else T.TX3).pack(side="left", padx=8)
@@ -164,17 +188,19 @@ class BasicDesignHub(tk.Toplevel):
             self._hint(self.box_mem, f"{mat['title']} 설계 모듈은\n준비 중입니다.")
             self._hint(self.box_mode, "")
             return
+        cp = len(mat["members"]) > 5
         for mem in mat["members"]:
             self._item(self.box_mem, mem["title"], mem["sub"], lambda mem=mem: self._select_member(mem),
-                       ready=True, arrow=True)
+                       ready=True, arrow=True, compact=cp)
         self._hint(self.box_mode, "부재를 선택하세요.")
 
     def _select_member(self, mem):
         self._mem = mem
         self._clear(self.box_mem)
+        cp = len(self._mat["members"]) > 5
         for m in self._mat["members"]:
             self._item(self.box_mem, m["title"], m["sub"], lambda m=m: self._select_member(m),
-                       selected=(m is mem), ready=True, arrow=True)
+                       selected=(m is mem), ready=True, arrow=True, compact=cp)
         self.col_mode.config(text=f"③ 설계 방식  ·  {self._mat['title']} {mem['title']}")
         self._clear(self.box_mode)
         for mode in mem["modes"]:
