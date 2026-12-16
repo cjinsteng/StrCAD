@@ -314,6 +314,8 @@
     const P = S.purposes;
     const order = [...Object.keys(P), ...new Set(recs.map((r) => r.purpose))].filter((v, i, a) => a.indexOf(v) === i);
     for (const pu of order) {
+      const i0 = tb.children.length;
+      try {                                        // (v2.70) 용도 색으로 그 묶음의 줄을 표시 (왼쪽 색 띠 · 머리 글자색)
       if (only && only !== pu) continue;
       const its = recs.filter((r) => r.purpose === pu), p = P[pu] || {};
       if (!its.length && !only && !p.crack) continue;
@@ -332,13 +334,15 @@
         its.sort((a, b) => (+a.no || 0) - (+b.no || 0)).forEach((r) => {
           const cur = curRec(), sel = cur && cur.uid === r.uid;
           row(`tr-rec${sel ? " sel" : ""}${isPlaced(r) ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
-            [isPlaced(r) ? listNo(r) : "📍" + listNo(r), r.name || (p.area ? "구역" : "-"), p.area ? areaTxt(r) : shortSum(r) || "-", ""],
+            [isPlaced(r) ? listNo(r) : "📍" + listNo(r), p.photoOnly ? ((r.fields || {}).loc || "전경") : r.name || (p.area ? "구역" : "-"),
+              p.photoOnly ? `사진 ${(r.photos || []).length}장` : p.area ? areaTxt(r) : shortSum(r) || "-", ""],
             () => (isPlaced(r) || !isMine(r) ? openRec(r.uid) : placeOrOpen(r)),
             () => { openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
           if (sel && !S.edit) tb.append(detailRow(r, NC));
           if (S.rowMenu === r.uid) tb.append(rowMenuRow(r, NC));
         });
       }
+      } finally { const c = purposeColor(pu); for (const tr of [...tb.children].slice(i0)) { tr.classList.add("pc-row"); tr.style.setProperty("--pc", c); } }
     }
   }
   function areaTxt(r) {

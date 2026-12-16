@@ -124,7 +124,7 @@
           el("div", { class: "pv-txt" },
             el("span", { class: "pv-l1" }, el("b", { class: "pv-no" }, it.no || "-"), el("span", { class: "pv-st " + (stt || "none") }, cmp),
               it.pts && it.pts.length ? "" : el("span", { class: "pv-nopos" }, "📍미배치")),
-            el("span", { class: "pv-l2" }, [it.member || "", sizeShort(it).replace("x", "×")].filter(Boolean).join("  "))),
+            el("span", { class: "pv-l2" }, [it.member || "", it.ctype || "", sizeShort(it).replace("x", "×")].filter(Boolean).join("  "))),     // 부재명 + 손상(균열)종류 + B×D
           el("div", { class: "pv-btns" },
             el("button", { class: "pv-b on", onclick: stop(() => infoItem(it)) }, "정보보기"),
             el("button", { class: "pv-b", onclick: stop(() => placeMenu(it)) }, "위치지정")));
@@ -177,7 +177,7 @@
   // ---- 도면에서 위치 보기
   function center(x, y) {
     const r = cv.getBoundingClientRect(), [px, py] = P(x, y);
-    S.view.s = Math.max(S.view.s, Math.min(r.width, r.height) / 9000);
+    // (v2.70) 확대는 그대로 — 위치만 화면 가운데로 옮김
     S.view.ox = px - r.width / 2 / S.view.s; S.view.oy = py + r.height / 2 / S.view.s;
   }
   PV.focusItem = function (it) {
@@ -198,7 +198,7 @@
 
   // ---- 도면 위 표시 (고른 전차 손상 · 외관사진 위치)
   PV.draw = function (c) {
-    if (!S.sheet || !PV.has()) return;
+    if (!S.sheet || !PV.has() || S.noPrevOv) return;
     const aid = curAid(), d = data();
     const sel = st.sel && itemOf(st.sel);
     c.save();
@@ -480,12 +480,12 @@
   try { S.noPrevOv = localStorage.getItem("noPrevOv") === "1"; } catch (e) { S.noPrevOv = false; }
   PV.paintOvBtn = function () {
     const b = document.getElementById("btnPrevOv"); if (!b) return;
-    b.classList.toggle("hidden", !PV.hasOverlay()); b.classList.toggle("off", !!S.noPrevOv);
-    b.title = S.noPrevOv ? "전차도면 겹쳐 보기 켜기" : "전차도면 겹쳐 보기 끄기";
+    b.classList.toggle("hidden", !PV.has() && !PV.hasOverlay()); b.classList.toggle("off", !!S.noPrevOv);   // 전차보고서가 있으면 늘 보임
+    b.title = S.noPrevOv ? "전차 표시 켜기" : "전차 표시 끄기";
   };
   PV.toggleOverlay = function () {
     S.noPrevOv = !S.noPrevOv; try { localStorage.setItem("noPrevOv", S.noPrevOv ? "1" : "0"); } catch (e) { /* ignore */ }
-    PV.paintOvBtn(); draw(); toast(S.noPrevOv ? "전차도면 겹쳐 보기 끔" : "전차도면 겹쳐 보기 켬", 1300);
+    PV.paintOvBtn(); draw(); toast(S.noPrevOv ? "전차 표시 끔 — 겹친 전차도면 · 전차 손상 위치" : "전차 표시 켬", 1300);
   };
 
   // ---- 도면 바뀜 → 전차도면이면 목록 = 전차비교

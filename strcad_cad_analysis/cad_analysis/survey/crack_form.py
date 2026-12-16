@@ -276,6 +276,28 @@ def prev_photos(app, f, r, it, rec):
     return r + 1
 
 
+def photos_view(app, f, rec, r, size=(104, 78), cols=3):
+    """이 기록의 사진 — 작게 여러 장 (누르면 크게). 부재검측 · 전경사진 · 하중조사 … (전차검측은 prev_photos)"""
+    import os
+    paths = [p for p in rec.get("photos", []) if os.path.exists(str(p))]
+    if not paths:
+        return r
+    box = tk.Frame(f, bg=SV_BG)
+    box.grid(row=r, column=0, columnspan=4, sticky="w", pady=(2, 4))
+    for i, p in enumerate(paths[:12]):
+        try:
+            im = _thumb(p, size)
+        except Exception:       # noqa: BLE001
+            continue
+        _IMGS[("ph", id(f), i)] = im
+        lb = tk.Label(box, image=im, bg=TH.PANEL, highlightthickness=1, highlightbackground=TH.LINE, cursor="hand2")
+        lb.grid(row=i // cols, column=i % cols, padx=2, pady=2)
+        lb.bind("<Button-1>", lambda e, p=p: _big(app, p, os.path.basename(p)))
+    if len(paths) > 12:
+        tk.Label(box, text=f"+{len(paths) - 12}장", bg=SV_BG, fg=TH.MUTED, font=TH.FONT).grid(row=4, column=0, sticky="w")
+    return r + 1
+
+
 def notes_view(app, f, rec, r):
     """추가사항 — 어플에서 타이핑한 글 · 스케치(그림) 보기 (그림은 누르면 크게)"""
     notes = rec.get("notes") if isinstance(rec.get("notes"), list) else ([{"t": "text", "text": rec["memo"]}] if rec.get("memo") else [])

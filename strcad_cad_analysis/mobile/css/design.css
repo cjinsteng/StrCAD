@@ -233,3 +233,51 @@ body.viewonly #btnEditMode { background: #24345A; color: #C4CCDD; border: 1px so
 .cal-dims { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; margin: 8px 0; }
 .cal-dims .mi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
 .cal-dims .mi small { color: var(--muted); font-size: 12px; }
+
+/* 도면 위 도구 배치 (v2.70) — 체험판처럼
+   1줄: [검측점 | 스케치 | 부재 · 축 · 자유선 · 치수 · 글자]  ……  [👁 원본 전차 ⛶]
+   2줄: 스케치 세부 (거더/보/기둥/벽체 · 폭 · 단선/복선 · 자동네임 · 분리)      왼쪽 세로: 색 · 이동 · 지우기 · 되돌리기 · 직교 · 스냅 · 격자 */
+#tools { gap: 8px; align-items: center; flex-wrap: wrap; }
+#sketchBar { display: contents; }
+#modeSeg { order: 1; }
+#purposeSeg, #pointOpts { order: 2; }
+#skTools { order: 2; }
+body.sketching #modeSeg { border-radius: 11px 0 0 11px; padding-right: 0; }
+body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; background: var(--press); padding: 3px 3px 3px 10px; box-shadow: none; border: 0;
+  min-height: 44px; box-sizing: border-box; }
+#skTools button { background: transparent; color: var(--muted); border-radius: 8px; min-height: 38px; padding: 0 14px; font-weight: 500; }
+#skTools button.on { background: var(--panel); color: var(--sel-ink); font-weight: 700; box-shadow: 0 0 0 1px var(--sel-line); }
+.view-btns { order: 3; margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.view-btns > * { margin-left: 0 !important; order: 0 !important; }
+.tools-br { order: 4; flex-basis: 100%; height: 0; }
+#skSub { order: 5; max-width: 100%; }
+#skOps { top: 118px; left: 0; }
+@media (max-width: 820px) {
+  body.sketching #skTools { margin-left: 0; border-radius: 11px; }
+  body.sketching #modeSeg { border-radius: 11px; padding-right: 3px; }
+  #skOps { top: 240px; }
+}
+
+/* 조사목록 — 용도 색 (전경사진 · 부재검측 · 균열검토 · 하중조사 · 추가한 용도) */
+#lt-b tr.pc-row td:first-child { box-shadow: inset 4px 0 0 var(--pc); }
+#lt-b tr.pc-row.tg td { color: var(--pc); font-weight: 700; }
+#lt-b tr.pc-row.tg td::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--pc); margin-right: 6px; vertical-align: 0; }
+#lt-b tr.pc-row:not(.tg) td.c-no { color: var(--pc); font-weight: 700; }
+/* 어떤 조사인가요? — 4개 + 다음 › */
+.lead-purp { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.lead-next { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 1px dashed var(--sel-line);
+  background: var(--sel-bg); color: var(--sel-ink); border-radius: 14px; min-height: 64px; font-size: 16px; font-weight: 700; }
+.lead-next small { font-size: 11.5px; font-weight: 400; color: var(--muted); }
+.lead-more { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.lm-row { display: flex; gap: 6px; }
+.lm-go { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; border-radius: 12px; border: 2px solid var(--c);
+  background: var(--panel); color: var(--c); font-size: 16px; font-weight: 700; text-align: left; }
+.lm-dot { width: 14px; height: 14px; border-radius: 4px; background: var(--c); }
+.lm-col { width: 64px; border-radius: 12px; border: 1px solid var(--line); background: var(--chip); }
+/* 슈미트 ＋/－ */
+.ndt-step { display: flex; align-items: center; gap: 8px; }
+.ndt-n { min-width: 56px; text-align: center; font: 700 16px var(--mono); color: var(--sel-ink); }
+.ndt-step small { color: var(--muted); font-size: 12px; }
+/* 스케치 왼쪽 도구판: 아이콘 아래 이름 */
+#skOps button.ic { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+#skOps button.ic::after { content: attr(title); font-size: 10.5px; color: var(--muted); font-weight: 500; line-height: 1; }

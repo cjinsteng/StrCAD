@@ -1337,6 +1337,7 @@ const SK = (() => {
           el("button", { class: "b ok", onclick: () => done(+inp.value) }, "확인")));
     });
   }
+  const MEM_CHIPS = [["G", "━ 거더", "beam"], ["B", "─ 보", "beam"], ["C", "■ 기둥", "column"], ["W", "▬ 벽체", "wall"]];
   function buildSub() {
     const box = $("#skSub"); if (!box) return; box.innerHTML = "";
     box.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis");
@@ -1372,8 +1373,13 @@ const SK = (() => {
       return;
     }
     if (st.tool !== "member") return;
-    // 거더·보·기둥·벽체는 위 도구줄('🏗 부재' 옆)로 옮김 → 여기는 크기 등 나머지 입력만
+    // (v2.70) 체험판처럼: 위 줄 = 도구(부재·축·자유선·치수·글자) 그대로, 이 줄 맨 앞 = 거더·보·기둥·벽체 + 크기 등
     const sc = el("div", { class: "sub-scroll" });
+    for (const [k, t, mem] of MEM_CHIPS) {
+      const on = st.mem === mem && (mem !== "beam" || (st.beamKind === "B" ? "B" : "G") === k);
+      sc.append(chip(t, on, () => { st.mem = mem; if (mem === "beam") st.beamKind = k; st.preset = null; saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1400); }));
+    }
+    sc.append(el("span", { class: "sk-sep" }));
     if (st.preset && st.preset.kind === st.mem) sc.append(chip(`📋 ${st.preset.name} ✕`, true, () => { st.preset = null; buildSub(); toast("일람표 단면 해제 — 자동네임으로"); }, "val"));
     if (st.mem === "beam") sc.append(chip(`폭 ${st.beamW}`, false, () => pickNum("보 폭 (mm)", st.beamW, [200, 250, 300, 350, 400, 450, 500, 600, 700], (v) => set("beamW", v)), "val"),
       chip("단선", !st.dbl, () => set("dbl", false)), chip("복선", !!st.dbl, () => set("dbl", true)));
@@ -1385,10 +1391,9 @@ const SK = (() => {
     box.append(sc);
   }
   // ---- 위 도구줄: '🏗 부재'를 누르면 축·자유선·치수·글자 대신 거더·보·기둥·벽체, 다시 누르면 원래대로
-  const MEM_CHIPS = [["G", "━ 거더", "beam"], ["B", "─ 보", "beam"], ["C", "■ 기둥", "column"], ["W", "▬ 벽체", "wall"]];
   function paintTools() {
     const bar = $("#skTools"); if (!bar) return;
-    const open = st.tool === "member" && st.memOpen;
+    const open = false;                                // (v2.70) 거더·보·기둥·벽체는 아래 세부 줄에 — 위 도구줄은 늘 그대로
     bar.classList.toggle("mem-open", open);
     bar.querySelectorAll(".memk").forEach((b) => b.remove());
     for (const x of bar.children) if (x.dataset.tool) {

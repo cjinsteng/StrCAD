@@ -3670,9 +3670,14 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         r += 1
         area = bool(P.get("area"))
         nch = SV.AREA_NAMES if area else None
-        self._pill(f, "구역명" if area else "부재명", r, lambda: self._sv_pick("name", choices=nch))
-        val_btn("name", r, choices=nch)
-        r += 1
+        if P.get("exist") and not area and not P.get("crack"):          # 부재유무는 부재명 위 (어플과 같게)
+            self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
+            val_btn("exist", r)
+            r += 1
+        if not P.get("photo_only"):                                       # 전경사진은 부재명 없음
+            self._pill(f, "구역명" if area else "부재명", r, lambda: self._sv_pick("name", choices=nch))
+            val_btn("name", r, choices=nch)
+            r += 1
         self._pill(f, "용도", r, lambda: self._sv_pick("purpose", choices=list(self.P)))
         val_btn("purpose", r, choices=list(self.P))
         r += 1
@@ -3687,7 +3692,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                                                   "#dc2626" if calc else "#111"),
                        font=(TH.FAM, 13 if not calc else 11, "bold"), relief="flat", height=2,
                        cursor="hand2", command=self._sv_detail)
-        if not area and not P.get("crack"):
+        if not area and not P.get("crack") and not P.get("photo_only"):
             ib.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=4)
             r += 1
         if P.get("size"):
@@ -3705,7 +3710,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self._sv_button(f, "입력됨." if SV.rebar_filled(rec) else "선택", self._sv_rebar, dim=not editing).grid(
                 row=r, column=1, columnspan=3, sticky="nsew", pady=3)
             r += 1
-        if P.get("exist"):
+        if P.get("exist") and (area or P.get("crack")):
             self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
             val_btn("exist", r)
             r += 1
@@ -3731,6 +3736,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         pb.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=(8, 3))
         SU.add_drop(pb, self._sv_drop_photos)
         r += 1
+        from cad_analysis.survey import crack_form as CF
+        if not (P.get("crack") and (rec.get("fields") or {}).get("prev_key")):
+            r = CF.photos_view(self, f, rec, r)               # 사진 작게 (누르면 크게) — 전차검측처럼 입력창에서 바로 보기
         memo = rec.get("memo", "")
         nn = len(rec["notes"]) if isinstance(rec.get("notes"), list) else (1 if memo else 0)
         self._sv_button(f, "추가사항" + (f" ({nn})" if nn else ""), self._sv_memo).grid(

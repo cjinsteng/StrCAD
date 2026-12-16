@@ -26,7 +26,12 @@ FONT = (TH.FAM, 9)
 # --------------------------------------------------------------------------- purposes
 # name: {color, size, length, rebar, exist, fields: [(key, label, unit, choices)]}
 DEFAULT_PURPOSES = {
-    "부재검측": {"color": "#d62828", "size": True, "length": True, "rebar": True, "exist": True, "fields": []},
+    # 전경사진 = 위치 · 사진 · 추가사항 · 조사일만 (어플 v2.70 과 같음)
+    "전경사진": {"color": "#7c3aed", "photo_only": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
+        ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]]]},
+    # 부재검측 비파괴: 슈미트(타격 횟수) · 탄산화(피복 · 중성화 깊이) — 어플은 철근 아래 ＋/－ · 두 칸
+    "부재검측": {"color": "#d62828", "size": True, "length": True, "rebar": True, "exist": True, "fields": [
+        ["schmidt", "슈미트 (타격 횟수)", "회", None], ["carb_cover", "탄산화 피복", "mm", None], ["carb_depth", "탄산화 깊이", "mm", None]]},
     # 균열·손상: 종류별 번호(CR1, LK1 …) — 휴대폰 '＋ 균열 추가'에서 종류 → 크기 → 사진(crack_번호_00)
     "균열검토": {"color": "#ea580c", "crack": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
         ["ctype", "손상종류", "", ["균열", "누수", "백화", "철근노출", "박리/박락", "열화", "이질재이격", "기타"]],
