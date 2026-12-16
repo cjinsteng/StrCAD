@@ -14,7 +14,7 @@ from .parse_layout import TItem, parse_any
 
 def _cad_analysis():
     try:
-        from cad_analysis import pdf_plan, photo_plan       # noqa: F401
+        from cad_analysis.recog import pdf_plan, photo_plan       # noqa: F401
         return photo_plan, pdf_plan
     except Exception:                                    # noqa: BLE001
         pass
@@ -23,7 +23,7 @@ def _cad_analysis():
         if os.path.isdir(c) and c not in sys.path:
             sys.path.insert(0, os.path.normpath(c))
     try:
-        from cad_analysis import pdf_plan, photo_plan
+        from cad_analysis.recog import pdf_plan, photo_plan
         return photo_plan, pdf_plan
     except Exception:                                    # noqa: BLE001
         return None, None

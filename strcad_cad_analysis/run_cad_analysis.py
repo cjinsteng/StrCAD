@@ -16,13 +16,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def _selftest(out):
     lines = []
     try:
-        from cad_analysis import __version__, app, check, sync, theme, licensing, licensing_ui  # noqa: F401
+        from cad_analysis import __version__, theme  # noqa: F401
+        from cad_analysis.ui import app
+        from cad_analysis.building import check
+        from cad_analysis.link import sync
+        from cad_analysis.license import licensing, licensing_ui
         import ezdxf
         lines.append(f"version {__version__}")
         lines.append(f"ezdxf {ezdxf.__version__}")
         lines.append("license " + licensing.status().get("state", "?") + " · code " + licensing.machine_code())
-        for rel in (("cad_analysis", "assets", "icon.ico"), ("mobile", "index.html"), ("mobile", "app.js"),
-                    ("mobile", "vendor", "sql-wasm.wasm"), ("mobile", "sketch.js"), ("mobile", "vendor", "pdfjs", "pdf.min.js"),
+        for rel in (("cad_analysis", "assets", "icon.ico"), ("mobile", "index.html"), ("mobile", "js", "app.js"),
+                    ("mobile", "css", "theme.css"), ("mobile", "vendor", "sql-wasm.wasm"), ("mobile", "js", "sketch.js"), ("mobile", "vendor", "pdfjs", "pdf.min.js"),
                     ("samples",)):
             p = theme.resource(*rel)
             lines.append(f"{'OK' if os.path.exists(p) else 'MISSING'} {'/'.join(rel)}")
@@ -43,7 +47,7 @@ def _selftest(out):
         try:                                   # 협업 서버: 켜고 ping
             import tempfile
             import urllib.request
-            from cad_analysis.collab import CollabServer
+            from cad_analysis.link.collab import CollabServer
             srv = CollabServer(tempfile.mkdtemp(), 0, "127.0.0.1", log=lambda *a: None).start()
             port = srv.httpd.server_address[1]
             ok = b'"collab": true' in urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=5).read()
@@ -65,5 +69,5 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--selftest":
         _selftest(sys.argv[2])
         sys.exit(0)
-    from cad_analysis.app import open_window  # noqa: E402
+    from cad_analysis.ui.app import open_window  # noqa: E402
     open_window(path=sys.argv[1] if len(sys.argv) > 1 else None)

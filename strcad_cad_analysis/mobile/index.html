@@ -3,20 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1E2A44">
+<meta name="theme-color" content="#14213D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="현장조사">
 <title>StrCAD 현장조사</title>
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="app.css">
+<link rel="icon" href="img/icon-192.png">
+<link rel="apple-touch-icon" href="img/icon-192.png">
+<!-- css/theme.css = 색 (cad_analysis/theme.py 에서 자동 생성) · app.css = 배치 · 기능 · design.css = 디자인 E 모양 -->
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/design.css">
 </head>
 <body>
 <div id="app">
   <header id="top">
-    <button class="icon" id="btnMenu" aria-label="메뉴">☰</button>
-    <img id="brand" src="logo.png" alt="">
+    <button class="icon" id="btnMenu" aria-label="메뉴" data-ic="menu" data-ic-size="22"></button>
+    <img id="brand" src="img/logo.png" alt="">
     <div id="proj" class="ellipsis">파일을 여세요</div>
     <div id="pager">
       <button class="icon" id="pgPrev">‹</button>
@@ -25,10 +28,10 @@
     </div>
     <button class="pill sheetbtn ellipsis" id="floorBtn">-</button>
     <button class="pill hidden" id="btnSheets">도면LIST</button>
-    <button class="pill mode" id="btnEditMode">✎ 편집</button>
-    <button class="pill pen" id="btnPen">🖊 펜</button>
-    <button class="pill share hidden" id="btnShare">🔄 공유</button>
-    <button class="pill insp" id="btnInsp">👤 검토자</button>
+    <button class="pill mode" id="btnEditMode">편집</button>
+    <button class="pill pen" id="btnPen">펜</button>
+    <button class="pill share hidden" id="btnShare" data-ic="share">공유</button>
+    <button class="pill insp" id="btnInsp">검토자</button>
   </header>
 
   <div id="main">
@@ -36,8 +39,8 @@
       <canvas id="cv"></canvas>
       <div id="tools">
         <div class="seg" id="modeSeg">
-          <button data-mode="point" class="on">📍 검측점</button>
-          <button data-mode="sketch">✎ 스케치</button>
+          <button data-mode="point" class="on" data-ic="pin">검측점</button>
+          <button data-mode="sketch" data-ic="sketch">스케치</button>
         </div>
         <div class="seg hidden" id="skOps"></div>
         <div class="seg" id="purposeSeg"></div>
@@ -52,10 +55,10 @@
           </div>
           <div class="seg" id="skSub"></div>
         </div>
-        <button class="icon round" id="btnLayers" title="표시할 조사">👁</button>
+        <button class="icon round" id="btnLayers" title="표시할 조사" data-ic="eye" data-ic-size="20"></button>
         <button class="icon round orig" id="btnOrig" title="원본 도면(DXF·PDF·사진) 켜기/끄기">원본</button>
         <button class="icon round orig hidden" id="btnPrevOv" title="전차도면 겹쳐 보기 켜기/끄기">전차</button>
-        <button class="icon round" id="btnFit" title="전체보기">⛶</button>
+        <button class="icon round" id="btnFit" title="전체보기" data-ic="fit" data-ic-size="20"></button>
       </div>
       <div id="hint"></div>
     </div>
@@ -64,7 +67,7 @@
       <div class="panel-head">
         <b>현장조사</b>
         <span id="editFlag"></span>
-        <button class="icon" id="panelClose">✕</button>
+        <button class="icon" id="panelClose" aria-label="닫기" data-ic="x" data-ic-size="20"></button>
       </div>
       <div id="pos"></div>
       <div id="form"></div>
@@ -87,7 +90,7 @@
 <!-- empty state -->
 <div id="welcome" class="modal show">
   <div class="sheet center">
-    <img class="welcome-logo" src="logo.png" alt="StrCAD">
+    <img class="welcome-logo" src="img/logo.png" alt="StrCAD">
     <h2 class="welcome-title">StrCAD <span>현장조사</span></h2>
     <p class="welcome-sub">구조 부재 검측 · 배근 입력 · 간이 N.G 확인</p>
     <button class="bigbtn navy" id="btnNewSurvey">＋ 새 조사</button>
@@ -106,16 +109,19 @@
 <div id="menu" class="modal">
   <div class="sheet">
     <h3>메뉴</h3>
-    <label class="mi">📂 새 조사파일 열기 (.strsv)<input type="file" id="fileOpen2" hidden></label>
-    <button class="mi" id="miSave">💾 저장하기 — 전체 / 작업자 선택</button>
-    <button class="mi" id="miOrig">📷 원본 사진 따로 내보내기 (PC로)</button>
-    <button class="mi" id="miNew">＋ 도면 추가</button>
-    <button class="mi" id="miCalib">📏 축척 맞추기</button>
-    <button class="mi" id="miAxes">⊕ 축 인식 (지금 도면)</button>
-    <button class="mi" id="miCollab">👥 협업</button>
-    <button class="mi" id="miSettings">⚙ 설정 — 스케치 격자 · 기타</button>
-    <button class="mi" id="miDock">⇆ 목록 위치 — 아래 · 왼쪽 · 오른쪽</button>
-    <button class="mi" id="miLogin">🔑 로그아웃</button>
+    <div class="mi-grp">파일</div>
+    <label class="mi" data-ic="folder">새 조사파일 열기 (.strsv)<input type="file" id="fileOpen2" hidden></label>
+    <button class="mi" id="miSave" data-ic="save">저장하기<small>전체 / 작업자 선택</small></button>
+    <button class="mi" id="miOrig" data-ic="img">원본 사진 따로 내보내기<small>PC로</small></button>
+    <div class="mi-grp">도면</div>
+    <button class="mi" id="miNew" data-ic="plus">도면 추가<small>빈 도면 · 사진 · PDF</small></button>
+    <button class="mi" id="miCalib" data-ic="ruler">축척 맞추기<small>길이 아는 두 점</small></button>
+    <button class="mi" id="miAxes" data-ic="axis">축 인식<small>지금 도면</small></button>
+    <div class="mi-grp">함께 · 설정</div>
+    <button class="mi" id="miCollab" data-ic="users">협업<small>공유 · 번호 정리 · 인원</small></button>
+    <button class="mi" id="miSettings" data-ic="gear">설정<small>스케치 격자 · 기타</small></button>
+    <button class="mi" id="miDock" data-ic="dock">목록 위치<small>아래 · 왼쪽 · 오른쪽</small></button>
+    <button class="mi" id="miLogin" data-ic="logout">로그아웃</button>
     <div hidden>
       <button class="mi pc hidden" id="miPcGet">🖥 PC에서 받기</button>
       <button class="mi pc hidden" id="miPcPut">🖥 PC로 보내기</button>
@@ -134,14 +140,15 @@
 <div id="login" class="hidden"></div>
 
 <script src="vendor/sql-wasm.js"></script>
-<script src="check.js"></script>
-<script src="app.js"></script>
-<script src="detail.js"></script>
-<script src="sketch.js"></script>
-<script src="tree.js"></script>
-<script src="schedview.js"></script>
-<script src="prev.js"></script>
-<script src="newsheet.js"></script>
-<script src="collab.js"></script>
+<script src="js/icons.js"></script>
+<script src="js/check.js"></script>
+<script src="js/app.js"></script>
+<script src="js/detail.js"></script>
+<script src="js/sketch.js"></script>
+<script src="js/tree.js"></script>
+<script src="js/schedview.js"></script>
+<script src="js/prev.js"></script>
+<script src="js/newsheet.js"></script>
+<script src="js/collab.js"></script>
 </body>
 </html>

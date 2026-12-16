@@ -333,7 +333,7 @@ def read_dxf(path):
         return doc
     except Exception:                         # noqa: BLE001
         try:
-            from cad_analysis.dxf_loader import read_doc
+            from cad_analysis.recog.dxf_loader import read_doc
         except ImportError:
             raise
         return read_doc(path)

@@ -6,7 +6,7 @@
 · 고객이 보낸 '기기 코드' + 사용 기간 + 모듈을 고르면 키가 나오고, .strlic 파일로도 저장됩니다.
 · 발급 내역은 개인키 옆 issued_licenses.csv 에 쌓입니다.
 · '키 확인' 탭: 고객이 보낸 키 내용을 확인.
-· 처음 한 번 '새 키 쌍 만들기' → 나오는 공개키를 cad_analysis/licensing.py 의 PUBLIC_KEY_B64 에 넣고 다시 빌드.
+· 처음 한 번 '새 키 쌍 만들기' → 나오는 공개키를 cad_analysis/license/licensing.py 의 PUBLIC_KEY_B64 에 넣고 다시 빌드.
   (키 쌍을 바꾸면 그 전에 발급한 라이선스는 모두 무효가 됩니다.)
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ from datetime import date, datetime, timedelta
 from tkinter import filedialog, messagebox, ttk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from cad_analysis import licensing as LC  # noqa: E402
+from cad_analysis.license import licensing as LC  # noqa: E402
 
 CFG = os.path.join(os.path.expanduser("~"), ".strcad_admin.json")
 PERIODS = [("체험 30일", 30), ("1개월", 31), ("3개월", 92), ("6개월", 183), ("1년", 366), ("2년", 731),
@@ -218,7 +218,7 @@ class Admin(tk.Tk):
         self.clipboard_clear()
         self.clipboard_append(pub)
         messagebox.showinfo("새 키 쌍", f"개인키를 저장했습니다:\n{p}\n\n공개키(클립보드에 복사됨):\n{pub}\n\n"
-                                       "cad_analysis/licensing.py 의 PUBLIC_KEY_B64 에 넣고 다시 빌드하세요.")
+                                       "cad_analysis/license/licensing.py 의 PUBLIC_KEY_B64 에 넣고 다시 빌드하세요.")
 
     def _issue(self):
         if not self.seed:

@@ -29,8 +29,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 try:                                    # 라이선스 (사용기간 · 체험판 · PC 고정)
-    from cad_analysis import licensing as LC
-    from cad_analysis.licensing_ui import LicenseDialog
+    from cad_analysis.license import licensing as LC
+    from cad_analysis.license.licensing_ui import LicenseDialog
 except Exception as _e:                 # noqa: BLE001  — 라이선스 모듈이 없으면 실행하지 않음
     LC = None; _LIC_ERR = _e
 
@@ -413,7 +413,7 @@ class Launcher(tk.Tk):
         필요한 패키지가 없으면 이유를 보여 주고 설치를 제안한다 (구버전으로 몰래 넘어가지 않음)."""
         pkg_dir = None
         for d in (BASE_DIR / "strcad_cad_analysis", WORK_DIR / "strcad_cad_analysis", BASE_DIR, WORK_DIR):
-            if (d / "cad_analysis" / "app.py").exists():
+            if (d / "cad_analysis" / "ui" / "app.py").exists():
                 pkg_dir = d; break
         if pkg_dir is not None:
             if str(pkg_dir) in sys.path: sys.path.remove(str(pkg_dir))
@@ -421,7 +421,7 @@ class Launcher(tk.Tk):
         for attempt in (1, 2):
             try:
                 import cad_analysis
-                from cad_analysis.app import open_window
+                from cad_analysis.ui.app import open_window
                 break
             except ImportError as e:
                 missing = getattr(e, "name", None) or str(e)
@@ -455,7 +455,7 @@ class Launcher(tk.Tk):
     def _open_bdoi(self):
         """BDOI Manager (건축물 진단 현장조사 관리) — 메인 화면 → 프로젝트 [접속] = 현장조사 화면 (CAD Analysis 기반)"""
         try:
-            from cad_analysis.bdoi_main import open_window as _bdoi
+            from cad_analysis.survey.bdoi_main import open_window as _bdoi
         except ImportError as e:
             messagebox.showerror("BDOI Manager", f"BDOI Manager 를 불러오지 못했습니다.\n({e})\n\n"
                                  "터미널에서  pip install -r requirements.txt  실행 후 다시 시도하세요.", parent=self)
@@ -818,10 +818,19 @@ def _selftest(out):
     try:
         import importlib
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_design"))
-        for m in ("accounts", "cad_analysis.app", "cad_analysis.licensing", "cad_analysis.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
+        for m in ("accounts", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
                   "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
+        try:                                     # cad_analysis 하위 폴더(common·recog·ui·sched·building·survey·link·license) 모듈 전부
+            import pkgutil, cad_analysis
+            mods = [x.name for x in pkgutil.walk_packages(cad_analysis.__path__, "cad_analysis.")]
+            bad = []
+            for m in mods:
+                try: importlib.import_module(m)
+                except Exception as e: bad.append(f"{m} {e!r}")
+            lines.append(f"OK cad_analysis modules {len(mods)}" if mods and not bad else "FAIL cad_analysis modules " + ("; ".join(bad) or "none found"))
+        except Exception as e: lines.append(f"FAIL cad_analysis walk {e!r}")
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "autotable"))
         for m in ("auto_table", "at_core.app", "at_core.dxf_read", "at_core.dxf_write", "at_core.table_io", "at_core.image_io", "at_core.design", "at_core.drawing", "at_core.viewer", "at_core.recognize", "openpyxl"):
             try: importlib.import_module(m); lines.append("OK " + m)
@@ -831,12 +840,12 @@ def _selftest(out):
             lines.append(f"{'OK' if os.path.exists(_DW.default_template()) else 'MISSING'} autotable/templates/schedule_form.dxf")
         except Exception as e: lines.append(f"FAIL autotable template {e!r}")
         from cad_analysis import theme
-        for rel in (("cad_analysis", "assets", "icon.ico"), ("mobile", "index.html"), ("mobile", "sketch.js")):
+        for rel in (("cad_analysis", "assets", "icon.ico"), ("mobile", "index.html"), ("mobile", "js", "sketch.js"), ("mobile", "css", "theme.css")):
             p = theme.resource(*rel); lines.append(f"{'OK' if os.path.exists(p) else 'MISSING'} {'/'.join(rel)}")
         lines.append("license " + LC.status().get("state", "?") if LC else "FAIL license")
         try:                                     # 도면 사진 인식 (OpenCV + 글자 인식 모델)
             import numpy as np, cv2
-            from cad_analysis import photo_plan as PP
+            from cad_analysis.recog import photo_plan as PP
             from rapidocr_onnxruntime import RapidOCR
             img = np.full((120, 320, 3), 255, np.uint8)
             cv2.putText(img, "G12", (20, 85), cv2.FONT_HERSHEY_SIMPLEX, 2.4, (0, 0, 0), 5)

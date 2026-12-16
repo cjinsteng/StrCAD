@@ -708,3 +708,9 @@ kind, name, size, 길이, 좌표, 절점 i/j) — 다른 모듈에서 `SELECT * 
 - 본 어플은 v2.66 기능 그대로 (v2.67.0 '새 UI (시험)' 켬/끔 삭제).
 - `ui-proto/` : 캔버스 시안대로 눌러 보는 UI 체험판 (샘플 데이터 · 저장 안 됨 · 본 어플 코드와 따로).
 - 체험판 APK = 별도 앱 'StrCAD UI 체험판' (`kr.strcad.survey.uitest`, Releases `uiproto-latest`) — 본 어플과 나란히 설치.
+
+## v2.68.0 — 디자인 E 적용 · 색 한 곳 · 폴더 정리
+
+- PC(CAD Analysis · BDOI Manager)와 어플을 시안 E(슬레이트 남색 + 파랑 선택)로. 기능·버튼은 그대로.
+- 색은 `cad_analysis/theme.py` 의 `COLORS` 한 곳 → PC 스타일 + 어플 `mobile/css/theme.css`(자동 생성).
+- `cad_analysis/` 를 `common · recog · ui · sched · building · survey · link · license` 폴더로, `mobile/` 을 `css · js · img` 로 정리.

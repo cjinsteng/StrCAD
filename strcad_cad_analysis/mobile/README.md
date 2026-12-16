@@ -31,9 +31,22 @@ PC: 현장조사 탭 › **📶 Wi-Fi 연결** → 표시된 주소(예: `http:/
 - 설치: 아이폰 Safari › 공유 › **홈 화면에 추가** / 안드로이드 Chrome › ⋮ › **앱 설치**
 한 번 열면 필요한 파일이 저장되어 이후에는 인터넷 없이 실행됩니다. 조사 데이터는 서버로 올라가지 않습니다.
 
-## 파일 구성
-`index.html` `app.js` `app.css` `sw.js`(오프라인 캐시) `manifest.webmanifest` `icon-*.png`
-`vendor/sql-wasm.js` `vendor/sql-wasm.wasm` — sql.js 1.10.3 (SQLite WebAssembly, MIT)
+## 파일 구성 (v2.68 — 폴더 정리)
+| 위치 | 내용 |
+|---|---|
+| `index.html` | 화면 뼈대 (머리줄 · 도구 · 입력창 · 목록 · 메뉴) |
+| `sw.js` · `manifest.webmanifest` | 오프라인 캐시 · 설치 정보 (폴더 맨 위에 있어야 함) |
+| `css/theme.css` | **색** — `cad_analysis/theme.py` 에서 자동 생성 (직접 고치지 말 것: `python -m cad_analysis.theme`) |
+| `css/app.css` | 배치 · 기능 규칙 (목록 위치, 입력칸, 표 …) |
+| `css/design.css` | 디자인 E 모양 (모서리 · 크기 · 선택색 · 메뉴 타일 · 균열 수정창) |
+| `js/icons.js` | 선 아이콘 (`data-ic="eye"` · `ic("pen")`) |
+| `js/app.js` | 검측점 · 입력창 · 목록 · 저장 등 대부분 |
+| `js/sketch.js` | 스케치 (부재 · 축 · 자유선 · 치수 · 글자) |
+| `js/tree.js` | 조사목록 · 스케치목록 · 일람표 목록 |
+| `js/prev.js` | 전차비교 |
+| `js/collab.js` · `js/newsheet.js` · `js/schedview.js` · `js/detail.js` · `js/check.js` | 로그인·협업 · 도면 추가·축척 · 일람표 보기 · INPUT · 간이 검토 |
+| `img/` | 앱 아이콘 · 로고 |
+| `vendor/` | sql.js 1.10.3 (SQLite WebAssembly, MIT) · pdf.js |
 
 ## .strsv 형식 (SQLite)
 `meta`(프로젝트·용도·선택목록) · `sheets`(층별 도면: 부재 중심선·기둥·배경선) ·
