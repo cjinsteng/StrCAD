@@ -9,7 +9,7 @@
   --nu-acc: var(--accent); --nu-on: var(--sel-bg); --nu-onink: var(--sel-ink); --nu-online: var(--sel-line); --nu-chip: var(--chip);
 }
 body { font-family: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
-.ic { flex: none; pointer-events: none; }
+svg.ic { flex: none; pointer-events: none; }      /* 아이콘 그림만 (스케치 도구판 button.ic 는 눌려야 함) */
 /* ---- 머리 */
 #top { background: var(--top); gap: 8px; padding: 8px 12px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); box-shadow: none; }
 #brand { width: 28px; height: 28px; border-radius: 7px; }

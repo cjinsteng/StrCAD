@@ -405,7 +405,8 @@
       el("button", { class: sc === "all" ? "on" : "", onclick: () => setListScope(tab, "all") }, "전체 목록"),
       el("button", { class: sc !== "all" ? "on" : "", onclick: () => setListScope(tab, "story") }, `${curSheetLabel()} 목록`)), el("small", { class: "ls-cnt" }, ` ${cnt}`));
   }
-  function goSheet(i, then) { if (i !== S.sheetIdx) loadSheet(i); setTimeout(then, 60); }
+  // 목록 줄을 눌러 다른 도면으로 갈 때는 보던 목록 탭 그대로 (전차도면이라도 '전차비교'로 바뀌지 않게)
+  function goSheet(i, then) { if (i !== S.sheetIdx) { const t = listTab(); loadSheet(i); if (S.listTab !== t) { S.listTab = t; paintListTabs(); renderList(); } } setTimeout(then, 60); }
   // 전체 목록: 다른 도면 기록·스케치는 누르면 그 도면으로 가서 보여 줌
   const allIdx = new Map(), SI = new WeakMap();       // 기록·스케치 → 도면 번호 (저장되는 객체는 건드리지 않음)
   const siOf = (o) => (SI.has(o) ? SI.get(o) : S.sheetIdx);

@@ -4619,6 +4619,44 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         tv.pack(side="left", fill="both", expand=True)
         vs.pack(side="right", fill="y")
         tv.tag_configure("off", foreground="#A0A7B4")
+        tv.tag_configure("edited", background=TH.NOTE_BG)             # 직접 고친 줄 (고친 칸은 ✎ 표시)
+        # ---- 목록에서 직접 고치기 — 고친 값은 프로젝트에 기억 (다음에 열어도 그대로), 엑셀 · 사진첩에 그 값으로
+        import json as _json
+        EDIT_COLS = {"no": "no", "member": "member", "desc": "desc", "size": "size", "count": "count", "cmp": "cmp",
+                     "repair": "repair", "axis": "axis"}
+        try:
+            _pi = self._pinfo() if self.project else {}
+        except Exception:       # noqa: BLE001
+            _pi = {}
+        edits = dict(_pi.get("damage_edits") or {})
+
+        def ekey(it):
+            k = it["key"]
+            return _json.dumps([it.get("_aid"), list(k) if isinstance(k, (tuple, list)) else k], ensure_ascii=False)
+
+        def save_edits():
+            if not self.project:
+                return
+            try:
+                info = self._pinfo()
+                info["damage_edits"] = edits
+                self._pinfo_save(info)
+            except Exception as ex:     # noqa: BLE001
+                self.log(f"직접 수정 저장 실패: {ex}")
+
+        def apply_edits(it):
+            ov = edits.get(ekey(it)) or {}
+            it.setdefault("_orig", {})
+            for f_, v in ov.items():
+                if f_ == "size":
+                    it["_orig"].setdefault("F", it.get("F"))
+                    it["_orig"].setdefault("I", it.get("I"))
+                    it["F"], it["I"] = v[0], v[1]
+                else:
+                    it["_orig"].setdefault(f_, it.get(f_))
+                    it[f_] = v
+            it["_edited"] = set(ov)
+            it["qty"] = RO.qty_of(it)
         # 사진 고르기
         phf = ttk.LabelFrame(right, text=" 사진 — 줄을 고르면 그 항목 사진이 보입니다. 넣을 사진만 체크 ", padding=6)
         phf.pack(fill="x", pady=(8, 0))
@@ -4635,6 +4673,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         phc.create_window(0, 0, window=phin, anchor="nw")
         phin.bind("<Configure>", lambda e: phc.configure(scrollregion=phc.bbox("all")))
 
+        def row_tags(it):
+            return (() if is_on(it) else ("off",)) + (("edited",) if it.get("_edited") else ())
+
         def is_on(it):
             return any(u not in st["off"] for u in it["uids"]) if it["uids"] else True
 
@@ -4647,15 +4688,19 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             c = it["count"] if len(on_u) == len(it["uids"]) else f"{len(on_u)}/{it['count']}"
             rp = it.get("repair") or ""
             rp = f"{rp} ({'구' if it.get('struct') else '비'})" if rp else "-"
-            return ("☑" if is_on(it) else "☐", it.get("purpose") or "", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c,
-                    it.get("cmp") or "", rp, f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or "")
+            vals = ["☑" if is_on(it) else "☐", it.get("purpose") or "", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c,
+                    it.get("cmp") or "", rp, f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or ""]
+            for f_ in it.get("_edited") or ():                       # 직접 고친 칸 = ✎ 표시
+                if f_ in cols:
+                    vals[cols.index(f_)] = f"✎ {vals[cols.index(f_)]}"
+            return tuple(vals)
 
         def nat(v):
             return [int(t) if t.isdigit() else t for t in _re.split(r"(\d+)", str(v or ""))]
 
         def sort_key(row):
             nm, it = row
-            vals = dict(zip(SORT_COLS, row_vals(nm, it)[1:]))
+            vals = dict(zip(SORT_COLS, [str(v).replace("✎ ", "") for v in row_vals(nm, it)[1:]]))
             vals["도면"] = [a for a, _n in sheets].index(it.get("_aid")) if it.get("_aid") in [a for a, _n in sheets] else 999
             vals["용도"] = names.index(it.get("purpose")) if it.get("purpose") in names else 99
             return [nat(vals.get(k)) if k not in ("도면", "용도") else vals.get(k) for k in st["sort"]]
@@ -4693,7 +4738,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         def paint_rows(sel_keys=()):
             tv.delete(*tv.get_children())
             for i, (nm, it) in enumerate(st["rows"]):
-                tv.insert("", "end", iid=str(i), values=row_vals(nm, it), tags=() if is_on(it) else ("off",))
+                tv.insert("", "end", iid=str(i), values=row_vals(nm, it), tags=row_tags(it))
             refresh_counts()
             again = [str(i) for i, (nm, it) in enumerate(st["rows"]) if it["key"] in sel_keys]
             if again:
@@ -4704,6 +4749,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         def reload():
             keep = {st["rows"][int(i)][1]["key"] for i in tv.selection()} if st["rows"] else set()
             st["rows"] = [(nm, it) for nm, its in load_groups() for it in its]
+            for _nm, it in st["rows"]:
+                apply_edits(it)
             st["rows"].sort(key=sort_key)
             paint_rows(keep)
 
@@ -4796,8 +4843,132 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         def update_row(i):
             nm, it = st["rows"][int(i)]
-            tv.item(i, values=row_vals(nm, it), tags=() if is_on(it) else ("off",))
+            tv.item(i, values=row_vals(nm, it), tags=row_tags(it))
             refresh_counts()
+
+        def edit_cell(i, col):
+            """더블클릭한 칸을 그 자리에서 고치기 (크기 = 두 칸 창). Enter = 확정, Esc = 취소, 원래 값과 같으면 표시 지움"""
+            _nm, it = st["rows"][int(i)]
+            f_ = EDIT_COLS[col]
+            k = ekey(it)
+
+            def commit(v):
+                orig = (it.get("_orig") or {})
+                ov = edits.setdefault(k, {})
+                if f_ == "size":
+                    o = (orig.get("F", it.get("F")), orig.get("I", it.get("I")))
+                    same = list(v) == [o[0], o[1]]
+                else:
+                    o = orig.get(f_, it.get(f_))
+                    same = str(v) == str(o)
+                if same:
+                    ov.pop(f_, None)
+                else:
+                    ov[f_] = list(v) if f_ == "size" else v
+                if not ov:
+                    edits.pop(k, None)
+                if f_ == "size":
+                    it.setdefault("_orig", {}).setdefault("F", it.get("F"))
+                    it["_orig"].setdefault("I", it.get("I"))
+                    it["F"], it["I"] = v
+                else:
+                    it.setdefault("_orig", {}).setdefault(f_, it.get(f_))
+                    it[f_] = v
+                it["_edited"] = set(edits.get(k) or {})
+                it["qty"] = RO.qty_of(it)
+                save_edits()
+                update_row(i)
+            if f_ == "size":
+                if it.get("kind") not in ("crack", "area", "length"):
+                    messagebox.showinfo("직접 수정", "이 항목은 크기 칸이 없습니다.", parent=w)
+                    return
+                labs = {"crack": ("균열폭 (mm)", "길이 (m)"), "area": ("가로 (m)", "세로 (m)"), "length": ("길이 (m)", "")}[it["kind"]]
+                d = tk.Toplevel(w)
+                d.title("크기 직접 수정")
+                d.transient(w)
+                fr = ttk.Frame(d, padding=12)
+                fr.pack()
+                vs_ = []
+                for r_, (lab, cur) in enumerate(zip(labs, (it.get("F"), it.get("I")))):
+                    if not lab:
+                        vs_.append(None)
+                        continue
+                    ttk.Label(fr, text=lab).grid(row=r_, column=0, sticky="w", pady=2)
+                    v_ = tk.StringVar(value="" if cur is None else str(cur))
+                    e_ = ttk.Entry(fr, textvariable=v_, width=12)
+                    e_.grid(row=r_, column=1, padx=6, pady=2)
+                    if not vs_:
+                        d.after(60, lambda e_=e_: (e_.focus_set(), e_.select_range(0, "end")))
+                    vs_.append(v_)
+
+                def num(v_):
+                    try:
+                        return float(v_.get()) if v_ is not None and v_.get().strip() else None
+                    except ValueError:
+                        return None
+
+                def ok():
+                    commit((num(vs_[0]), num(vs_[1]) if vs_[1] is not None else it.get("I")))
+                    d.destroy()
+                ttk.Button(fr, text="확인", style="Accent.TButton", command=ok).grid(row=3, column=1, sticky="e", pady=(8, 0))
+                d.bind("<Return>", lambda e: ok())
+                d.bind("<Escape>", lambda e: d.destroy())
+                return
+            bb = tv.bbox(i, col)
+            if not bb:
+                return
+            x, y, cw, ch = bb
+            raw = it.get(f_)
+            ev = tk.StringVar(value="" if raw is None else str(raw))
+            ent = tk.Entry(tv, textvariable=ev, font=TH.FONT, relief="solid", bd=1)
+            ent.place(x=x, y=y, width=max(cw, 80), height=ch)
+            ent.focus_set()
+            ent.select_range(0, "end")
+            done = {"v": False}
+
+            def fin(save):
+                if done["v"]:
+                    return
+                done["v"] = True
+                v = ev.get().strip()
+                ent.destroy()
+                if not save:
+                    return
+                if f_ == "count":
+                    try:
+                        v = max(1, int(float(v)))
+                    except ValueError:
+                        return
+                commit(v)
+            ent.bind("<Return>", lambda e: fin(True))
+            ent.bind("<Escape>", lambda e: fin(False))
+            ent.bind("<FocusOut>", lambda e: fin(True))
+
+        def undo_edits():
+            n = 0
+            for i in tv.selection():
+                _nm, it = st["rows"][int(i)]
+                if edits.pop(ekey(it), None) is not None:
+                    n += 1
+                    for f_, v in (it.get("_orig") or {}).items():
+                        it[f_] = v
+                    it["_orig"], it["_edited"] = {}, set()
+                    it["qty"] = RO.qty_of(it)
+                    update_row(i)
+            if n:
+                save_edits()
+            msg.config(text=f"직접 수정 되돌림 {n}줄" if n else "되돌릴 직접 수정이 없습니다 (✎ 줄을 고르세요)")
+
+        def on_dbl(e):
+            i, c = tv.identify_row(e.y), tv.identify_column(e.x)
+            if not i or c == "#1":
+                return "break"
+            col = cols[int(c[1:]) - 1]
+            if col in EDIT_COLS:
+                edit_cell(i, col)
+            else:
+                toggle(i)
+            return "break"
 
         def toggle(i):
             _nm, it = st["rows"][int(i)]
@@ -4830,8 +5001,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         tv.bind("<Button-1>", on_click)
         tv.bind("<space>", on_key)
-        tv.bind("<Double-1>", lambda e: (tv.identify_column(e.x) != "#1" and tv.identify_row(e.y)
-                                          and toggle(tv.identify_row(e.y))) or "break")
+        tv.bind("<Double-1>", on_dbl)
         tv.bind("<<TreeviewSelect>>", lambda e: show_photos())
         tv.bind("<Alt-Up>", lambda e: (move_rows(-1), "break")[1])
         tv.bind("<Alt-Down>", lambda e: (move_rows(1), "break")[1])
@@ -4893,7 +5063,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
 
         ttk.Button(bar, text="모두 선택", command=lambda: set_all(True)).pack(side="left")
         ttk.Button(bar, text="모두 해제", command=lambda: set_all(False)).pack(side="left", padx=4)
-        ttk.Label(bar, text="✓칸 클릭 / 더블클릭 / Space = 넣기·빼기 · Ctrl·Shift = 여러 줄", foreground="#666",
+        ttk.Button(bar, text="직접 수정 되돌리기", command=lambda: undo_edits()).pack(side="left", padx=(0, 4))
+        ttk.Label(bar, text="✓칸 클릭 · Space = 넣기·빼기 · 칸 더블클릭 = 직접 수정(✎ 표시) · Ctrl·Shift = 여러 줄", foreground="#666",
                   font=(TH.FAM, 8)).pack(side="left", padx=8)
         ttk.Button(bar, text="↓", width=3, command=lambda: move_rows(1)).pack(side="right")
         ttk.Button(bar, text="↑", width=3, command=lambda: move_rows(-1)).pack(side="right", padx=2)

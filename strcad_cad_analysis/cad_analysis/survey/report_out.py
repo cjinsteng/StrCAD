@@ -134,7 +134,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
             continue
         key = (r.get("owner") or "", r["label"]) if (group and r.get("label")) else r["uid"]
         groups.setdefault(key, []).append(r)
-    for lst in groups.values():
+    for gkey, lst in groups.items():                           # (gkey = 묶음 키 — 앞 반복의 key 를 쓰면 모두 같은 key 가 됨)
         r = lst[0]
         fl = r.get("fields") or {}
         p = P.get(r.get("purpose"), {})
@@ -149,7 +149,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         it = {"no": r.get("label") or SV.no_text(r), "seq": 0, "member": "", "desc": "", "E": None, "F": None, "H": None, "I": None,
               "J": "m", "count": sum(_ea(x) for x in pl_) if pl_ else ea, "ea": ea, "kind": "", "photos": [], "memo": r.get("memo", ""),
               "sheet": sheet, "inspector": r.get("inspector", ""), "purpose": eff(r), "cmp": "",
-              "uids": [x["uid"] for x in lst], "key": f"{sheet}|" + "|".join(str(v) for v in (key if isinstance(key, tuple) else (key,)))}
+              "uids": [x["uid"] for x in lst], "key": f"{sheet}|" + "|".join(str(v) for v in (gkey if isinstance(gkey, tuple) else (gkey,)))}
         m = byid.get(r.get("member"))
         placed = next((x for x in lst if SV.is_placed(x)), None)
         it["axis"] = axis_loc(res, *rec_point(placed, byid)) if placed else ""
@@ -237,9 +237,10 @@ def apply_pick(groups, off_uids=(), photo_off=()):
             if uids and not on:
                 continue
             n = dict(it)
-            if uids and len(on) < len(uids):
+            if uids and len(on) < len(uids) and "count" not in (it.get("_edited") or ()):    # (개소를 직접 고쳤으면 그 값)
                 n["count"] = max(1, len(on) * int(it.get("ea") or 1))       # (위치별 EA 는 고른 위치 수 기준)
             n["photos"] = [p for p in it["photos"] if p not in photo_off]
+            n["qty"] = qty_of(n)
             keep.append(n)
         for k, it in enumerate(keep, 1):
             it["seq"] = k

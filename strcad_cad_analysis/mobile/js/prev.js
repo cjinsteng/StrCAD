@@ -493,7 +493,8 @@
     const b = document.querySelector('#listTabs [data-t="prev"]');
     if (b) b.classList.toggle("hidden", !PV.has());
     PV.paintOvBtn();
-    if (PV.isPrevSheet() && PV.has()) { S.listTab = "prev"; st.inited = false; }
+    // 전차도면이면 목록 = 전차비교 — 단, 내가 조사목록 · 스케치목록 · 일람표를 골라 둔 때는 그대로 (조사목록 줄을 눌러 도면이 바뀌어도)
+    if (PV.isPrevSheet() && PV.has() && (!S.listTab || S.listTab === "prev")) { S.listTab = "prev"; st.inited = false; }
     else if (S.listTab === "prev" && !PV.has()) S.listTab = null;
   };
   PV.clearSel = () => { st.sel = null; st.menu = null; };
