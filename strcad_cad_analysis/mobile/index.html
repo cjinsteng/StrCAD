@@ -11,6 +11,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="new-ui.css">
 </head>
 <body>
 <div id="app">
@@ -106,12 +107,16 @@
 <div id="menu" class="modal">
   <div class="sheet">
     <h3>메뉴</h3>
+    <button class="mi nu-try" id="miNewUI">🎨 새 UI 사용해 보기 (시험)</button>
+    <div class="mi-grp">파일</div>
     <label class="mi">📂 새 조사파일 열기 (.strsv)<input type="file" id="fileOpen2" hidden></label>
     <button class="mi" id="miSave">💾 저장하기 — 전체 / 작업자 선택</button>
     <button class="mi" id="miOrig">📷 원본 사진 따로 내보내기 (PC로)</button>
+    <div class="mi-grp">도면</div>
     <button class="mi" id="miNew">＋ 도면 추가</button>
     <button class="mi" id="miCalib">📏 축척 맞추기</button>
     <button class="mi" id="miAxes">⊕ 축 인식 (지금 도면)</button>
+    <div class="mi-grp">함께 · 설정</div>
     <button class="mi" id="miCollab">👥 협업</button>
     <button class="mi" id="miSettings">⚙ 설정 — 스케치 격자 · 기타</button>
     <button class="mi" id="miDock">⇆ 목록 위치 — 아래 · 왼쪽 · 오른쪽</button>
