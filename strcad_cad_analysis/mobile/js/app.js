@@ -1491,7 +1491,9 @@ function selectRec(u, center) {
 const narrow = () => window.matchMedia("(max-width: 820px)").matches;
 function openPanel() {
   $("#panel").classList.remove("hidden");
-  if (narrow() && listDock() === "bottom" && !$("#list").classList.contains("collapsed")) { $("#list").classList.add("collapsed", "auto"); toggleIcon(); }
+  // 입력창이 열리면 목록은 좁은 띠로 (폰 = 아래 목록, 태블릿 = 옆 목록) → 닫으면 다시 펼침 (내가 접은 건 그대로)
+  const side = listDock() !== "bottom" && window.innerWidth < 1500;
+  if ((side || (narrow() && listDock() === "bottom")) && !$("#list").classList.contains("collapsed")) { $("#list").classList.add("collapsed", "auto"); toggleIcon(); }
   setTimeout(resize, 0);
 }
 function closePanel() {
@@ -2714,7 +2716,11 @@ function toggleIcon() {
   const L = $("#list"), c = L.classList.contains("collapsed"), d = listDock();
   $("#listToggle").textContent = d === "left" ? (c ? "›" : "‹") : d === "right" ? (c ? "‹" : "›") : (c ? "▴" : "▾");
 }
-$("#listToggle").onclick = () => { $("#list").classList.remove("auto"); $("#list").classList.toggle("collapsed"); toggleIcon(); setTimeout(resize, 0); };
+function setListOpen(open) { const L = $("#list"); L.classList.remove("auto"); L.classList.toggle("collapsed", !open); toggleIcon(); setTimeout(resize, 0); }
+$("#listToggle").onclick = (e) => { e.stopPropagation(); setListOpen($("#list").classList.contains("collapsed")); };
+// 접힌 옆 목록(좁은 띠) 아무 데나 눌러도 펼침
+$("#list").addEventListener("click", (e) => { const L = $("#list");
+  if (L.classList.contains("collapsed") && !L.classList.contains("dock-bottom") && !e.target.closest("#listDock")) setListOpen(true); });
 
 // ---- list dock: bottom / left / right (tablet: side is handier)
 const DOCKS = { bottom: "아래", left: "왼쪽", right: "오른쪽" };

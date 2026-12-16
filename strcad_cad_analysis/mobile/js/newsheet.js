@@ -413,7 +413,20 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   function startCalib() {
     if (!S.sheet) return;
     if (!S.sheet.extKind || S.sheet.members.length) { toast("DXF에서 만든 도면은 이미 실제 치수입니다"); return; }
-    calib = []; hint(window.SK && SK.list.some((s) => s.kind === "dim") ? "📏 치수를 누르거나, 길이를 아는 두 점을 차례로 누르세요" : "📏 길이를 아는 두 점을 차례로 누르세요"); draw();
+    const dims = window.SK ? SK.list.filter((o) => o.kind === "dim" && !o.deleted && o.pts && o.pts.length >= 4) : [];
+    const two = () => { calib = []; hint(dims.length ? "📏 치수선을 누르거나, 길이를 아는 두 점을 차례로 누르세요" : "📏 길이를 아는 두 점을 차례로 누르세요"); draw(); };
+    if (!dims.length) { two(); return; }
+    // 스케치 치수가 있으면: 치수를 골라 실제 길이만 적으면 됨 (두 점 찍기보다 정확)
+    sheet((b) => {
+      const close = () => $("#modal").classList.remove("show");
+      b.append(el("h3", {}, "축척 맞추기"),
+        el("p", { class: "small" }, "길이를 아는 스케치 치수를 고르고 실제 길이를 적으세요. (도면에서 치수선을 직접 눌러도 됩니다)"),
+        el("div", { class: "cal-dims" }, dims.map((d, i) => { const L = Math.round(Math.hypot(d.pts[2] - d.pts[0], d.pts[3] - d.pts[1]));
+          return el("button", { class: "mi", onclick: () => { close(); SK.calibrateWith(d); } },
+            el("b", {}, `치수 D${i + 1}`), el("small", {}, `지금 ${L.toLocaleString()} mm` + (d.val && Math.round(d.val) !== L ? ` · 적힌 값 ${Math.round(d.val).toLocaleString()} mm` : ""))); })),
+        el("button", { class: "bigbtn", onclick: () => { close(); two(); } }, "두 점 찍어서 맞추기"),
+        el("button", { class: "bigbtn ghost", onclick: close }, "취소"));
+    });
   }
   function tapCalib(x, y) {                 // returns true if handled
     if (!calib) return false;
@@ -474,6 +487,19 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       run("UPDATE sketches SET data=?, updated=? WHERE uid=?", [JSON.stringify(d), d.updated, r.uid]);
       if (window.CO) CO.mark("sk", r.uid);
     }
+    // 전차보고서 인식 위치 · 외관사진 위치도 같은 도면이면 같이 (도면과 점이 어긋나지 않게)
+    const T = (x, y) => { const [a, b] = RA(x, y); return [Math.round((a - nx0) * 10) / 10, Math.round((b - ny0) * 10) / 10]; };
+    const aid = ((S.sheets || [])[S.sheetIdx] || {}).analysis_id;
+    try {
+      const pr = JSON.parse(S.meta.prev_report || "null"); let n = 0;
+      if (pr) {
+        for (const it of pr.items || []) for (const q of it.pts || []) if (aid != null && q[4] === aid) { [q[0], q[1]] = T(q[0], q[1]); if (q.length >= 4) [q[2], q[3]] = T(q[2], q[3]); n++; }
+        if (n) saveMeta("prev_report", JSON.stringify(pr));
+      }
+      const mk = JSON.parse(S.meta.prev_marks || "{}"); let m = 0;
+      for (const v of Object.values(mk)) if (v && aid != null && v.aid === aid) { [v.x, v.y] = T(v.x, v.y); if (v.bx != null) [v.bx, v.by] = T(v.bx, v.by); m++; }
+      if (m) saveMeta("prev_marks", JSON.stringify(mk));
+    } catch (e) { /* 전차보고서 없음 */ }
     persistSoon(); loadSheet(S.sheetIdx);
     toast(`축척을 맞췄습니다 (×${f.toFixed(3)})`);
   }

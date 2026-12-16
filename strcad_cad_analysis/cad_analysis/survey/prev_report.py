@@ -477,3 +477,36 @@ def link_photos(items, photos):
         it["ph"] = [u for k in it.get("photos", []) for u in by_no.get(k, [])]
         n += 1 if it["ph"] else 0
     return n
+
+
+# --------------------------------------------------------------------------- 축척 맞추기 → 전차 위치도 같이
+def xform(pr, aid, pend):
+    """전차보고서 위치(손상 점 · 외관사진 · 겹친 그림)를 축척 맞추기와 똑같이 옮김 → 옮긴 손상 점 수"""
+    n = 0
+    for _a, f, ox, oy in pend:
+        P = lambda x, y: (round(ox + (x - ox) * f, 1), round(oy + (y - oy) * f, 1))     # noqa: E731
+        for it in pr.get("items", []):
+            for q in it.get("pts", []):
+                if q[4] == aid:
+                    q[0], q[1] = P(q[0], q[1])
+                    q[2], q[3] = P(q[2], q[3])
+                    n += 1
+        for ph in pr.get("photos", []):
+            pos = ph.get("pos")
+            if pos and len(pos) >= 3 and pos[2] == aid:
+                pos[0], pos[1] = P(pos[0], pos[1])
+                if len(pos) >= 5:
+                    pos[3], pos[4] = P(pos[3], pos[4])
+        for o in pr.get("overlays", []):
+            if o.get("dst") == aid and o.get("rect"):           # 이 평면도에 겹친 그림 → 범위도 같이
+                r = o["rect"]
+                o["rect"] = [*P(r[0], r[1]), *P(r[2], r[3])]
+                o["ref_dst"] = [list(P(*p)) for p in o.get("ref_dst", [])]
+            if o.get("src") == aid and o.get("T"):              # 이 전차도면을 겹친 것 → 변환식만 고침 (그림은 그대로)
+                a = complex(o["T"][0], o["T"][1])
+                b = complex(o["T"][2], o["T"][3])
+                zo = complex(ox, oy)
+                a2, b2 = a / f, a * zo - a * zo / f + b
+                o["T"] = [a2.real, a2.imag, b2.real, b2.imag]
+                o["ref_src"] = [list(P(*p)) for p in o.get("ref_src", [])]
+    return n

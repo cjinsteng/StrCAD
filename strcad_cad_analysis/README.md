@@ -714,3 +714,9 @@ kind, name, size, 길이, 좌표, 절점 i/j) — 다른 모듈에서 `SELECT * 
 - PC(CAD Analysis · BDOI Manager)와 어플을 시안 E(슬레이트 남색 + 파랑 선택)로. 기능·버튼은 그대로.
 - 색은 `cad_analysis/theme.py` 의 `COLORS` 한 곳 → PC 스타일 + 어플 `mobile/css/theme.css`(자동 생성).
 - `cad_analysis/` 를 `common · recog · ui · sched · building · survey · link · license` 폴더로, `mobile/` 을 `css · js · img` 로 정리.
+
+## v2.69.0 — 새 PC 설치 대비 · 어플 목록 · 전차비교 · 축척 · 관련 목록
+
+- 새 PC: 한글 변환(보안 모듈 없는 PC 는 한글 창에서 [모두 허용]), 다른 PC 에서 만든 .strsv 도 도면을 새로 만들어 불러옴.
+- 어플: 목록 접기 확실히 · 입력창 열면 오른쪽 좁은 띠 · 전차비교 카드 목록(부재명 + B×D) · 목록은 대표 줄만 · 스케치 치수로 축척.
+- 축척을 바꿔도 전차 위치가 도면과 같이 (PC · 어플 · 어플→PC). PC Works Story 순서 = 어플 도면 LIST. 일람표 더블클릭 = 관련 목록.

@@ -835,7 +835,7 @@ const SK = (() => {
   function calibrateWith(sk) {
     const geomL = Math.hypot(sk.pts[2] - sk.pts[0], sk.pts[3] - sk.pts[1]);
     if (geomL < 1) return;
-    const v = parseFloat(prompt(`이 치수의 실제 길이 (mm)\n(지금 축척으로 ${Math.round(geomL).toLocaleString()} mm)`, String(Math.round(sk.val || geomL))));
+    const v = parseFloat(prompt(`이 치수의 실제 길이 (mm)\n(지금 도면상 ${Math.round(geomL).toLocaleString()} mm — 도면 치수표기 값을 적으세요)`, ""));
     if (!(v > 0)) return;
     const prev = clone(sk); sk.val = Math.round(v); write(sk, false); st.undo.push({ t: "mod", sk, prev });
     if (window.NS && NS.rescale) NS.rescale(v / geomL, sk.pts[0], sk.pts[1]);

@@ -781,41 +781,26 @@ class BdoiApp(CadAnalysisApp):
         pr = info.get("prev_report") or {}
         if not pr:
             return
-        aid = old_id
-        n = 0
-        for _a, f, ox, oy in pend:
-            P = lambda x, y: (round(ox + (x - ox) * f, 1), round(oy + (y - oy) * f, 1))     # noqa: E731
-            for it in pr.get("items", []):
-                for q in it.get("pts", []):
-                    if q[4] == aid:
-                        q[0], q[1] = P(q[0], q[1])
-                        q[2], q[3] = P(q[2], q[3])
-                        n += 1
-            for ph in pr.get("photos", []):
-                pos = ph.get("pos")
-                if pos and len(pos) >= 3 and pos[2] == aid:
-                    pos[0], pos[1] = P(pos[0], pos[1])
-                    if len(pos) >= 5:
-                        pos[3], pos[4] = P(pos[3], pos[4])
-            for o in pr.get("overlays", []):
-                if o.get("dst") == aid and o.get("rect"):           # 이 평면도에 겹친 그림 → 범위도 같이
-                    r = o["rect"]
-                    o["rect"] = [*P(r[0], r[1]), *P(r[2], r[3])]
-                    o["ref_dst"] = [list(P(*p)) for p in o.get("ref_dst", [])]
-                if o.get("src") == aid and o.get("T"):              # 이 전차도면을 겹친 것 → 변환식만 고침 (그림은 그대로)
-                    a = complex(o["T"][0], o["T"][1])
-                    b = complex(o["T"][2], o["T"][3])
-                    zo = complex(ox, oy)
-                    a2, b2 = a / f, a * zo - a * zo / f + b
-                    o["T"] = [a2.real, a2.imag, b2.real, b2.imag]
-                    o["ref_src"] = [list(P(*p)) for p in o.get("ref_src", [])]
+        n = self._pv_xform(pr, old_id, pend)
         self._pinfo_save(info)
         if n:
             self.log(f"축척 맞추기: 전차보고서 손상 위치 {n}곳도 같이 옮겼습니다")
 
+    @staticmethod
+    def _pv_xform(pr, aid, pend):
+        """전차보고서 위치를 축척 맞추기와 똑같이 옮김 → survey/prev_report.py xform"""
+        from cad_analysis.survey import prev_report as PR
+        return PR.xform(pr, aid, pend)
+
     # ------------------------------------------------------------------ 전차도면 → 구조/건축평면도 겹치기
     def _prev_ovs(self, aid=None):
-        ovs = ((self._pinfo().get("prev_report") or {}).get("overlays") or [])
+        pr = self._pinfo().get("prev_report") or {}
+        pend = [p for p in getattr(self, "_pv_rescale", []) if p[0] == self.db_id and self.db_id is not None]
+        if pend and pr.get("overlays"):                  # 축척 맞추기 후 저장 전에도 겹친 그림이 도면과 같이 움직이게 (화면용 사본)
+            import copy
+            pr = copy.deepcopy(pr)
+            self._pv_xform(pr, self.db_id, pend)
+        ovs = pr.get("overlays") or []
         return [o for o in ovs if aid is None or o.get("dst") == aid]
 
     def _draw_result(self):
@@ -1182,6 +1167,30 @@ class BdoiApp(CadAnalysisApp):
         self.log(f"저장: {self.bd_task['name']} / {self.bd_proj['name']} — '{name}' ({self.bd_story.get() or '-'} · {self.bd_type.get()})")
         self._works_fill()
         return True
+
+    def _import_opts(self):
+        """어플 자료 불러오기: 다른 PC 에서 만든 파일이어도 지금 연 프로젝트로, 이 PC 에 없던 도면은 만들어서 Works 에 분류"""
+        return {"project": self.bd_project, "on_new_sheet": self._bd_pkg_sheet}
+
+    def _bd_pkg_sheet(self, aid, name, cat, lv, existing=False):
+        """가져온 파일의 도면 → 도면 종류 · 층/종류 표시 (어플 도면 LIST 분류 그대로).
+        existing=True: 이미 있는 도면 — 어플에서 분류를 바꾼 경우만 PC Works 를 따라 바꿈"""
+        if existing:
+            cur = self._bd_tags().get(str(aid)) or {}
+            if cur.get("type") == cat and (not lv or cur.get("story") == lv):
+                return
+            self.log(f"도면 '{name}': 어플 도면 LIST 분류 → {cat} · {lv or cur.get('story') or name}")
+            lv = lv or cur.get("story") or ""
+        cat = cat or "구조평면도"
+        lv = lv or name
+        info = self._pinfo()
+        if lv not in self._bd_levels(cat, info):
+            info.setdefault("bdoi_levels", {}).setdefault(cat, []).append(lv)
+            self._pinfo_save(info)
+        if cat not in TYPES and cat not in self.cfg.setdefault("bdoi_types", []):
+            self.cfg["bdoi_types"].append(cat)
+            self._save_cfg()
+        self._bd_tag(aid, name, cat, lv)
 
     def _bd_tag(self, aid, name, typ, story):
         """저장한 도면에 도면 종류·층 표시 (구조평면도면 Story 층 도면으로도)"""
@@ -2165,12 +2174,19 @@ class BdoiApp(CadAnalysisApp):
             self._bd_fill_stories()
             self.bd_story.set(d["bd_open"][1])
             self.bd_goto()
+            if d["bd_open"][0] == "일람표":            # 일람표 도면이면 그 도면에서 인식한 부재 목록도 (관련 목록)
+                aid = self._bd_sheet_of("일람표", d["bd_open"][1], self._pinfo())
+                if aid is not None:
+                    from cad_analysis.sched.related_ui import RelatedWindow
+                    RelatedWindow(self, sheet_aid=aid, title=f"일람표 {d['bd_open'][1]}")
             return "break"
         if "bd_add" in d:
             self.bd_add_story(d["bd_add"])
             return "break"
-        if d.get("sched"):                         # 인식 단면 Section › 부재 = 일람표 도면 팝업 (그 칸 확대)
-            self.bd_sched_show(d["sched"])
+        if d.get("sched"):                         # 인식 단면 Section › 부재 = 관련 목록 (일람표 칸 확대는 그 창에서 더블클릭)
+            from cad_analysis.sched.related_ui import RelatedWindow
+            e = d["sched"]
+            RelatedWindow(self, e.get("name") or e.get("code"))
             return "break"
         if d.get("svs") or d.get("sks"):
             if iid not in tv.selection():

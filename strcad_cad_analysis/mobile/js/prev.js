@@ -84,7 +84,7 @@
     const d = data(), tb = $("#lt-b"); if (!tb) return;
     $("#listBody").classList.remove("memtbl", "hide-chk"); $("#listBody").classList.add("trtbl");
     $("#lt-h").innerHTML = "";
-    $("#lt-h").append(el("tr", {}, ["번호", "부재명", "내용", "규모"].map((t, i) => el("th", { class: ["c-no", "c-nm", "c-ct", "c-ea"][i] }, t))));
+    $("#lt-h").append(el("tr", {}, el("th", { colspan: "4" }, "전차 손상 — 줄 = 도면에서 보기 · 정보보기 = 입력 · 위치지정 = 도면에 놓기")));
     tb.innerHTML = "";
     if (!PV.has()) { tb.append(el("tr", {}, el("td", { colspan: "4", class: "empty" }, "PC 'BDOI › 현장조사 전 › 전차보고서' 에서 외관조사망도 · 사진첩을 분석한 뒤 다시 내보내면 여기에 나옵니다"))); return; }
     const all = cmpRecs(), items = d.items || [], floors = [...new Set(items.map((it) => it.story))];
@@ -115,13 +115,24 @@
       if (!open) continue;
       for (const it of its) {
         const rs = recsOf(it.key, all), on = st.sel === it.key;
-        const stt = statusOf(rs);
-        const tr = el("tr", { class: "pv-row" + (on ? " sel" : "") + (stt ? " " + stt : "") + (it.pts && it.pts.length ? "" : " nopos") },
-          el("td", { class: "c-no" }, it.no || "-"), el("td", { class: "c-nm" }, it.member || ""),
-          el("td", { class: "c-ct" }, it.content || "", it.ph && it.ph.length ? el("span", { class: "pv-cam" }, " 📷") : ""),
-          el("td", { class: "c-ea" }, sizeShort(it)));
+        const stt = statusOf(rs), cmp = rs.length ? ((rs[0].r.fields || {}).prev_cmp || "확인") : "미확인";
+        // 카드 한 줄: 사진 · [번호] [상태] (📍미배치) · 부재명 + B×D · [정보보기] [위치지정]  (체험판 '전차비교' 모양)
+        const ph = (it.ph || []).map((u) => phURL(u)).find(Boolean);
+        const thumb = el("span", { class: "pv-th" }, ph ? el("img", { src: ph, alt: "" }) : ic("img", 18));
+        const stop = (fn) => (e) => { e.stopPropagation(); st.menu = null; fn(); };
+        const card = el("div", { class: "pv-card" }, thumb,
+          el("div", { class: "pv-txt" },
+            el("span", { class: "pv-l1" }, el("b", { class: "pv-no" }, it.no || "-"), el("span", { class: "pv-st " + (stt || "none") }, cmp),
+              it.pts && it.pts.length ? "" : el("span", { class: "pv-nopos" }, "📍미배치")),
+            el("span", { class: "pv-l2" }, [it.member || "", sizeShort(it).replace("x", "×")].filter(Boolean).join("  "))),
+          el("div", { class: "pv-btns" },
+            el("button", { class: "pv-b on", onclick: stop(() => infoItem(it)) }, "정보보기"),
+            el("button", { class: "pv-b", onclick: stop(() => placeMenu(it)) }, "위치지정")));
+        const tr = el("tr", { class: "pv-row pv-cardrow" + (on ? " sel" : "") + (stt ? " " + stt : "") + (it.pts && it.pts.length ? "" : " nopos") },
+          el("td", { colspan: "4" }, card));
         rowGestures(tr, () => { st.sel = on ? null : it.key; st.menu = null; if (!on) PV.focusItem(it); else { PV.render(); draw(); } }, () => { st.sel = it.key; st.menu = it.key; PV.render(); draw(); });
         tb.append(tr);
+        if (!on) continue;                                     // 다시 조사한 기록은 그 줄을 눌렀을 때만 (목록이 길어지지 않게)
         for (const { r, si } of rs) {
           const sh = (S.sheets || [])[si], fl = r.fields || {};
           const sub = el("tr", { class: "pv-sub" }, el("td", { class: "c-no" }, "↳"), el("td", { class: "c-nm" }, r.label || ""),

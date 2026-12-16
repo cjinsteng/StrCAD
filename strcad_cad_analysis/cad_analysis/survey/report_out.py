@@ -652,25 +652,15 @@ def write_album_docx(path, blocks, title="", header="", section="", log=print):
 
 
 def docx_to_hwp(docx_path, hwp_path, log=print):
-    """한글 자동화(한글 설치 PC)로 .docx → .hwp. 성공하면 True"""
-    try:
-        import win32com.client as win32
-    except Exception:  # noqa: BLE001
-        return False
+    """한글 자동화(한글 설치 PC)로 .docx → .hwp. 성공하면 True — 여는 방법은 cad_analysis/common/hwp.py (새 PC 대비)"""
+    from cad_analysis.common.hwp import open_hwp, close_hwp
     h = None
     try:
         try:
-            h = win32.gencache.EnsureDispatch("HWPFrame.HwpObject")
-        except Exception:  # noqa: BLE001
-            h = win32.Dispatch("HWPFrame.HwpObject")
-        try:
-            h.RegisterModule("FilePathCheckDLL", "FilePathCheckerModule")
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            h.XHwpWindows.Item(0).Visible = False
-        except Exception:  # noqa: BLE001
-            pass
+            h, _sec = open_hwp(log=log)
+        except RuntimeError as e:
+            log(f"  {e}")
+            return False
         opened = False
         for fmt in ("OOXML", "DOCX", "MSWORD", ""):
             try:
@@ -680,17 +670,17 @@ def docx_to_hwp(docx_path, hwp_path, log=print):
             except Exception:  # noqa: BLE001
                 continue
         if not opened:
-            log("  한글에서 Word 파일을 열지 못했습니다.")
+            log("  한글에서 Word 파일을 열지 못했습니다 (한글 보안 확인 창에서 [모두 허용]을 눌렀는지 확인).")
             return False
+        try:
+            if os.path.exists(hwp_path):
+                os.remove(hwp_path)
+        except OSError:
+            pass
         ok = h.SaveAs(os.path.abspath(hwp_path), "HWP", "")
         return bool(ok) and os.path.exists(hwp_path)
     except Exception as e:  # noqa: BLE001
         log(f"  한글 변환 실패: {e}")
         return False
     finally:
-        if h is not None:
-            try:
-                h.Clear(1)
-                h.Quit()
-            except Exception:  # noqa: BLE001
-                pass
+        close_hwp(h)

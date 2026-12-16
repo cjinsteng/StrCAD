@@ -4170,7 +4170,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         if sync.is_originals_package(path):                  # 어플 '원본 사진 따로 내보내기' 파일 → 원본 사진 불러오기
             return self.originals_import([path])
         try:
-            rep = sync.import_package(path, self.cfg, log=self.log)
+            rep = sync.import_package(path, self.cfg, log=self.log, **self._import_opts())
         except Exception as e:      # noqa: BLE001
             messagebox.showerror("모바일 DB 가져오기", str(e), parent=self.root)
             return
@@ -4191,6 +4191,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                             + (f"\n스케치 {rep['sketches']}건" if rep.get("sketches") else "")
                             + (f"\n\nPC DB에 없는 도면: {', '.join(rep['missing'])}" if rep["missing"] else ""),
                             parent=self.root)
+
+    def _import_opts(self):
+        """모바일 가져오기 설정 — BDOI 는 지금 프로젝트로 넣고 새 도면에 종류·층 표시 (survey/bdoi_app.py 에서 바꿈)"""
+        return {}
 
     def _after_mobile_import(self, rep):
         S.save(self.cfg)
@@ -4384,7 +4388,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 fd, tmp = tempfile.mkstemp(suffix=".strsv")
                 with os.fdopen(fd, "wb") as f:
                     f.write(data)
-                rep = sync.import_package(tmp, self.cfg, log=self.log)
+                rep = sync.import_package(tmp, self.cfg, log=self.log, **self._import_opts())
                 os.remove(tmp)
             except Exception as e:      # noqa: BLE001
                 messagebox.showerror("협업 서버에서 가져오기", str(e), parent=w)

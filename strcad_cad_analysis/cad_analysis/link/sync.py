@@ -127,48 +127,138 @@ def _write_sheet_ext(con, k, res):
                  json.dumps(list(res.bg_rect)) if getattr(res, "bg_rect", None) else None))
 
 
+KIND_FROM_CODE = {"c": "column", "g": "girder", "b": "beam", "w": "wall"}
+
+
+def _members_from_package(memj, ox, oy):
+    """패키지 sheets.members (휴대폰용 부재 중심선) → PC Member — 다른 PC 에서 만든 도면을 다시 세울 때"""
+    from cad_analysis.common.model import Member
+    out = []
+    for d in json.loads(memj or "[]"):
+        k = KIND_FROM_CODE.get(d.get("k"), "beam")
+        m = Member(id=int(d.get("i") or len(out) + 1), kind=k, name=d.get("n") or "")
+        if k == "column":
+            c = d.get("c") or [0, 0]
+            m.center = (c[0] + ox, c[1] + oy)
+            pl = d.get("p") or []
+            m.polygon = [(pl[i] + ox, pl[i + 1] + oy) for i in range(0, len(pl) - 1, 2)]
+            m.b, m.h = float(d.get("b") or 0), float(d.get("h") or 0)
+            m.shape = "rect" if len(m.polygon) in (0, 4) else "polygon"
+        else:
+            ln = d.get("l") or []
+            pts = [(ln[i] + ox, ln[i + 1] + oy) for i in range(0, len(ln) - 1, 2)]
+            if len(pts) < 2:
+                continue
+            m.p1, m.p2 = pts[0], pts[-1]
+            m.c1, m.c2 = m.p1, m.p2
+            m.length_cc = float(d.get("L") or math.dist(m.p1, m.p2))
+            m.length_clear = float(d.get("ln") or m.length_cc)
+            m.width = float(d.get("w") or 0)
+            m.depth = float(d["d"]) if d.get("d") else None
+            m.angle = math.degrees(math.atan2(m.p2[1] - m.p1[1], m.p2[0] - m.p1[0])) % 180
+        out.append(m)
+    return out
+
+
 def _sheet_from_package(con, sid, row, project, log):
-    """휴대폰에서 만든 도면(빈 도면·사진) → PC 분석으로 새로 만들거나 이미 있는 것(같은 고유값)을 찾음. → aid"""
+    """PC DB 에 없는 도면 → 패키지 안의 도면 정보로 새 분석을 만들거나, 같은 고유값/이름의 도면을 찾음. → (aid, 새로 만듦?)
+    - 휴대폰에서 만든 빈 도면·사진 도면 (sheet_ext 고유값)
+    - 다른 PC 에서 만든 DXF · PDF 도면 (부재 중심선 · 원본 선 · 배경 그림이 패키지에 들어 있음) — 새 PC 에 설치해 처음 불러올 때"""
     from cad_analysis.common.model import AnalysisResult, Segment
-    from cad_analysis.survey.sheets import SHEET_DIR
+    from cad_analysis.survey.sheets import SHEET_DIR, new_uid
     try:
         ext = con.execute("SELECT suid, kind, image, rect FROM sheet_ext WHERE sheet_id=?", (sid,)).fetchone()
     except sqlite3.OperationalError:
         ext = None
-    if not ext:
-        return None, False
-    suid, kind, image, rect = ext
-    for r in db.list_analyses():
-        try:
-            _n, res0, _cs = db.load(r[0])
-        except Exception:  # noqa: BLE001
-            continue
-        if getattr(res0, "sheet_uid", "") == suid:
-            return r[0], False
-    name, origin, extents, bg, grid = row
+    suid, kind, image, rect = ext if ext else ("", "", None, None)
+    if suid:
+        for r in db.list_analyses():
+            try:
+                _n, res0, _cs = db.load(r[0])
+            except Exception:  # noqa: BLE001
+                continue
+            if getattr(res0, "sheet_uid", "") == suid:
+                return r[0], False
+    name, origin, extents, bg, grid, memj = row
     o = json.loads(origin or '{"ox":0,"oy":0}')
     e = json.loads(extents or '{"w":30000,"h":20000}')
     ox, oy = o.get("ox", 0), o.get("oy", 0)
-    res = AnalysisResult(extents=(ox, oy, ox + e["w"], oy + e["h"]), kind=kind or "photo", source_file="")
-
-    def segs(flat, layer):
-        flat = json.loads(flat or "[]")
-        return [Segment(flat[i] + ox, flat[i + 1] + oy, flat[i + 2] + ox, flat[i + 3] + oy, layer)
-                for i in range(0, len(flat) - 3, 4)]
-    res.background = segs(bg, "blank")
-    res.grid = segs(grid, "grid")
-    res.sheet_uid = suid
+    res = AnalysisResult(extents=(ox, oy, ox + e["w"], oy + e["h"]), kind=kind or ("photo" if image else "struct"),
+                         source_file="")
+    flat = json.loads(bg or "[]")
+    res.background = [Segment(flat[i] + ox, flat[i + 1] + oy, flat[i + 2] + ox, flat[i + 3] + oy, "0")
+                      for i in range(0, len(flat) - 3, 4)]
+    gflat = json.loads(grid or "[]")
+    res.grid = [Segment(gflat[i] + ox, gflat[i + 1] + oy, gflat[i + 2] + ox, gflat[i + 3] + oy, "grid")
+                for i in range(0, len(gflat) - 3, 4)]
+    if not ext and flat:                              # DXF 원본 선 · 글자 → '원본' 보기도 되게
+        res.orig = {"l": [v + (ox if i % 2 == 0 else oy) for i, v in enumerate(flat)],
+                    "t": [[t[0], t[1] + ox, t[2] + oy, t[3], t[4]] for t in o.get("bgt", [])]}
+    res.members = _members_from_package(memj, ox, oy)
+    if res.members:                                   # 절점 (부재 끝·교점) 다시 만들기 — 절점 이동 · 층별 검토에 필요
+        try:
+            from cad_analysis.recog.topology import build_topology
+            build_topology(res)
+        except Exception as ex:     # noqa: BLE001
+            log(f"  절점 만들기 실패 (부재는 그대로): {ex}")
+    res.sheet_uid = suid or new_uid()
     if image:
         os.makedirs(SHEET_DIR, exist_ok=True)
-        p = os.path.join(SHEET_DIR, f"{suid}.jpg")
+        p = os.path.join(SHEET_DIR, f"{res.sheet_uid}.jpg")
         with open(p, "wb") as f:
             f.write(image)
         res.bg_image = p
         r = json.loads(rect) if rect else [0, 0, e["w"], e["h"]]
         res.bg_rect = tuple(r)
+    if not ext and not res.members and not res.background and not res.grid:
+        return None, False
     aid = db.save(res, None, name, None, project=project)
-    log(f"휴대폰에서 만든 도면 '{name}'을(를) 새 분석으로 추가 (id {aid})")
+    log(f"PC DB 에 없던 도면 '{name}' — 가져온 파일 안의 도면으로 새로 만듦 (id {aid}, 부재 {len(res.members)}개)")
     return aid, True
+
+
+def _phone_rescale(res, aid, project, origin, extents, log):
+    """어플 '축척 맞추기'(사진·PDF 도면)는 도면 원점 기준 × f — 패키지 도면 크기가 PC 와 다르면 PC 도면 · 전차 위치도 똑같이.
+    → 바꿨으면 True"""
+    if not (getattr(res, "bg_image", "") or getattr(res, "kind", "") in ("photo", "blank")) or res.members:
+        return False
+    try:
+        o = json.loads(origin or "{}")
+        e = json.loads(extents or "{}")
+        x0, y0, x1, y1 = res.extents
+        w = x1 - x0
+        if not e.get("w") or w <= 0:
+            return False
+        f = float(e["w"]) / w
+        if abs(f - 1) < 0.003:
+            return False
+        ox, oy = float(o.get("ox", round(x0))), float(o.get("oy", round(y0)))
+        from cad_analysis.survey.sheets import rescale
+        rescale(res, f, ox, oy)
+        info = db.project_info(project) if project else {}
+        if (info.get("prev_report") or {}).get("items") is not None or (info.get("prev_report") or {}).get("overlays"):
+            from cad_analysis.survey import prev_report as PR
+            n = PR.xform(info["prev_report"], aid, [(aid, f, ox, oy)])
+            db.save_project_info(project, info)
+            log(f"  전차보고서 위치 {n}곳도 같이 옮김")
+        log(f"어플에서 축척을 맞춘 도면 — PC 도면도 × {f:.4f}")
+        return True
+    except Exception as ex:     # noqa: BLE001
+        log(f"어플 축척 반영 실패: {ex}")
+        return False
+
+
+def _local_sheet(aid, name, project):
+    """패키지 도면 → 이 PC 의 같은 도면 id. 다른 PC 에서 만든 파일이면 id 가 우연히 겹친 다른 도면일 수 있어
+    프로젝트가 같을 때만 id 를 믿고, 아니면 같은 프로젝트의 같은 이름 도면을 찾음. 없으면 None"""
+    if aid is not None:
+        mt = db.meta(aid)
+        if mt and (not project or mt[1] == project or mt[0] == name):     # 같은 프로젝트이거나, id 와 이름이 둘 다 같으면 같은 도면
+            return aid
+    for i, nm in db.project_sheets(project):
+        if nm == name:
+            return i
+    return None
 
 
 PC_STAMP = "2000-01-01T00:00:00.000Z"          # PC 에서 보낸 그대로인 스케치 (휴대폰에서 고치면 updated 가 바뀜)
@@ -308,12 +398,13 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
     except Exception:       # noqa: BLE001
         pinfo2, tags = {}, {}
     if tags:
-        types = ["구조평면도", "건축평면도", "일람표"]
+        # PC Works › Story 와 똑같은 순서 (survey/bdoi_app.py _bd_levels 와 같게: 도면 종류 = 기본 3개 + 추가한 종류, 구조평면도 층 = 레벨 높은 층부터)
+        types = ["구조평면도", "건축평면도", "일람표"] + [t for t in (cfg.get("bdoi_types") or []) if t not in ("구조평면도", "건축평면도", "일람표")]
         for v in tags.values():
             if v.get("type") and v["type"] not in types:
                 types.append(v["type"])
         levels = {t: list((pinfo2.get("bdoi_levels") or {}).get(t, [])) for t in types}
-        sts = [r.get("name") for r in sorted(pinfo2.get("stories", []), key=lambda r: float(r.get("level") or 0))]
+        sts = [r.get("name") for r in sorted(pinfo2.get("stories", []), key=lambda r: -float(r.get("level") or 0))]
         levels["구조평면도"] = sts + [x for x in levels.get("구조평면도", []) if x not in sts]
         meta["sheet_cats"] = json.dumps(types, ensure_ascii=False)
         meta["sheet_levels"] = json.dumps(levels, ensure_ascii=False)
@@ -845,9 +936,11 @@ def apply_sched_edits(project, edits, log=print):
     return n
 
 
-def import_package(path, cfg, log=print, originals_dir="auto"):
+def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_new_sheet=None):
     """Merge a .strsv edited on the phone back into the local DB. Returns a report dict.
-    originals_dir: 휴대폰 원본 사진을 찾을 폴더 ('auto' = .strsv 가 있는 폴더, None = 찾지 않음)"""
+    originals_dir: 휴대폰 원본 사진을 찾을 폴더 ('auto' = .strsv 가 있는 폴더, None = 찾지 않음)
+    project: 넣을 프로젝트 (BDOI 는 지금 연 프로젝트 — 다른 PC 에서 프로젝트 이름이 달라도 여기로)
+    on_new_sheet(aid, name, cat, lv): 이 PC 에 없어 새로 만든 도면마다 (BDOI → Works 도면 종류·층 표시)"""
     if is_originals_package(path):              # 어플 '원본 사진 따로 내보내기' 파일
         r = import_originals([path], cfg, log=log)
         return {"originals": r["ok"], "added": 0, "updated": 0, "deleted": 0, "photos": r["ok"], "sheets": 0, "only_originals": True}
@@ -857,7 +950,7 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
     if meta.get("format") != FORMAT:
         con.close()
         raise ValueError("StrCAD 현장조사 파일(.strsv)이 아닙니다.")
-    project = meta.get("project", "")
+    project = project or meta.get("project", "")
     # purposes / pick lists added on the phone → keep them on the PC too
     try:
         for name, p in json.loads(meta.get("purposes", "{}")).items():
@@ -883,23 +976,32 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
     except Exception as ex:     # noqa: BLE001
         log(f"전차보고서 위치 반영 실패: {ex}")
     photos = {u: (n, d) for u, n, d in con.execute("SELECT uid, name, data FROM photos")}
-    rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid FROM sheets ORDER BY seq").fetchall()
-    for sid, aid, name, origin, extents, bgj, gridj in rows:
-        lname = None
-        if aid is not None:
-            try:
-                lname, res, cs = db.load(aid)
-            except KeyError:
-                lname = None
-        if lname is None:
-            aid, created = _sheet_from_package(con, sid, (name, origin, extents, bgj, gridj), project, log)
+    rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid, members FROM sheets ORDER BY seq").fetchall()
+    for sid, aid, name, origin, extents, bgj, gridj, memj in rows:
+        aid = _local_sheet(aid, name, project)
+        if aid is None:
+            aid, created = _sheet_from_package(con, sid, (name, origin, extents, bgj, gridj, memj), project, log)
             if aid is None:
                 report["missing"].append(name)
                 continue
             if created:
                 report["new_sheets"] = report.get("new_sheets", 0) + 1
-            lname, res, cs = db.load(aid)
+                if on_new_sheet:
+                    try:
+                        o = json.loads(origin or "{}")
+                        on_new_sheet(aid, name, o.get("cat") or "", o.get("lv") or "")
+                    except Exception as ex:     # noqa: BLE001
+                        log(f"새 도면 분류 표시 실패: {ex}")
+        elif on_new_sheet:                               # 어플 도면 LIST 에서 분류 · 층을 바꿨으면 PC Works 도 같게
+            try:
+                o = json.loads(origin or "{}")
+                if o.get("cat") and o["cat"] != "미정":
+                    on_new_sheet(aid, name, o["cat"], o.get("lv") or "", existing=True)
+            except Exception as ex:     # noqa: BLE001
+                log(f"도면 분류 맞추기 실패: {ex}")
+        lname, res, cs = db.load(aid)
         report.setdefault("aids", []).append(aid)
+        scaled = _phone_rescale(res, aid, project, origin, extents, log)      # 어플에서 축척을 맞춘 도면 → PC 도면도 같이
         mt = db.meta(aid)
         folder = SV.photo_folder(cfg, mt[1] if mt else project, lname)
         local = {}
@@ -990,7 +1092,7 @@ def import_package(path, cfg, log=print, originals_dir="auto"):
             changed = True
         if link_sketches(con, sid, aid, res, report, log=log):
             changed = True
-        if changed:
+        if changed or scaled:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)
         report["sheets"] += 1

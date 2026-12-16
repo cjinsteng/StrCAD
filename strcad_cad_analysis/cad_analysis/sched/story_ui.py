@@ -372,8 +372,14 @@ class ScheduleWindow(tk.Toplevel):
         self.cnt.config(text=f"{n}개 · 파일 {len(self.app.sched_files())}개" + (f" · ● 현장 스케치 {nsk}개" if nsk else ""))
 
     def _dbl(self, _e):
-        sel = self.tv.selection()
-        es = [self._map[i] for i in sel if i in self._map]
+        """더블클릭 = 그 부재의 관련 목록 (모든 층 일람표 · 도면 부재 · 현장 검측) — sched/related_ui.py"""
+        sel = [self._map[i] for i in self.tv.selection() if i in self._map]
+        if sel:
+            from cad_analysis.sched.related_ui import RelatedWindow
+            RelatedWindow(self.app, sel[0].get("name") or sel[0].get("code"))
+
+    def _select(self):
+        es = [self._map[i] for i in self.tv.selection() if i in self._map]
         if es:
             self.app.select_by_names([e["name"] for e in es], kinds={e["kind"] for e in es})
 
@@ -387,7 +393,8 @@ class ScheduleWindow(tk.Toplevel):
         has = sched_key(e) in sched_sketches(self.app)
         mn.add_command(label="✏ 현장 스케치 보기" if has else "(현장 스케치 없음)", state="normal" if has else "disabled",
                        command=self.show_sketch)
-        mn.add_command(label="도면에서 같은 이름 부재 선택", command=lambda: self._dbl(None))
+        mn.add_command(label="관련 목록 (일람표 · 도면 부재 · 검측)", command=lambda: self._dbl(None))
+        mn.add_command(label="도면에서 같은 이름 부재 선택", command=self._select)
         mn.tk_popup(ev.x_root, ev.y_root)
 
     def show_sketch(self):

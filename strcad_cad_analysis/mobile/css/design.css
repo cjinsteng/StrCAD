@@ -188,3 +188,48 @@ body.viewonly #btnEditMode { background: #24345A; color: #C4CCDD; border: 1px so
 .icon.round { display: inline-flex; align-items: center; justify-content: center; color: var(--ink); background: var(--panel); }
 #panelClose { display: inline-flex; align-items: center; color: var(--muted); }
 #modeSeg button, #listTabs button { display: inline-flex; align-items: center; gap: 5px; }
+
+/* 목록 접기 — 옆 목록은 좁은 띠(사이드바)로 확실히 줄어듦 (목록 크기를 끌어 바꿨어도) */
+#list.dock-left.collapsed, #list.dock-right.collapsed { width: 46px !important; min-width: 46px; cursor: pointer; background: var(--soft); }
+#list.dock-left.collapsed #listGrip, #list.dock-right.collapsed #listGrip { display: none; }
+#list.dock-left.collapsed .list-head, #list.dock-right.collapsed .list-head { border-bottom: 0; align-items: center; }
+#list.dock-left.collapsed .list-head::after, #list.dock-right.collapsed .list-head::after { content: "조사 목록"; writing-mode: vertical-rl;
+  font-size: 13px; font-weight: 700; color: var(--muted); letter-spacing: 2px; margin-top: 10px; }
+#list.dock-bottom.collapsed #listBody { display: none; }
+#listToggle { min-width: 40px; height: 40px; border-radius: 10px; color: var(--muted); }
+
+/* 전차비교 목록 — 카드 줄 (사진 · 번호 · 상태 · 부재명 B×D · 정보보기/위치지정) */
+#lt-b tr.pv-cardrow td { padding: 0; background: var(--panel); border-top: 1px solid var(--line); }
+#lt-b tr.pv-cardrow.sel td { background: var(--sel-bg); box-shadow: inset 3px 0 0 var(--accent); }
+#lt-b tr.pv-cardrow.done td, #lt-b tr.pv-cardrow.grow td { background: var(--panel); }
+#lt-b tr.pv-cardrow.sel.done td, #lt-b tr.pv-cardrow.sel.grow td { background: var(--sel-bg); }
+.pv-card { display: flex; align-items: center; gap: 8px; min-height: 64px; padding: 6px 8px; }
+.pv-th { width: 48px; height: 48px; flex: none; border-radius: 8px; background: var(--soft); border: 1px solid var(--line); display: flex;
+  align-items: center; justify-content: center; color: var(--faint); overflow: hidden; }
+.pv-th img { width: 100%; height: 100%; object-fit: cover; }
+.pv-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pv-l1 { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pv-no { background: var(--p-4); color: #fff; border-radius: 6px; padding: 1px 7px; font: 700 12px var(--mono); }
+.pv-st { padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--sel-bg); color: var(--sel-ink); }
+.pv-st.done { background: var(--ok-bg); color: var(--ok); }
+.pv-st.grow { background: var(--danger-bg); color: var(--ng); }
+.pv-nopos { font-size: 11.5px; color: var(--warn); }
+.pv-l2 { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pv-btns { display: flex; flex-direction: column; gap: 4px; flex: none; }
+.pv-b { height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 12px; white-space: nowrap; }
+.pv-b.on { background: var(--sel-bg); border-color: var(--sel-line); color: var(--sel-ink); font-weight: 700; }
+#lt-b tr.pv-cardrow.nopos .pv-l2 { color: var(--muted); }
+
+/* 전차비교 입력 (정보보기) — 이름칸은 글자만, 비교 버튼은 칩 */
+.pv-lab { background: transparent; color: var(--muted); font-size: 12.5px; padding: 4px 6px; }
+.pv-cmp, .pv-phrow { background: var(--soft); border: 1px solid var(--line); border-radius: 12px; }
+.pv-cb { background: var(--chip); color: var(--ink); border: 1px solid var(--line); border-radius: 9px; font-weight: 500; min-height: 40px; }
+.pv-cb.on { background: var(--sel-bg); color: var(--sel-ink); border-color: var(--sel-line); font-weight: 700; }
+.pv-cb.add { background: var(--panel); color: var(--sel-ink); border: 1px dashed var(--sel-line); }
+.pv-shot, .pv-alb { border-radius: 9px; }
+.pv-shot { background: var(--accent); color: #fff; border: 0; }
+.pv-alb { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
+/* 축척 맞추기 — 치수 고르기 */
+.cal-dims { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; margin: 8px 0; }
+.cal-dims .mi { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.cal-dims .mi small { color: var(--muted); font-size: 12px; }

@@ -232,12 +232,16 @@
     const lab = secLabels(s);
     const nm = el("b", { style: s.hl.length && window.SK ? `color:${s.ms[0] ? SK.colorOf(s.ms[0]) : "#2563eb"}` : "" }, s.code,
       s.sched && window.SVW && SVW.hasSketch(s.sched) ? el("i", { class: "fd-dot sk", title: "현장 스케치" }, "●") : "");
+    // 대표 줄만 보이고 그 아래(검측 기록 · 스케치)는 누르면 펼침 — 목록이 길어지지 않게. 지금 고른 기록이 있으면 펼친 채
+    const cur0 = curRec(), kids = s.recs.length + (osRows || []).length;
+    const open = kids && (st.hl === s.key || (cur0 && s.recs.some((r) => r.uid === cur0.uid)));
     row("tr-sec" + (st.hl === s.key ? " sel" : "") + (s.sched ? " has-sched" : ""), [
-      s.fromSec ? "도면" : "", nm, tab === "sched" ? schedSize(s.sched) || s.size : s.size || schedSize(s.sched),
+      (kids ? (open ? "▾ " : "▸ ") : "") + (s.fromSec ? "도면" : ""), nm, tab === "sched" ? schedSize(s.sched) || s.size : s.size || schedSize(s.sched),
       tab === "sched" ? storyCell(s) : s.ms.length ? String(s.ms.length) : ""],
     () => { if (tab === "sched" && s.sched) useSched(s.sched); hlSec(s); },
     () => { if (other) otherMenu(s); else if (tab === "sched") secMenu(s); else if (s.sched) secMenu(s); });
     if (tab === "sched" && s.sched && st.hl === s.key && typeof newUI === "function" && newUI()) tb.append(schedTblRow(s));    // 새 UI: 누르면 배근 표
+    if (!open) return;
     for (const r of [...s.recs].sort((a, b) => (+a.no || 0) - (+b.no || 0))) recRow(r, lab.get(r.uid), true);
     for (const o of osRows || []) osRow(o);
   }
@@ -351,15 +355,15 @@
     const cur = curRec();
     for (const [k, lst] of [...groups.entries()].sort((a, b) => String(a[1][0].label).localeCompare(String(b[1][0].label), "ko", { numeric: true }))) {
       const r = lst.find(isPlaced) || lst[0], pl = lst.filter(isPlaced), multi = pl.length >= 1, fl = r.fields || {};    // 도면에 놓으면 하나여도 -1 부터
-      st.crackShut = st.crackShut || new Set();
-      const open = multi && !st.crackShut.has(k);
+      const curIn0 = cur && lst.some((x) => x.uid === cur.uid);
+      const open = multi && (st.crackOpen.has(k) || (curIn0 && !st.crackShut?.has(k)));     // 기본 = 대표 줄만 (누르면 위치별)
       const eaOf = (x) => Math.max(1, parseInt((x.fields || {}).ea) || 1), tot = pl.reduce((a, x) => a + eaOf(x), 0);
       const curIn = cur && lst.some((x) => x.uid === cur.uid);
       const add = isMine(r) && pl.length && !st.allMode ? el("button", { class: "mini-add", onclick: (ev) => { ev.stopPropagation(); startPlacing(r, true); } }, "📍＋") : "";
       row(`tr-rec${curIn && !open ? " sel" : ""}${pl.length ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
         [(multi ? (open ? "▾ " : "▸ ") : "") + (r.label || listNo(r)), fl.cmem || "-", shortCrack(fl),
           el("span", {}, pl.length ? (tot !== pl.length ? `${pl.length}곳·${tot}` : `${pl.length}`) : "📍", add)],
-        () => { if (!pl.length && isMine(r)) { placeOrOpen(r); return; } if (multi) { if (open) st.crackShut.add(k); else st.crackShut.delete(k); renderList(); } else openRec(r.uid); },
+        () => { if (!pl.length && isMine(r)) { placeOrOpen(r); return; } if (multi) { st.crackShut = st.crackShut || new Set(); if (open) { st.crackOpen.delete(k); st.crackShut.add(k); } else { st.crackOpen.add(k); st.crackShut.delete(k); } renderList(); } else openRec(r.uid); },
         () => { openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
       if (open) pl.forEach((x, i) => { const s2 = cur && cur.uid === x.uid, n = eaOf(x);
         const pm = (d) => (ev) => { ev.stopPropagation(); if (!isMine(x)) return; if (typeof guardEdit === "function" && !guardEdit()) return;     // 이 위치 개소 ＋/－

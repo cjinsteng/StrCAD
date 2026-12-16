@@ -1054,17 +1054,25 @@ class HwpApplier:
             return False
 
     def __init__(self, visible=False):
+        try:                                     # StrCAD 공용 (새 PC: 캐시 없는 방식 · 보안 모듈 없으면 한글 창 보이기)
+            from cad_analysis.common.hwp import open_hwp
+            self.hwp, _sec = open_hwp(visible)
+            return
+        except ImportError:
+            pass
         import win32com.client as win32
         try:
-            self.hwp = win32.gencache.EnsureDispatch("HWPFrame.HwpObject")
+            from win32com.client import dynamic
+            self.hwp = dynamic.Dispatch("HWPFrame.HwpObject")
         except Exception:
             self.hwp = win32.Dispatch("HWPFrame.HwpObject")
+        sec = False
         try:
-            self.hwp.RegisterModule("FilePathCheckDLL", "FilePathCheckerModule")
+            sec = bool(self.hwp.RegisterModule("FilePathCheckDLL", "FilePathCheckerModule"))
         except Exception:
             pass
         try:
-            self.hwp.XHwpWindows.Item(0).Visible = visible
+            self.hwp.XHwpWindows.Item(0).Visible = visible or not sec
         except Exception:
             pass
 
