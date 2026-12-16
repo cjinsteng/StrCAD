@@ -58,33 +58,6 @@ function shapeChips(cur, can, set) {                                  // 형태 
   return el("div", { class: "sk-chips" }, CRACK_SHAPES.map((c) => el("button", { class: (listOf(cur).includes(c) ? "on" : "") + (can ? "" : " dim"),
     onclick: () => { if (can) set(toggleIn(cur, c)); } }, c)));
 }
-// ---- 새 UI (시험, v2.67) — 켜면 body.newui (new-ui.css) + 균열 수정창 종류 머리표시 · 크기 버튼 바로 입력 · 같은 번호 위치별 개소 · 일람표 배근 표
-function newUI() { return document.body.classList.contains("newui"); }
-try { if (localStorage.getItem("newUI") === "1") document.body.classList.add("newui"); } catch (e) { /* ignore */ }
-function paintNewUIBtn() { const b = document.getElementById("miNewUI"); if (b) b.textContent = newUI() ? "↩ 기존 UI 로 돌아가기" : "🎨 새 UI 사용해 보기 (시험)"; }
-function setNewUI(on) {
-  try { localStorage.setItem("newUI", on ? "1" : "0"); } catch (e) { /* ignore */ }
-  document.body.classList.toggle("newui", !!on);
-  if (on && window.innerWidth >= 900) {            // 태블릿: 처음 켤 때 목록을 오른쪽으로 (목록 위치에서 언제든 바꿈)
-    try { if (!localStorage.getItem("newUIdock")) { localStorage.setItem("newUIdock", "1"); if (typeof setDock === "function") setDock("right"); } } catch (e) { /* ignore */ }
-  }
-  paintNewUIBtn();
-  if (S.db) { if (S.sel || S.edit) renderForm(); renderList(); draw(); }
-  setTimeout(() => { if (typeof resize === "function") resize(); }, 0);
-  toast(on ? "새 UI (시험) 켬 — 메뉴 › ↩ 기존 UI 로 돌아가기" : "기존 UI 로 돌아왔습니다", 2400);
-}
-// 숫자 칸 + 버튼 (균열폭 0.1 · 0.2 · 0.3 …) — 버튼을 누르면 바로 들어감, 없는 값만 직접 입력
-function nuNumRow(lab, unit, val, chips, set) {
-  const inp = el("input", { type: "number", class: "nu-num", inputmode: "decimal", step: "any", value: val ?? "" });
-  inp.onchange = () => set(inp.value, false);
-  return el("div", { class: "row nu-numrow" }, el("div", { class: "lab" }, lab),
-    el("div", { class: "nu-numwrap" }, inp, el("span", { class: "nu-unit" }, unit || ""),
-      el("div", { class: "nu-chips" }, chips.map((c) => el("button", { class: String(c) === String(val) ? "on" : "", onclick: () => set(String(c), true) }, String(c))))));
-}
-function nuChipRow(lab, val, choices, set) {
-  return el("div", { class: "row nu-numrow" }, el("div", { class: "lab" }, lab),
-    el("div", { class: "nu-chips wide" }, choices.map((c) => el("button", { class: String(c) === String(val) ? "on" : "", onclick: () => set(val === c ? "" : c) }, c))));
-}
 function eaInput(cur, can, set) {                                     // 개소(EA) — 빈칸 = 1
   const inp = el("input", { type: "number", class: "sk-num", inputmode: "numeric", min: "1", step: "1", placeholder: "1", value: cur ?? "" });
   if (!can) inp.disabled = true;
@@ -1264,10 +1237,7 @@ function crackAdd(at, opt) {
     if (place) startPlacing(rec);
   };
   sheet((b) => {
-    const render = () => { render0(); if (newUI() && !prevItem && !prevPick && !page2) {
-      const stg = type ? 3 : typePick ? 2 : 1, dot = (n, t) => el("span", { class: "nu-step" + (n < stg ? " done" : n === stg ? " on" : "") }, el("i", {}, n < stg ? "✓" : String(n)), t);
-      b.prepend(el("div", { class: "nu-steps" }, dot(1, "종류"), el("span", { class: "nu-sl" }), dot(2, "번호"), el("span", { class: "nu-sl" }), dot(3, "크기 · 사진"))); } };
-    const render0 = () => {
+    const render = () => {
       b.innerHTML = "";
       if (!type && typePick) {                     // 종류를 고르면: 새로 만들기 + 그 종류의 기존 번호 목록
         const t = typePick;
@@ -1693,16 +1663,8 @@ function renderForm() {
         if (!e.label) e.label = t.code + crackNextNo(t.code); renderForm(); draw(); } }));
     } }, cus ? fl.ctype : "다음 ›"));
     const legacy = fl.ctype && !CRACK_TYPES.some((t) => t.k === fl.ctype) && !cus;
-    if (S.nuTypeFor !== rec.uid) { S.nuTypeOpen = false; S.nuTypeFor = rec.uid; }
-    if (newUI() && fl.ctype && !S.nuTypeOpen) {      // 새 UI: 종류는 추가할 때 정함 → 머리에만 (바꿀 때만 8칸)
-      f.append(el("div", { class: "nu-typehead" }, el("span", { class: "nu-code" }, rec.label || "?"),
-        el("div", { class: "nu-tt" }, el("b", {}, fl.ctype), el("small", {}, `${rec.purpose} · 종류는 추가할 때 정했습니다`)),
-        editing && !ro ? el("button", { class: "nu-chg", onclick: () => { S.nuTypeOpen = true; renderForm(); } }, "종류 바꾸기") : ""));
-    } else {
-      if (S.nuTypeOpen) g8.addEventListener("click", () => { S.nuTypeOpen = false; }, true);
-      f.append(el("div", { class: "lab8" }, "손상종류" + (legacy ? ` (예전: ${fl.ctype})` : "")), g8);
-    }
-    f.append(el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
+    f.append(el("div", { class: "lab8" }, "손상종류" + (legacy ? ` (예전: ${fl.ctype})` : "")), g8,
+      el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
   else { const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");     // 부재명 = 종류 · 기호 · 번호
     const nameRow = el("div", { class: "row three" }, el("div", { class: "lab" }, "부재명"),
@@ -1723,41 +1685,18 @@ function renderForm() {
   for (const [k, lab, unit, ch] of isPrev ? [] : P.fields || []) {
     if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
-    if (newUI() && P.crack && !ro && (CRACK_CHIPS[k] || (ch && ch.length <= 5))) {
-      const fl0 = rec.fields || {}, setK = (v, re) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields[k] = v; if (re !== false) renderForm(); };
-      f.append(CRACK_CHIPS[k] ? nuNumRow(lab, unit, fl0[k], CRACK_CHIPS[k], setK) : nuChipRow(lab, fl0[k], ch, setK));
-      continue;
-    }
     row(lab, vbtn(k, { field: true, unit, choices: ch || FIELD_CHOICES[k] || (CRACK_CHIPS[k] && CRACK_CHIPS[k].map(String)) }));
   }
   if (P.crack && ctT) {                            // 개소 · 형태(여러 개) · 종류 — 모든 균열·손상 공통
     const fl = rec.fields || {}, can = editing && !ro;
     const setF = (k) => (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields[k] = v;
       const sl = f.querySelector(".ck-scroll"), x = sl ? sl.scrollLeft : 0; renderForm(); const s2 = f.querySelector(".ck-scroll"); if (s2) s2.scrollLeft = x; };
-    if (newUI() && !ro) f.append(eaInput(fl.ea, true, (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; if (v && v !== "1") S.edit.fields.ea = v; else delete S.edit.fields.ea; }));
-    else row("개소(EA)", el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => pick("ea", { field: true, unit: "", choices: ["1", "2", "3", "4", "5", "6", "8", "10"] }) },
+    row("개소(EA)", el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => pick("ea", { field: true, unit: "", choices: ["1", "2", "3", "4", "5", "6", "8", "10"] }) },
       fl.ea ? `${fl.ea}개소` : "1개소 (기본)"));
     if (ctT.f[0] === "crack_w") f.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "형태"), shapeChips(fl.shape, can, setF("shape"))));
     f.append(kindRow(fl.ckind, can, setF("ckind")));
   }
-  if (P.crack && rec.label && !isPrev && newUI() && isPlaced(rec)) {
-    const sib = S.recs.filter((x) => x.label === rec.label && (x.owner || "") === (rec.owner || "") && isPlaced(x)).sort((a, b) => (a.id || 0) - (b.id || 0));
-    const eaOf = (x) => Math.max(1, parseInt(((S.edit && S.edit.uid === x.uid ? S.edit : x).fields || {}).ea) || 1);
-    const tot = sib.reduce((a, x) => a + eaOf(x), 0), nAll = crackCount(rec.label, rec.owner);
-    const box = el("div", { class: "nu-same" }, el("b", {}, `${rec.label} — 같은 번호 ${nAll}곳 · 이 도면 합계 ${tot}개소`));
-    sib.forEach((x, i) => {
-      const me = x.uid === rec.uid, n = eaOf(x);
-      const pm = (d) => (ev) => { ev.stopPropagation(); if (ro || !isMine(x)) return;
-        if (me) { if (!beginEdit()) return; const v = Math.max(1, n + d); S.edit.fields = S.edit.fields || {}; if (v > 1) S.edit.fields.ea = String(v); else delete S.edit.fields.ea; renderForm(); return; }
-        if (S.edit && !guardEdit()) return;
-        const o = JSON.parse(JSON.stringify(x)), v = Math.max(1, n + d); o.fields = o.fields || {}; if (v > 1) o.fields.ea = String(v); else delete o.fields.ea; o.updated = nowIso(); saveRec(o); renderForm(); renderList(); };
-      box.append(el("div", { class: "nu-loc" + (me ? " me" : "") }, el("b", {}, `${rec.label}-${i + 1}`), el("span", {}, me ? "이 위치" : (x.name || x.fields?.cmem || "")),
-        el("span", { class: "ea-ctl" }, el("button", { class: "ea-pm sm", onclick: pm(-1) }, "－"), el("b", {}, String(n)), el("button", { class: "ea-pm sm", onclick: pm(1) }, "＋")),
-        me ? "" : el("button", { class: "nu-see", onclick: () => selectRec(x.uid, true) }, "보기")));
-    });
-    box.append(el("small", {}, "크기 · 형태는 같은 번호 모두 공통 · 개소와 사진은 위치마다"));
-    f.append(box);
-  } else if (P.crack && rec.label && !isPrev) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner)}곳`),
+  if (P.crack && rec.label && !isPrev) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner)}곳`),
     el("small", {}, "같은 번호를 여러 곳에 표시하면 개수가 집계됩니다 (크기·형태는 모든 위치 공통, 사진은 위치마다 따로 — 이 위치 사진만 여기에)")));
   if (P.crack && !ro && !isPrev) {
     if (isPlaced(rec)) f.append(el("div", { class: "btn-pair" }, el("button", { class: "val", onclick: () => startPlacing(rec, true) }, "📍＋ 같은 번호 위치 추가"),
@@ -2740,8 +2679,6 @@ function applyDock(d) {
   toggleIcon(); renderList(); setTimeout(resize, 0);
 }
 function setDock(d) { try { localStorage.setItem("listDock", d); } catch (e) { /* ignore */ } $("#list").classList.remove("collapsed", "auto"); applyDock(d); }
-$("#miNewUI").onclick = () => { $("#menu").classList.remove("show"); setNewUI(!newUI()); };
-paintNewUIBtn();
 $("#miDock").onclick = () => { $("#menu").classList.remove("show"); setTimeout(() => $("#listDock").click(), 0); };
 $("#listDock").onclick = () => sheet((b) => {
   const cur = listDock();

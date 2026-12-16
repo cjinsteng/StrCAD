@@ -237,29 +237,8 @@
       tab === "sched" ? storyCell(s) : s.ms.length ? String(s.ms.length) : ""],
     () => { if (tab === "sched" && s.sched) useSched(s.sched); hlSec(s); },
     () => { if (other) otherMenu(s); else if (tab === "sched") secMenu(s); else if (s.sched) secMenu(s); });
-    if (tab === "sched" && s.sched && st.hl === s.key && typeof newUI === "function" && newUI()) tb.append(schedTblRow(s));    // 새 UI: 누르면 배근 표
     for (const r of [...s.recs].sort((a, b) => (+a.no || 0) - (+b.no || 0))) recRow(r, lab.get(r.uid), true);
     for (const o of osRows || []) osRow(o);
-  }
-  function schedTblRow(s) {                       // 새 UI — 일람표 줄 아래 배근 표 (그림 대신)
-    const e = s.sched, ps = e.pos || [];
-    const kk = e.kind === "column" ? [["주근", "main"], ["대근", "hoop"]] : e.kind === "wall" ? [["수직근", "vert"], ["수평근", "horz"]] : [["상부", "top"], ["하부", "bot"], ["늑근", "stir"]];
-    const pl = (p) => (p.pos === "단부" && ps.length === 2 ? "양단부" : p.pos || "단면");
-    const g = el("div", { class: "rb-tbl", style: `grid-template-columns: 52px repeat(${Math.max(1, ps.length)}, minmax(84px, 1fr))` });
-    g.append(el("div", { class: "h" }, ""), ...ps.map((p) => el("div", { class: "h" }, pl(p))));
-    for (const [t, k] of kk) g.append(el("div", { class: "r" }, t), ...ps.map((p) => el("div", { class: "v" + (p[k] && p[k] !== "-" ? "" : " none") }, p[k] || "-")));
-    const foot = [`B×H ${Math.round(e.b || 0)}×${Math.round(e.h || 0)}`];
-    if (e.kind !== "column" && e.kind !== "wall") for (const p of ps) foot.push(`${pl(p)} As상 ${asOf(p.top)} / As하 ${asOf(p.bot)} mm²`);
-    else if (e.kind === "column") foot.push(`주근 As ${asOf((ps[0] || {}).main)} mm²`);
-    const stop = (fn) => (ev) => { ev.stopPropagation(); fn(); };
-    return el("tr", { class: "detail-row rb-detail nu-sched-row" }, el("td", { colspan: String(NC) },
-      el("div", { class: "rb-head" }, el("b", {}, "배근"), el("small", {}, `${e.code || e.name || ""} ${schedSize(e)}`)),
-      ps.length ? el("div", { class: "rb-scroll" }, g) : el("div", { class: "small" }, "일람표 배근 없음"),
-      el("small", { class: "rb-info" }, foot.join(" · ")),
-      el("div", { class: "nu-sched-btns" },
-        ps.length ? el("button", { class: "b gray", onclick: stop(() => showRebar(e)) }, "🔩 배근 그림") : "",
-        el("button", { class: "b gray", onclick: stop(() => showDwg(e, s)) }, "📄 일람표 도면"),
-        el("button", { class: "b gray", onclick: stop(() => copyAs(e)) }, "📋 부재 복사"))));
   }
   function osRow(o) {
     const sk = o.sks[0], sel = window.SK && (SK.selected() === sk.uid || (SK.selSet && o.sks.every((x) => SK.selSet.has(x.uid))));

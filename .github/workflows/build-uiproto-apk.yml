@@ -1,0 +1,53 @@
+# StrCAD 현장조사 — UI 체험판 APK (본 어플과 따로 설치되는 별도 앱)
+# ui-proto/ (시안 디자인 · 샘플 데이터 · 저장 안 됨) 만 바뀌면 이 빌드만 돕니다. 본 어플(build-apk.yml · mobile/)과 무관.
+name: build-uiproto-apk
+on:
+  workflow_dispatch:
+  push:
+    paths: ["strcad_cad_analysis/ui-proto/**", ".github/workflows/build-uiproto-apk.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Make a separate app (copy of android-app with its own id · name · icon color)
+        run: |
+          APP="$RUNNER_TEMP/uiapp"
+          cp -r strcad_cad_analysis/android-app "$APP"
+          cd "$APP"
+          sed -i 's/"appId": "kr.strcad.survey"/"appId": "kr.strcad.survey.uitest"/; s/"appName": "StrCAD 현장조사"/"appName": "StrCAD UI 체험판"/' capacitor.config.json
+          sed -i 's/applicationId "kr.strcad.survey"/applicationId "kr.strcad.survey.uitest"/; s/versionName "[^"]*"/versionName "UI-trial"/' android/app/build.gradle
+          sed -i 's/>StrCAD 현장조사</>StrCAD UI 체험판</g' android/app/src/main/res/values/strings.xml
+          sed -i 's/#[0-9A-Fa-f]\{6\}/#E9A23B/' android/app/src/main/res/values/ic_launcher_background.xml
+          grep -n "applicationId\|versionName" android/app/build.gradle
+          cat capacitor.config.json android/app/src/main/res/values/strings.xml
+      - name: Install & sync trial web app
+        run: |
+          cd "$RUNNER_TEMP/uiapp"
+          npm install --no-audit --no-fund
+          rm -rf www && cp -r "$GITHUB_WORKSPACE/strcad_cad_analysis/ui-proto" www
+          npx cap sync android
+      - name: Gradle assembleDebug
+        run: |
+          cd "$RUNNER_TEMP/uiapp/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon || (sleep 60 && ./gradlew assembleDebug --no-daemon) || (sleep 120 && ./gradlew assembleDebug --no-daemon)
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/StrCAD_UI_trial.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StrCAD_UI_trial-apk
+          path: StrCAD_UI_trial.apk
+      - name: Publish release "uiproto-latest"
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release delete uiproto-latest -y --cleanup-tag || true
+          gh release create uiproto-latest StrCAD_UI_trial.apk --title "StrCAD UI 체험판 APK (최신)" \
+            --notes "커밋 ${GITHUB_SHA::7}. 본 어플과 따로 설치되는 UI 체험판 (샘플 데이터 · 저장 안 됨)." --target "$GITHUB_SHA" --latest=false
