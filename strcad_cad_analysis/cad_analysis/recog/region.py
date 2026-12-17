@@ -47,6 +47,27 @@ def crop(dd: DrawingData, rect) -> DrawingData:
     return DrawingData(dd.path, layers, r, dd.insunits)
 
 
+def outside(dd: DrawingData, rects) -> DrawingData:
+    """rects(도곽들) 밖에 있는 것만 남긴 DrawingData — 도곽 밖 '인식 안 된 부분' 찾기용"""
+    rs = [(min(r[0], r[2]), min(r[1], r[3]), max(r[0], r[2]), max(r[1], r[3])) for r in rects]
+
+    def out(x, y):
+        return not any(_inside(x, y, r) for r in rs)
+    layers = {}
+    for name, ld in dd.layers.items():
+        nl = LayerData(name)
+        nl.segments = [s for s in ld.segments if out((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2)]
+        nl.line_segments = []
+        nl.arcs = [a for a in ld.arcs if out(a.cx, a.cy)]
+        nl.circles = [c for c in ld.circles if out(c[0], c[1])]
+        nl.polygons = []
+        nl.texts = [t for t in ld.texts if out(t.x, t.y)]
+        nl.hatches = []
+        if nl.segments or nl.texts or nl.arcs or nl.circles:
+            layers[name] = nl
+    return DrawingData(dd.path, layers, dd.extents, dd.insunits)
+
+
 def all_segments(dd: DrawingData):
     for ld in dd.layers.values():
         yield from ld.segments
@@ -160,13 +181,13 @@ def detect_frames(dd: DrawingData, max_frames=80):
     return out[:max_frames] if len(out) >= 2 else []
 
 
-def detect_plans(dd: DrawingData, max_plans=16):
+def detect_plans(dd: DrawingData, max_plans=16, use_frames=True):
     """Connected clusters of drawing ink → candidate plan windows (largest first).
     Works on an unbounded cell grid, so stray far-away entities form their own
     small clusters instead of squashing everything.
     한 DXF 에 도곽(시트 테두리)이 여러 개면 → 시트마다 한 영역 (합본 DXF)."""
     try:
-        fr = detect_frames(dd)
+        fr = detect_frames(dd) if use_frames else []
     except Exception:       # noqa: BLE001
         fr = []
     if len(fr) >= 2:

@@ -158,8 +158,10 @@ class BdoiApp(CadAnalysisApp):
         ttk.Button(g, text="열기", command=self.bd_goto).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(2, 0))
         # ② 도면
         g = self._grp(p, "도면")
+        self._big(g, "🗂\n도면\n등록", self.bd_sheet_reg, 6, accent=True)
         b = self._big(g, "📂\n새 조사\n도면 ▾", None, 6)
-        b.config(command=lambda b=b: self._bd_menu(b, (("📐  DXF (구조·건축 도면)", self.open_dxf),
+        b.config(command=lambda b=b: self._bd_menu(b, (("🗂  도면 등록 창 (DXF·PDF·사진 한꺼번에 · 층별로 끌어다 놓기)", self.bd_sheet_reg),
+                                                      ("📐  DXF (구조·건축 도면)", self.open_dxf),
                                                       ("📄  PDF (원본 그대로 · 여러 장)", self.bd_open_pdf),
                                                       ("📷  JPG · PNG (사진·스캔)", lambda: self._bd_pick(self.open_photo)),
                                                       ("⬜  빈 도면 (격자)", lambda: self._bd_pick(lambda: self.new_field_sheet(mode="blank"))))))
@@ -308,6 +310,19 @@ class BdoiApp(CadAnalysisApp):
             self._open_db_id(sheets[-1][0])
         else:
             self._works_fill()
+            self.root.after(400, self.bd_sheet_reg)          # 처음 = 도면 등록 창부터
+
+    def bd_sheet_reg(self):
+        """도면 등록 창 — 처음에 도면을 한꺼번에 넣을 때도, 나중에 더 넣거나 뺄 때도"""
+        from cad_analysis.survey.sheet_reg_ui import SheetRegWindow
+        w = getattr(self, "_reg_win", None)
+        if w is not None and w.winfo_exists():
+            w.deiconify()
+            w.lift()
+            w.refresh_rows()
+            return w
+        self._reg_win = SheetRegWindow(self)
+        return self._reg_win
 
     def _bd_tags(self):
         return self._pinfo().get("bdoi_sheets", {})
