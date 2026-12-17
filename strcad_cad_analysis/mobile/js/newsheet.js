@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS sheets (id INTEGER PRIMARY KEY, analysis_id INTEGER, 
 CREATE TABLE IF NOT EXISTS surveys (uid TEXT PRIMARY KEY, sheet_id INTEGER, updated TEXT, deleted INTEGER DEFAULT 0, rec TEXT);
 CREATE TABLE IF NOT EXISTS photos (uid TEXT PRIMARY KEY, survey_uid TEXT, name TEXT, mime TEXT, data BLOB, created TEXT);
 CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, updated TEXT, deleted INTEGER DEFAULT 0, data TEXT);
+CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB, fid TEXT);
+CREATE TABLE IF NOT EXISTS pdf_src (fid TEXT PRIMARY KEY, name TEXT, data BLOB);
 CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT,
     iw INTEGER, ih INTEGER, rect TEXT);`;
 
@@ -34,7 +36,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     if (opts.kind === "blank") {
       w = Math.round(opts.w * 1000); h = Math.round(opts.h * 1000); bg = gridFlat(w, h);
     } else {
-      const blob = await shrinkImage(opts.file, 2400, 0.85);
+      const blob = opts.pdf ? opts.file : await shrinkImage(opts.file, 2400, 0.85);     // PDF 쪽 = 그린 그림 그대로 (긴 변 4000px)
       [iw, ih] = await imageSize(blob);
       w = Math.round((opts.widthM || 40) * 1000); h = Math.round(w * ih / iw);
       img = new Uint8Array(await blob.arrayBuffer());
@@ -43,6 +45,15 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       [id, null, seq, opts.name, JSON.stringify(Object.assign({ ox: 0, oy: 0 }, opts.cat ? { cat: opts.cat } : {}, opts.pdfAx ? { pdfAxes: opts.pdfAx } : {})), JSON.stringify({ w, h }), "[]", JSON.stringify(bg), "[]"]);
     db.run("INSERT INTO sheet_ext (sheet_id, suid, kind, image, mime, iw, ih, rect) VALUES (?,?,?,?,?,?,?,?)",
       [id, suid, opts.kind, img, img ? "image/jpeg" : null, iw, ih, JSON.stringify([0, 0, w, h])]);
+    if (opts.pdfBytes && opts.pdfFid) {               // (v2.74) PDF 원본도 같이 — 확대하면 PDF 에서 선명하게 (파일 하나는 한 번만)
+      try {
+        db.run("CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB, fid TEXT)");
+        db.run("CREATE TABLE IF NOT EXISTS pdf_src (fid TEXT PRIMARY KEY, name TEXT, data BLOB)");
+        try { db.run("ALTER TABLE sheet_pdf ADD COLUMN fid TEXT"); } catch (e) { /* 이미 있음 */ }
+        if (!qq("SELECT fid FROM pdf_src WHERE fid=?", [opts.pdfFid]).length) db.run("INSERT INTO pdf_src (fid, name, data) VALUES (?,?,?)", [opts.pdfFid, opts.pdfName || "", opts.pdfBytes]);
+        db.run("INSERT OR REPLACE INTO sheet_pdf (sheet_id, page, data, fid) VALUES (?,?,?,?)", [id, (opts.pdfPage || 1) - 1, null, opts.pdfFid]);
+      } catch (e) { console.warn("PDF 원본 보관 실패", e); }
+    }
     return id;
   }
 
@@ -151,9 +162,10 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   }
   const PT_MM = 25.4 / 72;
   async function pdfOpen(file) {
-    const lib = await pdfjs();
-    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: new URL("vendor/pdfjs/cmaps/", location.href).href, cMapPacked: true,
+    const lib = await pdfjs(), bytes = new Uint8Array(await file.arrayBuffer());
+    const doc = await lib.getDocument({ data: bytes.slice(), cMapUrl: new URL("vendor/pdfjs/cmaps/", location.href).href, cMapPacked: true,
       standardFontDataUrl: new URL("vendor/pdfjs/standard_fonts/", location.href).href }).promise;
+    doc._bytes = bytes; doc._fid = "pdf_" + uid().slice(0, 12); doc._name = file.name || "";      // 원본 PDF (도면과 같이 보관)
     return doc;
   }
   function paperName(w, h) {
@@ -366,7 +378,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           const o = { name: nm, kind };
           if (kind === "blank") { o.w = +bw.value || 30; o.h = +bh.value || 20; }
           else { if (!file) { toast("사진·PDF를 고르세요"); return; } o.file = file; o.widthM = +pw.value || 40;
-            if (pdf) { o.pdf = true; try { o.pdfAx = await pdfAxes(pdf.doc, parseInt(pgIn.value) || 1); } catch (er) { o.pdfAx = null; } } }
+            if (pdf) { o.pdf = true; try { o.pdfAx = await pdfAxes(pdf.doc, parseInt(pgIn.value) || 1); } catch (er) { o.pdfAx = null; }
+              Object.assign(o, { pdfBytes: pdf.doc._bytes, pdfFid: pdf.doc._fid, pdfName: pdf.doc._name, pdfPage: parseInt(pgIn.value) || 1 }); } }
           $("#modal").classList.remove("show");
           try {
             await withBusy(kind === "blank" ? "도면 만드는 중…" : "도면 올리는 중…", async () => {
@@ -390,7 +403,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           const inf = await pdfPageInfo(p.doc, n);
           const blob = await pdfRender(p.doc, n);
           let ax = null; try { ax = await pdfAxes(p.doc, n); } catch (er) { ax = null; }
-          const id = await addSheet(db, { name: p.n > 1 ? `${base}-${n}` : base, kind: "photo", file: blob, widthM: inf.wmm * scale / 1000, pdf: true, cat: "미정", pdfAx: ax });
+          const id = await addSheet(db, { name: p.n > 1 ? `${base}-${n}` : base, kind: "photo", file: blob, widthM: inf.wmm * scale / 1000, pdf: true, cat: "미정", pdfAx: ax,
+            pdfBytes: p.doc._bytes, pdfFid: p.doc._fid, pdfName: p.doc._name, pdfPage: n });
           if (first == null) first = id;
           if (!newProj && window.CO) CO.mark("sheet", id);
         }

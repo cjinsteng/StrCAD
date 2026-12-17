@@ -344,6 +344,9 @@ async function openBytes(bytes, name) {
   run("CREATE TABLE IF NOT EXISTS orig (uid TEXT PRIMARY KEY, path TEXT, dir TEXT, size INTEGER, sent INTEGER DEFAULT 0)");
   run("CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, updated TEXT, deleted INTEGER DEFAULT 0, data TEXT)");
   run("CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT, iw INTEGER, ih INTEGER, rect TEXT)");
+  run("CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB, fid TEXT)");      // PDF 도면 원본 (확대할 때 선명하게)
+  run("CREATE TABLE IF NOT EXISTS pdf_src (fid TEXT PRIMARY KEY, name TEXT, data BLOB)");
+  try { run("ALTER TABLE sheet_pdf ADD COLUMN fid TEXT"); } catch (e) { /* 이미 있음 */ }
   S.photoURL.forEach((u) => URL.revokeObjectURL(u)); S.photoURL.clear();
   $("#proj").textContent = meta.project || "(프로젝트)";
   $("#welcome").classList.remove("show");
@@ -366,7 +369,7 @@ function loadSheetImage(sh) {
   const rect = r.rect ? JSON.parse(r.rect) : [sh.origin.ox, sh.origin.oy, sh.origin.ox + sh.ext.w, sh.origin.oy + sh.ext.h];
   sh.imgRect = [rect[0] - sh.origin.ox, rect[1] - sh.origin.oy, rect[2] - sh.origin.ox, rect[3] - sh.origin.oy];
   sh.pdf = null; sh.pdfTile = null;
-  try { const pr = q("SELECT page, data FROM sheet_pdf WHERE sheet_id=?", [sh.id])[0]; if (pr && pr.data) sh.pdf = { page: (+pr.page || 0) + 1, data: pr.data }; } catch (e) { /* 예전 파일 */ }
+  sh.pdf = sheetPdf(sh.id);
   const url = URL.createObjectURL(new Blob([r.image], { type: r.mime || "image/jpeg" }));
   const im = new Image();
   im.onload = () => { if (S.sheet === sh) { sh.img = im; draw(); } };
@@ -384,7 +387,8 @@ function drawSheetImage(sh) {
   if (t && t.key === key) ctx.drawImage(t.c, t.vx0, t.vy0, t.w, t.h);          // PDF 에서 바로 그린 선명한 그림
   else ctx.drawImage(im, (vx0 - a[0]) * kx, (vy0 - a[1]) * ky, (vx1 - vx0) * kx, (vy1 - vy0) * ky, vx0, vy0, vx1 - vx0, vy1 - vy0);
   ctx.restore();
-  if (sh.pdf && kx < 0.9 && !(t && t.key === key)) pdfTileSoon(sh, key, a, b, [vx0, vy0, vx1, vy1]);   // 그림보다 크게 확대 → PDF 원본으로
+  const dprT = Math.min(window.devicePixelRatio || 1, 3);
+  if (sh.pdf && kx < dprT * 0.9 && !(t && t.key === key)) pdfTileSoon(sh, key, a, b, [vx0, vy0, vx1, vy1]);   // 그림 1px 이 화면 점 1개보다 크게 → PDF 원본으로 (휴대폰 고해상도 화면 고려)
 }
 // ---- (v2.73) PDF 도면: 확대하면 보이는 부분만 PDF 에서 화면 해상도로 다시 그림 (멈춘 뒤 잠깐)
 let pdfLibP = null, pdfTileT = null;
@@ -450,6 +454,15 @@ function pdfTileSoon(sh, key, a, b, vis) {
     } catch (e) { console.warn("PDF 선명하게 실패", e); sh.pdf = null; }
   }, 260);
 }
+// 도면의 PDF 원본 → { page(1부터), data } 또는 null — PC 에서 온 도면 = 그 한 쪽 PDF, 어플에서 넣은 도면 = PDF 파일(pdf_src) 의 그 쪽
+function sheetPdf(sheetId) {
+  try {
+    const pr = q("SELECT * FROM sheet_pdf WHERE sheet_id=?", [sheetId])[0]; if (!pr) return null;
+    let data = pr.data;
+    if (!data && pr.fid) { const r = q("SELECT data FROM pdf_src WHERE fid=?", [pr.fid])[0]; data = r && r.data; }
+    return data ? { page: (+pr.page || 0) + 1, data } : null;
+  } catch (e) { return null; }
+}
 // 다른 도면의 바탕 그림 · PDF (일람표 확인 창에서 그 일람표 도면을 띄울 때) → { img(Image), rect(도면 좌표), pdf } 또는 null
 const sheetBgCache = new Map();
 function sheetBg(sheetId) {
@@ -459,7 +472,7 @@ function sheetBg(sheetId) {
   const o = { rect: JSON.parse(r.rect), img: new Image(), ok: false, pdf: null };
   o.ready = new Promise((res) => { o.img.onload = () => { o.ok = true; res(o); }; o.img.onerror = () => res(o); });
   o.img.src = URL.createObjectURL(new Blob([r.image], { type: r.mime || "image/jpeg" }));
-  try { const pr = q("SELECT page, data FROM sheet_pdf WHERE sheet_id=?", [sheetId])[0]; if (pr && pr.data) o.pdf = { page: (+pr.page || 0) + 1, data: pr.data }; } catch (e) { /* 예전 파일 */ }
+  o.pdf = sheetPdf(sheetId);
   sheetBgCache.set(sheetId, o);
   return o;
 }

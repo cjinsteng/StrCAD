@@ -222,7 +222,7 @@
             if (tile && tile.key === key) g.drawImage(tile.c, 0, 0, W, H);
             else g.drawImage(im, (ix0 - ir[0]) * kx, (ir[3] - iy1) * ky, (ix1 - ix0) * kx, (iy1 - iy0) * ky, X(ix0), Y(iy1), (ix1 - ix0) * v.k, (iy1 - iy0) * v.k);
           }
-          if (bg.pdf && kx < v.k * 0.9 && !(tile && tile.key === key)) {
+          if (bg.pdf && kx < v.k * Math.min(dpr, 3) * 0.9 && !(tile && tile.key === key)) {
             clearTimeout(tileT);
             tileT = setTimeout(async () => {
               try { const cc = await pdfRegion(bg.pdf, [X(ir[0]), Y(ir[3])], [X(ir[2]), Y(ir[1])], [0, 0, W, H], Math.min(dpr, 3));
