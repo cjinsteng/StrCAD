@@ -172,6 +172,26 @@ def pdf_source(res):
 _PDF_LOCK = threading.Lock()
 
 
+def pdf_region(src, frac, size):
+    """PDF (경로, 쪽) 의 한 부분 → 그 크기 그림 (RGB). frac = (x0, y0, x1, y1) 쪽 전체에 대한 비율, 위가 0"""
+    import pypdfium2 as pdfium
+    sw, sh = size
+    with _PDF_LOCK:
+        d = pdfium.PdfDocument(src[0])
+        try:
+            pg = d[src[1]]
+            pw, ph = pg.get_size()
+            fx0, fy0, fx1, fy1 = frac
+            k = sw / max((fx1 - fx0) * pw, 1e-6)
+            im = pg.render(scale=k, crop=(fx0 * pw, (1 - fy1) * ph, (1 - fx1) * pw, fy0 * ph),
+                           fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
+        finally:
+            d.close()
+    if im.size != (sw, sh):
+        im = im.resize((sw, sh))
+    return im
+
+
 class BgImage:
     """캔버스에 배경 이미지 그리기 (보이는 부분만 잘라서 확대/축소, 결과 캐시)."""
 
@@ -251,21 +271,7 @@ class BgImage:
 
             def run():
                 try:
-                    import pypdfium2 as pdfium
-                    with _PDF_LOCK:
-                        d = pdfium.PdfDocument(src[0])
-                        try:
-                            pg = d[src[1]]
-                            pw, ph = pg.get_size()
-                            fx0, fy0, fx1, fy1 = box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih
-                            k = sw / max((fx1 - fx0) * pw, 1e-6)
-                            im = pg.render(scale=k, crop=(fx0 * pw, (1 - fy1) * ph, (1 - fx1) * pw, fy0 * ph),
-                                           fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
-                        finally:
-                            d.close()
-                    if im.size != (sw, sh):
-                        im = im.resize((sw, sh))
-                    box_["im"] = im
+                    box_["im"] = pdf_region(src, (box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih), (sw, sh))
                 except Exception:       # noqa: BLE001
                     box_["im"] = None
             th = threading.Thread(target=run, daemon=True)

@@ -282,7 +282,7 @@ class SchedBoxView(tk.Toplevel):
         self.cv.pack(fill="both", expand=True)
         ttk.Label(self, text="밀기 = 이동 · 휠 = 확대/축소 · 주황 = 인식한 부재 칸 · 빨강 = 휴대폰 현장 스케치",
                   foreground=TH.MUTED).pack(anchor="w", padx=8, pady=2)
-        self.img, self.rect, self.vec = None, None, None
+        self.img, self.rect, self.vec, self.pdf = None, None, None, None
         self._load()
         self.v = None
         self._tk = None
@@ -304,6 +304,8 @@ class SchedBoxView(tk.Toplevel):
                     from PIL import Image
                     self.img = Image.open(p).convert("L")
                     self.rect = tuple(res.bg_rect)
+                    from cad_analysis.survey import sheets as SH
+                    self.pdf = SH.pdf_source(res)               # PDF 일람표 = 확대하면 PDF 에서 선명하게
         except Exception:       # noqa: BLE001
             self.img = None
         if self.img is None and e.get("path") and os.path.exists(e["path"]):
@@ -374,6 +376,13 @@ class SchedBoxView(tk.Toplevel):
                 if ib[2] > ib[0] and ib[3] > ib[1]:
                     pad.paste(self.img.crop(ib), (ib[0] - box[0], ib[1] - box[1]))
                 bg = pad.resize((W, H), Image.LANCZOS if (box[2] - box[0]) > W else Image.BILINEAR)
+                if getattr(self, "pdf", None) and (box[2] - box[0]) * 1.1 < W and box[0] >= 0 and box[1] >= 0 \
+                        and box[2] <= iw and box[3] <= ih:                     # 그림보다 크게 확대 → PDF 그 부분만
+                    try:
+                        from cad_analysis.survey import sheets as SH
+                        bg = SH.pdf_region(self.pdf, (box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih), (W, H))
+                    except Exception:       # noqa: BLE001
+                        self.pdf = None
                 self._tk = ImageTk.PhotoImage(bg)
                 cv.create_image(0, 0, anchor="nw", image=self._tk)
         elif self.vec:

@@ -368,6 +368,8 @@ def _schedule_rows(project, sheet_ids, files=None):
                         r["dwg"] = dw
             if e.get("file"):
                 r["file"] = e["file"]
+            if e.get("aid") is not None and e.get("box"):      # (v2.74) 인식한 일람표 도면 — 휴대폰 '일람표확인' 에서 그 도면을 띄우고 이 칸으로 확대
+                r["aid"], r["abox"] = e["aid"], [round(v) for v in e["box"]]
             rows.append(r)
     seen = set()
     for aid in sheet_ids or []:

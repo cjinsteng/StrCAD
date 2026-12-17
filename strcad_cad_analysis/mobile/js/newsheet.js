@@ -152,8 +152,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   const PT_MM = 25.4 / 72;
   async function pdfOpen(file) {
     const lib = await pdfjs();
-    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: "vendor/pdfjs/cmaps/", cMapPacked: true,
-      standardFontDataUrl: "vendor/pdfjs/standard_fonts/" }).promise;
+    const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: new URL("vendor/pdfjs/cmaps/", location.href).href, cMapPacked: true,
+      standardFontDataUrl: new URL("vendor/pdfjs/standard_fonts/", location.href).href }).promise;
     return doc;
   }
   function paperName(w, h) {

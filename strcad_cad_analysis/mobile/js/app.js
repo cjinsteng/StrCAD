@@ -339,6 +339,7 @@ async function openBytes(bytes, name) {
   if (!meta.crack_kinds && lsJ("crack_kinds", null)) run("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", ["crack_kinds", (S.meta.crack_kinds = JSON.stringify(lsJ("crack_kinds", [])))]);
   refreshCrackBy();
   try { S.sched = JSON.parse(meta.schedule || "[]"); } catch (e) { S.sched = []; }      // PC 일람표 분석 · 단면 목록
+  if (typeof sheetBgCache !== "undefined") sheetBgCache.clear();
   S.sheets = sheetList();
   run("CREATE TABLE IF NOT EXISTS orig (uid TEXT PRIMARY KEY, path TEXT, dir TEXT, size INTEGER, sent INTEGER DEFAULT 0)");
   run("CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, updated TEXT, deleted INTEGER DEFAULT 0, data TEXT)");
@@ -397,26 +398,70 @@ function pdfLib() {
   });
   return pdfLibP;
 }
+// pdfo = { page(1부터), data(Uint8Array) } — 문서는 한 번만 열어 pdfo.doc 에 둠
+async function pdfDocOf(pdfo) {
+  if (!pdfo.doc) { const lib = await pdfLib(); pdfo.doc = await lib.getDocument({ data: pdfo.data.slice(), cMapUrl: new URL("vendor/pdfjs/cmaps/", location.href).href, cMapPacked: true,
+    standardFontDataUrl: new URL("vendor/pdfjs/standard_fonts/", location.href).href }).promise; }
+  return pdfo.doc;
+}
+// 그림 전체가 화면의 a(왼쪽 위)~b(오른쪽 아래)에 놓일 때, 화면 vis=[x0,y0,x1,y1] 부분만 PDF 에서 그림 → canvas (dpr 배)
+async function pdfRegion(pdfo, a, b, vis, dpr) {
+  const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), v1 = pg.getViewport({ scale: 1 });
+  const [vx0, vy0, vx1, vy1] = vis, k = (b[0] - a[0]) / v1.width * dpr;
+  const W = Math.round((vx1 - vx0) * dpr), H = Math.round((vy1 - vy0) * dpr);
+  if (W < 2 || H < 2 || W * H > 16e6) return null;
+  const vp = pg.getViewport({ scale: k, offsetX: -(vx0 - a[0]) * dpr, offsetY: -(vy0 - a[1]) * dpr });
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  await pg.render({ canvasContext: g, viewport: vp }).promise;
+  return c;
+}
+// PDF 글자 → 그림 범위 rect(도면 좌표 [x0,y0,x1,y1], 위가 y1) 기준 [[글자, x, y, 높이, 각도]] — 한 덩어리 'G1   G2' 는 칸마다 나눔
+async function pdfTexts(pdfo, rect) {
+  if (pdfo.texts) return pdfo.texts;
+  const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
+  const [x0, y0, x1, y1] = rect, kx = (x1 - x0) / vp.width, ky = (y1 - y0) / vp.height, out = [];
+  for (const it of tc.items) {
+    const str = it.str || ""; if (!str.trim()) continue;
+    const [a1, b1, c1, d1, e1, f1] = it.transform, h = Math.hypot(c1, d1) || Math.hypot(a1, b1);
+    const ang = Math.round(Math.atan2(b1, a1) * 180 / Math.PI);
+    const [px, py] = vp.convertToViewportPoint(e1, f1), w = it.width || str.length * h * 0.6;
+    const ca = Math.cos(ang * Math.PI / 180), sa = Math.sin(ang * Math.PI / 180);
+    const parts = str.split(/(\s{2,})/); let idx = 0;
+    for (const part of parts) {
+      const t = part.trim();
+      if (t) { const c0 = (idx + part.indexOf(t) + t.length / 2) / Math.max(1, str.length) * w;         // 글자 가운데 (글자 수 비례)
+        const qx = px + c0 * ca, qy = py - c0 * sa - h / 2 * ca;
+        out.push([t, x0 + qx * kx, y1 - qy * ky, h * ky, ang]); }
+      idx += part.length;
+    }
+  }
+  pdfo.texts = out;
+  return out;
+}
 function pdfTileSoon(sh, key, a, b, vis) {
   clearTimeout(pdfTileT);
   pdfTileT = setTimeout(async () => {
     if (S.sheet !== sh || !sh.pdf) return;
     try {
-      if (!sh.pdf.doc) { const lib = await pdfLib(); sh.pdf.doc = await lib.getDocument({ data: sh.pdf.data.slice(), cMapUrl: "vendor/pdfjs/cmaps/", cMapPacked: true,
-        standardFontDataUrl: "vendor/pdfjs/standard_fonts/" }).promise; }
-      const pg = await sh.pdf.doc.getPage(sh.pdf.page), v1 = pg.getViewport({ scale: 1 });
-      const dpr = Math.min(window.devicePixelRatio || 1, 3), [vx0, vy0, vx1, vy1] = vis;
-      const k = (b[0] - a[0]) / v1.width * dpr;                       // 화면 px / pt
-      const W = Math.round((vx1 - vx0) * dpr), H = Math.round((vy1 - vy0) * dpr);
-      if (W < 2 || H < 2 || W * H > 16e6) return;
-      const vp = pg.getViewport({ scale: k, offsetX: -(vx0 - a[0]) * dpr, offsetY: -(vy0 - a[1]) * dpr });
-      const c = document.createElement("canvas"); c.width = W; c.height = H;
-      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
-      await pg.render({ canvasContext: g, viewport: vp }).promise;
-      if (S.sheet !== sh) return;
-      sh.pdfTile = { key, c, vx0, vy0, w: vx1 - vx0, h: vy1 - vy0 }; draw();
+      const dpr = Math.min(window.devicePixelRatio || 1, 3), c = await pdfRegion(sh.pdf, a, b, vis, dpr);
+      if (!c || S.sheet !== sh) return;
+      sh.pdfTile = { key, c, vx0: vis[0], vy0: vis[1], w: vis[2] - vis[0], h: vis[3] - vis[1] }; draw();
     } catch (e) { console.warn("PDF 선명하게 실패", e); sh.pdf = null; }
   }, 260);
+}
+// 다른 도면의 바탕 그림 · PDF (일람표 확인 창에서 그 일람표 도면을 띄울 때) → { img(Image), rect(도면 좌표), pdf } 또는 null
+const sheetBgCache = new Map();
+function sheetBg(sheetId) {
+  if (sheetBgCache.has(sheetId)) return sheetBgCache.get(sheetId);
+  let r = null; try { r = q("SELECT image, mime, rect FROM sheet_ext WHERE sheet_id=?", [sheetId])[0]; } catch (e) { r = null; }
+  if (!r || !r.image || !r.rect) { sheetBgCache.set(sheetId, null); return null; }
+  const o = { rect: JSON.parse(r.rect), img: new Image(), ok: false, pdf: null };
+  o.ready = new Promise((res) => { o.img.onload = () => { o.ok = true; res(o); }; o.img.onerror = () => res(o); });
+  o.img.src = URL.createObjectURL(new Blob([r.image], { type: r.mime || "image/jpeg" }));
+  try { const pr = q("SELECT page, data FROM sheet_pdf WHERE sheet_id=?", [sheetId])[0]; if (pr && pr.data) o.pdf = { page: (+pr.page || 0) + 1, data: pr.data }; } catch (e) { /* 예전 파일 */ }
+  sheetBgCache.set(sheetId, o);
+  return o;
 }
 
 function loadSheet(i) {

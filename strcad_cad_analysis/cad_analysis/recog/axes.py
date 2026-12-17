@@ -1,7 +1,7 @@
 """중심선 축(그리드) 읽기 — 그리드 레이어의 긴 선 + 축 번호(버블 안 X1, Y1, A, 1 …)
 
 · 같은 방향·같은 위치(30mm 이내)의 끊긴 선(점선 조각)은 하나의 축으로 합침, 3m 미만은 버림
-· 축 끝 바깥쪽(버블 자리)의 짧은 글자를 축 이름으로. 이름이 없으면 방향별로 X1…/Y1… 자동
+· 축 끝 바깥쪽 버블(원) 안 글자를 축 이름으로 — (v2.74) 버블 없는 선 · 안쪽 보조선은 축 아님, 테두리 버블의 메인 축만 (_border_only)
 · 결과 형식 {name, p1, p2, ang, grp} — 휴대폰 현장조사 스케치 축과 같은 방식으로 쓰기 위함
 · snap_members: 축 근처(폭/2+100mm, 200~600mm)의 부재를 축선 위로 옮김 (중심선에 맞춰 깔끔하게)
 """
@@ -98,28 +98,31 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
             texts.append((t.x, t.y, s, max(t.height, 100.0), bub))
     out = []
     for L in lines:
-        name, best = "", 1e18
+        name, best, bpos = "", 1e18, None
         for t_end, sgn in ((L["t0"], -1), (L["t1"], 1)):
             ex = L["ux"] * t_end + L["nx"] * L["off"]
             ey = L["uy"] * t_end + L["ny"] * L["off"]
             for (tx, ty, s, h, bub) in texts:
                 along = (tx - ex) * L["ux"] * sgn + (ty - ey) * L["uy"] * sgn      # 끝에서 바깥쪽으로
                 across = abs((tx - ex) * L["nx"] + (ty - ey) * L["ny"])
-                if strict and bub:                       # 고른 선: 그 선의 연장선 위 버블 (멀어도 — 축선이 조각으로 끊겨 있음)
+                if not bub:                              # (v2.74) 축 이름 = 버블(원) 안 글자만 — 버블 없는 선은 축 아님
+                    continue
+                if strict:                               # 고른 선: 그 선의 연장선 위 버블 (멀어도 — 축선이 조각으로 끊겨 있음)
                     if along >= -max(2 * h, 600) and across <= max(1.0 * h, 700):
                         sc = across + abs(along) * 0.02 - 500
                         if sc < best:
-                            best, name = sc, s
+                            best, name, bpos = sc, s, (tx, ty)
                     continue
                 far = max(25 * h, 20000) if bub else max(8 * h, 4000)            # 버블은 치수선 너머 멀리 있기도 함
                 if -max(2 * h, 600) <= along <= far and across <= max(2 * h, 700):
                     sc = across + abs(along) * 0.3 - (500 if bub else 0)
                     if sc < best:
-                        best, name = sc, s
+                        best, name, bpos = sc, s, (tx, ty)
         p1 = (L["ux"] * L["t0"] + L["nx"] * L["off"], L["uy"] * L["t0"] + L["ny"] * L["off"])
         p2 = (L["ux"] * L["t1"] + L["nx"] * L["off"], L["uy"] * L["t1"] + L["ny"] * L["off"])
         out.append({"name": name, "p1": (round(p1[0], 1), round(p1[1], 1)), "p2": (round(p2[0], 1), round(p2[1], 1)),
-                    "ang": round(math.degrees(L["ang"]), 3), "off": L["off"], "_sc": best})
+                    "ang": round(math.degrees(L["ang"]), 3), "off": L["off"], "_sc": best, "_b": bpos, "_u": (L["ux"], L["uy"])})
+    out = _border_only(out, log)                     # (v2.74) 테두리 버블에 이어진 메인 축만 (안쪽 작은 선 · 버블 없는 선 버림)
     if not out:
         return []
     # 방향 묶음: 가장 긴 축과 나란한 것 = A, 나머지 = B
@@ -132,9 +135,7 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
         for a in out:                                # 같은 이름이 둘이면 이름 글자에 더 가까운 쪽만 그 이름
             if a["name"] and (a["name"] not in best_of or a["_sc"] < best_of[a["name"]]["_sc"]):
                 best_of[a["name"]] = a
-        for a in out:
-            if a["name"] and best_of.get(a["name"]) is not a:
-                a["name"] = ""
+        out = [a for a in out if not a["name"] or best_of.get(a["name"]) is a]     # 같은 이름 둘 = 한 축 (버블에 더 가까운 선만)
         used = {a["name"] for a in out if a["name"]}
         k = 0
         for a in sorted([a for a in out if not a["name"]], key=lambda a: (a["grp"], a["off"])):
@@ -146,6 +147,8 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
         for a in out:
             a.pop("off", None)
             a.pop("_sc", None)
+            a.pop("_b", None)
+            a.pop("_u", None)
         out.sort(key=lambda a: (a["grp"], _natkey(a["name"])))
         log(f"중심선 축 {len(out)}개 — 고른 선으로만 (" + ", ".join(a["name"] for a in out[:12]) + (" …" if len(out) > 12 else "") + ")")
         return out
@@ -172,6 +175,45 @@ def read_axes(dd, roles, log=print, min_len=3000.0, segs=None):
     out.sort(key=lambda a: (a["grp"], _natkey(a["name"])))
     log(f"중심선 축 {len(out)}개 (" + ", ".join(a["name"] for a in out[:12]) + (" …" if len(out) > 12 else "") + ")")
     return out
+
+
+def _border_only(out, log=print):
+    """(v2.74) 자동 축 읽기: 도면 테두리 쪽 버블에 이어진 메인 축만 — 버블 없는 선 · 안쪽 버블(보조 중심선)은 버림.
+    방향별로 버블 위치를 축 방향으로 재어, 가장 바깥 줄(양 끝 12% 안)에 있는 버블만 테두리 버블."""
+    named = [a for a in out if a["name"] and a.get("_b")]
+    best = {}                                         # 버블 하나 = 축 하나 (그 버블에 가장 잘 맞는 선만 — 다른 방향 선이 우연히 겹쳐도)
+    for a in named:
+        k = (round(a["_b"][0]), round(a["_b"][1]))
+        if k not in best or a["_sc"] < best[k]["_sc"]:
+            best[k] = a
+    named = [a for a in named if best[(round(a["_b"][0]), round(a["_b"][1]))] is a]
+    drop = len(out) - len(named)
+    keep = []
+    groups = []
+    for a in named:                                   # 방향 묶음 (5° 안)
+        for g in groups:
+            d = abs(g[0]["ang"] - a["ang"]) % 180
+            if min(d, 180 - d) < 5:
+                g.append(a)
+                break
+        else:
+            groups.append([a])
+    for g in groups:
+        ux, uy = g[0]["_u"]
+        pr = [a["_b"][0] * ux + a["_b"][1] * uy for a in g]
+        lo, hi = min(pr), max(pr)
+        span = hi - lo
+        for a, v in zip(g, pr):
+            if span < 1000 or v <= lo + 0.12 * span or v >= hi - 0.12 * span:
+                keep.append(a)
+            else:
+                drop += 1
+    for a in keep:
+        a.pop("_b", None)
+        a.pop("_u", None)
+    if drop:
+        log(f"축 읽기: 테두리 버블이 없는 선 {drop}개는 뺌 (버블 = 원 안 축 이름)")
+    return keep
 
 
 def _natkey(s):

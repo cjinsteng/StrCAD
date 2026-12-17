@@ -260,10 +260,16 @@
       el("div", { class: "rb-head" }, el("b", {}, "배근"), el("small", {}, `${e.code || e.name || ""} ${schedSize(e)}`)),
       ps.length ? el("div", { class: "rb-scroll" }, g) : el("div", { class: "small" }, "일람표 배근 없음"),
       el("small", { class: "rb-info" }, foot.join(" · ")),
-      el("div", { class: "nu-sched-btns" },
-        ps.length ? el("button", { class: "b gray", onclick: stop(() => showRebar(e)) }, "🔩 배근 그림") : "",
-        el("button", { class: "b gray", onclick: stop(() => showDwg(e, s)) }, "📄 일람표 도면"),
-        el("button", { class: "b gray", onclick: stop(() => copyAs(e)) }, "📋 부재 복사"))));
+      el("div", { class: "nu-sched-btns three" },              // (v2.74) 일람표확인 · 부재복사 · 지금부재로
+        el("button", { class: "b gray", onclick: stop(() => showDwg(e, s)) }, "📄 일람표확인"),
+        el("button", { class: "b gray", onclick: stop(() => copyAs(e)) }, "📋 부재복사"),
+        el("button", { class: "b ok", onclick: stop(() => nowMember(e)) }, "✎ 지금부재로"))));
+  }
+  // 지금부재로: 고르거나 고치는 검측 기록이 있으면 그 기록에 부재명·치수·설계값(배근) · 없으면 스케치 단면으로
+  function nowMember(e) {
+    const rec = S.edit || S.sel;
+    if (rec && (S.purposes[rec.purpose] || {}).size && window.SVW && SVW.applyBasic) { SVW.applyBasic(e); return; }
+    useSched(e);
   }
   function osRow(o) {
     const sk = o.sks[0], sel = window.SK && (SK.selected() === sk.uid || (SK.selSet && o.sks.every((x) => SK.selSet.has(x.uid))));
@@ -659,7 +665,7 @@
   }
   // ---- 일람표 도면 보기: 그 부재 칸 (PC 가 일람표 DXF 에서 잘라 넣은 선·글자)
   function showDwg(e, s) {
-    if (e && window.SVW && (e.dwgf != null || e.dwg)) { SVW.viewer(e); return; }     // 캡쳐본 보기 (인식 · 위치 맞추기 · 스케치) — schedview.js
+    if (e && window.SVW && (e.dwgf != null || e.dwg || e.aid != null)) { SVW.viewer(e); return; }     // 캡쳐본 보기 (인식 · 위치 맞추기 · 스케치) — schedview.js
     const d = e && e.dwg;
     sheet((b) => {
       b.append(el("h3", {}, `${(e && (e.code || e.name)) || s.code} · 일람표 도면${e && e.file ? " — " + e.file : ""}`));

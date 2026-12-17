@@ -123,11 +123,22 @@
   }
 
   // ------------------------------------------------------------------ 캡쳐본 보기
+  // (v2.74) 이 부재가 인식된 일람표 도면 (PC '일람표 인식' 으로 찾은 부재 = aid) — 그 도면 위에서 보고 · 스케치
+  function sheetOf(e) { if (e.aid == null) return null; return (S.sheets || []).find((s2) => +s2.analysis_id === +e.aid) || null; }
   function source(e) {                               // → {L, T, C, ox, oy, box} (그림 좌표 = 파일 기준 mm) · 없으면 null
+    let base = null;
     if (e.dwgf != null && e.box) {
       const F = dwgFiles()[e.dwgf];
-      if (F) return { L: F.l || [], T: F.t || [], C: F.c || [], ox: F.ox || 0, oy: F.oy || 0, box: e.box, whole: true, recog: e.loc === "recog" };
+      if (F) base = { L: F.l || [], T: F.t || [], C: F.c || [], ox: F.ox || 0, oy: F.oy || 0, box: e.box, whole: true, recog: e.loc === "recog" };
     }
+    const tg = sheetOf(e), bg = tg && typeof sheetBg === "function" ? sheetBg(tg.id) : null;
+    if (tg && (bg || base) && (e.abox || base)) {      // 일람표 도면 모드: 그림 좌표 = 도면 좌표 − (ox, oy)
+      const ox = base ? base.ox : 0, oy = base ? base.oy : 0;
+      const box = base ? base.box : [e.abox[0] - ox, e.abox[1] - oy, e.abox[2] - ox, e.abox[3] - oy];
+      return Object.assign(base || { L: [], T: [], C: [], whole: true }, { ox, oy, box, recog: true, sheet: tg, bg,
+        imgRect: bg ? [bg.rect[0] - ox, bg.rect[1] - oy, bg.rect[2] - ox, bg.rect[3] - oy] : null });
+    }
+    if (base) return base;
     const d = e.dwg;
     if (d) return { L: d.l || [], T: d.t || [], C: d.c || [], ox: 0, oy: 0, box: [0, 0, d.w, d.h], whole: false, old: true };
     return null;
@@ -169,6 +180,21 @@
       let fr = src ? frameOf(e, src) : null, v = null, mode = "", strokes = [], cur = null, recog = null, editRecog = false;
       const old = sketches()[keyOf(e)];
       if (old && src) strokes = (old.s || []).map((s) => ({ c: s.c || "#ef4444", p: (s.p || []).map((val, i) => val - (src.old || old.rel ? 0 : (i % 2 ? src.oy : src.ox))) }));
+      // 일람표 도면 모드: 스케치는 그 도면(sketches 표)에 — 이 부재 것(schedKey)은 고칠 수 있게, 다른 스케치는 바탕으로
+      let shSk = [];
+      if (src && src.sheet) {
+        const mine = [];
+        try {
+          for (const r of q("SELECT data FROM sketches WHERE sheet_id=? AND deleted=0", [src.sheet.id])) {
+            const d = JSON.parse(r.data), p = (d.pts || []).map((val, i) => val - (i % 2 ? src.oy : src.ox));
+            if (d.schedKey === keyOf(e)) mine.push({ c: d.color || "#ef4444", p, uid: d.uid }); else shSk.push({ c: d.color || "#64748b", p, closed: !!d.fill });
+          }
+        } catch (er) { /* ignore */ }
+        if (mine.length) strokes = mine;
+      }
+      const bg = src && src.bg, ir = src && src.imgRect;
+      let tile = null, tileT = null;
+      if (bg && !bg.ok && bg.ready) bg.ready.then(() => paint());
       // 창 크기: 아래 손잡이로 키우기 · ⤢ = 화면 가득 — 기기마다 화면이 달라 다음 부재를 열어도 그대로 (localStorage sv_size)
       const size = () => { const W = wrap.clientWidth || 340, ss = svSize();
         const H = ss.h ? Math.round(Math.max(160, Math.min(window.innerHeight * 0.9, ss.h)))
@@ -185,8 +211,30 @@
         if (!v) fit();
         const { W, H } = v, dpr = window.devicePixelRatio || 1;
         c.width = W * dpr; c.height = H * dpr; c.style.width = W + "px"; c.style.height = H + "px";
-        const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+        const raster = !!(bg && !src.L.length);         // PDF·그림 일람표 도면 = 흰 바탕 + 도면 그림 (확대하면 PDF 에서 선명하게)
+        const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = raster ? "#fff" : "#000"; g.fillRect(0, 0, W, H);
         const [x0, y0, x1, y1] = vis(), X = (x) => (x - v.cx) * v.k + W / 2, Y = (y) => H / 2 - (y - v.cy) * v.k, L = src.L;
+        if (raster && bg.ok && ir) {
+          const im = bg.img, iw = im.naturalWidth, ih = im.naturalHeight, kx = iw / (ir[2] - ir[0]), ky = ih / (ir[3] - ir[1]);
+          const ix0 = Math.max(x0, ir[0]), ix1 = Math.min(x1, ir[2]), iy0 = Math.max(y0, ir[1]), iy1 = Math.min(y1, ir[3]);
+          const key = [v.cx, v.cy, v.k, W, H].map((z) => Math.round(z * 1000)).join(",");
+          if (ix1 > ix0 && iy1 > iy0) {
+            if (tile && tile.key === key) g.drawImage(tile.c, 0, 0, W, H);
+            else g.drawImage(im, (ix0 - ir[0]) * kx, (ir[3] - iy1) * ky, (ix1 - ix0) * kx, (iy1 - iy0) * ky, X(ix0), Y(iy1), (ix1 - ix0) * v.k, (iy1 - iy0) * v.k);
+          }
+          if (bg.pdf && kx < v.k * 0.9 && !(tile && tile.key === key)) {
+            clearTimeout(tileT);
+            tileT = setTimeout(async () => {
+              try { const cc = await pdfRegion(bg.pdf, [X(ir[0]), Y(ir[3])], [X(ir[2]), Y(ir[1])], [0, 0, W, H], Math.min(dpr, 3));
+                if (cc) { tile = { key, c: cc }; paint(); } } catch (er) { console.warn("일람표 PDF", er); }
+            }, 220);
+          }
+        }
+        if (shSk.length) {                             // 그 도면의 다른 스케치 (바탕)
+          g.lineWidth = 1.6; g.lineCap = "round"; g.lineJoin = "round";
+          for (const s2 of shSk) { if (s2.p.length < 4) continue; g.strokeStyle = s2.c; g.beginPath(); g.moveTo(X(s2.p[0]), Y(s2.p[1]));
+            for (let i = 2; i + 1 < s2.p.length; i += 2) g.lineTo(X(s2.p[i]), Y(s2.p[i + 1])); if (s2.closed) g.closePath(); g.stroke(); }
+        }
         g.strokeStyle = "#cbd5e1"; g.lineWidth = 0.8; g.beginPath();
         for (let i = 0; i + 3 < L.length; i += 4) {
           const a = L[i], bb = L[i + 1], cc = L[i + 2], d = L[i + 3];
@@ -197,7 +245,7 @@
         g.strokeStyle = "#f87171"; g.lineWidth = 1;
         for (const [x, y, r] of src.C) { if (x < x0 || x > x1 || y < y0 || y > y1) continue; g.beginPath(); g.arc(X(x), Y(y), Math.max(1.2, r * v.k), 0, 7); g.stroke(); }
         g.fillStyle = "#86efac";
-        for (const [t, x, y, hh, rot, al] of src.T) {
+        for (const [t, x, y, hh, rot, al] of raster ? [] : src.T) {
           if (x < x0 - hh * 8 || x > x1 + hh * 2 || y < y0 - hh || y > y1 + hh) continue;
           const fs = hh * v.k; if (fs < 4) continue;
           g.save(); g.translate(X(x), Y(y)); if (rot) g.rotate(-rot * Math.PI / 180);
@@ -257,7 +305,8 @@
           extra.append(el("button", { class: "b gray", onclick: () => { v.k *= 1.3; paint(); } }, "＋"), el("button", { class: "b gray", onclick: () => { v.k /= 1.3; paint(); } }, "－"),
             el("button", { class: "b gray", onclick: () => setMode("move") }, "취소"),
             ebox ? el("button", { class: "b gray", onclick: () => { saveBox(e, src, null); ebox = null; toast("처음 인식 영역으로 되돌렸습니다"); setMode("move"); zoomBox(); paint(); } }, "처음 영역") : ""); }
-        else if (m === "sketch") { hint.textContent = "그림 위에 손가락으로 그리세요 (빨강) — [저장] = 현장 스케치로 저장 (PC 일람표 목록에 ● 표시)";
+        else if (m === "sketch") { hint.textContent = src && src.sheet ? `그림 위에 손가락으로 그리세요 (빨강) — [저장] = 일람표 도면 '${src.sheet.name}' 에 스케치로 저장 (그 도면을 열어도 보임)`
+          : "그림 위에 손가락으로 그리세요 (빨강) — [저장] = 현장 스케치로 저장 (PC 일람표 목록에 ● 표시)";
           extra.append(el("button", { class: "b gray", onclick: () => { strokes.pop(); paint(); } }, "↶ 되돌리기"),
             el("button", { class: "b gray", onclick: () => { if (strokes.length && confirm("스케치를 모두 지울까요?")) { strokes = []; paint(); } } }, "🗑 모두 지우기")); }
         else hint.textContent = (old || strokes.length ? `현장 스케치 있음${old && old.by ? " · " + old.by : ""}${old && old.t ? " · " + String(old.t).slice(0, 10) : ""} · ` : "")
@@ -285,17 +334,24 @@
         if (!src) { toast("캡쳐본이 없습니다"); return; }
         if (mode !== "sketch") { setMode("sketch"); return; }
         const K = sketches(), key = keyOf(e);
+        if (src.sheet) saveSheetSketch(e, src, strokes);   // 일람표 도면에 스케치 (나중에 그 도면을 봐도 그려져 있게)
         if (!strokes.length) { if (K[key]) { delete K[key]; setMetaObj("sched_sketch", K); toast("스케치를 지웠습니다"); } setMode(""); return; }
         const r = vis(), off = (val, i) => Math.round((val + (src.old ? 0 : (i % 2 ? src.oy : src.ox))) * 10) / 10;
         K[key] = { s: strokes.map((s) => ({ c: s.c, p: s.p.map(off) })), f: [r[0], r[1], r[2], r[3]].map(off), rel: src.old ? 1 : 0,
           by: typeof inspector === "function" ? inspector() : "", t: new Date().toISOString(), code: e.code || e.name, story: e.story || "" };
-        setMetaObj("sched_sketch", K); setMode(""); toast("현장 스케치를 저장했습니다 — PC 로 들여오면 일람표 목록 이름 옆에 ● 빨간 점", 3000);
+        if (src.sheet) K[key].sheet = src.sheet.name;
+        setMetaObj("sched_sketch", K); setMode("");
+        toast(src.sheet ? `스케치를 일람표 도면 '${src.sheet.name}' 에 저장했습니다 — 그 도면을 열어도 보입니다` : "현장 스케치를 저장했습니다 — PC 로 들여오면 일람표 목록 이름 옆에 ● 빨간 점", 3000);
         if (window.renderList) try { renderList(); } catch (er) { /* ignore */ }
       };
       bClose.onclick = () => close();
-      bRec.onclick = () => {
+      bRec.onclick = async () => {
         if (recog) { recog = null; editRecog = false; bRec.textContent = "▾ 인식"; recBox.innerHTML = ""; return; }
-        recog = recognize(e, src, ebox || fr); bRec.textContent = "▴ 인식"; paintRec();
+        if (src && bg && bg.pdf && !src.L.length && !src.T.length) {          // PDF 일람표 = PDF 글자로
+          bRec.textContent = "⏳ 읽는 중";
+          try { src.T = (await pdfTexts(bg.pdf, bg.rect)).map(([t, x, y, h, a]) => [t, x - src.ox, y - src.oy, h, a, "c"]); } catch (er) { src.T = []; }
+        }
+        recog = recognize(e, src, ebox || (mode ? fr : vis())); bRec.textContent = "▴ 인식"; paintRec();
       };
       const paintRec = () => {
         recBox.innerHTML = ""; if (!recog) return;
@@ -306,6 +362,8 @@
           const cv = el("canvas", { width: "170", height: "190" });
           const lines = col ? [["주근", "main"], ["대근", "hoop"]] : wall ? [["수직근", "vert"], ["수평근", "horz"]] : [["상부", "top"], ["하부", "bot"], ["늑근", "stir"]];
           const cell = el("div", { class: "rp-cell" }, el("b", {}, PN[p.pos] || p.pos || "단면"), cv);
+          const pb = p.b || recog.b, ph = p.h || recog.h;
+          if (pb || ph) cell.append(el("div", { class: "rp-l" }, el("span", {}, "B×H"), " ", `${pb ? Math.round(pb) : "?"}×${ph ? Math.round(ph) : "?"}`));
           for (const [t, k] of lines) cell.append(el("div", { class: "rp-l" }, el("span", {}, t), " ", p[k] || "-"));
           grid.append(cell);
           if (window.TR && TR.drawSec) requestAnimationFrame(() => TR.drawSec(cv, recog, p));
@@ -336,11 +394,32 @@
         setSvSize(ss); resize(); });
       const gUp = () => { grip._s = null; }; grip.addEventListener("pointerup", gUp); grip.addEventListener("pointercancel", gUp);
       if (svSize().full) b.classList.add("sv-full");
-      b.append(el("h3", { class: "sv-h" }, title, el("small", {}, sizeOf(e) + (e.file ? " · " + e.file : "")), src ? bFull : ""), wrap, src ? grip : "", hint,
+      b.append(el("h3", { class: "sv-h" }, title, el("small", {}, sizeOf(e) + (src && src.sheet ? " · 📄 " + src.sheet.name : e.file ? " · " + e.file : "")), src ? bFull : ""), wrap, src ? grip : "", hint,
         el("div", { class: "sv-btns" }, bRec, bMove, bSk, bClose), extra, recBox);
       setMode("");
       requestAnimationFrame(() => { if (src) { fit(); paint(); } });
     });
+  }
+
+  // 일람표 확인 창 스케치 → 그 일람표 도면의 스케치(sketches 표, 자유선) — 이 부재 것(schedKey)만 바꿔 씀
+  function saveSheetSketch(e, src, strokes) {
+    const key = keyOf(e), sid = src.sheet.id, now = typeof nowIso === "function" ? nowIso() : new Date().toISOString();
+    try {
+      for (const r of q("SELECT uid, data FROM sketches WHERE sheet_id=? AND deleted=0", [sid])) {
+        let d = null; try { d = JSON.parse(r.data); } catch (er) { d = null; }
+        if (d && d.schedKey === key) { run("UPDATE sketches SET deleted=1, updated=? WHERE uid=?", [now, r.uid]); if (window.CO) CO.mark("sk", r.uid); }
+      }
+      for (const st2 of strokes) {
+        if (!st2.p || st2.p.length < 4) continue;
+        const u = uid(), d = { uid: u, kind: "free", color: st2.c || "#ef4444", pts: st2.p.map((val, i) => Math.round(val + (i % 2 ? src.oy : src.ox))),
+          schedKey: key, inspector: typeof inspector === "function" ? inspector() : "", date: typeof today === "function" ? today() : "", updated: now };
+        run("INSERT OR REPLACE INTO sketches (uid, sheet_id, updated, deleted, data) VALUES (?,?,?,?,?)", [u, sid, now, 0, JSON.stringify(d)]);
+        if (window.CO) CO.mark("sk", u);
+        st2.uid = u;
+      }
+      if (typeof persistSoon === "function") persistSoon();
+      if (S.sheet && S.sheet.id === sid && window.SK) { SK.load(); if (typeof draw === "function") draw(); }
+    } catch (er) { console.warn("일람표 스케치 저장", er); }
   }
 
   // ------------------------------------------------------------------ 인식: 보이는 범위의 글자 → 배근
@@ -361,17 +440,35 @@
     const out = { kind, b: e.b, h: e.h, pos: [], from: "" };
     if (src && fr) {
       const [x0, y0, x1, y1] = fr, its = [];
-      for (const [t, x, y, hh] of src.T) if (x >= x0 && x <= x1 && y >= y0 && y <= y1) its.push({ s: String(t).toUpperCase(), x, y, hh });
-      const heads = [], bars = [], stirs = [], sizes = [], tops = [], bots = [];
+      const ROWLAB = /^(TOP|상부|상단|BOT|BOTTOM|하부|하단|1단|2단|1ST|2ND)/;
+      for (const [t, x, y, hh, rot] of src.T) {
+        if (y < y0 || y > y1) continue;
+        const inX = x >= x0 && x <= x1, s1 = String(t).toUpperCase();
+        // 상부근 · 하부근 · 1단 · 2단 줄 머리는 표 왼쪽 끝에 있어 보이는 범위 밖이어도 같은 높이면 씀
+        if (inX || ROWLAB.test(s1.replace(/\s/g, ""))) its.push({ s: s1, x, y, hh, rot: +rot || 0, out: !inX });
+      }
+      const heads = [], bars = [], stirs = [], sizes = [], tops = [], bots = [], lvls = [], nums = [];
       for (const t of its) {
-        const s = t.s.replace(/\s+/g, " ").trim(), pn = posName(s);
-        if (pn && s.length <= 12) { heads.push({ x: t.x, y: t.y, pos: pn }); continue; }
-        if (/^(TOP|상부|상부근|상단|상단근|T)$/.test(s.replace(/\s/g, ""))) { tops.push(t.y); continue; }
-        if (/^(BOT|BOTTOM|하부|하부근|하단|하단근|B)$/.test(s.replace(/\s/g, ""))) { bots.push(t.y); continue; }
+        const s = t.s.replace(/\s+/g, " ").trim(), s0 = s.replace(/\s/g, ""), pn = posName(s);
+        if (pn && s.length <= 12) { if (!t.out) heads.push({ x: t.x, y: t.y, pos: pn }); continue; }
+        // 상부/하부 줄 머리 (1단 · 2단 이 붙어 있거나 따로 있음: '상부근 1단' · 'TOP(2단)' · '2단')
+        const lv = /2단|2ND|\(2\)|②/.test(s0) ? 2 : /1단|1ST|\(1\)|①/.test(s0) ? 1 : 0;
+        if (s0.length <= 10 && /^(TOP|상부|상단|T(?=\d|\(|$))/.test(s0) && !/\d-/.test(s0)) { tops.push({ y: t.y, x: t.x, lv }); continue; }
+        if (s0.length <= 10 && /^(BOT|BOTTOM|하부|하단|B(?=\d|\(|$))/.test(s0) && !/\d-/.test(s0)) { bots.push({ y: t.y, x: t.x, lv }); continue; }
+        if (/^(1단|2단|1ST|2ND)$/.test(s0)) { lvls.push({ y: t.y, x: t.x, lv }); continue; }
+        if (t.out) continue;                               // 보이는 범위 밖은 줄 머리만
         const sm = STIR_RE.exec(s); if (sm) { stirs.push({ x: t.x, y: t.y, v: sm[1].replace(/\s/g, "") }); continue; }
         const bm = BAR_RE.exec(s); if (bm) { bars.push({ x: t.x, y: t.y, v: (bm[1] + "-" + bm[2] + (bm[3] || "")).replace(/\s/g, "") }); continue; }
-        const zm = SIZE_RE.exec(s); if (zm) sizes.push({ x: t.x, y: t.y, b: +zm[1], h: +zm[2] });
+        const zm = SIZE_RE.exec(s); if (zm) { sizes.push({ x: t.x, y: t.y, b: +zm[1], h: +zm[2] }); continue; }
+        const nm = /^(\d{3,4})$/.exec(s0);                 // 치수 글자 (폭 = 가로 글자, 높이 = 세로 글자)
+        if (nm && +nm[1] >= 150 && +nm[1] <= 3000) nums.push({ x: t.x, y: t.y, v: +nm[1], vert: Math.abs(Math.abs(t.rot % 180) - 90) < 20 });
       }
+      // 줄(상부1단·상부2단·하부1단·하부2단): 따로 쓴 '1단/2단' 은 가장 가까운 상부/하부 머리에 붙임
+      const rows = [];
+      const grpOf = (l) => [...tops.map((t) => ["top", t]), ...bots.map((t) => ["bot", t])].reduce((a, c3) => (!a || Math.abs(c3[1].y - l.y) < Math.abs(a[1].y - l.y) ? c3 : a), null);
+      const used = new Set();
+      for (const l of lvls) { const gq = grpOf(l); if (gq) { rows.push({ k: gq[0], lv: l.lv, y: l.y }); used.add(gq[1]); } }
+      for (const [k, arr] of [["top", tops], ["bot", bots]]) for (const t of arr) if (!used.has(t)) rows.push({ k, lv: t.lv || 1, y: t.y });
       if (bars.length || stirs.length) {
         let cols = [];
         const hs = heads.sort((a, b) => a.x - b.x).filter((h, i, a) => !i || Math.abs(h.x - a[i - 1].x) > (x1 - x0) * 0.08 || h.pos !== a[i - 1].pos);
@@ -381,7 +478,16 @@
         for (const t of bars) near(t.x).bars.push(t);
         for (const t of stirs) near(t.x).stirs.push(t);
         for (const t of sizes) { const c2 = near(t.x); if (!c2.size) c2.size = t; }
-        const topY = tops.length ? tops.reduce((a, v) => a + v, 0) / tops.length : null, botY = bots.length ? bots.reduce((a, v) => a + v, 0) / bots.length : null;
+        for (const t of nums) { const c2 = near(t.x); (c2.nums || (c2.nums = [])).push(t); }
+        // 단면마다 폭·높이: 'B×H' 글자가 없으면 치수 글자 — 세로 글자 = 높이, 가로 글자 = 폭 (둘 다 가로면 큰 값 = 높이)
+        for (const c2 of cols) {
+          if (c2.size || !(c2.nums || []).length) continue;
+          const V = c2.nums.filter((n) => n.vert), Hn = c2.nums.filter((n) => !n.vert).sort((a, b) => Math.abs(a.x - c2.x) - Math.abs(b.x - c2.x));
+          let bw = Hn[0] ? Hn[0].v : null, hh = V[0] ? V[0].v : null;
+          if (hh == null && Hn.length > 1) { const vs = [...new Set(Hn.map((n) => n.v))].sort((a, b) => a - b); if (vs.length > 1) { bw = vs[0]; hh = vs[vs.length - 1]; } }
+          if (bw || hh) c2.size = { b: bw || null, h: hh || (col ? bw : null) };
+        }
+        const topY = tops.length ? tops.reduce((a, v) => a + v.y, 0) / tops.length : null, botY = bots.length ? bots.reduce((a, v) => a + v.y, 0) / bots.length : null;
         for (const c2 of cols) {
           const p = { pos: c2.pos };
           if (c2.size) { p.b = c2.size.b; p.h = c2.size.h; }
@@ -389,13 +495,21 @@
           if (col) { if (bs[0]) p.main = bs[0].v; if (c2.stirs[0]) p.hoop = c2.stirs[0].v; }
           else if (kind === "wall") { if (bs[0]) p.vert = bs[0].v; if (bs[1]) p.horz = bs[1].v; if (c2.stirs[0] && !p.horz) p.horz = c2.stirs[0].v; }
           else {
-            if (topY != null && botY != null) { for (const t of bs) { if (Math.abs(t.y - topY) <= Math.abs(t.y - botY)) { if (!p.top) p.top = t.v; } else if (!p.bot) p.bot = t.v; } }
+            if (rows.some((r) => r.lv === 2)) {         // 1단 · 2단 줄이 있는 일람표 → 상부 '4/2-HD22' 처럼
+              const got = {};
+              for (const t of bs) { const r = rows.reduce((a, r2) => (!a || Math.abs(r2.y - t.y) < Math.abs(a.y - t.y) ? r2 : a), null);
+                const k2 = r.k + r.lv; if (!got[k2]) got[k2] = t.v; }
+              p.top = comb(got.top1, got.top2) || undefined; p.bot = comb(got.bot1, got.bot2) || undefined;
+              if (!p.top) delete p.top; if (!p.bot) delete p.bot;
+            } else if (topY != null && botY != null) { for (const t of bs) { if (Math.abs(t.y - topY) <= Math.abs(t.y - botY)) { if (!p.top) p.top = t.v; } else if (!p.bot) p.bot = t.v; } }
             else { if (bs[0]) p.top = bs[0].v; if (bs.length > 1) p.bot = bs[bs.length - 1].v; }
             if (c2.stirs[0]) p.stir = c2.stirs[0].v;
           }
           if (Object.keys(p).length > 1) out.pos.push(p);
         }
         if (!out.b && sizes[0]) { out.b = sizes[0].b; out.h = sizes[0].h; }
+        const sz = out.pos.find((p) => p.b || p.h);      // 치수 글자로 읽은 폭·높이
+        if (sz) { if (sz.b) out.b = sz.b; if (sz.h) out.h = sz.h; out.sizeFrom = "text"; }
         if (out.pos.length) { out.from = "text"; return out; }
       }
     }

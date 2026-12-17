@@ -144,6 +144,7 @@ body.viewonly #btnEditMode { background: #24345A; color: #C4CCDD; border: 1px so
 .rb-tbl .v.diff { background: #FDECEC; border-color: #F3B4AE; }
 .rb-warn { border-radius: 999px; padding: 2px 8px; }
 .nu-sched-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.nu-sched-btns.three button { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 #lt-b tr.nu-sched-row td { background: var(--sel-bg); }
 
 /* ---- 대화상자 · 메뉴 */
