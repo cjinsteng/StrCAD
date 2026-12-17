@@ -135,6 +135,17 @@ def find_names(texts, rect=None):
     return list(best.values())
 
 
+def pdf_texts_world(path, page, bg_rect):
+    """PDF 낱말 → 도면 좌표 [(글자, x, y, 높이)] (넣을 때 그린 그림 범위 bg_rect 에 맞춤)"""
+    from cad_analysis.recog import pdf_plan as PD
+    ws, size = PD.pdf_words(path, page)
+    if not ws or not size:
+        return []
+    x0, y0, x1, y1 = bg_rect
+    kx, ky = (x1 - x0) / max(size[0], 1e-9), (y1 - y0) / max(size[1], 1e-9)
+    return [(t, x0 + cx * kx, y0 + cy * ky, h * ky) for t, cx, cy, h in ws]
+
+
 def recognize(info, aids, log=print):
     """일람표 도면들에서 부재 이름(부호)만 읽기 → info['schedule'] 에 위치 붙이기 (info 를 고침). → 보고 dict
     배근은 읽지 않음 (Auto Table 에서) — 이름 주변 칸을 보여 주면 PC 팝업·휴대폰 캡쳐본에서 바로 확인"""
@@ -147,14 +158,27 @@ def recognize(info, aids, log=print):
             continue
         path, rect = getattr(res, "source_file", "") or "", getattr(res, "region", None)
         label = names.get(aid) or nm
-        if not path.lower().endswith(".dxf") or not os.path.exists(path) or not rect:
-            skipped.append(f"{label} (원본 DXF·영역 없음)")
+        pdf = None
+        if not path.lower().endswith(".dxf"):
+            from cad_analysis.survey import sheets as SH
+            pdf = SH.pdf_source(res)
+        if pdf and getattr(res, "bg_rect", None):           # PDF 일람표 = PDF 글자(낱말) 위치 → 도면 좌표
+            texts = pdf_texts_world(pdf[0], pdf[1], tuple(res.bg_rect))
+            if not texts:
+                skipped.append(f"{label} (PDF 에 글자 없음 — 스캔 PDF)")
+                continue
+            hs = find_names(texts, tuple(rect) if rect else None)
+            path = pdf[0] if not (path and os.path.exists(path)) else path
+        elif not path.lower().endswith(".dxf") or not os.path.exists(path) or not rect:
+            skipped.append(f"{label} (원본 DXF·PDF·영역 없음)")
             continue
-        key = os.path.abspath(path)
-        if key not in tcache:
-            from cad_analysis.recog.dxf_loader import read_doc
-            tcache[key] = SL._texts(read_doc(path).modelspace())
-        hs = find_names(tcache[key], tuple(rect))
+        else:
+            key = os.path.abspath(path)
+            if key not in tcache:
+                from cad_analysis.recog.dxf_loader import read_doc
+                tcache[key] = SL._texts(read_doc(path).modelspace())
+            hs = find_names(tcache[key], tuple(rect))
+        rect = rect or tuple(res.bg_rect)
         n_sheet += 1
         for h in hs:
             found.append({"code": h["tok"], "name": h["name"], "story": h["st"], "kind": h["kind"], "file": os.path.basename(path),
@@ -345,9 +369,11 @@ class SchedBoxView(tk.Toplevel):
             py = lambda y: (ry1 - y) / (ry1 - ry0) * ih          # noqa: E731
             box = (int(px(x0)), int(py(y1)), int(px(x1)) + 1, int(py(y0)) + 1)
             if box[2] - box[0] > 1 and box[3] - box[1] > 1:
-                cr = self.img.crop(box).resize((W, H), Image.LANCZOS if (box[2] - box[0]) > W else Image.BILINEAR)
-                bg = Image.new("L", cr.size, 255)
-                bg.paste(cr)
+                ib = (max(0, box[0]), max(0, box[1]), min(iw, box[2]), min(ih, box[3]))      # 그림 밖 = 흰색 (검은 띠 없이)
+                pad = Image.new("L", (box[2] - box[0], box[3] - box[1]), 255)
+                if ib[2] > ib[0] and ib[3] > ib[1]:
+                    pad.paste(self.img.crop(ib), (ib[0] - box[0], ib[1] - box[1]))
+                bg = pad.resize((W, H), Image.LANCZOS if (box[2] - box[0]) > W else Image.BILINEAR)
                 self._tk = ImageTk.PhotoImage(bg)
                 cv.create_image(0, 0, anchor="nw", image=self._tk)
         elif self.vec:

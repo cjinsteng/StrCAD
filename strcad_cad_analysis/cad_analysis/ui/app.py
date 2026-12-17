@@ -338,6 +338,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.show_sketch = tk.BooleanVar(value=True)
         self.show_photo = tk.BooleanVar(value=True)
         self._bgimg = SH.BgImage()
+        self._bgimg.on_ready = lambda: self.redraw()            # PDF 도면: 확대한 곳을 선명하게 다시 그린 뒤
         self._calib = None
         self.sv_tool = tk.StringVar(value="point")
         self.P = SV.purposes(self.cfg)
@@ -2149,7 +2150,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         bx, by = self.w2s(*SV.bubble(rec, byid))
         r = 11 if not hl else 13
         # leader from the bubble edge to the point (휴대폰에서 '화살표'를 고르면 끝이 화살표)
-        d = math.hypot(px - bx, py - by)
+        d = 0 if (g[0] == "area" and rec.get("mark") == "top") else math.hypot(px - bx, py - by)   # 하중조사(어플 v2.73): 번호는 영역 위, 지시선 없음
         if d > r:
             arr = {"arrow": "last", "arrowshape": (11, 13, 5)} if rec.get("mark") == "arrow" else {}
             cv.create_line(bx + (px - bx) * r / d, by + (py - by) * r / d, px, py, fill=col, width=2, tags=tag, **arr)
@@ -3899,6 +3900,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         folder = SV.photo_folder(self.cfg, self.project, self.db_name or "미저장")
         if not e:
             return SU.copy_photos(files, folder)
+        folder = SV.purpose_folder(folder, e.get("purpose"))          # 검측 용도별 폴더
         code = SV.purpose_code(e.get("purpose"), self.P)
         if e.get("label") and self.P.get(e.get("purpose"), {}).get("crack"):       # crack_CR1_01
             return SU.copy_photos(files, folder, namer=lambda f: "crack_" + SV.safe_part(e["label"]))

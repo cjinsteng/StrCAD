@@ -110,6 +110,57 @@ def pdf_texts(path, page, img_h_px, mm_px):
     return out
 
 
+def pdf_words(path, page=0):
+    """PDF 글자를 낱말 단위로 → ([(낱말, cx, cy, 글자높이)] pt · 아래가 0, (쪽 폭, 쪽 높이) pt).
+    한 줄로 읽힌 '2G1   2G2   2G3' 도 칸마다 따로 (일람표 부재 이름 찾기용). 회전된 쪽·글자 없는 PDF = ([], None)"""
+    try:
+        from pdfminer.high_level import extract_pages
+        from pdfminer.layout import LTChar, LAParams
+    except ImportError:
+        return [], None
+    out, size = [], None
+    try:
+        for lp in extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=False)):
+            if getattr(lp, "rotate", 0) % 360:
+                return [], None
+            x0b, y0b, x1b, y1b = lp.bbox
+            size = (x1b - x0b, y1b - y0b)
+
+            def flush(cs):
+                t = "".join(c.get_text() for c in cs).strip()
+                if t:
+                    x0 = min(c.x0 for c in cs)
+                    x1 = max(c.x1 for c in cs)
+                    y0 = min(c.y0 for c in cs)
+                    y1 = max(c.y1 for c in cs)
+                    out.append((t, (x0 + x1) / 2 - x0b, (y0 + y1) / 2 - y0b, y1 - y0))
+
+            def walk(o):
+                for c in getattr(o, "_objs", []):
+                    if type(c).__name__ == "LTTextLineHorizontal":
+                        cs, last = [], None
+                        for ch in c:
+                            if not isinstance(ch, LTChar) or not ch.get_text().strip():     # 공백 (LTAnno · 공백 글자)
+                                if cs and ch.get_text().strip() == "":
+                                    flush(cs)
+                                    cs, last = [], None
+                                continue
+                            h = max(ch.y1 - ch.y0, 0.5)
+                            if last is not None and ch.x0 - last.x1 > h * 0.8:
+                                flush(cs)
+                                cs = []
+                            cs.append(ch)
+                            last = ch
+                        if cs:
+                            flush(cs)
+                    elif hasattr(c, "_objs") and not isinstance(c, LTChar):
+                        walk(c)
+            walk(lp)
+    except Exception:          # noqa: BLE001
+        return [], None
+    return out, size
+
+
 def recognize_pdf(path, page=0, scale=100.0, use_ocr=True, log=print):
     """PDF 한 페이지 → (그림 BGR, AnalysisResult, mm/px(실제), texts)."""
     from cad_analysis.recog import photo_plan as PP

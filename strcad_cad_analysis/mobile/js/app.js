@@ -256,7 +256,10 @@ const PICK_DEFAULT = {
 const FIELD_LABEL = { carb_cover: "탄산화 — 피복 두께", carb_depth: "탄산화 — 중성화 깊이", mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검토자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
 const FIELD_UNIT = { size_b: "mm", size_h: "mm", length: "m", carb_cover: "mm", carb_depth: "mm" };
 // 고르기 창 첫 화면에 '어떤 조사인가요?' 큰 버튼으로 나오는 용도 (나머지는 '다음 ›')
-const MAIN_PURPOSES = ["전경사진", "부재검측", "균열검토", "하중조사"];
+const MAIN_PURPOSES = ["전경사진", "부재검측", "균열검토"];      // (v2.73) 하중조사는 위 '검측점 · 스케치 · 하중조사' 에서
+// 번호 묶음: 하중조사(영역) · 전경사진은 부재 조사와 따로 1번부터
+function noGroup(p) { const P = S.purposes[p] || {}; return P.area ? "load" : P.photoOnly ? "photo" : "main"; }
+function loadPurpose() { return Object.keys(S.purposes).find((k) => (S.purposes[k] || {}).area) || "하중조사"; }
 const BAR_PREFIX = ["D", "HD", "SHD", "UHD"];
 const BAR_DIA = [10, 13, 16, 19, 22, 25, 29, 32, 35];
 const BAR_COUNT = [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 20];
@@ -361,6 +364,8 @@ function loadSheetImage(sh) {
   if (!r.image) return;
   const rect = r.rect ? JSON.parse(r.rect) : [sh.origin.ox, sh.origin.oy, sh.origin.ox + sh.ext.w, sh.origin.oy + sh.ext.h];
   sh.imgRect = [rect[0] - sh.origin.ox, rect[1] - sh.origin.oy, rect[2] - sh.origin.ox, rect[3] - sh.origin.oy];
+  sh.pdf = null; sh.pdfTile = null;
+  try { const pr = q("SELECT page, data FROM sheet_pdf WHERE sheet_id=?", [sh.id])[0]; if (pr && pr.data) sh.pdf = { page: (+pr.page || 0) + 1, data: pr.data }; } catch (e) { /* 예전 파일 */ }
   const url = URL.createObjectURL(new Blob([r.image], { type: r.mime || "image/jpeg" }));
   const im = new Image();
   im.onload = () => { if (S.sheet === sh) { sh.img = im; draw(); } };
@@ -374,8 +379,44 @@ function drawSheetImage(sh) {
   const vx0 = Math.max(0, a[0]), vy0 = Math.max(0, a[1]), vx1 = Math.min(VW, b[0]), vy1 = Math.min(VH, b[1]);
   if (vx1 <= vx0 || vy1 <= vy0) return;
   ctx.save(); ctx.globalAlpha = 0.9;
-  ctx.drawImage(im, (vx0 - a[0]) * kx, (vy0 - a[1]) * ky, (vx1 - vx0) * kx, (vy1 - vy0) * ky, vx0, vy0, vx1 - vx0, vy1 - vy0);
+  const t = sh.pdfTile, key = [Math.round(a[0]), Math.round(a[1]), Math.round(b[0]), Math.round(b[1]), VW, VH].join(",");
+  if (t && t.key === key) ctx.drawImage(t.c, t.vx0, t.vy0, t.w, t.h);          // PDF 에서 바로 그린 선명한 그림
+  else ctx.drawImage(im, (vx0 - a[0]) * kx, (vy0 - a[1]) * ky, (vx1 - vx0) * kx, (vy1 - vy0) * ky, vx0, vy0, vx1 - vx0, vy1 - vy0);
   ctx.restore();
+  if (sh.pdf && kx < 0.9 && !(t && t.key === key)) pdfTileSoon(sh, key, a, b, [vx0, vy0, vx1, vy1]);   // 그림보다 크게 확대 → PDF 원본으로
+}
+// ---- (v2.73) PDF 도면: 확대하면 보이는 부분만 PDF 에서 화면 해상도로 다시 그림 (멈춘 뒤 잠깐)
+let pdfLibP = null, pdfTileT = null;
+function pdfLib() {
+  if (!pdfLibP) pdfLibP = new Promise((res, rej) => {
+    if (window.pdfjsLib) { res(window.pdfjsLib); return; }
+    const sc = document.createElement("script"); sc.src = "vendor/pdfjs/pdf.min.js";
+    sc.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js"; res(window.pdfjsLib); };
+    sc.onerror = () => { pdfLibP = null; rej(new Error("pdf.js")); };
+    document.head.append(sc);
+  });
+  return pdfLibP;
+}
+function pdfTileSoon(sh, key, a, b, vis) {
+  clearTimeout(pdfTileT);
+  pdfTileT = setTimeout(async () => {
+    if (S.sheet !== sh || !sh.pdf) return;
+    try {
+      if (!sh.pdf.doc) { const lib = await pdfLib(); sh.pdf.doc = await lib.getDocument({ data: sh.pdf.data.slice(), cMapUrl: "vendor/pdfjs/cmaps/", cMapPacked: true,
+        standardFontDataUrl: "vendor/pdfjs/standard_fonts/" }).promise; }
+      const pg = await sh.pdf.doc.getPage(sh.pdf.page), v1 = pg.getViewport({ scale: 1 });
+      const dpr = Math.min(window.devicePixelRatio || 1, 3), [vx0, vy0, vx1, vy1] = vis;
+      const k = (b[0] - a[0]) / v1.width * dpr;                       // 화면 px / pt
+      const W = Math.round((vx1 - vx0) * dpr), H = Math.round((vy1 - vy0) * dpr);
+      if (W < 2 || H < 2 || W * H > 16e6) return;
+      const vp = pg.getViewport({ scale: k, offsetX: -(vx0 - a[0]) * dpr, offsetY: -(vy0 - a[1]) * dpr });
+      const c = document.createElement("canvas"); c.width = W; c.height = H;
+      const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+      await pg.render({ canvasContext: g, viewport: vp }).promise;
+      if (S.sheet !== sh) return;
+      sh.pdfTile = { key, c, vx0, vy0, w: vx1 - vx0, h: vy1 - vy0 }; draw();
+    } catch (e) { console.warn("PDF 선명하게 실패", e); sh.pdf = null; }
+  }, 260);
 }
 
 function loadSheet(i) {
@@ -461,6 +502,8 @@ const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r,
 async function withBusy(text, fn, sub = "") { const b = busy(text, sub); await paint(); try { return await fn(b); } finally { b.close(); } }
 window.withBusy = withBusy; window.busy = busy; window.paint = paint;
 
+// 사진 저장 폴더: StrCAD › 사진 › 프로젝트 › 용도(균열검토 · 하중조사 …) ›
+function photoSub(rec) { const p = rec && rec.purpose ? safeName(rec.purpose) : ""; return p ? p + "/" : ""; }
 async function addPhotoFiles(files, rec) {
   const imgs = [...files].filter((f) => f.type.startsWith("image/"));
   if (!imgs.length) return [];
@@ -476,7 +519,7 @@ async function addPhotoFiles(files, rec) {
     let origOk = false;
     if (NATIVE) {
       try {
-        const rel = `StrCAD/사진/${safeName(S.meta.project)}/${nm}.${ext}`;
+        const rel = `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec)}${nm}.${ext}`;      // 검측 용도별 폴더
         const r = await saveToDevice(rel, new Uint8Array(await f.arrayBuffer()));
         run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [id, r.rel || rel, r.dir, f.size]);
         origOk = true;
@@ -663,9 +706,9 @@ function locate(x, y, only) {     // sheet-relative point → {m, t, dxy, p, sk}
 }
 function memberName(m) { if (!m) return ""; return m.n ? `${KIND_KO[m.k]} ${m.n}` : KIND_KO[m.k]; }
 function memberSize(m) { return m ? m.s : ""; }
-function nextNo() {
-  const own = window.CO && CO.active() ? S.recs.filter((r) => CO.mine(r)) : S.recs;
-  return own.reduce((a, r) => Math.max(a, +r.no || 0), 0) + 1;
+function nextNo(purpose) {
+  const own = window.CO && CO.active() ? S.recs.filter((r) => CO.mine(r)) : S.recs, g = noGroup(purpose || S.purpose);
+  return own.filter((r) => noGroup(r.purpose) === g).reduce((a, r) => Math.max(a, +r.no || 0), 0) + 1;
 }
 
 // ======================================================================= drawing
@@ -822,7 +865,7 @@ function drawRec(_r, rec, hl) {
     ctx.beginPath(); segTo(a, b); ctx.stroke(); ctx.lineCap = "butt"; px = (a[0] + b[0]) / 2; py = (a[1] + b[1]) / 2; }
   else { [px, py] = w2s(...g.p); if (onScreen(px, py) && rec.mark !== "arrow") { ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 7); ctx.fill(); } }
   if (!onScreen(bx, by) && !onScreen(px, py)) return;
-  const d = Math.hypot(px - bx, py - by);
+  const d = g.type === "area" && rec.mark === "top" ? 0 : Math.hypot(px - bx, py - by);     // 하중조사: 번호는 영역 위, 지시선 없음
   if (d > R) { ctx.lineWidth = 2; ctx.beginPath(); segTo([bx + (px - bx) * R / d, by + (py - by) * R / d], [px, py]); ctx.stroke();
     if (rec.mark === "arrow") arrowHead(px, py, (px - bx) / d, (py - by) / d); }
   const txt = String(rec.label || rec.no);
@@ -867,7 +910,7 @@ cv.addEventListener("pointerdown", (e) => {
   if (ptrs.size === 1 && !noInput && S.mode === "sketch" && window.SK && !(window.NS && NS.calibrating)) { gesture = { type: "sketch", view: { ...S.view } }; SK.down(e.offsetX, e.offsetY); return; }
   if (ptrs.size === 2 && gesture && gesture.type === "sketch") SK.cancel();
   if (ptrs.size === 2 && gesture && gesture.type === "area") { S.areaDraft = null; }
-  if (ptrs.size === 1 && !noInput && S.mode === "point" && S.areaPending && areaShape() === "rect" && !S.placing && !(window.NS && NS.calibrating)) {
+  if (ptrs.size === 1 && !noInput && (S.mode === "point" || S.mode === "load") && S.areaPending && areaShape() === "rect" && !S.placing && !(window.NS && NS.calibrating)) {
     const [x, y] = s2w(e.offsetX, e.offsetY);
     const hit = bubbleHit(x, y);
     if (!hit) { gesture = { type: "area", x0: e.offsetX, y0: e.offsetY, w0: [x, y], moved: false }; return; }
@@ -888,8 +931,8 @@ cv.addEventListener("pointerdown", (e) => {
   if (ptrs.size === 1) {
     const [x, y] = s2w(e.offsetX, e.offsetY);
     const hit = bubbleHit(x, y);
-    const g = gesture = { type: "tap", x0: e.offsetX, y0: e.offsetY, moved: false, bubble: hit && isMine(hit) && !noInput && S.mode !== "point" ? hit : null, view: { ...S.view }, noTap: S.penOnly && touch && !S.viewOnly };
-    if (hit && !noInput && S.mode === "point") g.lp = setTimeout(() => {      // 번호 길게 누르기 → 이동·복사·수정
+    const g = gesture = { type: "tap", x0: e.offsetX, y0: e.offsetY, moved: false, bubble: hit && isMine(hit) && !noInput && S.mode !== "point" && S.mode !== "load" ? hit : null, view: { ...S.view }, noTap: S.penOnly && touch && !S.viewOnly };
+    if (hit && !noInput && (S.mode === "point" || S.mode === "load")) g.lp = setTimeout(() => {      // 번호 길게 누르기 → 이동·복사·수정
       if (gesture !== g || g.moved) return; g.longed = true; try { navigator.vibrate && navigator.vibrate(30); } catch (er) { /* ignore */ } recActions(hit); }, 500);
   } else if (ptrs.size === 2) {
     const [a, b] = [...ptrs.values()];
@@ -994,11 +1037,11 @@ function tap(x, y) {
     return;
   }
   const PP = S.purposes[S.purpose] || {};
-  if (S.mode === "point" && S.areaPending && areaShape() === "poly") {
+  if ((S.mode === "point" || S.mode === "load") && S.areaPending && areaShape() === "poly") {
     const h0 = !S.polyDraft && bubbleHit(x, y); if (h0) { selectRec(h0.uid); return; }
     polyTap(x, y); return; }
   const hit = bubbleHit(x, y);
-  if (hit && !S.spanStart && S.mode === "point") {   // 번호: 한 번 = 반응 없음(선택돼 있으면 해제), 두 번 = 선택, 두 번째에 끌기 = 지시선 이동, 길게 = 이동·복사·수정
+  if (hit && !S.spanStart && (S.mode === "point" || S.mode === "load")) {   // 번호: 한 번 = 반응 없음(선택돼 있으면 해제), 두 번 = 선택, 두 번째에 끌기 = 지시선 이동, 길게 = 이동·복사·수정
     const now = Date.now();
     if (S.sel && S.sel.uid === hit.uid) { if (S.edit && !guardEdit()) return; S.sel = null; closePanel(); renderList(); draw(); S.lastBubTap = null; return; }
     S.lastBubTap = { uid: hit.uid, t: now };      // 다음 터치를 끌면 지시선 이동 (pointerdown 'bubdrag')
@@ -1006,7 +1049,7 @@ function tap(x, y) {
   }
   if (hit && !S.spanStart) { selectRec(hit.uid); return; }
   if (S.mode === "view") { if (!guardEdit()) return; S.sel = null; closePanel(); draw(); renderList(); return; }
-  if (S.mode === "point") { if (S.sel) { S.sel = null; closePanel(); renderList(); draw(); } return; }   // 새 검측점은 끌어서 (leadFinish)
+  if (S.mode === "point" || S.mode === "load") { if (S.sel) { S.sel = null; closePanel(); renderList(); draw(); } return; }   // 새 검측점은 끌어서 (leadFinish)
   if (PP.crack || PP.area || S.purpose === "기타") { const L = locate(x, y); newRec(L.m, L.t ?? null, null, L.p, L.dxy); return; }
   if (!S.spanStart) {
     const L = locate(x, y);
@@ -1061,19 +1104,35 @@ function askLead() {
         return;
       }
       const go = (p) => { $("#modal").classList.remove("show"); leadCreate(p); };
-      if (step === 3) {                              // 다음 › = 기타 · 추가한 용도 (색 바꾸기) · 용도 추가
-        const more = Object.keys(S.purposes).filter((p) => !MAIN_PURPOSES.includes(p));
-        b.append(el("h3", {}, "다른 조사"),
-          el("div", { class: "lead-more" }, more.map((p) => el("div", { class: "lm-row" },
-            el("button", { class: "lm-go", style: `--c:${purposeColor(p)}`, onclick: () => go(p) }, el("i", { class: "lm-dot" }), p),
-            DEFAULT_PURPOSES[p] ? "" : el("button", { class: "lm-col", onclick: () => pickPurposeColor(p, render) }, "색")))),
-          el("button", { class: "bigbtn ghost", onclick: () => addPurpose((n) => go(n)) }, "＋ 용도 추가 (이름 · 입력 항목 · 색)"),
-          el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { step = 2; render(); } }, "‹ 앞으로"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
+      // (v2.73) 조사 방법 = 6칸 (3×2, 창 크기에 맞게) · 6번째 칸 '추가 ›' = 다음 장 (균열 종류 고르기처럼 — 추가한 조사 + ＋ 추가)
+      const pts = Object.keys(S.purposes).filter((p) => !(S.purposes[p] || {}).area);
+      const base = pts.filter((p) => DEFAULT_PURPOSES[p]), added = pts.filter((p) => !DEFAULT_PURPOSES[p]);
+      const cell = (p) => el("button", { class: "lp-cell", style: `--c:${purposeColor(p)}`, onclick: () => go(p) },
+        el("b", {}, p), el("small", {}, { "전경사진": "위치 · 사진", "부재검측": "치수 · 철근 · 슈미트", "균열검토": "균열 · 손상", "기타": "외관 · 마감 …" }[p] || "추가한 조사"));
+      if (step === 3) {                              // 다음 장 = 추가한 조사 (색 바꾸기 · 지우기) + ＋ 추가
+        let del = !!S._lpDel;
+        b.append(el("h3", {}, `추가한 조사 (${added.length})`),
+          del ? el("p", { class: "small warn" }, "지울 조사를 누르세요 (그 조사로 적은 기록은 남습니다)") : "",
+          el("div", { class: "lead-grid" + (del ? " del" : "") }, added.map((p) => el("div", { class: "lp-wrap" },
+            el("button", { class: "lp-cell", style: `--c:${purposeColor(p)}`, onclick: () => {
+              if (!del) { go(p); return; }
+              const n = S.recs.filter((r) => r.purpose === p).length;
+              if (n && !confirm(`${p} 기록이 ${n}개 있습니다. 조사 이름만 목록에서 지울까요? (기록은 남습니다)`)) return;
+              delete S.purposes[p]; saveMeta("purposes", JSON.stringify(S.purposes)); buildPurposeSeg(); buildFilters(); S._lpDel = false; render(); } },
+              el("b", {}, (del ? "✕ " : "") + p), el("small", {}, `기록 ${S.recs.filter((r) => r.purpose === p).length}개`)),
+            del ? "" : el("button", { class: "lp-col", title: "색 바꾸기", onclick: () => pickPurposeColor(p, render) }, "색"))),
+            el("button", { class: "lp-cell lp-add", onclick: () => addPurpose((n) => go(n)) }, el("b", {}, "＋ 추가"), el("small", {}, "이름 · 입력 항목 · 색"))),
+          el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { S._lpDel = false; step = 2; render(); } }, "‹ 앞으로"),
+            added.length ? el("button", { class: "b gray", onclick: () => { S._lpDel = !del; render(); } }, del ? "지우기 끝" : "지우기") : "",
+            el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
+      const first = [...base, ...added].slice(0, 5);
       b.append(el("h3", {}, "어떤 조사인가요?"),
-        el("div", { class: "lead-purp" }, MAIN_PURPOSES.filter((p) => S.purposes[p]).map((p) => el("button", { style: `--c:${purposeColor(p)}`, onclick: () => go(p) }, p)),
-          el("button", { class: "lead-next", onclick: () => { step = 3; render(); } }, "다음 ›", el("small", {}, "기타 · 추가한 조사"))),
+        el("div", { class: "lead-grid" }, first.map(cell),
+          el("button", { class: "lp-cell lp-next", onclick: () => { step = 3; render(); } }, el("b", {}, "추가 ›"),
+            el("small", {}, added.length ? `추가한 조사 ${added.length}개` : "새 조사 만들기"))),
+        el("p", { class: "small" }, "하중조사는 위쪽 [하중조사] 버튼에서 영역으로 그립니다."),
         el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { step = 1; render(); } }, "‹ 끝 모양"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
     };
     render();
@@ -1101,7 +1160,7 @@ function recActions(r) {
     b.append(el("h3", {}, `${listNo(r)} ${r.purpose}` + (r.name ? ` · ${r.name}` : "")), el("p", { class: "small" }, summary(r) || ""));
     if (!mine) { b.append(el("p", { class: "small" }, `👁 ${window.CO ? CO.ownerName(r) : r.inspector} 님 기록 — 보기만 가능합니다`),
       el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기"), el("button", { class: "b ok", onclick: () => { close(); selectRec(r.uid, true); } }, "👁 보기"))); return; }
-    const big = (ic, t, sub, fn) => el("button", { class: "act-btn", onclick: () => { close(); fn(); } }, el("b", {}, ic), el("span", {}, t), el("small", {}, sub));
+    const big = (ic, t, sub, fn) => el("button", { class: "act-btn", onclick: () => { close(); if (S.mode === "load" && t !== "수정") setMode("point"); fn(); } }, el("b", {}, ic), el("span", {}, t), el("small", {}, sub));
     b.append(el("div", { class: "act-row" },
       big("✥", "이동", "누른 곳으로 옮김", () => { S.leadAct = { kind: "move", rec: r }; buildPointOpts(); hint("옮길 위치를 누르세요 (끌면 번호 위치도 새로)"); }),
       big("⧉", "복사", "같은 번호·내용으로 하나 더", () => { S.leadAct = { kind: "copy", rec: r }; buildPointOpts(); hint("복사할 위치를 누르고 끌어서 번호를 놓으세요"); }),
@@ -1196,7 +1255,7 @@ function placeRec(x, y, lead) {
   let rec = src;
   if (S.placingAdd && isPlaced(src)) {            // 같은 균열번호를 다른 위치에 하나 더 (개수 집계)
     rec = JSON.parse(JSON.stringify(src));
-    Object.assign(rec, { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), no: nextNo(), name: "", date: today(), inspector: inspector(), photos: [] });
+    Object.assign(rec, { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), no: nextNo(src.purpose), name: "", date: today(), inspector: inspector(), photos: [] });
     delete rec.calc; if (rec.fields) delete rec.fields.ea;      // 새 위치 = 1개소부터
     if (window.CO) CO.stamp(rec);
   }
@@ -1255,7 +1314,7 @@ function crackAdd(at, opt) {
   if (!guardEdit()) return;
   if (!inspector() && !S.askedInsp) { S.askedInsp = true; askInspector(); }
   const purpose = Object.keys(S.purposes).find((k) => S.purposes[k].crack) || "균열검토";
-  const rec = { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), updated: nowIso(), no: nextNo(),
+  const rec = { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), updated: nowIso(), no: nextNo(purpose),
     purpose, member: null, t0: null, t1: null, x: null, y: null, bx: 26 / S.view.s, by: 30 / S.view.s,
     name: "", size_b: "", size_h: "", length: "", rebar: {}, exist: "", fields: {}, photos: [], memo: "", date: today(), mobile: true, inspector: inspector() };
   if (window.CO) CO.stamp(rec);
@@ -1350,13 +1409,17 @@ function newAreaRec(d, poly) {
   if (!inspector() && !S.askedInsp) { S.askedInsp = true; askInspector(); }
   if (poly) { const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]); d = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; }
   const [x0, y0] = A(Math.min(d[0], d[2]), Math.min(d[1], d[3])), [x1, y1] = A(Math.max(d[0], d[2]), Math.max(d[1], d[3]));
-  const rec = { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), updated: nowIso(), no: nextNo(),
-    purpose: S.purpose, member: null, t0: null, t1: null, x: (x0 + x1) / 2, y: (y0 + y1) / 2, area: [x0, y0, x1, y1],
-    bx: -14 / S.view.s, by: 14 / S.view.s, name: "", size_b: "", size_h: "", length: "", rebar: {}, exist: "", fields: {},
+  const purpose = (S.areaPending && S.areaPending.purpose) || (S.mode === "load" ? loadPurpose() : S.purpose);
+  const rec = { id: S.recs.reduce((a, r) => Math.max(a, r.id || 0), 0) + 1, uid: uid(), updated: nowIso(), no: nextNo(purpose),
+    purpose, member: null, t0: null, t1: null, x: (x0 + x1) / 2, y: (y0 + y1) / 2, area: [x0, y0, x1, y1],
+    bx: 0, by: 0, mark: "top", name: "", size_b: "", size_h: "", length: "", rebar: {}, exist: "", fields: {},     // mark top = 번호는 영역 윗변 가운데 위 (아래에서 계산)
     photos: [], memo: "", date: today(), mobile: true, inspector: inspector() };
   if (window.CO) CO.stamp(rec);
-  if (poly) { rec.poly = poly.flatMap((p) => A(...p)).map((v) => Math.round(v)); const c = poly.reduce((a, p) => [a[0] + p[0] / poly.length, a[1] + p[1] / poly.length], [0, 0]); [rec.x, rec.y] = A(...c); }
-  if (S.areaPending) { applyLead(rec, S.areaPending); S.areaPending = null; buildPointOpts(); }
+  if (poly) { rec.poly = poly.flatMap((p) => A(...p)).map((v) => Math.round(v)); const c = poly.reduce((a, p) => [a[0] + p[0] / poly.length, a[1] + p[1] / poly.length], [0, 0]); [rec.x, rec.y] = A(...c);
+  }
+  { const an = anchor(rec), ar = areaRect(rec);                      // 번호 위치 = 윗변 가운데 + 조금 위 (anchor = 왼쪽 위 모서리)
+    if (ar) { rec.bx = (ar[0] + ar[2]) / 2 - an[0]; rec.by = ar[3] - an[1] + 18 / S.view.s; } }
+  if (S.areaPending) { if (S.areaPending.bub) applyLead(rec, S.areaPending); S.areaPending = S.mode === "load" ? { purpose } : null; buildPointOpts(); }
   saveRec(rec);
   S.sel = rec; S.edit = JSON.parse(JSON.stringify(rec));
   openPanel(); renderForm(); renderList(); draw();
@@ -2162,7 +2225,7 @@ function photoSketchPad(t, phId, idx, after) {
       const skId = "ph_" + uid().slice(0, 16);
       run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [skId, t.uid, sn, "image/jpeg", data, nowIso()]);
       if (window.CO) CO.mark("ph", skId);
-      if (NATIVE) { try { await saveToDevice(`StrCAD/사진/${safeName(S.meta.project)}/${sn}`, data); } catch (e) { console.warn("스케치 사진 저장 실패", e); } }
+      if (NATIVE) { try { await saveToDevice(`StrCAD/사진/${safeName(S.meta.project)}/${photoSub(t)}${sn}`, data); } catch (e) { console.warn("스케치 사진 저장 실패", e); } }
       let ph = (t.photos || []).slice();
       if (oldSk) { const at = ph.indexOf(oldSk); if (at >= 0) ph[at] = skId; else ph.push(skId); run("DELETE FROM photos WHERE uid=?", [oldSk]); S.photoURL.delete(oldSk); }
       else { const at = ph.indexOf(phId); if (at >= 0) ph.splice(at + 1, 0, skId); else ph.push(phId, skId); }
@@ -2426,13 +2489,13 @@ function buildPointOpts() {
       el("button", { onclick: () => { S.leadAct = null; hint(""); buildPointOpts(); draw(); } }, "✕ 취소"));
   } else if (S.areaPending) {
     const sh = areaShape();
-    box.append(el("span", { class: "po-lab" }, `${S.areaPending.purpose} 영역`),
+    box.append(el("span", { class: "po-lab" }, S.mode === "load" ? "하중조사 — 영역 그리기" : `${S.areaPending.purpose} 영역`),
       el("button", { class: sh === "rect" ? "on" : "", onclick: () => setAreaShape("rect") }, "▭ 사각형"),
       el("button", { class: sh === "poly" ? "on" : "", onclick: () => setAreaShape("poly") }, "⬠ 다각형"));
     if (sh === "poly" && S.polyDraft && S.polyDraft.length) box.append(
       el("button", { class: "go", onclick: polyFinish }, "✔ 완료"),
       el("button", { onclick: () => { S.polyDraft.pop(); if (!S.polyDraft.length) S.polyDraft = null; buildPointOpts(); draw(); } }, "↶"));
-    box.append(el("button", { onclick: () => { S.areaPending = null; S.polyDraft = null; hint(""); buildPointOpts(); draw(); } }, "✕ 취소"));
+    if (S.mode !== "load") box.append(el("button", { onclick: () => { S.areaPending = null; S.polyDraft = null; hint(""); buildPointOpts(); draw(); } }, "✕ 취소"));
   } else {
     // (v2.70) '↔ 구간' 버튼은 뺌 — 검측점/스케치 옆이 복잡해서. 구간 검측은 그대로 (S.mode === "span" 은 다른 곳에서만)
     if (S.mode === "span") box.append(el("button", { class: "on", onclick: () => setMode("point") }, "↔ 구간 끝"));
@@ -2440,9 +2503,14 @@ function buildPointOpts() {
   box.classList.toggle("hidden", !box.children.length);
 }
 function setMode(m) {
+  const was = S.mode;
   S.mode = m; S.spanStart = null; S.polyDraft = null; S.placing = null; hint("");
-  if (m === "span") S.areaPending = null;
-  const top = m === "sketch" ? "sketch" : "point";
+  if (m === "span" || (was === "load" && m !== "load")) S.areaPending = null;
+  if (m === "load") {                               // (v2.73) 하중조사 = 위 버튼: 끌어서 영역 → 번호는 영역 위 (하중조사 번호는 따로)
+    S.leadAct = null; S.purpose = loadPurpose(); S.areaPending = { purpose: S.purpose };
+    hint(areaShape() === "poly" ? "하중조사: 꼭짓점을 차례로 누르고 ✔ 완료" : "하중조사: 끌어서 영역(사각형)을 그리세요"); setTimeout(() => hint(""), 2400);
+  }
+  const top = m === "sketch" ? "sketch" : m === "load" ? "load" : "point";
   for (const b of $("#modeSeg").children) b.classList.toggle("on", b.dataset.mode === top);
   document.body.classList.toggle("sketching", m === "sketch");
   $("#purposeSeg").classList.add("hidden"); $("#filters").classList.toggle("hidden", m === "sketch");   // 용도는 검측점을 놓은 뒤 고름
@@ -2884,10 +2952,31 @@ function sheetList() {                            // 도면 목록 = 분류 순 
   let cats = null, lvs = {};
   try { cats = JSON.parse((S.meta || {}).sheet_cats || "null"); lvs = JSON.parse((S.meta || {}).sheet_levels || "{}") || {}; } catch (e) { cats = null; }
   for (const s of L) { try { const o = JSON.parse(s.origin || "{}") || {}; s.cat = o.cat || "미정"; s.lv = o.lv || ""; } catch (e) { s.cat = "미정"; s.lv = ""; } delete s.origin; }
-  if (!Array.isArray(cats) || !cats.length) return L;
-  const ci = (c) => { const i = cats.indexOf(c); return i < 0 ? cats.length + (c === "미정" ? 1 : 0) : i; };
+  if (!Array.isArray(cats) || !cats.length) cats = SHEET_CATS0.filter((c) => c !== "미정");
+  // (v2.73) 어플에서 '↕ 순서' 로 바꾼 순서가 먼저 (분류 순서 · 도면 순서), 없으면 PC 분류 → 층/종류 → 원래 순서
+  let ord = {}; try { ord = JSON.parse((S.meta || {}).sheet_order_m || "{}") || {}; } catch (e) { ord = {}; }
+  const co = Array.isArray(ord.cats) ? ord.cats : [], io = Array.isArray(ord.ids) ? ord.ids : [];
+  const ci = (c) => { const j = co.indexOf(c); if (j >= 0) return j; const i = cats.indexOf(c); return co.length + (i < 0 ? cats.length + (c === "미정" ? 1 : 0) : i); };
+  const ii = (s) => { const j = io.indexOf(s.id); return j < 0 ? 1e6 : j; };
   const li = (s) => { const a = lvs[s.cat] || [], i = a.indexOf(s.lv); return i < 0 ? 999 : i; };
-  return L.map((s, k) => [s, k]).sort((a, b) => ci(a[0].cat) - ci(b[0].cat) || li(a[0]) - li(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  return L.map((s, k) => [s, k]).sort((a, b) => ci(a[0].cat) - ci(b[0].cat) || ii(a[0]) - ii(b[0]) || li(a[0]) - li(b[0]) || a[1] - b[1]).map((x) => x[0]);
+}
+// 도면 LIST 순서 바꾸기: kind = "cat"(분류 통째) / "sheet"(같은 분류 안에서) · d = -1 위 / +1 아래
+function moveSheetOrder(kind, key, d) {
+  const curId = S.sheet ? S.sheet.id : null;
+  const catsNow = [...new Set(S.sheets.map((s) => s.cat || "미정"))], ids = S.sheets.map((s) => s.id);
+  if (kind === "cat") { const i = catsNow.indexOf(key), j = i + d; if (i < 0 || j < 0 || j >= catsNow.length) return false; [catsNow[i], catsNow[j]] = [catsNow[j], catsNow[i]]; }
+  else {
+    const i = ids.indexOf(key); if (i < 0) return false;
+    const c = S.sheets[i].cat || "미정"; let j = i + d;
+    while (j >= 0 && j < ids.length && (S.sheets[j].cat || "미정") !== c) j += d;
+    if (j < 0 || j >= ids.length) return false;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  saveMeta("sheet_order_m", JSON.stringify({ cats: catsNow, ids }));
+  S.sheets = sheetList();
+  if (curId != null) { const k = S.sheets.findIndex((s) => s.id === curId); if (k >= 0) S.sheetIdx = k; }
+  return true;
 }
 function setSheetMeta(id, { name, cat }) {
   const row = q("SELECT name, origin FROM sheets WHERE id=?", [id])[0]; if (!row) return;
@@ -2901,30 +2990,43 @@ function setSheetMeta(id, { name, cat }) {
 }
 function showSheets() {
   if (!S.db) return;
-  let tab = localStorage.getItem("sheetTab") || "전체", menuFor = null;
+  let tab = localStorage.getItem("sheetTab") || "전체", menuFor = null, ordMode = false;
+  let open; try { open = new Set(JSON.parse(localStorage.getItem("sheetOpen") || "null") || []); } catch (e) { open = new Set(); }
+  const cur = S.sheets[S.sheetIdx]; if (cur) open.add(cur.cat || sheetCat(cur.id));          // 지금 도면의 분류는 펼쳐서
+  const saveOpen = () => { try { localStorage.setItem("sheetOpen", JSON.stringify([...open])); } catch (e) { /* ignore */ } };
   const close = sheet((b) => {
     const render = () => {
       b.innerHTML = "";
       const SHEET_CATS = sheetCats(), works = SHEET_CATS !== SHEET_CATS0;
       const cats = S.sheets.map((s) => sheetCat(s.id));
-      const tabs = el("div", { class: "sh-tabs" }, ["전체", ...SHEET_CATS].map((t) => {
+      const has = (t) => cats.includes(t);                // 도면이 있는 분류 먼저, 빈 분류는 뒤
+      const tabOrder = [...new Set(cats), ...SHEET_CATS.filter((t) => !has(t))];
+      const tabs = el("div", { class: "sh-tabs" }, ["전체", ...tabOrder].map((t) => {
         const n = t === "전체" ? S.sheets.length : cats.filter((c) => c === t).length;
         return el("button", { class: (tab === t ? "on" : "") + (n ? "" : " empty"), onclick: () => { tab = t; try { localStorage.setItem("sheetTab", t); } catch (e) { /* ignore */ } menuFor = null; render(); } }, t, el("small", {}, String(n)));
       }));
-      const l = el("div", { class: "sheets-list" });
+      const l = el("div", { class: "sheets-list" + (ordMode ? " ordering" : "") });
       let lastCat = null;
       S.sheets.forEach((s, i) => {
         const c = cats[i]; if (tab !== "전체" && c !== tab) return;
-        if (works && tab === "전체" && c !== lastCat) {                 // Works 처럼 분류 머리글
-          lastCat = c; l.append(el("div", { class: "sh-grp" }, c === "구조평면도" ? "Story · 구조평면도" : c, el("small", {}, ` ${cats.filter((x) => x === c).length}`)));
+        if (tab === "전체" && c !== lastCat) {                            // 분류 머리글 — 누르면 아래 도면 펼치기/접기
+          lastCat = c; const on = open.has(c) || ordMode;
+          l.append(el("div", { class: "sh-grp click" + (on ? " open" : "") },
+            el("button", { class: "sh-grp-btn", onclick: () => { if (open.has(c)) open.delete(c); else open.add(c); saveOpen(); render(); } },
+              el("i", { class: "sh-car" }, on ? "▾" : "▸"), c === "구조평면도" ? "Story · 구조평면도" : c, el("small", {}, ` ${cats.filter((x) => x === c).length}`)),
+            ordMode ? el("span", { class: "sh-ord" }, el("button", { onclick: () => { moveSheetOrder("cat", c, -1); render(); } }, "▲"),
+              el("button", { onclick: () => { moveSheetOrder("cat", c, 1); render(); } }, "▼")) : ""));
         }
+        if (tab === "전체" && !(open.has(c) || ordMode)) return;
         const n = q("SELECT COUNT(*) AS n FROM surveys WHERE sheet_id=? AND deleted=0", [s.id])[0].n;
         const lv = s.lv || "";
         const row = el("div", { class: "sh-row" + (works ? " works" : "") },
           el("button", { class: "sh-main" + (i === S.sheetIdx ? " cur" : ""), onclick: () => { close(); loadSheet(i); } },
             el("span", {}, works && lv ? el("b", { class: "sh-lv" }, lv) : `${i + 1}. `, works && lv ? el("small", { class: "sh-nm" }, ` ${s.name}`) : s.name),
             el("span", {}, works && tab === "전체" && c !== "미정" ? "" : el("em", { class: "sh-cat" + (c === "미정" ? " none" : "") }, c), ` ${n}건`)),
-          el("button", { class: "sh-more", onclick: () => { menuFor = menuFor === s.id ? null : s.id; render(); } }, "⋯"));
+          ordMode ? el("span", { class: "sh-ord" }, el("button", { onclick: () => { moveSheetOrder("sheet", s.id, -1); render(); } }, "▲"),
+            el("button", { onclick: () => { moveSheetOrder("sheet", s.id, 1); render(); } }, "▼"))
+            : el("button", { class: "sh-more", onclick: () => { menuFor = menuFor === s.id ? null : s.id; render(); } }, "⋯"));
         l.append(row);
         if (menuFor === s.id) {
           const inp = el("input", { type: "text", class: "sk-input", value: s.name });
@@ -2935,8 +3037,11 @@ function showSheets() {
               el("div", { class: "sk-chips" }, SHEET_CATS.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); toast(`${s.name} → ${t}`); render(); } }, t))))));
         }
       });
+      if (tab === "전체") for (const t of SHEET_CATS.filter((x) => !has(x) && x !== "미정")) l.append(el("div", { class: "sh-grp empty" }, t, el("small", {}, " 0")));   // 빈 분류는 맨 뒤
       if (!l.children.length) l.append(el("p", { class: "small" }, `'${tab}' 도면이 없습니다. 다른 도면의 ⋯ 에서 분류를 지정하세요.`));
-      b.append(el("h3", {}, "도면 LIST"), tabs, l,
+      b.append(el("div", { class: "sh-head" }, el("h3", {}, "도면 LIST"),
+        el("button", { class: "b gray sh-ordbtn" + (ordMode ? " on" : ""), onclick: () => { ordMode = !ordMode; if (ordMode) { tab = "전체"; } menuFor = null; render(); } }, ordMode ? "✓ 순서 끝" : "↕ 순서")),
+        tabs, l,
         el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꿀 수 있습니다." : "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
         el("div", { class: "btns" }, el("button", { class: "b edit", onclick: () => { close(); NS.dialog(false); } }, "＋ 도면 추가 (PDF 여러 장 가능)"),
           el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => close() }, "닫기")));
@@ -3180,7 +3285,7 @@ function backStep() {
   if (top) { const c = top.querySelector("[data-close], .b.gray"); if (top.classList.contains("ce-ov") && c) c.click(); else top.remove(); return true; }   // 겹친 창 (철근·추가사항 등)
   if ($("#modal").classList.contains("show")) { $("#modal").classList.remove("show"); if (S.leadPick) { S.leadPick = null; draw(); } return true; }
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
-  if (S.leadAct || S.areaPending || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
+  if (S.leadAct || (S.areaPending && (S.mode !== "load" || S.polyDraft)) || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = S.mode === "load" ? { purpose: loadPurpose() } : null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }
   if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; $("#welcome").classList.add("show"); return true; }   // 작업 화면 → 시작 화면

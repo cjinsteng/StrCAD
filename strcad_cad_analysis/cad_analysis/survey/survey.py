@@ -197,7 +197,21 @@ def rebar_layout(kind):
 
 
 # --------------------------------------------------------------------------- records
-def next_no(surveys):
+def no_group(purpose, P=None):
+    """번호 묶음 — 하중조사(영역) · 전경사진은 부재 조사와 따로 1번부터 (v2.73)"""
+    d = (P or {}).get(purpose) or DEFAULT_PURPOSES.get(purpose) or {}
+    if d.get("area") or purpose == "하중조사":
+        return "load"
+    if d.get("photo_only") or d.get("photoOnly") or purpose == "전경사진":
+        return "photo"
+    return "main"
+
+
+def next_no(surveys, purpose=None, P=None):
+    """다음 번호 — purpose 를 주면 같은 번호 묶음(no_group) 안에서만 셈"""
+    if purpose is not None:
+        g = no_group(purpose, P)
+        surveys = [s for s in surveys if no_group(s.get("purpose"), P) == g]
     return max((int(s.get("no") or 0) for s in surveys), default=0) + 1
 
 
@@ -209,7 +223,7 @@ def member_name(m):
 
 def new_record(surveys, purpose, member, t0, t1, x, y, bubble=(0.0, 0.0)):
     sid = max((s["id"] for s in surveys), default=0) + 1
-    return {"id": sid, "uid": uuid.uuid4().hex, "updated": now_iso(), "no": next_no(surveys), "purpose": purpose,
+    return {"id": sid, "uid": uuid.uuid4().hex, "updated": now_iso(), "no": next_no(surveys, purpose), "purpose": purpose,
             "member": member.id if member else None, "t0": t0, "t1": t1, "x": x, "y": y,
             "bx": bubble[0], "by": bubble[1], "name": member_name(member),
             "size_b": "", "size_h": "", "length": "", "rebar": {}, "exist": "존재" if member else "",
@@ -717,6 +731,14 @@ def photo_folder(cfg, project, floor):
     base = cfg.get("photo_dir") or os.path.join(os.path.expanduser("~"), ".strcad", "photos")
     safe = lambda t: "".join(c if c not in '\\/:*?"<>|' else "_" for c in (t or "미지정")).strip() or "미지정"
     return os.path.join(base, safe(project), safe(floor))
+
+
+def purpose_folder(folder, purpose):
+    """사진 폴더 안에서 검측 용도별로 나눔: …/도면/균열검토/, …/하중조사/ (용도 없으면 그 폴더 그대로)"""
+    if not purpose:
+        return folder
+    nm = "".join(c if c not in '\\/:*?"<>|' else "_" for c in str(purpose)).strip()
+    return os.path.join(folder, nm) if nm else folder
 
 
 # ============================================================================

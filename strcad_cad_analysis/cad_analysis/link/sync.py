@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, upd
     data TEXT);
 CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT,
     iw INTEGER, ih INTEGER, rect TEXT);
+CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB);
 """
 KIND_CODE = {"column": "c", "girder": "g", "beam": "b", "wall": "w", "masonry": "w"}   # 조적벽은 휴대폰에선 벽으로
 
@@ -125,6 +126,26 @@ def _write_sheet_ext(con, k, res):
     con.execute("INSERT OR REPLACE INTO sheet_ext VALUES (?,?,?,?,?,?,?,?)",
                 (k, res.sheet_uid, kind or "photo", blob, "image/jpeg" if blob else None, iw, ih,
                  json.dumps(list(res.bg_rect)) if getattr(res, "bg_rect", None) else None))
+    try:                                                    # PDF 도면: 그 한 쪽 PDF 도 같이 → 휴대폰에서 확대하면 PDF 에서 선명하게
+        from cad_analysis.survey import sheets as SH
+        src = SH.pdf_source(res)
+        if src and blob:
+            if src[1] != 0 or not src[0].lower().startswith(os.path.abspath(SH.SHEET_DIR).lower()):
+                import tempfile
+                import pypdfium2 as pdfium
+                d = pdfium.PdfDocument(src[0])
+                n = pdfium.PdfDocument.new()
+                n.import_pages(d, [src[1]])
+                tmp = os.path.join(tempfile.gettempdir(), f"strcad_pg_{res.sheet_uid}.pdf")
+                n.save(tmp)
+                n.close()
+                d.close()
+                src = (tmp, 0)
+            if os.path.getsize(src[0]) <= 25 * 1024 * 1024:
+                with open(src[0], "rb") as f:
+                    con.execute("INSERT OR REPLACE INTO sheet_pdf VALUES (?,?,?)", (k, 0, f.read()))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 KIND_FROM_CODE = {"c": "column", "g": "girder", "b": "beam", "w": "wall"}
@@ -1027,12 +1048,14 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
                     changed = True
                 continue
             rec = json.loads(rj)
-            if cur is None and any(int(x.get("no") or 0) == int(rec.get("no") or 0) for x in res.surveys):
-                old = rec.get("no")
-                rec["no"] = SV.next_no(res.surveys)
+            if cur is None and any(int(x.get("no") or 0) == int(rec.get("no") or 0)
+                                   and SV.no_group(x.get("purpose")) == SV.no_group(rec.get("purpose")) for x in res.surveys):
+                old = rec.get("no")                  # (하중조사 · 전경사진은 번호를 따로 셈 — 같은 묶음 안에서만 겹침)
+                rec["no"] = SV.next_no(res.surveys, rec.get("purpose"))
                 rec["memo"] = (rec.get("memo", "") + f"\n(가져오기 시 번호 {old}→{rec['no']} 변경)").strip()
                 report["renumbered"] += 1
-            # photo uids → files in the project photo folder
+            # photo uids → files in the project photo folder (용도별 하위 폴더: 균열검토 · 하중조사 …)
+            rfolder = SV.purpose_folder(folder, rec.get("purpose"))
             paths = []
             for u in rec.get("photos", []):
                 if u in known_paths:
@@ -1046,9 +1069,9 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
                     orig = originals.get(u) or originals.get("name:" + os.path.splitext(pname)[0])
                     if orig:
                         pname = os.path.splitext(pname)[0] + os.path.splitext(orig)[1].lower()
-                    os.makedirs(folder, exist_ok=True)
+                    os.makedirs(rfolder, exist_ok=True)
                     dst = find_photo_file(cfg, mt[1] if mt else project, u, None if PH_RE.search(pname) else pname) or \
-                        os.path.join(folder, pname if pname.startswith(pre) else pre + pname)
+                        os.path.join(rfolder, pname if pname.startswith(pre) else pre + pname)
                     if orig and os.path.splitext(dst)[1].lower() != os.path.splitext(orig)[1].lower():
                         dst = os.path.splitext(dst)[0] + os.path.splitext(orig)[1].lower()
                     if orig and (not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(orig)):
@@ -1063,9 +1086,9 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
                     paths.append(dst)
                 elif u in photos:
                     pname, data = photos[u]
-                    os.makedirs(folder, exist_ok=True)
+                    os.makedirs(rfolder, exist_ok=True)
                     pre = f"{int(rec.get('no') or 0):03d}_"
-                    dst = os.path.join(folder, pname if pname.startswith(pre) else pre + pname)
+                    dst = os.path.join(rfolder, pname if pname.startswith(pre) else pre + pname)
                     k = 1
                     while os.path.exists(dst) and photo_uid(dst) != u:
                         stem, ext = os.path.splitext(dst)

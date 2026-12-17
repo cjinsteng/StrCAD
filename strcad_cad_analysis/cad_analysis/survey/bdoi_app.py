@@ -334,8 +334,14 @@ class BdoiApp(CadAnalysisApp):
         own = list((info.get("bdoi_levels") or {}).get(t, []))
         if t == "구조평면도":
             sts = [r.get("name") for r in sorted(info.get("stories", []), key=lambda r: -float(r.get("level") or 0))]
-            return sts + [x for x in own if x not in sts]
-        return own
+            base = sts + [x for x in own if x not in sts]
+        else:
+            base = own
+        order = (info.get("bdoi_order") or {}).get(t)          # 도면 등록 창에서 ▲▼ 로 정한 순서
+        if order:
+            pos = {n: k for k, n in enumerate(order)}
+            base = sorted(base, key=lambda n: (n not in pos, pos.get(n, 0)))
+        return base
 
     def _bd_fill_stories(self):
         names = self._bd_levels()
@@ -521,6 +527,7 @@ class BdoiApp(CadAnalysisApp):
                 uid = SH.new_uid()
                 fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
                 pil.save(fp)
+                SH.keep_pdf_page(path, p, uid)                  # 확대할 때 선명하게 (PDF 한 쪽 같이 보관)
                 w, h = pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale      # 도면 mm (축척 반영)
                 out.append((p, uid, fp, (0.0, 0.0, w, h), pil.size))
             return out
@@ -660,6 +667,7 @@ class BdoiApp(CadAnalysisApp):
                     uid = SH.new_uid()
                     fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
                     pil.save(fp)
+                    SH.keep_pdf_page(path, p, uid)
                     rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
                     dws.append({"page": p, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, p)})
                 if not st and dw:
@@ -1049,6 +1057,12 @@ class BdoiApp(CadAnalysisApp):
                 messagebox.showinfo("이름 바꾸기", f"'{new}' 에는 이미 도면이 있습니다.", parent=w)
                 return
             own = info.setdefault("bdoi_levels", {}).setdefault(t, [])
+            od = (info.get("bdoi_order") or {}).get(t) or []
+            if old in od:
+                if new in od:
+                    od.remove(old)
+                else:
+                    od[od.index(old)] = new
             sts = info.get("stories", []) if t == "구조평면도" else []
             old_st = next((r for r in sts if r.get("name") == old), None)
             new_st = next((r for r in sts if r.get("name") == new), None)
@@ -2270,7 +2284,7 @@ class BdoiApp(CadAnalysisApp):
             aids = [a for a, _n in sheets]
         aids = [a for a in aids if a is not None]
         if not aids:
-            messagebox.showinfo("일람표 인식", "Story › 일람표 에 넣은 도면이 없습니다.\n도면 종류 '일람표' 로 DXF 영역을 넣은 뒤 사용하세요.",
+            messagebox.showinfo("일람표 인식", "Story › 일람표 에 넣은 도면이 없습니다.\n도면 종류 '일람표' 로 DXF 영역이나 PDF 쪽을 넣은 뒤 사용하세요.",
                                 parent=self.root)
             return
         logs = []
@@ -2296,7 +2310,7 @@ class BdoiApp(CadAnalysisApp):
             w = getattr(self, "_sched_win", None)
             if w is not None and w.winfo_exists():
                 w.refresh()
-        self._run_bg(work, done, "일람표 인식 중… (원본 DXF 읽기)")
+        self._run_bg(work, done, "일람표 인식 중… (원본 DXF · PDF 글자 읽기)")
 
     def _bd_sr_delkey(self, _e=None):
         tv = self.trees[1]

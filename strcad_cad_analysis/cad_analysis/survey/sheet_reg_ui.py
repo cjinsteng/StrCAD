@@ -97,9 +97,8 @@ class SheetRegWindow(tk.Toplevel):
             self.tv.heading(c, text=HEADS[c])
             self.tv.column(c, width=WIDTHS[c], minwidth=40, anchor="w" if c in ("name", "sheet") else "center",
                            stretch=c == "sheet")
-        self.tv.tag_configure("odd", background=TH.SOFT)
-        self.tv.tag_configure("has", foreground=TH.INK)
-        self.tv.tag_configure("empty", foreground=TH.MUTED)
+        self.tv.tag_configure("has", foreground=TH.INK, background=TH.OK_BG)        # 도면 있음 = 초록
+        self.tv.tag_configure("empty", foreground=TH.WARN, background=TH.NOTE_BG)  # 도면 없음 = 노랑
         self.tv.tag_configure("drop", background=TH.SEL_BG)
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tv.yview)
         self.tv.configure(yscrollcommand=sb.set)
@@ -111,6 +110,8 @@ class SheetRegWindow(tk.Toplevel):
         self.tv.bind("<Double-1>", self._tv_dbl)
         self.tv.bind("<Button-3>", self._tv_menu)
         self.tv.bind("<Delete>", lambda e: self.remove_sheet())
+        self.tv.bind("<Alt-Up>", lambda e: self.move_rows(-1) or "break")
+        self.tv.bind("<Alt-Down>", lambda e: self.move_rows(1) or "break")
         ttk.Label(left, text="그림을 줄에 끌어다 놓기 = 등록 · 이름·레벨 더블클릭 = 고치기 · 🔍 에 마우스 = 크게 · 오른쪽 클릭 = 메뉴",
                   foreground=TH.MUTED, font=TH.FONT_S, wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
         bb = ttk.Frame(left)
@@ -119,6 +120,8 @@ class SheetRegWindow(tk.Toplevel):
         ttk.Button(bb, text="수정", command=self.rename_row).pack(side="left", padx=4)
         ttk.Button(bb, text="도면 빼기", command=self.remove_sheet).pack(side="left")
         ttk.Button(bb, text="줄 삭제", command=self.delete_row).pack(side="left", padx=4)
+        ttk.Button(bb, text="▲", width=3, command=lambda: self.move_rows(-1)).pack(side="left", padx=(8, 0))
+        ttk.Button(bb, text="▼", width=3, command=lambda: self.move_rows(1)).pack(side="left", padx=2)
         ttk.Button(bb, text="닫기", style="Accent.TButton", command=self.close).pack(side="right")
         # ---- 오른쪽: 페이지
         hd = ttk.Frame(right)
@@ -160,9 +163,11 @@ class SheetRegWindow(tk.Toplevel):
     def _paint_tabs(self):
         for c in self.tabs.winfo_children():
             c.destroy()
+        self._tab_btn = {}
         for t in self.app.bd_type_cb.cget("values"):
-            ttk.Radiobutton(self.tabs, text=t, value=t, variable=self.typ, style="Toolbutton",
-                            command=self.refresh_rows).pack(side="left", padx=(0, 4), ipadx=6, ipady=3)
+            b = ttk.Radiobutton(self.tabs, text=t, value=t, variable=self.typ, style="Toolbutton", command=self.refresh_rows)
+            b.pack(side="left", padx=(0, 4), ipadx=6, ipady=3)
+            self._tab_btn[t] = b
         ttk.Button(self.tabs, text="+추가", width=6, command=self.add_type).pack(side="left", padx=(6, 0))
 
     def status(self, t):
@@ -211,7 +216,7 @@ class SheetRegWindow(tk.Toplevel):
         t = self.typ.get()
         info = self._info()
         names = self.app._bd_levels(t, info)
-        if t in ("구조평면도", "건축평면도"):                 # 위층부터 (지붕 → 1층 → 지하), 모르는 이름은 끝에
+        if t in ("구조평면도", "건축평면도") and not (info.get("bdoi_order") or {}).get(t):   # 정한 순서 없으면 위층부터
             names = sorted(names, key=lambda n: (R.story_rank(n) is None, -(R.story_rank(n) or 0)))
         sts = {r.get("name"): r for r in info.get("stories", [])} if t == "구조평면도" else {}
         lv = sorted(((float(r.get("level") or 0), n) for n, r in sts.items()), reverse=True)
@@ -239,8 +244,15 @@ class SheetRegWindow(tk.Toplevel):
             self.rows.append((iid, nm, aid))
             self.tv.insert("", "end", iid=iid, values=(nm, lvl, hgt, f"✓ {sname}" if aid is not None else DROP_HINT,
                                                        "🔍 도면보기" if aid is not None else ""),
-                           tags=(("odd",) if k % 2 else ()) + (("has",) if aid is not None else ("empty",)))
+                           tags=("has",) if aid is not None else ("empty",))
         self.tv["displaycolumns"] = COLS if t == "구조평면도" else ("name", "sheet", "view")
+        for tt, b in getattr(self, "_tab_btn", {}).items():     # 탭 = 넣은 도면 수 / 줄 수
+            try:
+                ns = self.app._bd_levels(tt, info)
+                nh = sum(1 for n in ns if self.app._bd_sheet_of(tt, n, info) is not None)
+                b.config(text=f"{tt}  {nh}/{len(ns)}" if ns else tt)
+            except tk.TclError:
+                pass
         for c in COLS:                                      # 탭을 바꿀 때 넓어진 칸이 남아 '도면보기' 가 밀리지 않게
             self.tv.column(c, width=WIDTHS[c])
         keep = [i for i in sel if self.tv.exists(i)]
@@ -393,6 +405,28 @@ class SheetRegWindow(tk.Toplevel):
         ent.bind("<Return>", lambda e: fin(True))
         ent.bind("<Escape>", lambda e: fin(False))
         ent.bind("<FocusOut>", lambda e: fin(True))
+
+    def move_rows(self, d):
+        """고른 줄을 위(-1)/아래(+1)로 — 순서는 프로젝트에 기억 (본 화면 층 목록 · 작업 트리도 이 순서)"""
+        rs = self._sel_rows()
+        if not rs:
+            return
+        names = [r[1] for r in self.rows]
+        pick = [r[1] for r in rs]
+        idx = sorted(names.index(n) for n in pick)
+        if (d < 0 and idx[0] == 0) or (d > 0 and idx[-1] == len(names) - 1):
+            return
+        for k in (idx if d < 0 else reversed(idx)):
+            names[k], names[k + d] = names[k + d], names[k]
+        info = self._info()
+        info.setdefault("bdoi_order", {})[self.typ.get()] = names
+        self.app._pinfo_save(info)
+        self.app._bd_fill_stories()
+        self.app._works_fill()
+        self.refresh_rows()
+        sel = [r[0] for r in self.rows if r[1] in pick]
+        self.tv.selection_set(sel)
+        self.tv.see(sel[0])
 
     def delete_row(self):
         rs = self._sel_rows()
@@ -980,6 +1014,7 @@ class SheetRegWindow(tk.Toplevel):
             uid = SH.new_uid()
             fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
             pil.save(fp)
+            SH.keep_pdf_page(it["path"], it["page"], uid)          # 확대할 때 선명하게 · 일람표 글자 읽기 (PDF 한 쪽 보관)
             rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
             res = AnalysisResult(extents=rect, source_file=it["path"], kind=kind)
             res.region, res.axes, res.layer_roles = rect, [], {}

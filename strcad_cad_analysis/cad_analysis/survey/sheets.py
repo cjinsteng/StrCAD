@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import uuid
 
 from cad_analysis.common.model import AnalysisResult, Segment
@@ -134,6 +135,43 @@ def rescale(res, f: float, ox=0.0, oy=0.0):
                 setattr(m, k, v * f)
 
 
+def keep_pdf_page(src, page, uid):
+    """PDF 도면을 넣을 때 그 한 쪽만 도면 폴더에 같이 보관 ({uid}.pdf) — 확대할 때 선명하게 다시 그리기 · 일람표 글자 읽기용
+    (원본 PDF 를 옮기거나 다른 PC 여도). 실패해도 조용히 None"""
+    try:
+        import pypdfium2 as pdfium
+        os.makedirs(SHEET_DIR, exist_ok=True)
+        dst = os.path.join(SHEET_DIR, f"{uid}.pdf")
+        s = pdfium.PdfDocument(src)
+        try:
+            n = pdfium.PdfDocument.new()
+            n.import_pages(s, [int(page)])
+            n.save(dst)
+            n.close()
+        finally:
+            s.close()
+        return dst
+    except Exception:       # noqa: BLE001
+        return None
+
+
+def pdf_source(res):
+    """이 도면의 PDF 원본 → (경로, 쪽) 또는 None — 보관한 한 쪽 PDF 먼저, 없으면 원본 PDF 파일"""
+    p = getattr(res, "bg_image", "") or ""
+    if p:
+        q = os.path.splitext(p)[0] + ".pdf"
+        if os.path.isfile(q):
+            return q, 0
+    pg = getattr(res, "pdf_page", None)
+    sf = getattr(res, "source_file", "") or ""
+    if pg is not None and sf.lower().endswith(".pdf") and os.path.isfile(sf):
+        return sf, int(pg)
+    return None
+
+
+_PDF_LOCK = threading.Lock()
+
+
 class BgImage:
     """캔버스에 배경 이미지 그리기 (보이는 부분만 잘라서 확대/축소, 결과 캐시)."""
 
@@ -143,6 +181,9 @@ class BgImage:
         self.key = None
         self.photo = None
         self.mode, self.tag = mode, tag                 # 'RGBA' = 투명 그림 (전차도면 겹치기)
+        self.on_ready = None                            # PDF 를 선명하게 다시 그린 뒤 부를 함수 (본 화면 다시 그리기)
+        self.hi = None                                  # (key, PhotoImage) — 확대한 곳을 PDF 에서 바로 그린 그림
+        self._hi_want = None
 
     def draw(self, cv, res, w2s, view_box, W, H):
         path = getattr(res, "bg_image", "") if res else ""
@@ -176,6 +217,12 @@ class BgImage:
         if sw > 4 * W + 2000 or sh > 4 * H + 2000:
             return
         key = (path, box, sw, sh)
+        if self.mode == "RGB" and sw > (box[2] - box[0]) * 1.1:      # 그림보다 크게 확대 → PDF 원본에서 그 부분만 선명하게
+            if self.hi is not None and self.hi[0] == key:
+                cv.create_image(a[0], a[1], image=self.hi[1], anchor="nw", tags=(self.tag,))
+                cv.tag_lower(self.tag)
+                return
+            self._want_pdf(cv, res, key, box, (iw, ih), sw, sh)
         if key != self.key:
             crop = self.img.crop(box)
             crop = crop.resize((sw, sh), Image.BILINEAR if (sw < crop.size[0]) else Image.NEAREST
@@ -186,3 +233,59 @@ class BgImage:
         cv.tag_lower(self.tag)
         if self.tag != "bgimg" and cv.find_withtag("bgimg"):
             cv.tag_raise(self.tag, "bgimg")            # 배경 사진 바로 위
+
+    def _want_pdf(self, cv, res, key, box, isz, sw, sh):
+        """보이는 부분을 PDF 에서 화면 크기로 다시 그리기 (작업 스레드 · 잠깐 멈춘 뒤 — 끌기/휠 도중엔 안 함)"""
+        if self._hi_want == key:
+            return
+        src = pdf_source(res)
+        if not src:
+            return
+        self._hi_want = key
+        iw, ih = isz
+
+        def go():
+            if self._hi_want != key:
+                return
+            box_ = {}
+
+            def run():
+                try:
+                    import pypdfium2 as pdfium
+                    with _PDF_LOCK:
+                        d = pdfium.PdfDocument(src[0])
+                        try:
+                            pg = d[src[1]]
+                            pw, ph = pg.get_size()
+                            fx0, fy0, fx1, fy1 = box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih
+                            k = sw / max((fx1 - fx0) * pw, 1e-6)
+                            im = pg.render(scale=k, crop=(fx0 * pw, (1 - fy1) * ph, (1 - fx1) * pw, fy0 * ph),
+                                           fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
+                        finally:
+                            d.close()
+                    if im.size != (sw, sh):
+                        im = im.resize((sw, sh))
+                    box_["im"] = im
+                except Exception:       # noqa: BLE001
+                    box_["im"] = None
+            th = threading.Thread(target=run, daemon=True)
+            th.start()
+
+            def poll():
+                if th.is_alive():
+                    cv.after(50, poll)
+                    return
+                if self._hi_want != key or box_.get("im") is None:
+                    return
+                try:
+                    from PIL import ImageTk
+                    self.hi = (key, ImageTk.PhotoImage(box_["im"]))
+                except Exception:       # noqa: BLE001
+                    return
+                if self.on_ready:
+                    self.on_ready()
+            cv.after(50, poll)
+        try:
+            cv.after(180, go)
+        except Exception:       # noqa: BLE001
+            pass
