@@ -196,7 +196,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
             if fl.get("progress") and fl["progress"] != "없음":
                 it["desc"] += f" 진행성 {fl['progress']}"
         elif p.get("size"):                                # 부재검측: '사이즈, 철근조사완료' (철근 없으면 사이즈만)
-            sz = f"{r.get('size_b') or '?'}×{r.get('size_h') or '?'}" if (r.get("size_b") or r.get("size_h")) else ""
+            sz = SV.mem_size_txt(r)
             rb = "철근조사완료" if p.get("rebar") and SV.rebar_filled(r) else ""
             it["desc"] = ", ".join(x for x in (sz, rb) if x) or " ".join(x for x in (fl.get("item"), fl.get("desc")) if x) or r.get("purpose", "")
             it.update(J=None, kind="etc")

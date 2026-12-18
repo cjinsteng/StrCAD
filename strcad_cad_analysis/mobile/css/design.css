@@ -402,3 +402,27 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .ck-norow .nu-chips .miss { background: #fff7ed; border: 1px solid #fdba74; color: #c2410c; font-weight: 700; }
 .ck-norow .miss-lab { align-self: center; color: #c2410c; font-weight: 700; margin-right: 2px; }
 .ck-noin { font-weight: 800; font-size: 18px; max-width: 90px; }
+
+/* (v2.79) 보기 버튼 = 아이콘 하나 → 세로로 펼침 */
+.view-btns { position: relative; }
+.vb-drop { display: none; position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; flex-direction: column; align-items: center; gap: 8px;
+  padding: 8px 6px; background: var(--panel, #fff); border: 1px solid var(--line, #dce1ea); border-radius: 26px; box-shadow: 0 8px 22px rgba(15, 23, 42, .18); }
+.view-btns.open .vb-drop { display: flex; }
+.vb-drop > * { order: 0 !important; margin: 0 !important; }
+.vb-drop #btnOrig { min-width: 44px; width: 44px; padding: 0; }
+.vb-tg.on { background: var(--navy, #1e3a8a); color: #fff; }
+.vb-tg { position: relative; }
+.vb-tg.dot::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: #f59e0b; border: 2px solid #fff; }
+
+/* (v2.79) 형강 고르기 */
+.eq-secbtn { display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; }
+.eq-secbtn.empty { color: #2563eb; }
+.eq-sct { background: #2563eb; color: #fff; border-radius: 6px; padding: 2px 7px; font-size: 12px; font-weight: 700; }
+.st-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0 12px; }
+.st-cat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 60px; padding: 8px 12px; border: 1px solid #c7d2fe; border-radius: 12px; background: #eef2ff; color: #1e3a8a; text-align: left; }
+.st-cat b { font-size: 16px; } .st-cat small { font-size: 12px; color: #64748b; font-family: "Roboto Mono", ui-monospace, monospace; }
+.st-cat.on { background: #2563eb; border-color: #2563eb; color: #fff; } .st-cat.on small { color: #dbeafe; }
+.st-list { max-height: 52vh; overflow-y: auto; margin: 6px 0 10px; }
+.sheet .chips.st-list .chip { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 13.5px; }
+.sheet .chips .chip.st-own { background: #fff7ed; border-color: #fdba74; color: #c2410c; }
+.st-inrow input { flex: 1; font-size: 17px; font-family: "Roboto Mono", ui-monospace, monospace; }

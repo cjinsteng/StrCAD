@@ -349,7 +349,7 @@ def summary(rec, P):
     if rec.get("area"):
         parts.append(f"{area_m2(rec):.1f}m²")
     if p.get("size") and (rec.get("size_b") or rec.get("size_h")):
-        parts.append(f"{rec.get('size_b') or '?'}×{rec.get('size_h') or '?'}")
+        parts.append(mem_size_txt(rec))
     if p.get("length") and rec.get("length"):
         parts.append(f"L={rec['length']}m")
     if p.get("rebar"):
@@ -847,7 +847,7 @@ def list_value(r, key):
     if key == "ph":
         return len(r.get("photos", [])) or ""
     if key == "size":
-        return f"{r.get('size_b') or '?'}×{r.get('size_h') or '?'}" if (r.get("size_b") or r.get("size_h")) else ""
+        return mem_size_txt(r)
     if key == "rebar":
         return rebar_text(r)
     if key == "area_m2":
@@ -899,6 +899,23 @@ def eq_labels(rec):
     return [f"{c}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
 
 
+# (v2.79) 부재 치수 글자: 슬래브 · 바닥 · 내력벽 · 벽체 = 두께만 (THK200), 조적벽 = 0.5B THK90, 나머지 = B×H
+THK_KINDS = ("슬래브", "바닥", "내력벽", "벽체")
+
+
+def mem_size_txt(rec):
+    rec = rec or {}
+    k = rec.get("mkind")
+    if k is None:
+        k = str(rec.get("name") or "").split(" ")[0]
+    b, h = rec.get("size_b"), rec.get("size_h")
+    if k == "조적벽":
+        return " ".join(x for x in (((rec.get("fields") or {}).get("mw") or ""), f"THK{b}" if b else "") if x)
+    if k in THK_KINDS:
+        return f"THK{b}" if b else ""
+    return f"{b or '?'}×{h or '?'}" if (b or h) else ""
+
+
 def eq_summary(rec):
     """장비조사 기록 → 'SH-01 42R/35MPa · PH-10 12mm' (목록 · 보고서용)"""
     eq = ((rec or {}).get("fields") or {}).get("eq") or {}
@@ -910,8 +927,8 @@ def eq_summary(rec):
         v = e.get("v") or {}
         vs = [f"{v[k]}{u if u and not u.isupper() else ''}" for k, _lab, u in fs if v.get(k) not in (None, "")]
         if c == "DS":                                 # (v2.78) 부재검측 = 구조 · 부재명 · 치수/형강 · 부재유무
-            sz = f"{rec.get('size_b') or '?'}×{rec.get('size_h') or '?'}" if (rec.get("size_b") or rec.get("size_h")) else ""
-            vs = [x for x in (v.get("mat"), rec.get("name"), sz if v.get("mat") != "철골" else "", v.get("sec"),
+            sz = mem_size_txt(rec)
+            vs = [x for x in (v.get("mat"), rec.get("name"), sz if v.get("mat") != "철골" else "", v.get("sec") if v.get("mat") in ("철골", "SRC") else "",
                               rec.get("exist") if rec.get("exist") and rec.get("exist") != "존재" else "") if x]
         elif c == "RC":
             vs = ([f"피복 {v['cover']}mm"] if v.get("cover") else []) + (["철근 입력"] if rebar_filled(rec) else [])

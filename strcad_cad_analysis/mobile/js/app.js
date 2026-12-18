@@ -74,8 +74,8 @@ function eqMissing(code) {
 }
 function eqVals(t, v, rec) {
   if (t.c === "DS" && rec) {                          // (v2.78) 부재검측 = 구조 · 부재명 · 치수/형강 · 부재유무
-    const sz = rec.size_b || rec.size_h ? `${rec.size_b || "?"}×${rec.size_h || "?"}` : "";
-    return [v.mat, rec.name, v.mat !== "철골" ? sz : "", v.sec, rec.exist && rec.exist !== "존재" ? rec.exist : ""].filter(Boolean);
+    const sz = memSizeTxt(rec);
+    return [v.mat, rec.name, v.mat !== "철골" ? sz : "", v.mat && v.mat !== "RC" ? v.sec : "", rec.exist && rec.exist !== "존재" ? rec.exist : ""].filter(Boolean);
   }
   if (t.c === "RC" && rec) return [v.cover ? `피복 ${v.cover}mm` : "", Object.values(rec.rebar || {}).some(Boolean) ? "철근 입력" : ""].filter(Boolean);
   return t.f.filter(([k]) => v[k] !== undefined && v[k] !== "").map(([k, , u]) => `${v[k]}${u && !/^[A-Z]$/.test(u) ? u : ""}`);
@@ -88,7 +88,74 @@ function eqSummary(rec) {
 // (v2.78) 장비조사 › 부재검측(DS) · 철근탐사(RC) 입력 칸 — 예전 '부재검측' 입력창의 부재유무 · 부재명 · 치수 · 찾기 · 철근을 그대로
 //   값은 기록 자체(exist · name · size_b/h · rebar)에 — 일람표 [찾기] · 지금부재로 · PC 부재 비교가 그대로 씀
 //   DS: 구조 RC / 철골 / SRC (eq.DS.v.mat) · 철골 · SRC 는 형강(eq.DS.v.sec)  /  RC: 피복 두께(eq.RC.v.cover)
-const STEEL_SECS = ["H-300×150×6.5×9", "H-350×175×7×11", "H-400×200×8×13", "H-500×200×10×16", "H-588×300×12×20", "H-350×350×12×19", "H-400×400×13×21", "□-300×300×12"];
+// (v2.79) 형강 고르기: 종류(H형강 · 각형강관 · 원형강관 · 강봉 · ㄱ · ㄷ · 립ㄷ) → 치수 목록 (+ 직접입력)
+const STEEL_CATS = [
+  { k: "H형강", p: "H-", ex: "H-400×200×8×13", l: ["H-100×100×6×8", "H-125×125×6.5×9", "H-150×75×5×7", "H-150×150×7×10", "H-175×175×7.5×11", "H-194×150×6×9",
+    "H-200×100×5.5×8", "H-200×200×8×12", "H-248×124×5×8", "H-250×125×6×9", "H-244×175×7×11", "H-250×250×9×14", "H-298×149×5.5×8", "H-300×150×6.5×9",
+    "H-294×200×8×12", "H-300×300×10×15", "H-346×174×6×9", "H-350×175×7×11", "H-340×250×9×14", "H-350×350×12×19", "H-396×199×7×11", "H-400×200×8×13",
+    "H-390×300×10×16", "H-400×400×13×21", "H-428×407×20×35", "H-446×199×8×12", "H-450×200×9×14", "H-440×300×11×18", "H-496×199×9×14", "H-500×200×10×16",
+    "H-488×300×11×18", "H-596×199×10×15", "H-600×200×11×17", "H-588×300×12×20", "H-700×300×13×24", "H-800×300×14×26", "H-900×300×16×28"] },
+  { k: "각형강관", p: "□-", ex: "□-300×300×12", l: ["□-100×100×6", "□-125×125×6", "□-150×150×6", "□-150×150×9", "□-200×200×9", "□-200×200×12", "□-250×250×9",
+    "□-250×250×12", "□-300×300×9", "□-300×300×12", "□-350×350×12", "□-400×400×12", "□-400×400×16", "□-450×450×16", "□-500×500×19",
+    "□-150×100×6", "□-200×100×6", "□-250×150×9", "□-300×200×9"] },
+  { k: "원형강관", p: "P-", ex: "P-216.3×6.0", l: ["P-101.6×4.2", "P-114.3×4.5", "P-139.8×4.5", "P-165.2×5.0", "P-190.7×5.3", "P-216.3×6.0", "P-267.4×6.6",
+    "P-318.5×6.9", "P-355.6×7.9", "P-406.4×9.5", "P-457.2×9.5", "P-508.0×12.0", "P-609.6×12.0"] },
+  { k: "강봉", p: "RB-Ø", ex: "RB-Ø22", l: ["RB-Ø16", "RB-Ø19", "RB-Ø22", "RB-Ø25", "RB-Ø28", "RB-Ø32", "RB-Ø36"] },
+  { k: "ㄱ형강", p: "L-", ex: "L-100×100×10", l: ["L-50×50×6", "L-65×65×6", "L-75×75×6", "L-75×75×9", "L-90×90×7", "L-90×90×10", "L-100×100×7", "L-100×100×10",
+    "L-120×120×8", "L-130×130×9", "L-150×150×12"] },
+  { k: "ㄷ형강", p: "C-", ex: "C-150×75×6.5×10", l: ["C-75×40×5×7", "C-100×50×5×7.5", "C-125×65×6×8", "C-150×75×6.5×10", "C-200×80×7.5×11", "C-200×90×8×13.5",
+    "C-250×90×9×13", "C-300×90×9×13", "C-380×100×10.5×16"] },
+  { k: "립ㄷ형강", p: "C-", ex: "C-100×50×20×2.3", l: ["C-100×50×20×2.3", "C-125×50×20×2.3", "C-150×50×20×2.3", "C-150×65×20×2.3", "C-200×75×20×2.3"] },
+];
+function steelCatOf(sec, hint) {
+  if (hint && STEEL_CATS.some((c) => c.k === hint)) return hint;
+  const c = STEEL_CATS.find((x) => x.l.includes(sec)) || STEEL_CATS.find((x) => sec && sec.startsWith(x.p)); return c ? c.k : "";
+}
+function steelPick(cur, curCat, done) {
+  overlay((b, close) => {
+    let cat = null, typing = false;
+    const render = () => {
+      b.innerHTML = "";
+      if (!cat) {                                     // 1단계 = 형강 종류
+        const now = steelCatOf(cur, curCat);
+        b.append(el("h3", {}, "형강 종류"), el("div", { class: "st-cats" }, STEEL_CATS.map((c) => el("button", { class: "st-cat" + (now === c.k ? " on" : ""),
+          onclick: () => { cat = c; typing = false; render(); } }, el("b", {}, c.k), el("small", {}, c.ex))),
+          el("button", { class: "st-cat", onclick: () => { cat = { k: "직접입력", p: "", l: [] }; typing = true; render(); } }, el("b", {}, "직접입력"), el("small", {}, "다른 형강 · 조립"))),
+          el("div", { class: "btns" }, cur ? el("button", { class: "b danger", onclick: () => { close(); done("", ""); } }, "지우기") : "", el("span", { class: "sp" }),
+            el("button", { class: "b gray", onclick: close }, "취소")));
+        return;
+      }
+      const inp = el("input", { type: "text", class: "st-in", value: cur && (cat.k === "직접입력" || cur.startsWith(cat.p)) ? cur : cat.p, placeholder: cat.ex || "형강 치수" });
+      const ok = () => { const v = inp.value.trim(); if (!v || v === cat.p) return; close(); done(v, cat.k); };
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") ok(); });
+      b.append(el("h3", {}, `${cat.k} — 치수`),
+        cat.l.length ? el("div", { class: "chips st-list" }, cat.l.map((x) => el("button", { class: "chip" + (x === cur ? " on" : ""), onclick: () => { close(); done(x, cat.k); } }, x)),
+          el("button", { class: "chip st-own" + (typing ? " on" : ""), onclick: () => { typing = true; render(); } }, "✎ 직접입력")) : "",
+        typing ? el("div", { class: "inrow st-inrow" }, inp, el("button", { class: "b edit", onclick: ok }, "확인")) : "",
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { cat = null; render(); } }, "‹ 종류"), el("span", { class: "sp" }),
+          el("button", { class: "b gray", onclick: close }, "취소")));
+      if (typing) setTimeout(() => { inp.focus(); const n = inp.value.length; inp.setSelectionRange(n, n); }, 60);
+    };
+    render();
+  });
+}
+// (v2.79) 부재 치수: 슬래브 · 바닥 · 내력벽 · 벽체 = 두께만, 조적벽 = 0.5B · 1.0B … + 두께 (두께는 size_b, 조적 = fields.mw)
+const THK_KINDS = { 슬래브: [120, 150, 180, 200, 210, 250, 300], 바닥: [120, 150, 180, 200, 210, 250, 300], 내력벽: [150, 180, 200, 250, 300, 350, 400], 벽체: [150, 180, 200, 250, 300, 350, 400] };
+const MW_BRICK = { "0.5B": "90", "1.0B": "190", "1.5B": "290", "2.0B": "390" };
+function memSizeKind(r) { const k = nameParts3(r || {})[0]; return k === "조적벽" ? "mw" : THK_KINDS[k] ? "thk" : ""; }
+function memSizeTxt(r) {
+  const sk = memSizeKind(r), f = r.fields || {};
+  if (sk === "mw") return [f.mw, r.size_b ? `THK${r.size_b}` : ""].filter(Boolean).join(" ");
+  if (sk === "thk") return r.size_b ? `THK${r.size_b}` : "";
+  return r.size_b || r.size_h ? `${r.size_b || "?"}×${r.size_h || "?"}` : "";
+}
+function memSizeRow(rec, vbtn) {
+  const sk = memSizeKind(rec), k = nameParts3(rec)[0];
+  if (sk === "thk") return el("div", { class: "row" }, el("div", { class: "lab" }, "두께"), vbtn("size_b", { title: `${k} 두께`, choices: THK_KINDS[k].map(String) }));
+  if (sk === "mw") return el("div", { class: "row two" }, el("div", { class: "lab" }, "두께"),
+    vbtn("mw", { field: true, title: "조적벽 (벽돌 쌓기)", unit: "", choices: Object.keys(MW_BRICK) }), el("div", { class: "x" }, "/"), vbtn("size_b", { title: "조적벽 두께", choices: Object.values(MW_BRICK) }));
+  return el("div", { class: "row two" }, el("div", { class: "lab" }, "치수"), vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
+}
 function eqMemberPanel(rec, code, editing, ro, vbtn) {
   const t = EQUIP_BY[code], ev = ((((rec.fields || {}).eq || {})[code]) || {}).v || {}, can = editing && !ro;
   const setV = (k, v) => { if (!beginEdit()) return; const E = (S.edit.fields = S.edit.fields || {}).eq = S.edit.fields.eq || {}; const x = E[code] = E[code] || {};
@@ -108,13 +175,16 @@ function eqMemberPanel(rec, code, editing, ro, vbtn) {
     const seg = el("div", { class: "eq-mat" }, ["RC", "철골", "SRC"].map((m) => el("button", { class: (mat === m ? "on" : "") + (can ? "" : " dim"), onclick: () => { if (!ro) setV("mat", m); } }, m)));
     pan.append(el("div", { class: "row eq-exrow" }, el("div", { class: "lab" }, "부재\n유무"), vbtn("exist"), seg));
     const rows = [nameRow];
-    if (mat !== "철골") rows.push(el("div", { class: "row two" }, el("div", { class: "lab" }, "치수"), vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h")));
+    if (mat !== "철골") rows.push(memSizeRow(rec, vbtn));
     pan.append(el("div", { class: "find-wrap" }, el("div", { class: "find-rows" }, ...rows), findBtn));
-    if (mat !== "RC") {                               // 철골 · SRC = 형강
-      const inp = el("input", { type: "text", class: "eq-secin", value: ev.sec || "", placeholder: "H-400×200×8×13", ...(can ? {} : { disabled: "" }) });
-      inp.onchange = () => setV("sec", inp.value.trim());
-      pan.append(el("div", { class: "row" }, el("div", { class: "lab" }, "형강"), inp),
-        el("div", { class: "chips eq-secs" }, STEEL_SECS.map((x) => el("button", { class: "chip" + (ev.sec === x ? " on" : ""), onclick: () => { if (can) setV("sec", x); } }, x))));
+    if (mat !== "RC") {                               // 철골 · SRC = 형강 (v2.79: 종류 → 치수 목록 · 직접입력)
+      const cat = steelCatOf(ev.sec, ev.stype);
+      pan.append(el("div", { class: "row" }, el("div", { class: "lab" }, "형강"),
+        el("button", { class: "val eq-secbtn" + (can ? "" : " dim") + (ev.sec ? "" : " empty"), onclick: () => { if (!can && !beginEdit()) return;
+          steelPick(ev.sec || "", ev.stype || "", (v, k) => { if (!beginEdit()) return; const E = (S.edit.fields = S.edit.fields || {}).eq = S.edit.fields.eq || {};
+            const x = E[code] = E[code] || {}; x.v = x.v || {}; if (v) { x.v.sec = v; x.v.stype = k; } else { delete x.v.sec; delete x.v.stype; }
+            if (!x.no) x.no = String(eqNextNo(code)); renderForm(); draw(); }); } },
+          ev.sec ? [cat ? el("small", { class: "eq-sct" }, cat) : "", ev.sec] : "형강 선택 ›")));
     }
   } else {                                            // RC 철근탐사: 부재명 · 찾기 · 철근 · 피복두께
     pan.append(el("div", { class: "find-wrap" }, el("div", { class: "find-rows" }, nameRow), findBtn));
@@ -2052,7 +2122,7 @@ function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) �
     const sz = f.length ? f.map((k) => fl[k]).filter((v) => v !== undefined && v !== "").map(n).join("×") : "";
     return `${fl.ctype}${sz ? " " + sz : ""}`;
   }
-  if (p.size) return r.size_b || r.size_h ? `${r.size_b || "?"}×${r.size_h || "?"}` : "";
+  if (p.size) return memSizeTxt(r);
   if (p.area) { const A = areaOf(r); return A ? `${A.toFixed(1)}m²` : ""; }
   const t = summary(r) || r.memo || ""; return t.length > 14 ? t.slice(0, 14) + "…" : t;
 }
@@ -2069,7 +2139,7 @@ function summary(r) {
     if (fl.ea && +fl.ea > 1) parts.push(`${fl.ea}개소`); if (fl.progress) parts.push(`진행성 ${fl.progress}`);
     if (!isPlaced(r)) parts.push("📍미배치"); return parts.join(" · ");
   }
-  if (p.size && (r.size_b || r.size_h)) parts.push(`${r.size_b || "?"}×${r.size_h || "?"}`);
+  if (p.size && (r.size_b || r.size_h)) parts.push(memSizeTxt(r));
   if (p.length && r.length) parts.push(`L=${r.length}m`);
   if (p.rebar && Object.values(r.rebar || {}).some(Boolean)) parts.push("철근 입력");
   if (p.exist && r.exist && r.exist !== "존재") parts.push(r.exist);
@@ -2153,7 +2223,7 @@ function renderForm() {
       el("button", { class: cls, onclick: () => pick("mcode", { choices: ["C", "G", "B", "S", "W", "MW", "TG", "CG", "FG", "SB"] }) }, mc || "기호"),
       el("button", { class: cls, onclick: () => pick("mnum", { choices: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"] }) }, mn || "번호"));
     if (P.size) {                                  // 부재명 · 치수 오른쪽 [찾기] = 일람표 인식 부재 (schedview.js) — 길이 입력은 뺌
-      const sizeRow = el("div", { class: "row two" }, el("div", { class: "lab" }, "치수"), vbtn("size_b"), el("div", { class: "x" }, "X"), vbtn("size_h"));
+      const sizeRow = memSizeRow(rec, vbtn);       // (v2.79) 슬래브 · 벽 = 두께, 조적벽 = 0.5B … + 두께
       f.append(el("div", { class: "find-wrap" }, el("div", { class: "find-rows" }, nameRow, sizeRow),
         el("button", { class: "find-btn" + (ro ? " dim" : ""), onclick: () => { if (ro) return; if (window.SVW) SVW.openFind(); } }, "찾기")));
     } else f.append(nameRow); }
@@ -2655,6 +2725,7 @@ function pick(key, opts = {}) {
   const field = !!opts.field, pkey = field ? `${e.purpose}.${key}` : key;
   let title = FIELD_LABEL[key] || key, unit = opts.unit ?? FIELD_UNIT[key] ?? "";
   if (field) for (const [k, lab, u] of (S.purposes[e.purpose] || {}).fields || []) if (k === key) { title = lab; unit = u; }
+  if (opts.title) title = opts.title;
   const n3 = nameParts3(e);
   const cur = String((key === "mkind" ? n3[0] : key === "mcode" ? n3[1] : key === "mnum" ? n3[2] : key === "mname" ? nameParts(e)[1] : field ? (e.fields || {})[key] : e[key]) ?? "");
   const groups = [];
@@ -2735,9 +2806,10 @@ function pick(key, opts = {}) {
       setNameParts(e, k0, c0, n0);
     } else if (key === "mname") { const [k0] = nameParts(e); const m = /^([A-Za-z]*)\s*(.*)$/.exec(v) || ["", "", v]; setNameParts(e, k0, m[1].toUpperCase(), m[2]); }
     else if (field) { e.fields = e.fields || {}; e.fields[key] = v; } else e[key] = v;
+    if (field && key === "mw" && MW_BRICK[v] && (!e.size_b || Object.values(MW_BRICK).includes(String(e.size_b)))) e.size_b = MW_BRICK[v];   // (v2.79) 0.5B → 두께 90
     if (field && key === "ctype" && CRACK_BY[v] && !e.label) e.label = crackNew();      // (v2.78) 번호는 숫자 — 종류를 바꿔도 그대로
     close(); renderForm(); draw();
-    if (key === "size_b" && (S.purposes[e.purpose] || {}).size && !e.size_h) setTimeout(() => pick("size_h"), 80);
+    if (key === "size_b" && (S.purposes[e.purpose] || {}).size && !e.size_h && !memSizeKind(e)) setTimeout(() => pick("size_h"), 80);
   }
 }
 
@@ -2925,7 +2997,7 @@ function listValue(r, k) {
   if (k === "chk") return r.sketchOnly ? "검측 안됨" : "검측";
   if (k === "label") return r.label || r.no; if (k === "csize") return crackSize(r.fields); if (k === "placed") return isPlaced(r) ? "배치" : "📍미배치";
   if (k === "summary") return shortSum(r); if (k === "ph") return (r.photos || []).length || "";
-  if (k === "size") return r.size_b || r.size_h ? `${r.size_b || "?"}×${r.size_h || "?"}` : ""; if (k === "rebar") return rebarText(r);
+  if (k === "size") return memSizeTxt(r); if (k === "rebar") return rebarText(r);
   if (k === "areaM2") return r.area ? areaOf(r).toFixed(1) : "";
   if (k === "dl" || k === "ll") { if (!r.area) return ""; const L = loadCalc(r.fields || {}); const v = k === "dl" ? L.dl : L.ll; return v == null ? "" : (+v).toFixed(2); }
   if (k.startsWith("f:")) return (r.fields || {})[k.slice(2)] || ""; return r[k] ?? "";
@@ -3062,7 +3134,7 @@ function renderMemList() {
   const items = [...recs.map((r) => ({ id: r.uid, r, name: r.name || "", no: +r.no || 0 })),
     ...sks.map((sk) => { const info = SK.memberInfo(sk); return { id: sk.uid, sk, info, name: info.label, no: null }; })];
   const rbOn = (r) => Object.values(r.rebar || {}).some(Boolean);
-  const szTxt = (it) => it.r ? (it.r.size_b || it.r.size_h ? `${it.r.size_b || "?"}×${it.r.size_h || "?"}` : "-") : `${it.info.b || "?"}${it.info.h ? "×" + it.info.h : ""}`;
+  const szTxt = (it) => it.r ? (memSizeTxt(it.r) || "-") : `${it.info.b || "?"}${it.info.h ? "×" + it.info.h : ""}`;
   const rbTxt = (it) => it.r && rbOn(it.r) ? Object.values(it.r.rebar).filter(Boolean).slice(0, 2).join(", ") : "-";
   const yn = (it) => it.r ? `${it.r.size_b || it.r.size_h ? "유" : "무"} / ${rbOn(it.r) ? "유" : "무"}` : "무 / 무";
   // 묶음
@@ -3435,6 +3507,14 @@ function showSheets() {
 }
 $("#btnSheets").onclick = $("#floorBtn").onclick = () => showSheets();
 $("#btnFit").onclick = fit;
+// (v2.79) 보기 버튼 4개(뷰어 · 원본 · 전차 · 전체보기) = 아이콘 하나 → 누르면 아래로 세로 펼침
+(function viewDrop() {
+  const vb = $("#viewBtns"), tg = $("#btnView"); if (!vb || !tg) return;
+  const set = (on) => { vb.classList.toggle("open", on); tg.classList.toggle("on", on); tg.setAttribute("aria-expanded", on ? "true" : "false"); };
+  tg.onclick = (ev) => { ev.stopPropagation(); set(!vb.classList.contains("open")); };
+  for (const id of ["btnLayers", "btnFit"]) $("#" + id).addEventListener("click", () => set(false));        // 창이 뜨거나 화면이 바뀌는 버튼 = 닫음 (원본 · 전차 켜고 끄기는 열어 둠)
+  document.addEventListener("pointerdown", (ev) => { if (vb.classList.contains("open") && !vb.contains(ev.target)) set(false); }, true);
+})();
 $("#modeSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; setMode(b.dataset.mode); });
 $("#btnMenu").onclick = () => { $("#menuInfo").textContent = S.db ? `${S.fileName} · 내보낸 날짜 ${S.meta.exported || "-"}` : ""; $("#menu").classList.add("show"); };
 $("#menu").addEventListener("click", (e) => { if (e.target.id === "menu" || e.target.hasAttribute("data-close")) $("#menu").classList.remove("show"); });
@@ -3496,7 +3576,7 @@ $("#miCsv").onclick = () => { $("#menu").classList.remove("show"); if (S.db) exp
 $("#btnLayers").onclick = () => showLayers();
 // ---- 원본 도면(DXF 선 · PDF/사진) 켜기/끄기 — 보기(👁)와 따로, 수시로 껐다 켰다
 try { S.noOrig = localStorage.getItem("noOrig") === "1"; } catch (e) { S.noOrig = false; }
-function paintOrig() { $("#btnOrig").classList.toggle("off", !!S.noOrig); $("#btnOrig").title = S.noOrig ? "원본 도면 켜기" : "원본 도면 끄기"; }
+function paintOrig() { const tg = $("#btnView"); if (tg) tg.classList.toggle("dot", !!S.noOrig); $("#btnOrig").classList.toggle("off", !!S.noOrig); $("#btnOrig").title = S.noOrig ? "원본 도면 켜기" : "원본 도면 끄기"; }
 $("#btnOrig").onclick = () => { S.noOrig = !S.noOrig; try { localStorage.setItem("noOrig", S.noOrig ? "1" : "0"); } catch (e) { /* ignore */ }
   paintOrig(); draw(); toast(S.noOrig ? "원본 도면 끔 — 부재·검측·스케치만" : "원본 도면 켬", 1300); };
 paintOrig();

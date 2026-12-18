@@ -59,10 +59,13 @@
         </div>
         <!-- 보기 버튼 묶음 (오른쪽 위): 표시할 조사(뷰어) · 원본 도면 · 전차 표시 · 전체보기 -->
         <div id="viewBtns" class="view-btns">
+          <button class="icon round vb-tg" id="btnView" title="보기 (뷰어 · 원본 · 전차 · 전체보기)" aria-expanded="false" data-ic="layers" data-ic-size="20"></button>
+          <div class="vb-drop">
           <button class="icon round" id="btnLayers" title="표시할 조사 (뷰어)" data-ic="eye" data-ic-size="20"></button>
           <button class="icon round orig" id="btnOrig" title="원본 도면(DXF·PDF·사진) 켜기/끄기">원본</button>
           <button class="icon round orig hidden" id="btnPrevOv" title="전차 표시 (겹친 전차도면 · 전차 손상 위치) 켜기/끄기">전차</button>
           <button class="icon round" id="btnFit" title="전체보기" data-ic="fit" data-ic-size="20"></button>
+          </div>
         </div>
         <div class="tools-br"></div>
       </div>
