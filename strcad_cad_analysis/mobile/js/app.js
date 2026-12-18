@@ -22,6 +22,8 @@ const DEFAULT_PURPOSES = {
     ["rebar_l", "노출길이", "mm", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
     ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]], ["ckind", "종류", "", null],
     ["progress", "진행성", "", ["없음", "있음", "관찰필요"]], ["trace", "흔적", "", ["있음", "없음"]]] },
+  // (v2.75) 장비조사 = 시험 11종마다 번호(등록) · 입력 · 촬영 — 도면엔 'PH-10 / CO-10' 처럼 표시
+  "장비조사": { color: "#dc2626", equip: true, size: false, length: false, rebar: false, exist: false, fields: [] },
   "하중조사": { color: "#0f766e", area: true, size: false, length: false, rebar: false, exist: false, fields: [
     ["use", "실 용도", "", null], ["fin", "바닥 마감", "", null], ["fin_t", "마감 두께", "mm", null],
     ["ceil", "천장", "", null], ["ceil_h", "천장고", "m", null], ["part", "칸막이", "", ["없음", "가동 경량칸막이", "조적·고정벽"]],
@@ -29,6 +31,117 @@ const DEFAULT_PURPOSES = {
   "기타": { color: "#64748b", size: false, length: false, rebar: false, exist: false, fields: [
     ["item", "구분", "", ["외관", "마감", "설비", "누수흔적", "변형", "기타"]], ["desc", "내용", "", null]] },
 };
+// ---- 장비조사: 시험 11종 (코드 · 이름 · 입력 항목 [키, 이름, 단위, 고르기])
+const EQUIP_TYPES = [
+  { c: "SH", k: "반발경도", t: "반발경도 시험", f: [["r", "평균 반발경도", "R"], ["ang", "타격 각도", "°", ["0", "+90", "-90", "+45", "-45"]], ["fc", "추정 강도", "MPa"]] },
+  { c: "PH", k: "중성화", t: "중성화 시험", f: [["d", "중성화 깊이", "mm"], ["cover", "피복 두께", "mm"]] },
+  { c: "RC", k: "철근탐사", t: "철근탐사 시험", f: [["cover", "피복 두께", "mm"], ["pitch", "철근 간격", "mm"], ["dia", "철근 지름", "", ["D10", "D13", "D16", "D19", "D22", "D25", "D29"]]] },
+  { c: "CO", k: "철근부식도", t: "철근부식도 조사", f: [["mv", "자연전위", "mV"], ["grade", "부식 등급", "", ["A", "B", "C", "D"]]] },
+  { c: "CD", k: "균열깊이", t: "균열깊이 조사", f: [["d", "균열 깊이", "mm"], ["w", "균열 폭", "mm"]] },
+  { c: "FP", k: "내화피복", t: "내화피복 두께조사", f: [["t", "피복 두께", "mm"], ["req", "기준 두께", "mm"]] },
+  { c: "PT", k: "침투탐상", t: "침투액탐상 시험", f: [["res", "결과", "", ["양호", "결함 있음"]], ["len", "결함 길이", "mm"]] },
+  { c: "CT", k: "도막두께", t: "도막두께 측정시험", f: [["t", "도막 두께", "㎛"], ["req", "기준 두께", "㎛"]] },
+  { c: "TM", k: "판두께", t: "판두께 측정", f: [["t", "측정 두께", "mm"], ["nom", "공칭 두께", "mm"]] },
+  { c: "CS", k: "압축강도", t: "콘크리트 압축강도 시험", f: [["fc", "압축강도", "MPa"], ["core", "코어 지름", "mm", ["75", "100", "150"]]] },
+  { c: "CG", k: "균열폭", t: "균열 폭 계측", f: [["w", "균열 폭", "mm"], ["gauge", "계측기", "", ["균열현미경", "크랙게이지", "균열계측기"]]] },
+];
+const EQUIP_BY = Object.fromEntries(EQUIP_TYPES.map((t) => [t.c, t]));
+// 번호 '1' → '01', '39,40' 그대로
+function eqNoTxt(no) { return String(no || "").split(/[,\s]+/).filter(Boolean).map((x) => (/^\d$/.test(x) ? "0" + x : x)).join(","); }
+// 도면 표시 글자 ['PH-10', 'CO-10' …] (등록한 시험만)
+function eqLabels(rec) {
+  const eq = ((rec || {}).fields || {}).eq; if (!eq) return [];
+  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${t.c}-${eqNoTxt(eq[t.c].no)}`);
+}
+// 그 시험의 다음 번호 (이 파일 모든 도면의 가장 큰 번호 + 1)
+function eqNextNo(code) {
+  let mx = 0;
+  const take = (e) => { if (e && e.no) for (const x of String(e.no).split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0); };
+  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(((JSON.parse(r.rec).fields || {}).eq || {})[code]); } catch (e) { /* ignore */ }
+  for (const r of S.recs) take(((r.fields || {}).eq || {})[code]);
+  if (S.edit) take(((S.edit.fields || {}).eq || {})[code]);
+  return mx + 1;
+}
+function eqVals(t, v) { return t.f.filter(([k]) => v[k] !== undefined && v[k] !== "").map(([k, , u]) => `${v[k]}${u && !/^[A-Z]$/.test(u) ? u : ""}`); }
+function eqSummary(rec) {
+  const eq = ((rec || {}).fields || {}).eq || {};
+  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => { const vs = eqVals(t, eq[t.c].v || {});
+    return `${t.c}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join("/") : ""}`; }).join(" · ");
+}
+// 장비조사 입력표: 시험 | 코드 | 번호(등록) | 입력 | 촬영 | 촬영본 보기
+function equipTable(rec, editing, ro) {
+  const eq = ((rec.fields || {}).eq) || {};
+  const ed = () => { if (!beginEdit()) return null; S.edit.fields = S.edit.fields || {}; S.edit.fields.eq = S.edit.fields.eq || {}; return S.edit.fields.eq; };
+  const box = el("div", { class: "eq-tbl" + (ro ? " ro" : "") });
+  for (const t of EQUIP_TYPES) {
+    const e = eq[t.c] || {}, nph = (e.ph || []).length, has = !!e.no, vs = eqVals(t, e.v || {});
+    const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
+    cam.onchange = async (ev) => { const E = ed(); if (!E) return; const ids = await addPhotoFiles([...ev.target.files], S.edit); ev.target.value = "";
+      S.edit.photos.push(...ids); const x = E[t.c] = E[t.c] || {}; x.ph = [...(x.ph || []), ...ids];
+      if (!x.no) x.no = String(eqNextNo(t.c));                      // 촬영하면 등록도 같이
+      renderForm(); draw(); toast(`${t.c} 사진 ${ids.length}장 — 저장을 누르세요`); };
+    box.append(el("div", { class: "eq-row" + (has ? " on" : "") },
+      el("div", { class: "eq-nm" }, t.k),
+      el("div", { class: "eq-code" }, t.c),
+      el("button", { class: "eq-no" + (has ? " set" : ""), onclick: () => { if (ro) return; eqNoPick(t, e.no, (v) => { const E = ed(); if (!E) return;
+        if (v) (E[t.c] = E[t.c] || {}).no = v; else if (E[t.c]) delete E[t.c].no; renderForm(); draw(); }); } }, has ? eqNoTxt(e.no) : "등록"),
+      el("button", { class: "eq-in" + (vs.length ? " set" : ""), onclick: () => { if (ro) return; eqInput(t, e.v || {}, (vals) => { const E = ed(); if (!E) return;
+        const x = E[t.c] = E[t.c] || {}; x.v = vals; if (!x.no && Object.keys(vals).length) x.no = String(eqNextNo(t.c)); renderForm(); draw(); }); } },
+        vs.length ? vs.join(" / ") : (e.v && e.v.memo ? "메모 있음" : "입력")),
+      el("button", { class: "eq-cam", onclick: () => { if (!ro) cam.click(); } }, "촬영"),
+      el("button", { class: "eq-see" + (nph ? "" : " none"), onclick: () => eqPhotos(t, rec, editing && !ro) }, nph ? `촬영본 ${nph}` : "촬영본 보기"),
+      cam));
+  }
+  return box;
+}
+// 번호 등록: 다음 번호 · 직접 (여러 개 = 쉼표) · 해제
+function eqNoPick(t, cur, done) {
+  const nx = eqNextNo(t.c);
+  overlay((b, close) => {
+    const inp = el("input", { type: "text", inputmode: "numeric", value: cur || String(nx), placeholder: "번호 (여러 개 = 39,40)", class: "eq-noin" });
+    b.append(el("h3", {}, `${t.t} (${t.c}) 번호`),
+      el("div", { class: "chips" }, [nx, nx + 1, nx + 2].map((n) => el("button", { class: "chip", onclick: () => { inp.value = String(n); } }, `${t.c}-${eqNoTxt(n)}`))),
+      inp, el("p", { class: "small" }, "같은 위치에서 여러 번 시험했으면 39,40 처럼 쉼표로"),
+      el("div", { class: "btns" }, cur ? el("button", { class: "b danger", onclick: () => { close(); done(""); } }, "등록 해제") : "", el("span", { class: "sp" }),
+        el("button", { class: "b gray", onclick: close }, "취소"),
+        el("button", { class: "b ok", onclick: () => { const v = inp.value.replace(/\s+/g, "").replace(/[^0-9,A-Za-z-]/g, ""); close(); done(v); } }, "등록")));
+    setTimeout(() => { inp.focus(); inp.select(); }, 60);
+  });
+}
+// 시험 값 입력 (시험마다 항목 · 메모)
+function eqInput(t, cur, done) {
+  overlay((b, close) => {
+    const vals = Object.assign({}, cur);
+    const rows = t.f.map(([k, lab, u, ch]) => {
+      if (ch) return el("div", { class: "eq-f" }, el("b", {}, lab), el("div", { class: "chips" }, ch.map((c) => el("button", { class: "chip" + (vals[k] === c ? " on" : ""),
+        onclick: (ev) => { vals[k] = vals[k] === c ? "" : c; [...ev.target.parentNode.children].forEach((x) => x.classList.toggle("on", x.textContent === vals[k])); } }, c))));
+      const inp = el("input", { type: "text", inputmode: "decimal", value: vals[k] || "", placeholder: u || "" });
+      inp.oninput = () => { vals[k] = inp.value.trim(); };
+      return el("div", { class: "eq-f" }, el("b", {}, lab), el("div", { class: "eq-u" }, inp, el("span", {}, u || "")));
+    });
+    const memo = el("textarea", { rows: 2, placeholder: "메모 (위치 · 상태 · 측정 조건 …)" }, vals.memo || "");
+    memo.oninput = () => { vals.memo = memo.value; };
+    b.append(el("h3", {}, `${t.t} (${t.c})`), ...rows, el("div", { class: "eq-f" }, el("b", {}, "메모"), memo),
+      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
+        el("button", { class: "b ok", onclick: () => { close(); for (const k of Object.keys(vals)) if (vals[k] === "" || vals[k] == null) delete vals[k]; done(vals); } }, "입력")));
+  });
+}
+// 촬영본 보기 = 그 시험 사진만 (누르면 크게 · 편집 중이면 빼기)
+function eqPhotos(t, rec, can) {
+  const e0 = (((rec.fields || {}).eq || {})[t.c]) || {}, ids = e0.ph || [];
+  if (!ids.length) { toast(`${t.c} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
+  overlay((b, close) => {
+    const g = el("div", { class: "eq-gal" });
+    for (const id of ids) {
+      const u = photoURL(id);
+      g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
+        can ? el("button", { class: "del", onclick: () => { if (!beginEdit()) return; const x = S.edit.fields.eq[t.c]; x.ph = x.ph.filter((y) => y !== id);
+          S.edit.photos = S.edit.photos.filter((y) => y !== id); close(); renderForm(); eqPhotos(t, S.edit, can); } }, "✕") : ""));
+    }
+    b.append(el("h3", {}, `${t.t} (${t.c}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
+      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
+  });
+}
 // ---- 균열검토: 종류별 번호 (CR1, LK1 …) · 입력 항목
 const CRACK_TYPES = [               // 손상종류 8개 (버튼 순서)
   { k: "균열", code: "CR", f: ["crack_w", "crack_l"] }, { k: "누수", code: "LK", f: ["leak_w", "leak_l"] },
@@ -256,9 +369,9 @@ const PICK_DEFAULT = {
 const FIELD_LABEL = { carb_cover: "탄산화 — 피복 두께", carb_depth: "탄산화 — 중성화 깊이", mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검토자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
 const FIELD_UNIT = { size_b: "mm", size_h: "mm", length: "m", carb_cover: "mm", carb_depth: "mm" };
 // 고르기 창 첫 화면에 '어떤 조사인가요?' 큰 버튼으로 나오는 용도 (나머지는 '다음 ›')
-const MAIN_PURPOSES = ["전경사진", "부재검측", "균열검토"];      // (v2.73) 하중조사는 위 '검측점 · 스케치 · 하중조사' 에서
+const MAIN_PURPOSES = ["전경사진", "부재검측", "균열검토", "장비조사"];      // (v2.73) 하중조사는 위 '검측점 · 스케치 · 하중조사' 에서
 // 번호 묶음: 하중조사(영역) · 전경사진은 부재 조사와 따로 1번부터
-function noGroup(p) { const P = S.purposes[p] || {}; return P.area ? "load" : P.photoOnly ? "photo" : "main"; }
+function noGroup(p) { return p || "기타"; }        // (v2.75) 조사(용도)마다 따로 1번부터
 function loadPurpose() { return Object.keys(S.purposes).find((k) => (S.purposes[k] || {}).area) || "하중조사"; }
 const BAR_PREFIX = ["D", "HD", "SHD", "UHD"];
 const BAR_DIA = [10, 13, 16, 19, 22, 25, 29, 32, 35];
@@ -331,7 +444,7 @@ async function openBytes(bytes, name) {
   S.purposes = Object.assign({}, DEFAULT_PURPOSES, JSON.parse(meta.purposes || "{}"));
   for (const k of Object.keys(DEFAULT_PURPOSES)) S.purposes[k] = Object.assign({}, DEFAULT_PURPOSES[k], { color: (S.purposes[k] || {}).color || DEFAULT_PURPOSES[k].color });   // 기본 용도는 최신 입력 항목
   for (const k of Object.keys(DEFAULT_PURPOSES)) S.purposes[k] = Object.assign({}, S.purposes[k], { fields: DEFAULT_PURPOSES[k].fields,
-    area: !!DEFAULT_PURPOSES[k].area, crack: !!DEFAULT_PURPOSES[k].crack, photoOnly: !!DEFAULT_PURPOSES[k].photoOnly, ndt: !!DEFAULT_PURPOSES[k].ndt });
+    area: !!DEFAULT_PURPOSES[k].area, crack: !!DEFAULT_PURPOSES[k].crack, photoOnly: !!DEFAULT_PURPOSES[k].photoOnly, ndt: !!DEFAULT_PURPOSES[k].ndt, equip: !!DEFAULT_PURPOSES[k].equip });
   // 순서: 기본 용도(전경사진 · 부재검측 · 균열검토 · 하중조사 · 기타) 먼저, 추가한 용도는 뒤
   S.purposes = Object.fromEntries([...Object.keys(DEFAULT_PURPOSES), ...Object.keys(S.purposes).filter((k) => !DEFAULT_PURPOSES[k])].map((k) => [k, S.purposes[k]]));
   S.picklists = JSON.parse(meta.picklists || "{}");
@@ -490,6 +603,7 @@ function loadSheet(i) {
   if (window.SK) SK.load();
   $("#pgLbl").textContent = `${S.sheetIdx + 1}/${S.sheets.length}`;
   $("#floorBtn").textContent = sheetLabel(sh.name);
+  if (window.DV) DV.onSheet();                          // (v2.75) 전개도면 → 위쪽 띠 (크기 · 저장하고 돌아가기)
   if (window.PV) PV.onSheet();                          // 전차도면 → 목록 '전차비교'
   closePanel(); fit(); renderList();
 }
@@ -866,6 +980,7 @@ function draw() {
   // survey bubbles
   for (const rec of S.recs) if (recVisible(rec) && ownerVisible(rec) && isPlaced(cur && rec.uid === cur.uid ? (S.edit || rec) : rec)) drawRec(rec, cur && rec.uid === cur.uid ? (S.edit || rec) : rec, cur && rec.uid === cur.uid);
   drawLeadDraft();
+  if (window.DV) DV.drawDraft(ctx);
   if (S.areaDraft) { const [x0, y0, x1, y1] = S.areaDraft, a = w2s(Math.min(x0, x1), Math.max(y0, y1)), b = w2s(Math.max(x0, x1), Math.min(y0, y1));
     ctx.save(); ctx.strokeStyle = purposeColor(S.purpose); ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
     const A = Math.abs((x1 - x0) * (y1 - y0)) / 1e6; ctx.setLineDash([]); ctx.font = "bold 12px sans-serif"; ctx.fillStyle = purposeColor(S.purpose);
@@ -926,6 +1041,16 @@ function drawRec(_r, rec, hl) {
   const d = g.type === "area" && rec.mark === "top" ? 0 : Math.hypot(px - bx, py - by);     // 하중조사: 번호는 영역 위, 지시선 없음
   if (d > R) { ctx.lineWidth = 2; ctx.beginPath(); segTo([bx + (px - bx) * R / d, by + (py - by) * R / d], [px, py]); ctx.stroke();
     if (rec.mark === "arrow") arrowHead(px, py, (px - bx) / d, (py - by) / d); }
+  const eqL = (S.purposes[rec.purpose] || {}).equip ? eqLabels(rec) : [];
+  if (eqL.length) {                                  // 장비조사: 빨간 글자 상자 (PH-10 / CO-10 / RC-01)
+    ctx.font = "bold 12px sans-serif";
+    const [hw2, hh2] = eqBox(eqL), x0 = bx - hw2, y0 = by - hh2;
+    ctx.fillStyle = "#fff"; ctx.fillRect(x0, y0, hw2 * 2, hh2 * 2); ctx.lineWidth = hl ? 3 : 2; ctx.strokeStyle = col; ctx.strokeRect(x0, y0, hw2 * 2, hh2 * 2);
+    if (hl) { ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 3; ctx.strokeRect(x0 - 4, y0 - 4, hw2 * 2 + 8, hh2 * 2 + 8); }
+    ctx.fillStyle = col; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    eqL.forEach((t, i) => ctx.fillText(t, bx, y0 + 4 + 7 + i * 15)); ctx.textBaseline = "alphabetic";
+    return;
+  }
   const txt = String(rec.label || rec.no);
   ctx.font = "bold 12px sans-serif"; const hw = Math.max(R, ctx.measureText(txt).width / 2 + 8);
   const shape = (pad) => { ctx.beginPath(); if (hw > R) { const r = R + pad, w = hw + pad; ctx.moveTo(bx - w + r, by - r); ctx.lineTo(bx + w - r, by - r); ctx.arc(bx + w - r, by, r, -Math.PI / 2, Math.PI / 2);
@@ -968,6 +1093,11 @@ cv.addEventListener("pointerdown", (e) => {
   if (ptrs.size === 1 && !noInput && S.mode === "sketch" && window.SK && !(window.NS && NS.calibrating)) { gesture = { type: "sketch", view: { ...S.view } }; SK.down(e.offsetX, e.offsetY); return; }
   if (ptrs.size === 2 && gesture && gesture.type === "sketch") SK.cancel();
   if (ptrs.size === 2 && gesture && gesture.type === "area") { S.areaDraft = null; }
+  if (ptrs.size === 2 && gesture && gesture.type === "dev" && window.DV) { DV.up(true); }
+  if (ptrs.size === 1 && !noInput && S.mode === "dev" && window.DV && !(window.NS && NS.calibrating)) {     // (v2.75) 전개도: 끌어서 구간
+    const [x, y] = s2w(e.offsetX, e.offsetY);
+    if (DV.down(x, y)) { gesture = { type: "dev", x0: e.offsetX, y0: e.offsetY, moved: false }; return; }
+  }
   if (ptrs.size === 1 && !noInput && (S.mode === "point" || S.mode === "load") && S.areaPending && areaShape() === "rect" && !S.placing && !(window.NS && NS.calibrating)) {
     const [x, y] = s2w(e.offsetX, e.offsetY);
     const hit = bubbleHit(x, y);
@@ -1007,6 +1137,10 @@ cv.addEventListener("pointermove", (e) => {
     setView(s, wx - c[0] / s, wy + c[1] / s); draw(); return;
   }
   if (gesture.type === "sketch") { SK.move(e.offsetX, e.offsetY); return; }
+  if (gesture.type === "dev") {
+    if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 8) return;
+    gesture.moved = true; DV.move(...s2w(e.offsetX, e.offsetY)); return;
+  }
   if (gesture.type === "bubdrag") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 6) return;
     gesture.moved = true; S.leadDraft.b = s2w(e.offsetX, e.offsetY); draw(); return;
@@ -1034,6 +1168,7 @@ function endPtr(e) {
   if (!gesture) return;
   if (gesture.type === "pinch") { if (ptrs.size === 0) gesture = null; return; }
   if (gesture.type === "sketch") { gesture = null; SK.up(e.offsetX, e.offsetY, e.type === "pointercancel"); return; }
+  if (gesture.type === "dev") { const g = gesture; gesture = null; DV.up(e.type === "pointercancel" && g.moved); return; }
   if (gesture.type === "bubdrag") {
     const g = gesture; gesture = null; const d = S.leadDraft; S.leadDraft = null;
     if (!g.moved && e.type !== "pointercancel") { if (window.SK) SK.clearSel(); showRec(g.rec.uid, true); return; }      // 두 번 누르기 = 선택 (도면을 가리지 않게 표시만, 수정은 길게)
@@ -1073,11 +1208,15 @@ cv.addEventListener("pointerup", endPtr); cv.addEventListener("pointercancel", e
 cv.addEventListener("wheel", (e) => { e.preventDefault(); const k = e.deltaY < 0 ? 1.2 : 1 / 1.2; const [wx, wy] = s2w(e.offsetX, e.offsetY);
   const s = clampS(S.view.s * k); setView(s, wx - e.offsetX / s, wy + e.offsetY / s); draw(); }, { passive: false });
 
+// 장비조사 글자 상자 반폭 · 반높이 (화면 px)
+function eqBox(lines) { const w = Math.max(...lines.map((t) => t.length)) * 7.4 + 10; return [w / 2, (lines.length * 15 + 8) / 2]; }
 function bubbleHit(x, y) {
   for (let i = S.recs.length - 1; i >= 0; i--) {
     const r = S.edit && S.edit.uid === S.recs[i].uid ? S.edit : S.recs[i];
     if (!recVisible(r) || !ownerVisible(r) || !isPlaced(r)) continue;
     const [bx, by] = bubble(r);
+    const eqL = (S.purposes[r.purpose] || {}).equip ? eqLabels(r) : [];
+    if (eqL.length) { const [hw, hh] = eqBox(eqL); if (Math.abs(x - bx) * S.view.s <= hw + 4 && Math.abs(y - by) * S.view.s <= hh + 4) return S.recs[i]; continue; }
     if (Math.hypot(x - bx, y - by) * S.view.s <= 18) return S.recs[i];
   }
   return null;
@@ -1164,9 +1303,11 @@ function askLead() {
       const go = (p) => { $("#modal").classList.remove("show"); leadCreate(p); };
       // (v2.73) 조사 방법 = 6칸 (3×2, 창 크기에 맞게) · 6번째 칸 '추가 ›' = 다음 장 (균열 종류 고르기처럼 — 추가한 조사 + ＋ 추가)
       const pts = Object.keys(S.purposes).filter((p) => !(S.purposes[p] || {}).area);
-      const base = pts.filter((p) => DEFAULT_PURPOSES[p]), added = pts.filter((p) => !DEFAULT_PURPOSES[p]);
+      // (v2.75) 첫 장 = 전경사진 · 부재검측 · 균열검토 · 장비조사 (+ 추가한 조사) · 추가 › — '기타' 등 나머지는 다음 장
+      const base = MAIN_PURPOSES.filter((p) => pts.includes(p)), user = pts.filter((p) => !DEFAULT_PURPOSES[p]);
+      const shown1 = [...base, ...user].slice(0, 5), added = pts.filter((p) => !shown1.includes(p) || !DEFAULT_PURPOSES[p]);
       const cell = (p) => el("button", { class: "lp-cell", style: `--c:${purposeColor(p)}`, onclick: () => go(p) },
-        el("b", {}, p), el("small", {}, { "전경사진": "위치 · 사진", "부재검측": "치수 · 철근 · 슈미트", "균열검토": "균열 · 손상", "기타": "외관 · 마감 …" }[p] || "추가한 조사"));
+        el("b", {}, p), el("small", {}, { "전경사진": "위치 · 사진", "부재검측": "치수 · 철근 · 슈미트", "균열검토": "균열 · 손상", "장비조사": "반발경도 · 중성화 · 철근탐사 …", "기타": "외관 · 마감 …" }[p] || "추가한 조사"));
       if (step === 3) {                              // 다음 장 = 추가한 조사 (색 바꾸기 · 지우기) + ＋ 추가
         let del = !!S._lpDel;
         b.append(el("h3", {}, `추가한 조사 (${added.length})`),
@@ -1185,7 +1326,7 @@ function askLead() {
             el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
-      const first = [...base, ...added].slice(0, 5);
+      const first = shown1;
       b.append(el("h3", {}, "어떤 조사인가요?"),
         el("div", { class: "lead-grid" }, first.map(cell),
           el("button", { class: "lp-cell lp-next", onclick: () => { step = 3; render(); } }, el("b", {}, "추가 ›"),
@@ -1760,6 +1901,7 @@ function detailRow(r, ncol) {       // 선택한 줄 아래: 입력 내용 전�
 }
 function summary(r) {
   const p = S.purposes[r.purpose] || {}; const parts = [];
+  if (p.equip) { const t = eqSummary(r); return t || "시험 등록 전 ([등록] 을 눌러 번호)"; }
   if (p.crack && (r.fields || {}).ctype) {
     const fl = r.fields; parts.push(`${fl.ctype} ${crackSize(fl)}`); if (fl.shape) parts.push(shapeTxt(fl.shape)); if (fl.ckind) parts.push(listOf(fl.ckind).join("·"));
     if (fl.ea && +fl.ea > 1) parts.push(`${fl.ea}개소`); if (fl.progress) parts.push(`진행성 ${fl.progress}`);
@@ -1835,6 +1977,9 @@ function renderForm() {
     f.append(el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
   else if (P.photoOnly) { /* 전경사진: 부재명 없음 — 위치 · 사진 · 추가사항 · 조사일 */ }
+  else if (P.equip) {                                  // (v2.75) 장비조사: 시험 11종 표 (등록 · 입력 · 촬영 · 촬영본 보기)
+    f.append(el("div", { class: "lab8" }, "장비조사 — 시험마다 [등록] 으로 번호 · [입력] 값 · [촬영] 사진"), equipTable(rec, editing, ro));
+  }
   else { const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");     // 부재명 = 종류 · 기호 · 번호
     if (P.exist) row("부재\n유무", vbtn("exist"));          // (v2.70) 부재유무는 부재명 위
     const nameRow = el("div", { class: "row three" }, el("div", { class: "lab" }, "부재명"),
@@ -2568,12 +2713,17 @@ function setMode(m) {
     S.leadAct = null; S.purpose = loadPurpose(); S.areaPending = { purpose: S.purpose };
     hint(areaShape() === "poly" ? "하중조사: 꼭짓점을 차례로 누르고 ✔ 완료" : "하중조사: 끌어서 영역(사각형)을 그리세요"); setTimeout(() => hint(""), 2400);
   }
-  const top = m === "sketch" ? "sketch" : m === "load" ? "load" : "point";
+  if (m === "dev") {                                // (v2.75) 전개도 = 끌어서 구간 → A, B …
+    S.leadAct = null; S.areaPending = null;
+    if (window.DV && DV.isDev(S.sheet)) toast("지금은 전개도 안입니다 — 평면도로 돌아가서 구간을 그리세요", 2600);
+    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (치수가 같이 나옵니다)"); setTimeout(() => hint(""), 2600); }
+  }
+  const top = m === "sketch" ? "sketch" : m === "load" ? "load" : m === "dev" ? "dev" : "point";
   for (const b of $("#modeSeg").children) b.classList.toggle("on", b.dataset.mode === top);
   document.body.classList.toggle("sketching", m === "sketch");
   $("#purposeSeg").classList.add("hidden"); $("#filters").classList.toggle("hidden", m === "sketch");   // 용도는 검측점을 놓은 뒤 고름
   if (m === "sketch") { S.leadAct = null; S.areaPending = null; }
-  S.listTab = null; paintListTabs();
+  S.listTab = m === "dev" ? "dev" : null; paintListTabs();
   if (window.SK) SK.mode(m === "sketch");
   if (m === "span") { hint("구간: 보·거더·벽 위 시작점과 끝점을 누르세요"); setTimeout(() => hint(""), 2000); }
   buildPointOpts(); renderList(); draw();
@@ -2626,7 +2776,7 @@ function paintListTabs() {
   const box = $("#listTabs"); if (!box) return;
   for (const b of box.children) b.classList.toggle("on", b.dataset.t === listTab());
   const t = listTab();
-  $("#listTitle").textContent = t === "sk" ? "스케치 목록" : t === "sched" ? "일람표" : t === "prev" ? "전차비교" : "조사 목록";
+  $("#listTitle").textContent = t === "sk" ? "스케치 목록" : t === "sched" ? "일람표" : t === "prev" ? "전차비교" : t === "dev" ? "전개도" : "조사 목록";
   $("#filters").classList.toggle("hidden", t !== "rec" || S.mode === "sketch");
   const pb = box.querySelector('[data-t="prev"]'); if (pb) pb.classList.toggle("hidden", !(window.PV && PV.has()));
 }
@@ -2677,7 +2827,8 @@ function useSched(e) {
 }
 function renderList() {
   paintListTabs();
-  if (listTab() === "prev" && window.PV) { PV.render(); return; }      // 전차비교 (전차보고서 손상 · 외관사진) — prev.js
+  if (listTab() === "prev" && window.PV) { PV.render(); return; }
+  if (listTab() === "dev" && window.DV) { DV.render(); return; }      // (v2.75) 전개도 목록 — devview.js      // 전차비교 (전차보고서 손상 · 외관사진) — prev.js
   if (window.TR) { TR.render(listTab()); return; }          // 부재 SECTION 목록 (조사·스케치·일람표 공통) — tree.js
   if (listTab() === "sched") { renderSchedList(); return; }
   if (listTab() === "sk" && window.SK) { SK.renderList(); return; }
@@ -3009,7 +3160,8 @@ function sheetList() {                            // 도면 목록 = 분류 순 
   const L = q("SELECT id, analysis_id, seq, name, origin FROM sheets ORDER BY seq, id");
   let cats = null, lvs = {};
   try { cats = JSON.parse((S.meta || {}).sheet_cats || "null"); lvs = JSON.parse((S.meta || {}).sheet_levels || "{}") || {}; } catch (e) { cats = null; }
-  for (const s of L) { try { const o = JSON.parse(s.origin || "{}") || {}; s.cat = o.cat || "미정"; s.lv = o.lv || ""; } catch (e) { s.cat = "미정"; s.lv = ""; } delete s.origin; }
+  for (const s of L) { try { const o = JSON.parse(s.origin || "{}") || {}; s.cat = o.cat || "미정"; s.lv = o.lv || ""; s.devDel = !!(o.dev && o.dev.del); } catch (e) { s.cat = "미정"; s.lv = ""; } delete s.origin; }
+  for (let i = L.length - 1; i >= 0; i--) if (L[i].devDel) L.splice(i, 1);      // (v2.75) 지운 전개도
   if (!Array.isArray(cats) || !cats.length) cats = SHEET_CATS0.filter((c) => c !== "미정");
   // (v2.73) 어플에서 '↕ 순서' 로 바꾼 순서가 먼저 (분류 순서 · 도면 순서), 없으면 PC 분류 → 층/종류 → 원래 순서
   let ord = {}; try { ord = JSON.parse((S.meta || {}).sheet_order_m || "{}") || {}; } catch (e) { ord = {}; }
@@ -3065,13 +3217,17 @@ function showSheets() {
       }));
       const l = el("div", { class: "sheets-list" + (ordMode ? " ordering" : "") });
       let lastCat = null;
+      const skN = {};                                      // (v2.75) 스케치가 있는 도면 = ✏ 개수
+      try { for (const r of q("SELECT sheet_id, COUNT(*) AS n FROM sketches WHERE deleted=0 GROUP BY sheet_id")) skN[r.sheet_id] = r.n; } catch (e) { /* ignore */ }
+      const skCat = {}; S.sheets.forEach((s2, k) => { if (skN[s2.id]) skCat[cats[k]] = (skCat[cats[k]] || 0) + 1; });
       S.sheets.forEach((s, i) => {
         const c = cats[i]; if (tab !== "전체" && c !== tab) return;
         if (tab === "전체" && c !== lastCat) {                            // 분류 머리글 — 누르면 아래 도면 펼치기/접기
           lastCat = c; const on = open.has(c) || ordMode;
           l.append(el("div", { class: "sh-grp click" + (on ? " open" : "") },
             el("button", { class: "sh-grp-btn", onclick: () => { if (open.has(c)) open.delete(c); else open.add(c); saveOpen(); render(); } },
-              el("i", { class: "sh-car" }, on ? "▾" : "▸"), c === "구조평면도" ? "Story · 구조평면도" : c, el("small", {}, ` ${cats.filter((x) => x === c).length}`)),
+              el("i", { class: "sh-car" }, on ? "▾" : "▸"), c === "구조평면도" ? "Story · 구조평면도" : c, el("small", {}, ` ${cats.filter((x) => x === c).length}`),
+              skCat[c] ? el("em", { class: "sh-sk", title: "스케치가 있는 도면" }, `✏ ${skCat[c]}`) : ""),
             ordMode ? el("span", { class: "sh-ord" }, el("button", { onclick: () => { moveSheetOrder("cat", c, -1); render(); } }, "▲"),
               el("button", { onclick: () => { moveSheetOrder("cat", c, 1); render(); } }, "▼")) : ""));
         }
@@ -3081,7 +3237,8 @@ function showSheets() {
         const row = el("div", { class: "sh-row" + (works ? " works" : "") },
           el("button", { class: "sh-main" + (i === S.sheetIdx ? " cur" : ""), onclick: () => { close(); loadSheet(i); } },
             el("span", {}, works && lv ? el("b", { class: "sh-lv" }, lv) : `${i + 1}. `, works && lv ? el("small", { class: "sh-nm" }, ` ${s.name}`) : s.name),
-            el("span", {}, works && tab === "전체" && c !== "미정" ? "" : el("em", { class: "sh-cat" + (c === "미정" ? " none" : "") }, c), ` ${n}건`)),
+            el("span", {}, skN[s.id] ? el("em", { class: "sh-sk", title: "스케치가 있는 도면" }, `✏ ${skN[s.id]}`) : "",
+              works && tab === "전체" && c !== "미정" ? "" : el("em", { class: "sh-cat" + (c === "미정" ? " none" : "") }, c), ` ${n}건`)),
           ordMode ? el("span", { class: "sh-ord" }, el("button", { onclick: () => { moveSheetOrder("sheet", s.id, -1); render(); } }, "▲"),
             el("button", { onclick: () => { moveSheetOrder("sheet", s.id, 1); render(); } }, "▼"))
             : el("button", { class: "sh-more", onclick: () => { menuFor = menuFor === s.id ? null : s.id; render(); } }, "⋯"));

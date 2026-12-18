@@ -42,6 +42,7 @@
           <button data-mode="point" class="on" data-ic="pin">검측점</button>
           <button data-mode="sketch" data-ic="sketch">스케치</button>
           <button data-mode="load" data-ic="load">하중조사</button>
+          <button data-mode="dev" data-ic="dev">전개도</button>
         </div>
         <div class="seg hidden" id="skOps"></div>
         <div class="seg" id="purposeSeg"></div>
@@ -82,7 +83,7 @@
   <section id="list">
     <div class="list-head" id="listHead">
       <button class="icon" id="listToggle" title="목록 숨기기">▾</button>
-      <div id="listTabs" class="list-tabs"><button data-t="rec" onclick="setListTab('rec')">조사목록</button><button data-t="sk" onclick="setListTab('sk')">스케치목록</button><button data-t="sched" onclick="setListTab('sched')">일람표</button><button data-t="prev" class="hidden" onclick="setListTab('prev')">전차비교</button></div>
+      <div id="listTabs" class="list-tabs"><button data-t="rec" onclick="setListTab('rec')">조사목록</button><button data-t="sk" onclick="setListTab('sk')">스케치목록</button><button data-t="sched" onclick="setListTab('sched')">일람표</button><button data-t="dev" onclick="setListTab('dev')">전개도</button><button data-t="prev" class="hidden" onclick="setListTab('prev')">전차비교</button></div>
       <b id="listTitle" class="hidden">조사 목록</b> <span id="listCount"></span>
       <div id="filters" class="hidden"></div>
       <select id="ltFilter" class="lt-filter"></select>
@@ -153,6 +154,7 @@
 <script src="js/tree.js"></script>
 <script src="js/schedview.js"></script>
 <script src="js/prev.js"></script>
+<script src="js/devview.js"></script>
 <script src="js/newsheet.js"></script>
 <script src="js/collab.js"></script>
 </body>

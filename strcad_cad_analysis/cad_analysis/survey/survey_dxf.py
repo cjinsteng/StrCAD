@@ -101,10 +101,11 @@ def _add_image(doc, msp, png, rect, dxf_path, layer, tag):
     return True
 
 
-def export(path, res, P, include_base=True, extra_images=()):
+def export(path, res, P, include_base=True, extra_images=(), devs=()):
     """res: AnalysisResult (surveys · sketches · members), P: 용도 정의. → 저장한 레이어 수
     include_base: 바탕 = 원본 DXF 선·글자(BASE-ORIG) · PDF/사진 그림(BASE-IMAGE, DXF 옆에 PNG) · 분석 부재 · 격자
-    extra_images: [(png, (x0,y0,x1,y1), 레이어, 파일 꼬리말)] — 예: 겹친 전차도면"""
+    extra_images: [(png, (x0,y0,x1,y1), 레이어, 파일 꼬리말)] — 예: 겹친 전차도면
+    devs: [(dev dict, 전개도 스케치 [..], 도면 이름)] — 어플 전개도 → 도면 오른쪽에 캐드 선으로"""
     import ezdxf
     from ezdxf.enums import TextEntityAlignment as TA
     doc = ezdxf.new("R2010")
@@ -217,91 +218,125 @@ def export(path, res, P, include_base=True, extra_images=()):
         if rec.get("name") and g[0] != "area":
             text(Lt, (bb[0] + Rb * 1.3, bb[1] + H * 0.9), H * 0.6, rec["name"], align=TA.MIDDLE_LEFT)
     # ---- 스케치
-    sks = getattr(res, "sketches", []) or []
     Ls = lay("SK-SIGN", 8)
-    for sk in sks:
-        p = sk.get("pts") or []
-        if len(p) < 2:
-            continue
-        kind = sk.get("kind")
-        cn = _cname(sk.get("color"))
-        col = COLOR_ACI.get(cn) or _aci(sk.get("color"))
-        L = lay(f"SK-{SK_KIND.get(kind, 'ETC')}-{cn}", col, "CENTER" if kind == "axis" else "CONTINUOUS")
-        P0 = (p[0], p[1])
-        P1 = (p[2], p[3]) if len(p) >= 4 else P0
-        ang = math.degrees(math.atan2(P1[1] - P0[1], P1[0] - P0[0]))
-        Lx = math.hypot(P1[0] - P0[0], P1[1] - P0[1]) or 1
-        nx, ny = -(P1[1] - P0[1]) / Lx, (P1[0] - P0[0]) / Lx
-        mid = ((P0[0] + P1[0]) / 2, (P0[1] + P1[1]) / 2)
-        if kind in ("beam", "wall"):
-            t = float(sk.get("t") or 200) if kind == "wall" else float(sk.get("w") or 400)
-            q = [(P0[0] + nx * t / 2, P0[1] + ny * t / 2), (P1[0] + nx * t / 2, P1[1] + ny * t / 2),
-                 (P1[0] - nx * t / 2, P1[1] - ny * t / 2), (P0[0] - nx * t / 2, P0[1] - ny * t / 2)]
-            if kind == "wall":
-                msp.add_lwpolyline(q, close=True, dxfattribs=L)
-            elif sk.get("dbl"):
-                msp.add_line(q[0], q[1], dxfattribs=L)
-                msp.add_line(q[3], q[2], dxfattribs=L)
-                msp.add_line(P0, P1, dxfattribs=lay(f"SK-BEAM-{cn}-CL", col, "DASHED"))
-            else:
+
+    def draw_sketches(sks, H=H):
+        sks = [sk for sk in sks if not sk.get("deleted")]          # 지운 스케치 · PC 부재/축으로 등록한 스케치는 빼고
+        for sk in sks:
+            p = sk.get("pts") or []
+            if len(p) < 2:
+                continue
+            kind = sk.get("kind")
+            cn = _cname(sk.get("color"))
+            col = COLOR_ACI.get(cn) or _aci(sk.get("color"))
+            L = lay(f"SK-{SK_KIND.get(kind, 'ETC')}-{cn}", col, "CENTER" if kind == "axis" else "CONTINUOUS")
+            P0 = (p[0], p[1])
+            P1 = (p[2], p[3]) if len(p) >= 4 else P0
+            ang = math.degrees(math.atan2(P1[1] - P0[1], P1[0] - P0[0]))
+            Lx = math.hypot(P1[0] - P0[0], P1[1] - P0[1]) or 1
+            nx, ny = -(P1[1] - P0[1]) / Lx, (P1[0] - P0[0]) / Lx
+            mid = ((P0[0] + P1[0]) / 2, (P0[1] + P1[1]) / 2)
+            if kind in ("beam", "wall"):
+                t = float(sk.get("t") or 200) if kind == "wall" else float(sk.get("w") or 400)
+                q = [(P0[0] + nx * t / 2, P0[1] + ny * t / 2), (P1[0] + nx * t / 2, P1[1] + ny * t / 2),
+                     (P1[0] - nx * t / 2, P1[1] - ny * t / 2), (P0[0] - nx * t / 2, P0[1] - ny * t / 2)]
+                if kind == "wall":
+                    msp.add_lwpolyline(q, close=True, dxfattribs=L)
+                elif sk.get("dbl"):
+                    msp.add_line(q[0], q[1], dxfattribs=L)
+                    msp.add_line(q[3], q[2], dxfattribs=L)
+                    msp.add_line(P0, P1, dxfattribs=lay(f"SK-BEAM-{cn}-CL", col, "DASHED"))
+                else:
+                    msp.add_line(P0, P1, dxfattribs=L)
+                if sk.get("name"):
+                    text(L, (mid[0] + nx * (t / 2 + H * 0.7), mid[1] + ny * (t / 2 + H * 0.7)), H * 0.8, sk["name"], _up(ang))
+            elif kind == "column":
+                msp.add_lwpolyline([(P0[0], P0[1]), (P1[0], P0[1]), (P1[0], P1[1]), (P0[0], P1[1])], close=True, dxfattribs=L)
+                b, h = sk.get("b") or abs(P1[0] - P0[0]), sk.get("h") or abs(P1[1] - P0[1])
+                text(L, ((P0[0] + P1[0]) / 2, max(P0[1], P1[1]) + H * 0.7), H * 0.7, (f"{sk['name']} " if sk.get("name") else "") + f"{b:.0f}x{h:.0f}")
+            elif kind == "axis":
+                ux, uy, R = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 1.2
                 msp.add_line(P0, P1, dxfattribs=L)
-            if sk.get("name"):
-                text(L, (mid[0] + nx * (t / 2 + H * 0.7), mid[1] + ny * (t / 2 + H * 0.7)), H * 0.8, sk["name"], _up(ang))
-        elif kind == "column":
-            msp.add_lwpolyline([(P0[0], P0[1]), (P1[0], P0[1]), (P1[0], P1[1]), (P0[0], P1[1])], close=True, dxfattribs=L)
-            b, h = sk.get("b") or abs(P1[0] - P0[0]), sk.get("h") or abs(P1[1] - P0[1])
-            text(L, ((P0[0] + P1[0]) / 2, max(P0[1], P1[1]) + H * 0.7), H * 0.7, (f"{sk['name']} " if sk.get("name") else "") + f"{b:.0f}x{h:.0f}")
-        elif kind == "axis":
-            ux, uy, R = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 1.2
-            msp.add_line(P0, P1, dxfattribs=L)
-            Lb2 = lay(f"SK-AXIS-{cn}-BUBBLE", col)
-            for v, sg in ((P0, -1), (P1, 1)):
-                c = (v[0] + ux * R * sg, v[1] + uy * R * sg)
-                msp.add_circle(c, R, dxfattribs=Lb2)
-                text(Lb2, c, H, sk.get("text", ""))
-        elif kind == "free":
-            pts = [(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)]
-            msp.add_lwpolyline(pts, dxfattribs=L, close=bool(sk.get("fill")))
-            if sk.get("fill") and len(pts) >= 3:          # 휴대폰 사각형·다각형·자유형 채움 → HATCH (솔리드 / 해치 무늬)
-                try:
-                    pat = HATCH_PAT.get(sk.get("hatch") or "", None)
-                    hh = msp.add_hatch(dxfattribs=L)
-                    hh.paths.add_polyline_path(pts, is_closed=True)
-                    if pat:
-                        hh.set_pattern_fill(pat[0], scale=max(H * pat[1], 1.0), angle=pat[2])
-                    else:
-                        hh.set_solid_fill(color=256)
-                        try:
-                            hh.transparency = 0.7
-                        except Exception:       # noqa: BLE001
-                            pass
-                except Exception:       # noqa: BLE001
-                    pass
-        elif kind == "dim":
-            msp.add_line(P0, P1, dxfattribs=L)
-            ux, uy, k = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 0.4
-            for v in (P0, P1):
-                msp.add_line((v[0] - (ux + nx) * k, v[1] - (uy + ny) * k), (v[0] + (ux + nx) * k, v[1] + (uy + ny) * k), dxfattribs=L)
-                msp.add_line((v[0] + nx * k * 1.5, v[1] + ny * k * 1.5), (v[0] - nx * k * 1.5, v[1] - ny * k * 1.5), dxfattribs=L)
-            sg = 1 if _up(ang) == ang else -1
-            text(L, (mid[0] + nx * H * 0.7 * sg, mid[1] + ny * H * 0.7 * sg), H * 0.8, f"{float(sk.get('val') or Lx):,.0f}", _up(ang))
-        elif kind == "text":
-            text(L, P0, H, sk.get("text", ""))
-        if sk.get("inspector") and kind not in ("axis", "dim"):
-            if kind == "column":
-                at = ((P0[0] + P1[0]) / 2, min(P0[1], P1[1]) - H * 0.6)
+                Lb2 = lay(f"SK-AXIS-{cn}-BUBBLE", col)
+                for v, sg in ((P0, -1), (P1, 1)):
+                    c = (v[0] + ux * R * sg, v[1] + uy * R * sg)
+                    msp.add_circle(c, R, dxfattribs=Lb2)
+                    text(Lb2, c, H, sk.get("text", ""))
+            elif kind == "free":
+                pts = [(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)]
+                msp.add_lwpolyline(pts, dxfattribs=L, close=bool(sk.get("fill")))
+                if sk.get("fill") and len(pts) >= 3:          # 휴대폰 사각형·다각형·자유형 채움 → HATCH (솔리드 / 해치 무늬)
+                    try:
+                        pat = HATCH_PAT.get(sk.get("hatch") or "", None)
+                        hh = msp.add_hatch(dxfattribs=L)
+                        hh.paths.add_polyline_path(pts, is_closed=True)
+                        if pat:
+                            hh.set_pattern_fill(pat[0], scale=max(H * pat[1], 1.0), angle=pat[2])
+                        else:
+                            hh.set_solid_fill(color=256)
+                            try:
+                                hh.transparency = 0.7
+                            except Exception:       # noqa: BLE001
+                                pass
+                    except Exception:       # noqa: BLE001
+                        pass
+            elif kind == "dim":
+                msp.add_line(P0, P1, dxfattribs=L)
+                ux, uy, k = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 0.4
+                for v in (P0, P1):
+                    msp.add_line((v[0] - (ux + nx) * k, v[1] - (uy + ny) * k), (v[0] + (ux + nx) * k, v[1] + (uy + ny) * k), dxfattribs=L)
+                    msp.add_line((v[0] + nx * k * 1.5, v[1] + ny * k * 1.5), (v[0] - nx * k * 1.5, v[1] - ny * k * 1.5), dxfattribs=L)
+                sg = 1 if _up(ang) == ang else -1
+                text(L, (mid[0] + nx * H * 0.7 * sg, mid[1] + ny * H * 0.7 * sg), H * 0.8, f"{float(sk.get('val') or Lx):,.0f}", _up(ang))
             elif kind == "text":
-                at = (P0[0], P0[1] - H)
-            else:
-                at = (p[-2], p[-1] - H * 0.6)
-            text(Ls, at, H * 0.45, f"({sk['inspector']})")
-    Lgap = lay("SK-AXIS-GAP", 8)
-    for a, b, d in axis_gaps(sks, H * 3.2):
-        msp.add_line(a, b, dxfattribs=Lgap)
-        ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
-        L2 = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
-        nx2, ny2 = -(b[1] - a[1]) / L2, (b[0] - a[0]) / L2
-        sg = 1 if _up(ang) == ang else -1
-        text(Lgap, ((a[0] + b[0]) / 2 + nx2 * H * 0.6 * sg, (a[1] + b[1]) / 2 + ny2 * H * 0.6 * sg), H * 0.7, f"{d:,.0f}", _up(ang))
+                text(L, P0, H, sk.get("text", ""))
+                if sk.get("dev"):                          # (v2.75) 전개도 이름 'A' = 네모
+                    w2, h2 = max(H * 1.4, len(str(sk.get("text", ""))) * H * 0.9 + H * 0.6) / 2, H * 0.9
+                    msp.add_lwpolyline([(P0[0] - w2, P0[1] - h2), (P0[0] + w2, P0[1] - h2), (P0[0] + w2, P0[1] + h2), (P0[0] - w2, P0[1] + h2)], close=True, dxfattribs=L)
+            if sk.get("inspector") and kind not in ("axis", "dim") and not sk.get("dev"):
+                if kind == "column":
+                    at = ((P0[0] + P1[0]) / 2, min(P0[1], P1[1]) - H * 0.6)
+                elif kind == "text":
+                    at = (P0[0], P0[1] - H)
+                else:
+                    at = (p[-2], p[-1] - H * 0.6)
+                text(Ls, at, H * 0.45, f"({sk['inspector']})")
+        Lgap = lay("SK-AXIS-GAP", 8)
+        for a, b, d in axis_gaps(sks, H * 3.2):
+            msp.add_line(a, b, dxfattribs=Lgap)
+            ang = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+            L2 = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+            nx2, ny2 = -(b[1] - a[1]) / L2, (b[0] - a[0]) / L2
+            sg = 1 if _up(ang) == ang else -1
+            text(Lgap, ((a[0] + b[0]) / 2 + nx2 * H * 0.6 * sg, (a[1] + b[1]) / 2 + ny2 * H * 0.6 * sg), H * 0.7, f"{d:,.0f}", _up(ang))
+
+    draw_sketches(getattr(res, "sketches", []) or [])
+    # ---- (v2.75) 어플 전개도 = 도면 오른쪽에 세로로 (캐드 선: 축 · 버블 · 사각형 · 스케치) + 제목
+    if devs:
+        gap = max(x1 - x0, y1 - y0, 1000) * 0.06
+        cx, cy, colw = x1 + gap * 2, y1, 0.0
+        Lt = lay("DEV-TITLE", 7)
+        for dv, dsks, dname in devs:
+            pts = [v for sk in dsks for v in (sk.get("pts") or [])]
+            bx, by = (dv.get("base") or [3000, 3000])[:2]
+            X, Y = float(dv.get("X") or 0), float(dv.get("Y") or 0)
+            xs = [pts[i] for i in range(0, len(pts) - 1, 2)] + [bx - 2000, bx + X + 2000]
+            ys = [pts[i] for i in range(1, len(pts), 2)] + [by - 2000, by + Y + 2000]
+            fx0, fx1, fy0, fy1 = min(xs), max(xs), min(ys), max(ys)
+            fw, fh = fx1 - fx0, fy1 - fy0 + H * 2
+            if cy - fh < y0 - (y1 - y0) * 0.5 and colw:     # 아래로 너무 길면 옆 줄로
+                cx, cy, colw = cx + colw + gap, y1, 0.0
+            dx, dy = cx - fx0, cy - fy1
+            moved = []
+            for sk in dsks:
+                q = dict(sk)
+                q["pts"] = [v + (dx if i % 2 == 0 else dy) for i, v in enumerate(sk.get("pts") or [])]
+                moved.append(q)
+            Hd = min(H, max(120.0, max(fw, fh) / 45))      # 전개도 글자 · 버블 = 전개도 크기에 맞게
+            draw_sketches(moved, Hd)
+            ttl = f"{dv.get('label', '')} 전개도" + (f"  ({X:,.0f} × {Y:,.0f})" if X and Y else "")
+            text(Lt, (cx + fw / 2, cy - (fy1 - fy0) - Hd * 2.2), Hd * 1.6, ttl)
+            cy -= fh + gap
+            colw = max(colw, fw)
     doc.saveas(path)
     return len(doc.layers)

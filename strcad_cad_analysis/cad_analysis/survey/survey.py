@@ -49,6 +49,8 @@ DEFAULT_PURPOSES = {
         ["ckind", "종류", "", None],                                    # 미장 · 개구부 주변 · 이격 … (여러 개 = 쉼표)
         ["progress", "진행성", "", ["없음", "있음", "관찰필요"]],
         ["trace", "흔적", "", ["있음", "없음"]]]},
+    # (v2.75) 장비조사 — 시험 11종마다 번호 · 값 · 사진 (어플 입력표). fields.eq = {코드: {no, v: {…}, ph: [사진 uid]}}
+    "장비조사": {"color": "#dc2626", "equip": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": []},
     # 영역(사각형) 조사 — 실 용도 · 마감 · 천장 → 하중 참고값
     "하중조사": {"color": "#0f766e", "area": True, "size": False, "length": False, "rebar": False, "exist": False,
              "fields": [
@@ -198,13 +200,8 @@ def rebar_layout(kind):
 
 # --------------------------------------------------------------------------- records
 def no_group(purpose, P=None):
-    """번호 묶음 — 하중조사(영역) · 전경사진은 부재 조사와 따로 1번부터 (v2.73)"""
-    d = (P or {}).get(purpose) or DEFAULT_PURPOSES.get(purpose) or {}
-    if d.get("area") or purpose == "하중조사":
-        return "load"
-    if d.get("photo_only") or d.get("photoOnly") or purpose == "전경사진":
-        return "photo"
-    return "main"
+    """번호 묶음 — (v2.75) 조사(용도)마다 따로 1번부터 (부재검측 · 균열검토 · 하중조사 · 전경사진 · 장비조사 …)"""
+    return purpose or "기타"
 
 
 def next_no(surveys, purpose=None, P=None):
@@ -340,6 +337,8 @@ def summary(rec, P):
     p = P.get(rec["purpose"], {})
     parts = []
     fl = rec.get("fields") or {}
+    if p.get("equip"):                                    # (v2.75) 장비조사 = 'SH-01 42R · PH-10 12mm'
+        return eq_summary(rec) or "시험 등록 전"
     if p.get("crack") and fl.get("ctype"):
         parts += [f"{fl.get('cmem', '') + ' ' if fl.get('cmem') else ''}{fl['ctype']} {crack_size(fl)}",
                   " 및 ".join(x for x in str(fl.get("shape") or "").split(",") if x),
@@ -827,3 +826,46 @@ def list_value(r, key):
 
 
 P_CACHE = dict(DEFAULT_PURPOSES)
+
+
+# ---- (v2.75) 장비조사: 시험 11종 (어플 EQUIP_TYPES 와 같음) — 코드, 이름, 입력 항목 [(키, 이름, 단위)]
+EQUIP_TYPES = [
+    ("SH", "반발경도 시험", [("r", "평균 반발경도", "R"), ("ang", "타격 각도", "°"), ("fc", "추정 강도", "MPa")]),
+    ("PH", "중성화 시험", [("d", "중성화 깊이", "mm"), ("cover", "피복 두께", "mm")]),
+    ("RC", "철근탐사 시험", [("cover", "피복 두께", "mm"), ("pitch", "철근 간격", "mm"), ("dia", "철근 지름", "")]),
+    ("CO", "철근부식도 조사", [("mv", "자연전위", "mV"), ("grade", "부식 등급", "")]),
+    ("CD", "균열깊이 조사", [("d", "균열 깊이", "mm"), ("w", "균열 폭", "mm")]),
+    ("FP", "내화피복 두께조사", [("t", "피복 두께", "mm"), ("req", "기준 두께", "mm")]),
+    ("PT", "침투액탐상 시험", [("res", "결과", ""), ("len", "결함 길이", "mm")]),
+    ("CT", "도막두께 측정시험", [("t", "도막 두께", "㎛"), ("req", "기준 두께", "㎛")]),
+    ("TM", "판두께 측정", [("t", "측정 두께", "mm"), ("nom", "공칭 두께", "mm")]),
+    ("CS", "콘크리트 압축강도 시험", [("fc", "압축강도", "MPa"), ("core", "코어 지름", "mm")]),
+    ("CG", "균열 폭 계측", [("w", "균열 폭", "mm"), ("gauge", "계측기", "")]),
+]
+
+
+def eq_no_txt(no):
+    """'1' → '01', '39,40' 그대로"""
+    return ",".join(("0" + x if len(x) == 1 and x.isdigit() else x) for x in str(no or "").replace(" ", ",").split(",") if x)
+
+
+def eq_labels(rec):
+    """장비조사 기록 → 도면 표시 글자 ['PH-10', 'CO-10' …] (등록한 시험만)"""
+    eq = ((rec or {}).get("fields") or {}).get("eq") or {}
+    if not isinstance(eq, dict):
+        return []
+    return [f"{c}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
+
+
+def eq_summary(rec):
+    """장비조사 기록 → 'SH-01 42R/35MPa · PH-10 12mm' (목록 · 보고서용)"""
+    eq = ((rec or {}).get("fields") or {}).get("eq") or {}
+    out = []
+    for c, _t, fs in EQUIP_TYPES:
+        e = eq.get(c) if isinstance(eq, dict) else None
+        if not isinstance(e, dict) or not e.get("no"):
+            continue
+        v = e.get("v") or {}
+        vs = [f"{v[k]}{u if u and not u.isupper() else ''}" for k, _lab, u in fs if v.get(k) not in (None, "")]
+        out.append(f"{c}-{eq_no_txt(e['no'])}" + (" " + "/".join(vs) if vs else ""))
+    return " · ".join(out)

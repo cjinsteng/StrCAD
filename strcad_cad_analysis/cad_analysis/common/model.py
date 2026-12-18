@@ -203,6 +203,7 @@ class AnalysisResult:
     src_type: str = ""                                    # 인식 원본 종류 dxf / pdf / jpg (단계 인식 스타일)
     axes: list = field(default_factory=list)             # 중심선 축 [{name, p1, p2, ang, grp}] (현장조사 축과 같은 형식)
     orig: dict = field(default_factory=dict)             # 원본 DXF (영역 안 모든 선·글자) — orig_dwg.capture
+    dev: dict = field(default_factory=dict)              # (v2.75) 어플 전개도 도면이면 {label, X, Y, names, line, base, parent_aid, pname}
 
     def by_id(self) -> dict:
         return {m.id: m for m in self.members}

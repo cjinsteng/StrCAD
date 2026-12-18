@@ -783,6 +783,12 @@ class SheetRegWindow(tk.Toplevel):
         except ValueError:
             return 100.0
 
+    def _new_file(self):
+        """(v2.75) 다른 파일을 열면 페이지 목록 = 새로 연 파일만 (등록한 도면은 왼쪽 줄에 그대로)"""
+        self.pool, self.sel, self.anchor = [], set(), None
+        self.pv = None
+        self.draw_pool()
+
     def _add_items(self, items):
         types = list(self.app.bd_type_cb.cget("values"))
         for it in items:
@@ -807,6 +813,7 @@ class SheetRegWindow(tk.Toplevel):
 
     def load_pdfs(self, paths):
         from cad_analysis.recog import pdf_plan as PD
+        self._new_file()
         out, prog = [], {"n": 0, "N": 0}
 
         def work():
@@ -866,6 +873,7 @@ class SheetRegWindow(tk.Toplevel):
             return out
 
         def done(out):
+            self._new_file()
             self._add_items(out)
             self.status(f"사진 {len(out)}장 — 왼쪽 줄에 끌어다 놓으세요")
         self._bg(work, done, "사진 읽는 중…")
@@ -901,7 +909,7 @@ class SheetRegWindow(tk.Toplevel):
         if new:
             self._add_levels(t, new)
         for p in plan:
-            self._jobs.append(p)
+            self._jobs.append((self.pool[p[0]],) + tuple(p[1:]))
         self.refresh_rows()
         self._next_job()
 
@@ -966,7 +974,7 @@ class SheetRegWindow(tk.Toplevel):
         for t, names in by_t.items():
             self._add_levels(t, names)
         for i, t, nm, _r, _n in plan:
-            self._jobs.append((i, t, nm, None))
+            self._jobs.append((self.pool[i], t, nm, None))
         if cur_t not in {p[1] for p in plan}:
             self.typ.set(plan[0][1])
         self.refresh_rows()
@@ -977,8 +985,7 @@ class SheetRegWindow(tk.Toplevel):
             if not self._jobs and not self._job_on:
                 self.app._works_fill()
             return
-        i, t, story, replace = self._jobs.pop(0)
-        it = self.pool[i]
+        it, t, story, replace = self._jobs.pop(0)          # (페이지 목록이 바뀌어도 되게 그림 자체를 들고 감)
         self._job_on = True
         name = story if t and t in story else f"{story} {t}".strip()
         scale = self._scale()
@@ -994,7 +1001,7 @@ class SheetRegWindow(tk.Toplevel):
             if aid is not None:
                 it["done"] = (t, story, aid)
                 self.app.log(f"도면 등록: {name} ← {it.get('src_name') or it.get('path')}")
-            self.sel.discard(i)
+            self.sel = {k for k in self.sel if k < len(self.pool) and self.pool[k] is not it}
             self.refresh_rows()
             self.draw_pool()
             left = len(self._jobs)
@@ -1134,6 +1141,7 @@ class SheetRegWindow(tk.Toplevel):
                     "frames": frames, "sel": None}
 
         def done(d):
+            self._new_file()
             self.dxf = d
             self.dv = {"s": 1.0, "ox": d["view"][0], "oy": d["view"][3]}
             self._d_detail = None

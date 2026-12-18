@@ -2154,6 +2154,16 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         if d > r:
             arr = {"arrow": "last", "arrowshape": (11, 13, 5)} if rec.get("mark") == "arrow" else {}
             cv.create_line(bx + (px - bx) * r / d, by + (py - by) * r / d, px, py, fill=col, width=2, tags=tag, **arr)
+        eql = SV.eq_labels(rec) if (self.P.get(rec.get("purpose")) or {}).get("equip") else []
+        if eql:                                        # 장비조사(어플 v2.75): 빨간 글자 상자 PH-10 / CO-10 / RC-01
+            hw2 = max(len(t) for t in eql) * 3.8 + 6
+            hh2 = len(eql) * 7 + 4
+            cv.create_rectangle(bx - hw2, by - hh2, bx + hw2, by + hh2, fill="white", outline=col, width=2 if not hl else 3, tags=tag)
+            if hl:
+                cv.create_rectangle(bx - hw2 - 4, by - hh2 - 4, bx + hw2 + 4, by + hh2 + 4, outline=SEL, width=3, tags=tag)
+            for i, t in enumerate(eql):
+                cv.create_text(bx, by - hh2 + 4 + 7 + i * 14, text=t, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
+            return
         txt = str(rec.get("label") or rec.get("no", ""))
         hw = max(r, len(txt) * 4 + 6)                  # 균열 번호(CR1 …)는 알약 모양
         if hw > r:
@@ -3625,6 +3635,35 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         """Record shown in the form: the edit buffer while editing, else the stored record."""
         return self._sv_edit if self._sv_edit is not None else self._sv_current()
 
+    def _sv_equip_view(self, f, rec, r):
+        """장비조사 기록 보기 (PC): 시험 | 번호 | 값 | 사진 — 입력 · 촬영은 어플에서"""
+        eq = (rec.get("fields") or {}).get("eq") or {}
+        box = tk.Frame(f, bg="#fef2f2", padx=6, pady=4)
+        box.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(4, 4))
+        tk.Label(box, text="장비조사 (어플에서 등록 · 입력 · 촬영)", bg="#fef2f2", fg="#b91c1c",
+                 font=(TH.FAM, 9, "bold")).grid(row=0, column=0, columnspan=4, sticky="w")
+        k = 1
+        for c, t, fs in SV.EQUIP_TYPES:
+            e = eq.get(c) if isinstance(eq, dict) else None
+            if not isinstance(e, dict) or not e.get("no"):
+                continue
+            v = e.get("v") or {}
+            vs = " / ".join(f"{lab} {v[key]}{u}" for key, lab, u in fs if v.get(key) not in (None, ""))
+            if v.get("memo"):
+                vs = (vs + "  · " if vs else "") + str(v["memo"])
+            tk.Label(box, text=f"{c}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
+                     font=(TH.FAM, 10, "bold")).grid(row=k, column=0, sticky="w", padx=(0, 6))
+            tk.Label(box, text=t, bg="#fef2f2", font=(TH.FAM, 9)).grid(row=k, column=1, sticky="w")
+            tk.Label(box, text=vs or "-", bg="#fef2f2", font=(TH.FAM, 9), wraplength=220, justify="left").grid(
+                row=k, column=2, sticky="w", padx=6)
+            tk.Label(box, text=f"사진 {len(e.get('ph') or [])}", bg="#fef2f2", fg="#64748b",
+                     font=(TH.FAM, 9)).grid(row=k, column=3, sticky="e")
+            k += 1
+        if k == 1:
+            tk.Label(box, text="등록한 시험이 없습니다", bg="#fef2f2", fg="#64748b", font=(TH.FAM, 9)).grid(
+                row=1, column=0, columnspan=4, sticky="w")
+        return r + 1
+
     def _sv_fill_form(self):
         f = getattr(self, "sv_form", None)
         if f is None:
@@ -3675,7 +3714,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
             val_btn("exist", r)
             r += 1
-        if not P.get("photo_only"):                                       # 전경사진은 부재명 없음
+        if not P.get("photo_only") and not P.get("equip"):                 # 전경사진 · 장비조사는 부재명 없음
             self._pill(f, "구역명" if area else "부재명", r, lambda: self._sv_pick("name", choices=nch))
             val_btn("name", r, choices=nch)
             r += 1
@@ -3693,7 +3732,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                                                   "#dc2626" if calc else "#111"),
                        font=(TH.FAM, 13 if not calc else 11, "bold"), relief="flat", height=2,
                        cursor="hand2", command=self._sv_detail)
-        if not area and not P.get("crack") and not P.get("photo_only"):
+        if not area and not P.get("crack") and not P.get("photo_only") and not P.get("equip"):
             ib.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=4)
             r += 1
         if P.get("size"):
@@ -3718,6 +3757,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         if P.get("crack"):                                   # 균열·손상 = 어플과 같은 입력 (crack_form.py)
             from cad_analysis.survey import crack_form as CF
             r = CF.build(self, f, rec, editing, r)
+        if P.get("equip"):                                   # (v2.75) 장비조사 — 어플에서 입력한 시험 · 번호 · 값 · 사진 수
+            r = self._sv_equip_view(f, rec, r)
         for key, lab, unit, choices in ([] if P.get("crack") else P.get("fields", [])):
             self._pill(f, lab, r, lambda k=key, c=choices: self._sv_pick(k, True, c))
             v = rec.get("fields", {}).get(key, "")
@@ -5149,9 +5190,30 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         """검측·스케치 DXF 에 같이 넣을 그림 (BDOI: 겹친 전차도면)"""
         return []
 
+    def _dev_sheets(self):
+        """(v2.75) 이 도면의 어플 전개도 → [(dev, 스케치, 이름)] (라벨 순)"""
+        if not self.db_id:
+            return []
+        out = []
+        try:
+            for r in db.list_analyses():
+                if r[0] == self.db_id or (self.project and r[8] != self.project):
+                    continue
+                try:
+                    nm, rs, _cs = db.load(r[0])
+                except Exception:       # noqa: BLE001
+                    continue
+                dv = getattr(rs, "dev", None) or {}
+                if dv and not dv.get("del") and dv.get("parent_aid") == self.db_id:
+                    out.append((dv, list(getattr(rs, "sketches", []) or []), nm))
+        except Exception:       # noqa: BLE001
+            return []
+        return sorted(out, key=lambda t: str(t[0].get("label") or ""))
+
     def survey_dxf(self):
         """검측점(용도별 레이어) · 스케치(종류·색별 레이어) → DXF (원래 도면 좌표)."""
-        if not self.res or not (self.res.surveys or getattr(self.res, "sketches", None)):
+        devs = self._dev_sheets()
+        if not self.res or not (self.res.surveys or getattr(self.res, "sketches", None) or devs):
             messagebox.showinfo("DXF", "검측위치·스케치가 없습니다.", parent=self.root)
             return
         base = (self.db_name or os.path.splitext(os.path.basename(self.res.source_file or "현장조사"))[0]) + "_검측스케치.dxf"
@@ -5164,11 +5226,11 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         try:
             from cad_analysis.survey import survey_dxf
             extra = self._dxf_extra_images() if base_too else []
-            n = survey_dxf.export(path, self.res, self.P, include_base=base_too, extra_images=extra)
+            n = survey_dxf.export(path, self.res, self.P, include_base=base_too, extra_images=extra, devs=devs)
         except Exception as e:      # noqa: BLE001
             messagebox.showerror("DXF", str(e), parent=self.root)
             return
-        self.log(f"검측·스케치 DXF 저장 (레이어 {n}개) → {path}")
+        self.log(f"검측·스케치 DXF 저장 (레이어 {n}개{f' · 전개도 {len(devs)}장' if devs else ''}) → {path}")
         messagebox.showinfo("DXF", f"저장했습니다 — 레이어 {n}개\n검측: SV-SEC · SV-CRACK-종류 · SV-LOAD · SV-ETC\n스케치: SK-종류-색", parent=self.root)
 
     # ======================================================================= 도움말

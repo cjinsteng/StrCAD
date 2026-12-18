@@ -952,6 +952,7 @@ const SK = (() => {
       const v = scr(p[0], p[1]);
       halo(() => { ctx.lineWidth = 3; ctx.strokeRect(v[0] - sk.text.length * 8 - 4, v[1] - 12, sk.text.length * 16 + 8, 24); });
       ctx.setLineDash([]); label(sk.text, v[0], v[1], col, 15);
+      if (sk.dev) { const w = Math.max(26, sk.text.length * 13 + 12); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(v[0] - w / 2, v[1] - 14, w, 28); }     // (v2.75) 전개도 이름 = 네모
     } else if (sk.kind === "img") {                 // 손으로 그린 그림 (크기·회전)
       const v = scr(p[0], p[1]), w = sk.w * S.view.s, h = w * (sk.ar || 0.6), im = imgOf(sk);
       ctx.save(); ctx.translate(v[0], v[1]); ctx.rotate(-(sk.rot || 0) * Math.PI / 180);
@@ -1087,7 +1088,7 @@ const SK = (() => {
     drawGrid();
     const skOff = hidden() && S.mode !== "sketch";       // 스케치 전체 끔 (PC 인식부재는 따로)
     drawAxisGaps();
-    for (const sk of st.list) { if (!shown(sk) || (skOff && sk.src !== "pc")) continue; drawOne(sk, false, sk.uid === st.sel || !!(st.selSet && st.selSet.has(sk.uid))); if (sk.kind !== "axis" && sk.kind !== "dim") signature(sk); }
+    for (const sk of st.list) { if (!shown(sk) || (skOff && sk.src !== "pc")) continue; drawOne(sk, false, sk.uid === st.sel || !!(st.selSet && st.selSet.has(sk.uid))); if (sk.kind !== "axis" && sk.kind !== "dim" && !sk.dev) signature(sk); }
     if (st.ghost) { ctx.save(); ctx.globalAlpha = 0.6; drawOne(st.ghost, true); ctx.restore(); }
     if (st.cur) drawOne(st.cur, true);
     if (st.draft && st.draft.pts.length) {          // 연속직선·다각형 그리는 중: 찍은 점

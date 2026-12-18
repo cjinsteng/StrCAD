@@ -434,6 +434,7 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
     n_prev = _prev_export(con, pinfo2, meta)
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
+    kof = {a: k for k, a in enumerate(sheet_ids, 1)}       # (v2.75) 전개도 → 어플 도면 번호로 상위 도면 잇기
     for k, aid in enumerate(sheet_ids, 1):
         name, res, cs = db.load(aid)
         mt = db.meta(aid)
@@ -441,6 +442,11 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
         tg = tags.get(str(aid)) if tags else None
         if tg and tg.get("type"):
             origin["cat"], origin["lv"] = tg["type"], tg.get("story", "")
+        if getattr(res, "dev", None):                       # 어플 전개도 (상위 도면 · 축 · 크기)
+            dv = dict(res.dev)
+            dv["parent"] = kof.get(dv.get("parent_aid"))
+            origin["dev"] = dv
+            origin["cat"] = "전개도"
         con.execute("INSERT INTO sheets VALUES (?,?,?,?,?,?,?,?,?)",
                     (k, aid, mt[2] if mt else k, name, json.dumps(origin), json.dumps(ext),
                      json.dumps(mem, ensure_ascii=False, separators=(",", ":")),
@@ -720,7 +726,7 @@ def merge_sketches(con, sid, res, report):
     return changed
 
 
-def link_sketches(con, sid, aid, res, report, log=print):
+def link_sketches(con, sid, aid, res, report, log=print, promote=True):
     """휴대폰 스케치 ↔ PC 부재·축 연동
     · PC 에서 보낸 부재·축(pcm-/pcx-)을 휴대폰에서 고쳤으면 → PC 부재·축에 반영 (이름·크기·위치), 지웠으면 → 지움
     · 휴대폰에서 새로 그린 보·기둥·벽체·축 → PC 부재·축으로 등록 (그 스케치는 '등록됨'으로 숨기고, 그 스케치에 단 검측 기록은 새 부재로)
@@ -774,9 +780,9 @@ def link_sketches(con, sid, aid, res, report, log=print):
         del res.axes[i]
     # 휴대폰에서 새로 그린 부재·축 → PC 로 등록
     new_map = {}
-    for sk in list(getattr(res, "sketches", []) or []):
-        if sk.get("deleted") or sk.get("pc_mid") or sk.get("pc_ax"):
-            continue
+    for sk in (list(getattr(res, "sketches", []) or []) if promote else []):     # (v2.75) 전개도 도면은 그림 그대로 (부재 등록 안 함)
+        if sk.get("deleted") or sk.get("pc_mid") or sk.get("pc_ax") or sk.get("dev"):
+            continue                                 # (v2.75) 전개도 축 · 구간 표시는 스케치 그대로 (어플에서 크기 고치면 다시 그림)
         k = sk.get("kind")
         p = sk.get("pts") or []
         if k == "axis" and len(p) >= 4:
@@ -1000,6 +1006,7 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
         log(f"전차보고서 위치 반영 실패: {ex}")
     photos = {u: (n, d) for u, n, d in con.execute("SELECT uid, name, data FROM photos")}
     rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid, members FROM sheets ORDER BY seq").fetchall()
+    sid2aid, devs = {}, []                               # (v2.75) 전개도 → 상위 도면(PC aid) 잇기
     for sid, aid, name, origin, extents, bgj, gridj, memj in rows:
         aid = _local_sheet(aid, name, project)
         if aid is None:
@@ -1023,6 +1030,13 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
             except Exception as ex:     # noqa: BLE001
                 log(f"도면 분류 맞추기 실패: {ex}")
         lname, res, cs = db.load(aid)
+        sid2aid[sid] = aid
+        try:
+            _dv = json.loads(origin or "{}").get("dev")
+        except Exception:       # noqa: BLE001
+            _dv = None
+        if isinstance(_dv, dict):
+            devs.append((aid, _dv))
         report.setdefault("aids", []).append(aid)
         scaled = _phone_rescale(res, aid, project, origin, extents, log)      # 어플에서 축척을 맞춘 도면 → PC 도면도 같이
         mt = db.meta(aid)
@@ -1115,13 +1129,26 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
             changed = True
         if merge_sketches(con, sid, res, report):
             changed = True
-        if link_sketches(con, sid, aid, res, report, log=log):
+        if link_sketches(con, sid, aid, res, report, log=log, promote=not isinstance(_dv, dict) and not getattr(res, "dev", None)):
             changed = True
         if changed or scaled:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)
         report["sheets"] += 1
     con.close()
+    for daid, dv in devs:                                 # 전개도: 상위 도면 = PC aid 로 (DXF 내보내기 때 도면 옆에)
+        try:
+            nd = {k: v for k, v in dv.items() if k != "parent"}
+            nd["parent_aid"] = sid2aid.get(dv.get("parent"), dv.get("parent_aid"))
+            dname, dres, dcs = db.load(daid)
+            if (getattr(dres, "dev", None) or {}) != nd:
+                dres.dev = nd
+                dmt = db.meta(daid)
+                db.save(dres, dcs if not dcs.is_identity() else None, dname, daid,
+                        project=dmt[1] if dmt else project, seq=dmt[2] if dmt else None)
+            report["devs"] = report.get("devs", 0) + 1
+        except Exception as ex:     # noqa: BLE001
+            log(f"전개도 잇기 실패: {ex}")
     log(f"모바일 가져오기: 추가 {report['added']}, 수정 {report['updated']}, 삭제 {report['deleted']}, "
         f"변경 없음 {report['kept']}, 사진 {report['photos']}장"
         + (f" (원본 {report['originals']}장)" if report["originals"] else "")
