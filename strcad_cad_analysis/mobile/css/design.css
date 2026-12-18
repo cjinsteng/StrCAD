@@ -83,10 +83,10 @@ body.viewonly #btnEditMode { background: #24345A; color: #C4CCDD; border: 1px so
 .load-box { background: #E8F4F2; border-color: #B5DCD5; border-radius: 10px; }
 
 /* 균열 수정창 — 종류 머리 · 크기 버튼 바로 입력 · 같은 번호 위치별 */
-.nu-typehead { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 8px 10px; border-radius: 12px; background: #FFF7ED; border: 1px solid #FED7AA; }
-.nu-code { background: #EA580C; color: #fff; font-weight: 700; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 12.5px; padding: 3px 8px; border-radius: 7px; }
+.nu-typehead { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 8px 10px; border-radius: 12px; background: #FEF2F2; border: 1px solid #FECACA; }
+.nu-code { background: #DC2626; color: #fff; font-weight: 700; font-family: "Roboto Mono", ui-monospace, monospace; font-size: 12.5px; padding: 3px 8px; border-radius: 7px; }
 .nu-tt { flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
-.nu-tt b { font-size: 16px; color: #9A3412; } .nu-tt small { font-size: 12px; color: #9A3412; }
+.nu-tt b { font-size: 16px; color: #991B1B; } .nu-tt small { font-size: 12px; color: #991B1B; }
 .nu-chg { border: 1px solid var(--line); background: #fff; border-radius: 9px; min-height: 38px; padding: 0 12px; font-size: 12.5px; color: var(--ink); }
 .nu-numrow { align-items: center; }
 .nu-numwrap { display: flex; align-items: center; gap: 5px; min-width: 0; }
@@ -376,3 +376,29 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .sheet .eq-f { margin: 10px 0; } .sheet .eq-f > b { display: block; font-size: 13px; color: #475569; margin-bottom: 6px; }
 .sheet .eq-u { display: flex; align-items: center; gap: 8px; } .sheet .eq-u span { min-width: 34px; font-weight: 700; color: #334155; }
 .sheet .eq-noin { width: 100%; font-size: 20px; font-weight: 700; text-align: center; }
+
+/* (v2.78) 장비조사 › 부재검측(DS) · 철근탐사(RC) 입력 칸 · 빠진 번호 */
+.eq-panel { margin: 10px 0 6px; border: 2px solid #2563eb; border-radius: 12px; padding: 8px 10px 10px; background: #f8fbff; }
+.eq-ph { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.eq-ph b { background: #2563eb; color: #fff; border-radius: 6px; padding: 3px 8px; font-size: 14px; }
+.eq-ph span { font-weight: 700; color: #1e3a8a; flex: 1; }
+.eq-pclose { border: 1px solid #c7d2fe; background: #fff; color: #1e3a8a; border-radius: 8px; padding: 6px 10px; font-weight: 700; }
+.eq-tbl .eq-in.open { outline: 3px solid #2563eb; outline-offset: -2px; }
+.eq-exrow { display: flex; align-items: center; gap: 8px; }
+.eq-exrow > .val { flex: 1; }
+.eq-mat { display: flex; border: 1px solid #c7d2fe; border-radius: 10px; overflow: hidden; flex: 0 0 auto; }
+.eq-mat button { min-height: 44px; min-width: 56px; padding: 0 10px; border: 0; background: #eef2ff; color: #1e3a8a; font-weight: 700; font-size: 15px; }
+.eq-mat button + button { border-left: 1px solid #c7d2fe; }
+.eq-mat button.on { background: #2563eb; color: #fff; }
+.eq-mat button.dim { opacity: .6; }
+.eq-secin { flex: 1; font-size: 16px; padding: 10px; border: 1px solid var(--line, #dce1ea); border-radius: 9px; }
+.eq-secs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+.eq-secs .chip { min-height: 38px; font-size: 13px; padding: 0 10px; border: 1px solid #c7d2fe; border-radius: 9px; background: #eef2ff; color: #1e3a8a; font-weight: 600; }
+.eq-secs .chip.on { background: #2563eb; border-color: #2563eb; color: #fff; }
+.chips .chip.miss, .chip.miss { background: #fff7ed; border-color: #fdba74; color: #c2410c; }
+.miss-note { color: #c2410c; }
+.miss-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.miss-chips .chip { min-height: 44px; min-width: 56px; padding: 0 14px; border: 1px solid #fdba74; border-radius: 10px; font-weight: 700; font-size: 15px; }
+.ck-norow .nu-chips .miss { background: #fff7ed; border: 1px solid #fdba74; color: #c2410c; font-weight: 700; }
+.ck-norow .miss-lab { align-self: center; color: #c2410c; font-weight: 700; margin-right: 2px; }
+.ck-noin { font-weight: 800; font-size: 18px; max-width: 90px; }

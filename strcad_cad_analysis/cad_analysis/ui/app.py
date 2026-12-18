@@ -3662,6 +3662,10 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                 continue
             v = e.get("v") or {}
             vs = " / ".join(f"{lab} {v[key]}{u}" for key, lab, u in fs if v.get(key) not in (None, ""))
+            if c in ("DS", "RC"):                          # (v2.78) 부재검측 · 철근탐사 = 기록의 부재명 · 치수 · 철근 포함
+                one = dict(rec, fields={"eq": {c: e}})
+                sm = SV.eq_summary(one)
+                vs = sm.split(" ", 1)[1] if " " in sm else ""
             if v.get("memo"):
                 vs = (vs + "  · " if vs else "") + str(v["memo"])
             tk.Label(box, text=f"{c}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",

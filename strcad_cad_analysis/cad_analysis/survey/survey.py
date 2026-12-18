@@ -33,7 +33,7 @@ DEFAULT_PURPOSES = {
     "부재검측": {"color": "#d62828", "size": True, "length": True, "rebar": True, "exist": True, "fields": [
         ["schmidt", "슈미트 (타격 횟수)", "회", None], ["carb_cover", "탄산화 피복", "mm", None], ["carb_depth", "탄산화 깊이", "mm", None]]},
     # 균열·손상: 종류별 번호(CR1, LK1 …) — 휴대폰 '＋ 균열 추가'에서 종류 → 크기 → 사진(crack_번호_00)
-    "균열검토": {"color": "#ea580c", "crack": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
+    "균열검토": {"color": "#dc2626", "crack": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
         ["ctype", "손상종류", "", ["균열", "누수", "백화", "철근노출", "박리/박락", "열화", "이질재이격", "기타"]],
         ["cmem", "부재", "", ["기둥", "큰보", "작은보", "슬래브", "바닥", "내력벽", "조적벽", "기타"]],
         ["crack_w", "균열폭", "mm", None],
@@ -50,7 +50,7 @@ DEFAULT_PURPOSES = {
         ["progress", "진행성", "", ["없음", "있음", "관찰필요"]],
         ["trace", "흔적", "", ["있음", "없음"]]]},
     # (v2.75) 장비조사 — 시험 11종마다 번호 · 값 · 사진 (어플 입력표). fields.eq = {코드: {no, v: {…}, ph: [사진 uid]}}
-    "장비조사": {"color": "#dc2626", "equip": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": []},
+    "장비조사": {"color": "#2563eb", "equip": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": []},
     # 영역(사각형) 조사 — 실 용도 · 마감 · 천장 → 하중 참고값
     "하중조사": {"color": "#0f766e", "area": True, "size": False, "length": False, "rebar": False, "exist": False,
              "fields": [
@@ -866,10 +866,11 @@ P_CACHE = dict(DEFAULT_PURPOSES)
 
 
 # ---- (v2.75) 장비조사: 시험 11종 (어플 EQUIP_TYPES 와 같음) — 코드, 이름, 입력 항목 [(키, 이름, 단위)]
-EQUIP_TYPES = [
+EQUIP_TYPES = [                                   # (v2.78) 순서: 부재검측 DS(추가) · 철근탐사 RC · 반발경도 SH · 나머지
+    ("DS", "부재검측", [("mat", "구조", ""), ("sec", "형강", "")]),          # 부재유무 · 부재명 · 치수 = 기록 자체(exist · name · size_b/h)
+    ("RC", "철근탐사 시험", [("cover", "피복 두께", "mm")]),                 # 철근 = 기록 자체(rebar)
     ("SH", "반발경도 시험", [("r", "평균 반발경도", "R"), ("ang", "타격 각도", "°"), ("fc", "추정 강도", "MPa")]),
     ("PH", "중성화 시험", [("d", "중성화 깊이", "mm"), ("cover", "피복 두께", "mm")]),
-    ("RC", "철근탐사 시험", [("cover", "피복 두께", "mm"), ("pitch", "철근 간격", "mm"), ("dia", "철근 지름", "")]),
     ("CO", "철근부식도 조사", [("mv", "자연전위", "mV"), ("grade", "부식 등급", "")]),
     ("CD", "균열깊이 조사", [("d", "균열 깊이", "mm"), ("w", "균열 폭", "mm")]),
     ("FP", "내화피복 두께조사", [("t", "피복 두께", "mm"), ("req", "기준 두께", "mm")]),
@@ -881,7 +882,7 @@ EQUIP_TYPES = [
 ]
 
 
-EQUIP_SHORT = {"SH": "반발경도", "PH": "중성화", "RC": "철근탐사", "CO": "철근부식도", "CD": "균열깊이", "FP": "내화피복",
+EQUIP_SHORT = {"DS": "부재검측", "SH": "반발경도", "PH": "중성화", "RC": "철근탐사", "CO": "철근부식도", "CD": "균열깊이", "FP": "내화피복",
                "PT": "침투탐상", "CT": "도막두께", "TM": "판두께", "CS": "압축강도", "CG": "균열폭"}   # 어플 EQUIP_TYPES.k 와 같게 (사진 폴더 이름)
 
 
@@ -908,7 +909,13 @@ def eq_summary(rec):
             continue
         v = e.get("v") or {}
         vs = [f"{v[k]}{u if u and not u.isupper() else ''}" for k, _lab, u in fs if v.get(k) not in (None, "")]
-        out.append(f"{c}-{eq_no_txt(e['no'])}" + (" " + "/".join(vs) if vs else ""))
+        if c == "DS":                                 # (v2.78) 부재검측 = 구조 · 부재명 · 치수/형강 · 부재유무
+            sz = f"{rec.get('size_b') or '?'}×{rec.get('size_h') or '?'}" if (rec.get("size_b") or rec.get("size_h")) else ""
+            vs = [x for x in (v.get("mat"), rec.get("name"), sz if v.get("mat") != "철골" else "", v.get("sec"),
+                              rec.get("exist") if rec.get("exist") and rec.get("exist") != "존재" else "") if x]
+        elif c == "RC":
+            vs = ([f"피복 {v['cover']}mm"] if v.get("cover") else []) + (["철근 입력"] if rebar_filled(rec) else [])
+        out.append(f"{c}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
     return " · ".join(out)
 
 
