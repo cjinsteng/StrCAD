@@ -1,0 +1,365 @@
+package kr.strcad.survey;
+
+import android.Manifest;
+import android.net.Uri;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.view.WindowManager;
+
+import androidx.annotation.NonNull;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.nearby.Nearby;
+import com.google.android.gms.nearby.connection.AdvertisingOptions;
+import com.google.android.gms.nearby.connection.ConnectionInfo;
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback;
+import com.google.android.gms.nearby.connection.ConnectionResolution;
+import com.google.android.gms.nearby.connection.ConnectionsClient;
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes;
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo;
+import com.google.android.gms.nearby.connection.DiscoveryOptions;
+import com.google.android.gms.nearby.connection.EndpointDiscoveryCallback;
+import com.google.android.gms.nearby.connection.Payload;
+import com.google.android.gms.nearby.connection.PayloadCallback;
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate;
+import com.google.android.gms.nearby.connection.Strategy;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * (v2.81) StrCAD 현장 실시간 협업 — 근처 기기끼리 직접 연결 (Google Nearby Connections, P2P_STAR).
+ * 방장(탭) = 알림(advertise), 참가자 = 찾기(discover) → 연결 요청 → 방장이 허락.
+ * 작은 메시지 = 글자(BYTES), 바뀐 것 묶음(.strsx) = 파일(FILE). 인터넷 · 공유기 없이 블루투스 · Wi-Fi Direct.
+ * JS: Capacitor.Plugins.StrNearby (mobile/js/live.js)
+ */
+@CapacitorPlugin(
+    name = "StrNearby",
+    permissions = {
+        @Permission(alias = "loc", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }),
+        @Permission(alias = "bt", strings = { "android.permission.BLUETOOTH_ADVERTISE", "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_SCAN" }),
+        @Permission(alias = "wifi", strings = { "android.permission.NEARBY_WIFI_DEVICES" })
+    }
+)
+public class NearbyPlugin extends Plugin {
+    private static final String SERVICE_ID = "kr.strcad.survey.live";
+    private ConnectionsClient client;
+    private final Map<Long, Payload> incomingFiles = new HashMap<>();
+    private final Set<Long> outgoing = new HashSet<>();
+
+    @Override
+    public void load() {
+        client = Nearby.getConnectionsClient(getContext());
+    }
+
+    private static String msg(Exception e) {
+        if (e instanceof ApiException) {
+            int c = ((ApiException) e).getStatusCode();
+            return "code " + c + " " + ConnectionsStatusCodes.getStatusCodeString(c);
+        }
+        return String.valueOf(e.getMessage());
+    }
+
+    // ------------------------------------------------------------ 권한 (안드로이드 버전마다 다름)
+    private String[] neededAliases() {
+        List<String> a = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 31) a.add("bt");
+        if (Build.VERSION.SDK_INT >= 33) a.add("wifi");
+        if (Build.VERSION.SDK_INT <= 32) a.add("loc");
+        return a.toArray(new String[0]);
+    }
+
+    private boolean allGranted() {
+        for (String a : neededAliases()) if (getPermissionState(a) != PermissionState.GRANTED) return false;
+        return true;
+    }
+
+    @PluginMethod
+    public void ensurePerms(PluginCall call) {
+        if (allGranted()) {
+            JSObject r = new JSObject();
+            r.put("granted", true);
+            call.resolve(r);
+            return;
+        }
+        requestPermissionForAliases(neededAliases(), call, "permsCb");
+    }
+
+    @PermissionCallback
+    private void permsCb(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("granted", allGranted());
+        call.resolve(r);
+    }
+
+    // ------------------------------------------------------------ 방장: 알리기
+    @PluginMethod
+    public void startHost(PluginCall call) {
+        String name = call.getString("name", "host");
+        AdvertisingOptions opt = new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build();
+        client.startAdvertising(name, SERVICE_ID, connCb, opt)
+            .addOnSuccessListener(v -> call.resolve())
+            .addOnFailureListener(e -> call.reject(msg(e)));
+    }
+
+    @PluginMethod
+    public void stopAdvertising(PluginCall call) {
+        client.stopAdvertising();
+        call.resolve();
+    }
+
+    // ------------------------------------------------------------ 참가자: 찾기 · 연결 요청
+    @PluginMethod
+    public void startDiscovery(PluginCall call) {
+        DiscoveryOptions opt = new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build();
+        client.startDiscovery(SERVICE_ID, new EndpointDiscoveryCallback() {
+            @Override
+            public void onEndpointFound(@NonNull String id, @NonNull DiscoveredEndpointInfo info) {
+                JSObject o = new JSObject();
+                o.put("id", id);
+                o.put("name", info.getEndpointName());
+                notifyListeners("found", o);
+            }
+
+            @Override
+            public void onEndpointLost(@NonNull String id) {
+                JSObject o = new JSObject();
+                o.put("id", id);
+                notifyListeners("lost", o);
+            }
+        }, opt)
+            .addOnSuccessListener(v -> call.resolve())
+            .addOnFailureListener(e -> call.reject(msg(e)));
+    }
+
+    @PluginMethod
+    public void stopDiscovery(PluginCall call) {
+        client.stopDiscovery();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void connect(PluginCall call) {
+        String id = call.getString("id", "");
+        String name = call.getString("name", "guest");
+        client.requestConnection(name, id, connCb)
+            .addOnSuccessListener(v -> call.resolve())
+            .addOnFailureListener(e -> call.reject(msg(e)));
+    }
+
+    private final ConnectionLifecycleCallback connCb = new ConnectionLifecycleCallback() {
+        @Override
+        public void onConnectionInitiated(@NonNull String id, @NonNull ConnectionInfo info) {
+            JSObject o = new JSObject();
+            o.put("id", id);
+            o.put("name", info.getEndpointName());
+            o.put("digits", info.getAuthenticationDigits());
+            o.put("incoming", info.isIncomingConnection());
+            notifyListeners("connReq", o);
+        }
+
+        @Override
+        public void onConnectionResult(@NonNull String id, @NonNull ConnectionResolution res) {
+            int code = res.getStatus().getStatusCode();
+            JSObject o = new JSObject();
+            o.put("id", id);
+            o.put("ok", code == ConnectionsStatusCodes.STATUS_OK);
+            o.put("code", code);
+            notifyListeners("connResult", o);
+        }
+
+        @Override
+        public void onDisconnected(@NonNull String id) {
+            JSObject o = new JSObject();
+            o.put("id", id);
+            notifyListeners("disconnected", o);
+        }
+    };
+
+    @PluginMethod
+    public void accept(PluginCall call) {
+        client.acceptConnection(call.getString("id", ""), payloadCb)
+            .addOnSuccessListener(v -> call.resolve())
+            .addOnFailureListener(e -> call.reject(msg(e)));
+    }
+
+    @PluginMethod
+    public void reject(PluginCall call) {
+        client.rejectConnection(call.getString("id", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void disconnect(PluginCall call) {
+        client.disconnectFromEndpoint(call.getString("id", ""));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        client.stopAdvertising();
+        client.stopDiscovery();
+        client.stopAllEndpoints();
+        keep(false);
+        cleanDir(new File(getContext().getCacheDir(), "live_in"));
+        cleanDir(new File(getContext().getCacheDir(), "live"));
+        call.resolve();
+    }
+
+    // ------------------------------------------------------------ 보내기 · 받기
+    private List<String> ids(PluginCall call) {
+        List<String> out = new ArrayList<>();
+        JSArray a = call.getArray("ids");
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            try { out.add(a.getString(i)); } catch (Exception ignore) { /* skip */ }
+        }
+        return out;
+    }
+
+    @PluginMethod
+    public void sendText(PluginCall call) {
+        List<String> ids = ids(call);
+        String t = call.getString("text", "");
+        if (ids.isEmpty()) { call.resolve(); return; }
+        client.sendPayload(ids, Payload.fromBytes(t.getBytes(StandardCharsets.UTF_8)))
+            .addOnSuccessListener(v -> call.resolve())
+            .addOnFailureListener(e -> call.reject(msg(e)));
+    }
+
+    @PluginMethod
+    public void sendFile(PluginCall call) {
+        List<String> ids = ids(call);
+        String uri = call.getString("uri", "");
+        if (ids.isEmpty()) { call.resolve(); return; }
+        try {
+            String path = uri.startsWith("file:") ? Uri.parse(uri).getPath() : uri;
+            final Payload p = Payload.fromFile(new File(path));
+            outgoing.add(p.getId());
+            client.sendPayload(ids, p)
+                .addOnSuccessListener(v -> {
+                    JSObject r = new JSObject();
+                    r.put("pid", p.getId());
+                    call.resolve(r);
+                })
+                .addOnFailureListener(e -> call.reject(msg(e)));
+        } catch (FileNotFoundException e) {
+            call.reject("file not found: " + uri);
+        }
+    }
+
+    private final PayloadCallback payloadCb = new PayloadCallback() {
+        @Override
+        public void onPayloadReceived(@NonNull String id, @NonNull Payload p) {
+            if (p.getType() == Payload.Type.BYTES) {
+                byte[] b = p.asBytes();
+                JSObject o = new JSObject();
+                o.put("id", id);
+                o.put("text", new String(b == null ? new byte[0] : b, StandardCharsets.UTF_8));
+                notifyListeners("msg", o);
+            } else if (p.getType() == Payload.Type.FILE) {
+                incomingFiles.put(p.getId(), p);
+            }
+        }
+
+        @Override
+        public void onPayloadTransferUpdate(@NonNull String id, @NonNull PayloadTransferUpdate u) {
+            long pid = u.getPayloadId();
+            int st = u.getStatus();
+            Payload p = incomingFiles.get(pid);
+            boolean out = outgoing.contains(pid);
+            if (p == null && !out) return;                     // 글자 메시지 진행은 무시
+            JSObject o = new JSObject();
+            o.put("id", id);
+            o.put("pid", pid);
+            o.put("bytes", u.getBytesTransferred());
+            o.put("total", u.getTotalBytes());
+            o.put("status", st);
+            o.put("out", out);
+            if (st != PayloadTransferUpdate.Status.IN_PROGRESS) {
+                if (p != null) {
+                    incomingFiles.remove(pid);
+                    if (st == PayloadTransferUpdate.Status.SUCCESS) {
+                        String path = saveIncoming(p);
+                        if (path != null) {
+                            o.put("path", path);
+                            notifyListeners("file", o);
+                            return;
+                        }
+                    }
+                }
+                if (out) outgoing.remove(pid);
+            }
+            notifyListeners("progress", o);
+        }
+    };
+
+    private String saveIncoming(Payload p) {
+        Payload.File f = p.asFile();
+        if (f == null) return null;
+        File dir = new File(getContext().getCacheDir(), "live_in");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        File outF = new File(dir, p.getId() + ".strsx");
+        ParcelFileDescriptor pfd = f.asParcelFileDescriptor();
+        if (pfd == null) return null;
+        try (InputStream in = new FileInputStream(pfd.getFileDescriptor()); OutputStream os = new FileOutputStream(outF)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { pfd.close(); } catch (Exception ignore) { /* ignore */ }
+        }
+        // Nearby 가 다운로드 폴더에 만든 원래 파일은 지움
+        try {
+            Uri u = f.asUri();
+            if (u != null) getContext().getContentResolver().delete(u, null, null);
+        } catch (Throwable ignore) { /* 지우지 못하면 그대로 */ }
+        return outF.getAbsolutePath();
+    }
+
+    private static void cleanDir(File dir) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        for (File x : fs) {
+            //noinspection ResultOfMethodCallIgnored
+            x.delete();
+        }
+    }
+
+    // ------------------------------------------------------------ 화면 꺼짐 막기 (방장 · 연결 중)
+    @PluginMethod
+    public void keepAwake(PluginCall call) {
+        keep(Boolean.TRUE.equals(call.getBoolean("on", true)));
+        call.resolve();
+    }
+
+    private void keep(boolean on) {
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> {
+            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
+    }
+}
