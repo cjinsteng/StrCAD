@@ -910,3 +910,137 @@ def eq_summary(rec):
         vs = [f"{v[k]}{u if u and not u.isupper() else ''}" for k, _lab, u in fs if v.get(k) not in (None, "")]
         out.append(f"{c}-{eq_no_txt(e['no'])}" + (" " + "/".join(vs) if vs else ""))
     return " · ".join(out)
+
+
+# ---- (v2.77) 검측점 번호 동그라미 크기 · 자동 정리 (DXF 와 같은 실제 크기 기준)
+def unit_h(res):
+    """DXF 글자 · 번호 동그라미 기준 높이 (도면 크기 / 180, 최소 120mm)"""
+    x0, y0, x1, y1 = res.extents
+    return max(120.0, max(x1 - x0, y1 - y0, 1000) / 180)
+
+
+def text_w(t, h):
+    """글자 폭 대략 — CAD 맑은 고딕 기준 넉넉히 (한글 = 1.3h, 영문·숫자 = 0.72h, 빈칸 = 0.45h)"""
+    return sum((1.3 if ord(ch) > 0x2E80 else 0.45 if ch == " " else 0.72) * h for ch in str(t or ""))
+
+
+def bubble_half(rec, P, R):
+    """번호 표시의 반폭 · 반높이 — 동그라미(R) 또는 장비조사 상자"""
+    if (P.get(rec.get("purpose")) or {}).get("equip"):
+        lab = eq_labels(rec)
+        if lab:
+            th = R * 0.62
+            return max(R, max(text_w(t, th) for t in lab) / 2 + R * 0.35), len(lab) * th * 0.75 + R * 0.3
+    return R, R
+
+
+def leader_free(rec):
+    """하중조사 '위 번호'(mark top) 는 지시선 없이 영역 위 — 정리 · 밀어내기 대상 아님"""
+    return area_rect(rec) is not None and rec.get("mark") == "top"
+
+
+def arrange_bubbles(res, P, recs=None, only_conflicts=True, log=None):
+    """검측점 번호(동그라미)끼리 · 다른 점과 겹치지 않게 자리 잡기 → rec['bx'], rec['by'] 고침. 돌려줌: 옮긴 개수
+    only_conflicts: 이미 잘 놓인 것(겹침 없음 · 지시선 보임)은 그대로 두고 문제 있는 것만 옮김"""
+    import math
+    byid = res.by_id()
+    R = unit_h(res) * 1.1
+    items = []
+    for rec in (recs if recs is not None else res.surveys):
+        if not is_placed(rec):
+            continue
+        a = anchor(rec, byid)
+        b = bubble(rec, byid)
+        hw, hh = bubble_half(rec, P, R)
+        items.append({"rec": rec, "a": a, "b": b, "hw": hw, "hh": hh, "fix": leader_free(rec)})
+    if not items:
+        return 0
+    gap = R * 0.25                                     # 동그라미 사이 여유
+
+    def box_hit(p, it, q, jt):                          # 두 번호 표시(상자 근사)가 겹치나
+        return abs(p[0] - q[0]) < it["hw"] + jt["hw"] + gap and abs(p[1] - q[1]) < it["hh"] + jt["hh"] + gap
+
+    def seg_box(a, b, c, hw, hh):                       # 선분 a-b 가 c 중심 상자를 지나나 (끝점 근처 제외)
+        n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / (R * 0.5)))
+        for k in range(1, n):
+            t = k / n
+            x, y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+            if abs(x - c[0]) < hw and abs(y - c[1]) < hh:
+                return True
+        return False
+
+    def cross(p1, p2, p3, p4):                          # 두 지시선이 엇갈리나
+        def o(a, b, c):
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return (o(p1, p2, p3) * o(p1, p2, p4) < 0) and (o(p3, p4, p1) * o(p3, p4, p2) < 0)
+
+    dot = R * 0.45                                      # 점(앵커) 둘레 비움
+
+    def problems(it, b, placed, strict=True):
+        cost = 0.0
+        lim = 14 * R
+        for jt in placed:
+            q = jt["b"]
+            if abs(q[0] - b[0]) > lim or abs(q[1] - b[1]) > lim:
+                continue
+            if box_hit(b, it, q, jt):
+                cost += 1000
+            if not jt["fix"] and cross(it["a"], b, jt["a"], q):
+                cost += 30
+            if seg_box(it["a"], b, q, jt["hw"], jt["hh"]):
+                cost += 200
+        for jt in items:                                # 다른 점(앵커) 위에 번호가 올라가거나 지시선이 지나가면
+            if jt is it:
+                continue
+            c = jt["a"]
+            if abs(c[0] - b[0]) > lim or abs(c[1] - b[1]) > lim:
+                continue
+            if abs(c[0] - b[0]) < it["hw"] + dot and abs(c[1] - b[1]) < it["hh"] + dot:
+                cost += 400
+            if math.hypot(c[0] - it["a"][0], c[1] - it["a"][1]) > dot and seg_box(it["a"], b, c, dot * 0.6, dot * 0.6):
+                cost += 40
+        return cost
+
+    def need_len(it):
+        return math.hypot(it["hw"], it["hh"]) * 0.75 + R * 0.9      # 지시선이 보일 만큼 떨어짐
+
+    moved = 0
+    placed = [it for it in items if it["fix"]]
+    todo = [it for it in items if not it["fix"]]
+    if only_conflicts:                                  # 먼저 지금 자리 그대로 괜찮은 것은 고정
+        ok, bad = [], []
+        for it in todo:
+            d = math.hypot(it["b"][0] - it["a"][0], it["b"][1] - it["a"][1])
+            others = [jt for jt in items if jt is not it and (jt["fix"] or jt in todo)]
+            c = problems(it, it["b"], others)
+            (ok if d >= need_len(it) and c < 30 else bad).append(it)
+        placed += ok
+        todo = bad
+    # 붐비는 곳부터
+    def crowd(it):
+        return sum(1 for jt in items if abs(jt["a"][0] - it["a"][0]) < 6 * R and abs(jt["a"][1] - it["a"][1]) < 6 * R)
+    todo.sort(key=crowd, reverse=True)
+    for it in todo:
+        a, b0 = it["a"], it["b"]
+        d0 = math.hypot(b0[0] - a[0], b0[1] - a[1])
+        ang0 = math.atan2(b0[1] - a[1], b0[0] - a[0]) if d0 > R * 0.3 else math.radians(45)
+        base = need_len(it)
+        best, bc = None, None
+        for dist in (base, base * 1.35, base * 1.75, base * 2.3, base * 3.0, base * 4.0, base * 5.5):
+            for k in range(24):
+                da = (k + 1) // 2 * (1 if k % 2 else -1) * math.radians(15)
+                an = ang0 + da
+                p = (a[0] + math.cos(an) * dist, a[1] + math.sin(an) * dist)
+                c = problems(it, p, placed) + dist / R * 2.0 + abs(da) * 1.5
+                if bc is None or c < bc:
+                    best, bc = p, c
+            if bc is not None and bc < 150:              # 겹침 없는 자리면 더 멀리 안 감
+                break
+        it["b"] = best
+        placed.append(it)
+        rec = it["rec"]
+        rec["bx"], rec["by"] = round(best[0] - a[0], 1), round(best[1] - a[1], 1)
+        moved += 1
+    if log:
+        log(f"검측점 정리: {moved}개 옮김 (전체 {len(items)}개, 동그라미 반지름 {R:,.0f}mm)")
+    return moved

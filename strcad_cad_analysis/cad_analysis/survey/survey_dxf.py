@@ -83,6 +83,106 @@ def axis_gaps(sketches, off):
     return out
 
 
+def _natkey(s):
+    import re
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", str(s))]
+
+
+def _wrap(t, w, h):
+    """글자 폭 w 안에 들어가게 줄 나눔 (SV.text_w 기준)"""
+    out, cur = [], ""
+    for word in str(t or "").replace("\n", " ").split(" "):
+        cand = (cur + " " + word) if cur else word
+        if SV.text_w(cand, h) <= w or not cur:
+            while SV.text_w(cand, h) > w and len(cand) > 1:          # 한 낱말이 너무 길면 글자 단위로
+                k = len(cand)
+                while k > 1 and SV.text_w(cand[:k], h) > w:
+                    k -= 1
+                out.append(cand[:k])
+                cand = cand[k:]
+            cur = cand
+        else:
+            out.append(cur)
+            cur = word
+            while SV.text_w(cur, h) > w and len(cur) > 1:
+                k = len(cur)
+                while k > 1 and SV.text_w(cur[:k], h) > w:
+                    k -= 1
+                out.append(cur[:k])
+                cur = cur[k:]
+    if cur:
+        out.append(cur)
+    return out or [""]
+
+
+def _draw_table(msp, lay, text, rows, x, ytop, hmax, th):
+    """(v2.77) 검측 조사 목록 표 — 번호 | 부재·위치 | 조사 내용 | 사진, 용도별 묶음 줄. 높이 hmax 넘으면 옆으로 이어서. 돌려줌: 표 오른쪽 x"""
+    from ezdxf.enums import TextEntityAlignment as TA
+    Lg, Lt, Lh = lay("SV-TABLE", 8), lay("SV-TABLE-TXT", 7), lay("SV-TABLE-HEAD", 7)
+    cw = [5.5 * th, 11 * th, 30 * th, 4 * th]                      # 열 폭
+    W = sum(cw)
+    heads = ("번호", "부재 · 위치", "조사 내용", "사진")
+    lh = th * 1.45                                                  # 줄 간격
+    pad = th * 0.5
+    hmax = max(hmax, th * 40)
+    gapx = th * 4
+
+    blocks = []                                                     # [(종류, 높이, 데이터)]
+    cur_p = None
+    for r in rows:
+        if r[0] != cur_p:
+            cur_p = r[0]
+            blocks.append(("grp", lh + pad * 2, r))
+        lines = _wrap(r[3] or "-", cw[2] - pad * 2, th)
+        wl = _wrap(r[2] or "", cw[1] - pad * 2, th)
+        nl = _wrap(r[1], cw[0] - pad * 2, th)
+        n = max(len(lines), len(wl), len(nl), 1)
+        blocks.append(("row", n * lh + pad * 2, (r, lines, wl, nl)))
+    col_x, y = x, ytop
+    title_h = th * 3.2
+
+    def header(cx, cy):
+        text(Lh, (cx, cy - th * 1.4), th * 1.5, "검측 조사 목록", align=TA.MIDDLE_LEFT, style="STR_B")
+        cy -= title_h
+        hh = lh + pad * 2
+        msp.add_lwpolyline([(cx, cy), (cx + W, cy), (cx + W, cy - hh), (cx, cy - hh)], close=True, dxfattribs={**Lg, "lineweight": 35})
+        xx = cx
+        for w, t in zip(cw, heads):
+            text(Lh, (xx + w / 2, cy - hh / 2), th, t, style="STR_B")
+            if xx > cx:
+                msp.add_line((xx, cy), (xx, cy - hh), dxfattribs=Lg)
+            xx += w
+        return cy - hh
+
+    y = header(col_x, y)
+    for kind, h, data in blocks:
+        if ytop - y + h > hmax + title_h and y < ytop - title_h - lh * 3:   # 다음 칸으로
+            col_x += W + gapx
+            y = header(col_x, ytop)
+        if kind == "grp":
+            r = data
+            msp.add_lwpolyline([(col_x, y), (col_x + W, y), (col_x + W, y - h), (col_x, y - h)], close=True, dxfattribs=Lg)
+            n = sum(1 for q in rows if q[0] == r[0])
+            text({**Lt, "color": r[5]}, (col_x + pad, y - h / 2), th, f"■ {r[0]}  ({n})", align=TA.MIDDLE_LEFT, style="STR_B")
+        else:
+            r, lines, wl, nl = data
+            msp.add_lwpolyline([(col_x, y), (col_x + W, y), (col_x + W, y - h), (col_x, y - h)], close=True, dxfattribs=Lg)
+            xx = col_x
+            for w in cw[:-1]:
+                xx += w
+                msp.add_line((xx, y), (xx, y - h), dxfattribs=Lg)
+            for i, t in enumerate(nl):
+                text({**Lt, "color": r[5]}, (col_x + cw[0] / 2, y - pad - lh * (i + 0.5)), th, t, style="STR_B")
+            for i, t in enumerate(wl):
+                text(Lt, (col_x + cw[0] + pad, y - pad - lh * (i + 0.5)), th, t, align=TA.MIDDLE_LEFT)
+            for i, t in enumerate(lines):
+                text(Lt, (col_x + cw[0] + cw[1] + pad, y - pad - lh * (i + 0.5)), th, t, align=TA.MIDDLE_LEFT)
+            if r[4]:
+                text(Lt, (col_x + W - cw[3] / 2, y - pad - lh * 0.5), th, f"{r[4]}장")
+        y -= h
+    return col_x + W
+
+
 def _add_image(doc, msp, png, rect, dxf_path, layer, tag):
     """그림(PNG)을 DXF 옆에 복사하고 IMAGE 로 넣음 (DXF 와 같은 폴더 — 상대 경로)"""
     import shutil
@@ -115,17 +215,31 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             doc.linetypes.add(name, [x * 1000 for x in pat], description=name)
     msp = doc.modelspace()
     x0, y0, x1, y1 = res.extents
-    H = max(120.0, max(x1 - x0, y1 - y0, 1000) / 180)          # 글자·번호 동그라미 = 도면 크기에 맞게 (실제 축척)
+    H = SV.unit_h(res)                                          # 글자·번호 동그라미 = 도면 크기에 맞게 (실제 축척)
+    # (v2.77) 한글 글꼴 = 맑은 고딕 (Standard) · 번호 = 맑은 고딕 Bold (STR_B) — 깨진 '?' 글자 없앰
+    try:
+        doc.styles.get("Standard").dxf.font = "malgun.ttf"
+    except Exception:       # noqa: BLE001
+        pass
+    if "STR_B" not in doc.styles:
+        doc.styles.new("STR_B", dxfattribs={"font": "malgunbd.ttf"})
+    doc.header["$LWDISPLAY"] = 1                                # 선 굵기 보이기
+    try:
+        doc.set_wipeout_variables(frame=0)                      # 가림막 테두리는 숨김 (원은 따로 그림)
+    except Exception:       # noqa: BLE001
+        pass
 
     def lay(name, color, lt="CONTINUOUS"):
         if name not in doc.layers:
-            doc.layers.add(name, color=color, linetype=lt)
+            ly = doc.layers.add(name, color=color, linetype=lt)
+            if name.startswith(("SV-", "SK-")):
+                ly.dxf.lineweight = 30                          # (v2.77) 검측 · 스케치 = 0.30mm
         return {"layer": name}
 
-    def text(L, p, h, t, rot=0.0, align=TA.MIDDLE_CENTER):
+    def text(L, p, h, t, rot=0.0, align=TA.MIDDLE_CENTER, style="Standard"):
         t = (t or "").replace("📍", "").replace("✍", "").strip()
         if t:
-            msp.add_text(t, height=h, dxfattribs={**L, "rotation": rot}).set_placement(p, align=align)
+            msp.add_text(t, height=h, dxfattribs={**L, "rotation": rot, "style": style}).set_placement(p, align=align)
 
     # ---- 바탕
     if include_base:
@@ -166,9 +280,32 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                 c = ((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2)
             if m.name and c:
                 text(lay("BASE-NAME", 8), (c[0], c[1] + H * 0.7), H * 0.6, m.name)
-    # ---- 검측점
+    # ---- 검측점 (v2.77) — 도면에는 점 · 지시선 · 번호 동그라미만, 내용은 오른쪽 '검측 조사 목록' 표로
+    #   번호 = 가림막(WIPEOUT) + 굵은 원 + 맑은 고딕 굵은 글자 / 점 = 채운 원 / 지시선 = 굵은 폴리선 (점과 겹치면 밀어서라도 선을 그림)
     byid = res.by_id()
     custom = {}
+    Rb = H * 1.1
+    WL = Rb * 0.12                                          # 지시선 굵기 (폴리선 폭)
+    rows = []                                               # 표: (용도, 번호, 부재·위치, 내용, 사진 수, 색)
+
+    def solid_dot(L, c, r):
+        msp.add_circle(c, r, dxfattribs=L)
+        h = msp.add_hatch(dxfattribs=L)
+        h.set_solid_fill(color=256)                            # 색 = 레이어
+        h.paths.add_edge_path().add_arc(c, r, 0, 360)
+
+    def wipe_circle(L, c, r):
+        try:
+            msp.add_wipeout([(c[0] + r * math.cos(k * math.pi / 24), c[1] + r * math.sin(k * math.pi / 24)) for k in range(48)]).dxf.layer = L["layer"]
+        except Exception:       # noqa: BLE001
+            pass
+
+    def wipe_rect(L, c, hw, hh):
+        try:
+            msp.add_wipeout([(c[0] - hw, c[1] - hh), (c[0] + hw, c[1] - hh), (c[0] + hw, c[1] + hh), (c[0] - hw, c[1] + hh)]).dxf.layer = L["layer"]
+        except Exception:       # noqa: BLE001
+            pass
+
     for rec in res.surveys:
         if not SV.is_placed(rec):
             continue
@@ -178,45 +315,70 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         if p.get("crack") and ct in SV.CRACK_CODE:
             code += "-" + SV.CRACK_CODE[ct]
         col = _aci(p.get("color"))
-        L, Lt = lay("SV-" + code, col), lay("SV-" + code + "-TXT", col)
+        L = lay("SV-" + code, col)
         g = SV.geometry(rec, byid)
-        Rb = H * 1.1
+        eql = SV.eq_labels(rec) if p.get("equip") else []
+        hw, hh = SV.bubble_half(rec, P, Rb)
+        an, bb = SV.anchor(rec, byid), SV.bubble(rec, byid)
         if g[0] == "area":
             pl = SV.poly_pts(rec)
             r = g[1]
-            msp.add_lwpolyline(pl or [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])], close=True, dxfattribs=L)
-            fl = rec.get("fields") or {}
-            lines = [x for x in (rec.get("name"), fl.get("use"), " ".join(x for x in (fl.get("fin"), f"{fl['fin_t']}mm" if fl.get("fin_t") else "") if x),
-                                 fl.get("ceil"), f"{SV.area_m2(rec):.1f} m²", SV.load_text(fl)) if x]
-            cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
-            for i, t in enumerate(lines):
-                text(Lt, (cx, cy + (len(lines) / 2 - i - 0.5) * H * 1.4), H * 0.8, t)
+            msp.add_lwpolyline(pl or [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])], close=True,
+                               dxfattribs={**L, "lineweight": 35})
         elif g[0] == "span":
-            msp.add_line(g[1], g[2], dxfattribs=L)
+            msp.add_lwpolyline([g[1], g[2]], dxfattribs={**L, "const_width": WL * 1.8})
             for q in (g[1], g[2]):
-                msp.add_circle(q, H * 0.25, dxfattribs=L)
-        else:
-            q = g[1]
-            msp.add_circle(q, H * 0.3, dxfattribs=L)
-            msp.add_line((q[0] - H * 0.5, q[1]), (q[0] + H * 0.5, q[1]), dxfattribs=L)
-            msp.add_line((q[0], q[1] - H * 0.5), (q[0], q[1] + H * 0.5), dxfattribs=L)
-        an, bb = SV.anchor(rec, byid), SV.bubble(rec, byid)
-        d = math.hypot(bb[0] - an[0], bb[1] - an[1])
-        if d > Rb:
-            msp.add_line(an, (bb[0] - (bb[0] - an[0]) / d * Rb, bb[1] - (bb[1] - an[1]) / d * Rb), dxfattribs=L)
-            if rec.get("mark") == "arrow":            # 화살표 끝 (휴대폰에서 고른 지시선 모양)
-                ux, uy = (bb[0] - an[0]) / d, (bb[1] - an[1]) / d
-                al, aw = H * 0.9, H * 0.35
+                solid_dot(L, q, Rb * 0.22)
+        elif rec.get("mark") != "arrow":
+            solid_dot(L, g[1], Rb * 0.32)
+        if not SV.leader_free(rec):                        # 지시선 — 번호가 점에 겹쳐도 밀어서 선을 보이게
+            d = math.hypot(bb[0] - an[0], bb[1] - an[1])
+            need = math.hypot(hw, hh) * 0.75 + Rb * 0.9
+            if d < need:
+                ux, uy = ((bb[0] - an[0]) / d, (bb[1] - an[1]) / d) if d > Rb * 0.05 else (math.sqrt(0.5), math.sqrt(0.5))
+                bb = (an[0] + ux * need, an[1] + uy * need)
+                d = need
+            ux, uy = (bb[0] - an[0]) / d, (bb[1] - an[1]) / d
+            if eql:                                        # 상자 가장자리까지
+                tt = min(hw / abs(ux) if abs(ux) > 1e-9 else 1e18, hh / abs(uy) if abs(uy) > 1e-9 else 1e18)
+            else:
+                tt = Rb
+            end = (bb[0] - ux * tt, bb[1] - uy * tt)
+            st0 = an
+            if rec.get("mark") == "arrow":                 # 열린 화살촉 (>) — 끝 = 점
+                al, aw = Rb * 0.85, Rb * 0.42
                 b0 = (an[0] + ux * al, an[1] + uy * al)
-                msp.add_solid([an, (b0[0] - uy * aw, b0[1] + ux * aw), (b0[0] + uy * aw, b0[1] - ux * aw)], dxfattribs=L)
-        msp.add_circle(bb, Rb, dxfattribs=L)
-        lab = str(rec.get("label") or rec.get("no", ""))
-        text(L, bb, H * (0.65 if len(lab) > 2 else 0.85), lab)
-        sm = SV.summary(rec, P).replace("미배치", "")
-        if sm:
-            text(Lt, (bb[0] + Rb * 1.3, bb[1]), H * 0.6, sm, align=TA.MIDDLE_LEFT)
-        if rec.get("name") and g[0] != "area":
-            text(Lt, (bb[0] + Rb * 1.3, bb[1] + H * 0.9), H * 0.6, rec["name"], align=TA.MIDDLE_LEFT)
+                msp.add_lwpolyline([(b0[0] - uy * aw, b0[1] + ux * aw), an, (b0[0] + uy * aw, b0[1] - ux * aw)],
+                                   dxfattribs={**L, "const_width": WL * 1.2})
+            elif g[0] == "point":
+                st0 = (an[0] + ux * Rb * 0.2, an[1] + uy * Rb * 0.2)
+            msp.add_lwpolyline([st0, end], dxfattribs={**L, "const_width": WL})
+        if eql:                                            # 장비조사 = 빨간 상자에 SH-01 / PH-10 …
+            th = Rb * 0.62
+            wipe_rect(L, bb, hw, hh)
+            msp.add_lwpolyline([(bb[0] - hw, bb[1] - hh), (bb[0] + hw, bb[1] - hh), (bb[0] + hw, bb[1] + hh), (bb[0] - hw, bb[1] + hh)],
+                               close=True, dxfattribs={**L, "const_width": WL * 0.7})
+            for i, t in enumerate(eql):
+                text(L, (bb[0], bb[1] + hh - Rb * 0.15 - th * 0.75 - i * th * 1.5), th, t, style="STR_B")
+        else:
+            wipe_circle(L, bb, Rb)
+            msp.add_circle(bb, Rb, dxfattribs={**L, "lineweight": 50})
+            lab = str(rec.get("label") or rec.get("no", ""))
+            text(L, bb, Rb * (0.88 if len(lab) <= 2 else 0.7 if len(lab) == 3 else 0.55), lab, style="STR_B")
+        m = byid.get(rec.get("member"))
+        where = " ".join(x for x in (rec.get("name") or "", (m.display_name() if m is not None and not rec.get("name") else "")) if x)
+        cont = SV.summary(rec, P).replace("미배치", "").strip(" ·")
+        memo = str(rec.get("memo") or "").strip().replace("\n", " ")
+        if memo:
+            cont = (cont + " · " if cont else "") + memo
+        lab = " / ".join(eql) if eql else str(rec.get("label") or rec.get("no", ""))
+        rows.append((rec.get("purpose") or "기타", lab, where, cont, len(rec.get("photos") or []), col, rec.get("no", 0)))
+    # ---- 검측 조사 목록 표 (도면 오른쪽 · 길면 여러 줄로)
+    table_right = x1
+    if rows:
+        order = list(P.keys())
+        rows.sort(key=lambda r: (order.index(r[0]) if r[0] in order else 999, r[0], _natkey(r[1])))
+        table_right = _draw_table(msp, lay, text, rows, x1 + max(x1 - x0, y1 - y0, 1000) * 0.04, y1, y1 - y0, H * 0.7)
     # ---- 스케치
     Ls = lay("SK-SIGN", 8)
 
@@ -321,7 +483,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
     # ---- (v2.75) 어플 전개도 = 도면 오른쪽에 세로로 (캐드 선: 축 · 버블 · 사각형 · 스케치) + 제목
     if devs:
         gap = max(x1 - x0, y1 - y0, 1000) * 0.06
-        cx, cy, colw = x1 + gap * 2, y1, 0.0
+        cx, cy, colw = table_right + gap * 2, y1, 0.0
         Lt = lay("DEV-TITLE", 7)
         for dv, dsks, dname in devs:
             pts = [v for sk in dsks for v in (sk.get("pts") or [])]

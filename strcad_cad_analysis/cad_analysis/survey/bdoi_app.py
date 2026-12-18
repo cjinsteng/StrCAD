@@ -259,6 +259,7 @@ class BdoiApp(CadAnalysisApp):
         for i, (t, c) in enumerate((("📤 조사표 CSV", self.survey_export), ("📐 검측·스케치 DXF", self.survey_dxf),
                                     ("📑 손상물량표·사진첩", self.damage_report))):
             ttk.Button(g, text=t, width=17, command=c).grid(row=i, column=0, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="🧹 검측점 정리", width=13, command=self.survey_arrange).grid(row=0, column=1, sticky="ew", padx=1, pady=1)   # (v2.77)
         # ── 기능 : 도움말
         p = T["fn"]
         # ⑦ 도움말

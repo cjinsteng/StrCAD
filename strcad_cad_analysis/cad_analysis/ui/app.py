@@ -769,6 +769,7 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self._big(g, "📏\n축척\n맞추기", self.calibrate_scale, 7)
         g = self._grp(p, "기록")
         self._big(g, "📤\n조사표 CSV", self.survey_export, 10)
+        self._big(g, "🧹\n검측점\n정리", self.survey_arrange, 8)
         self._big(g, "📐\n검측·스케치\nDXF", self.survey_dxf, 10)
         self._big(g, "📑\n손상물량표\n·사진첩", self.damage_report, 10)
         self._big(g, "📑\n도면 LIST", self._sv_sheet_list, 9)
@@ -5201,6 +5202,22 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
     def _dxf_extra_images(self):
         """검측·스케치 DXF 에 같이 넣을 그림 (BDOI: 겹친 전차도면)"""
         return []
+
+    def survey_arrange(self):
+        """(v2.77) 검측점 정리 — 번호 동그라미끼리 · 다른 점과 겹치지 않게 자리 잡기 (DXF 실제 크기 기준, 되돌리기 가능)"""
+        if not self.res or not any(SV.is_placed(r) for r in self.res.surveys):
+            messagebox.showinfo("검측점 정리", "도면에 놓인 검측점이 없습니다.", parent=self.root)
+            return
+        a = messagebox.askyesnocancel(
+            "검측점 정리", "번호 동그라미가 서로 겹치거나 점을 가리는 것을 옮겨 정리합니다.\n(DXF 로 내보낼 때의 동그라미 크기 기준)\n\n"
+            "예 = 겹치거나 지시선이 안 보이는 것만 옮김\n아니오 = 전부 다시 배치\n\n정리 후 '되돌리기'로 되돌릴 수 있습니다.", parent=self.root)
+        if a is None:
+            return
+        self._push_undo(light=True)
+        n = SV.arrange_bubbles(self.res, self.P, only_conflicts=bool(a), log=self.log)
+        if not n:
+            self.status.config(text="검측점 정리: 겹친 검측점이 없습니다.")
+        self._after_edit(select=self.sel)
 
     def _dev_sheets(self):
         """(v2.75) 이 도면의 어플 전개도 → [(dev, 스케치, 이름)] (라벨 순)"""

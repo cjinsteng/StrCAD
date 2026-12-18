@@ -435,7 +435,27 @@
     if (/전단면|^ALL|전체/.test(u)) return "전단면";
     return null;
   }
-  function recognize(e, src, fr) {
+  // (v2.77) 보 주근 단 나누기 — 1단 = 반올림(폭/100 + 1) 개, 넘치면 2단 (2단도 1단 개수까지), 그래도 남으면 1단에 더함
+  //   '8-HD22' (폭 400 → 1단 5) → '5/3-HD22' · 일람표에 1단/2단이 따로 있으면('4/2-HD22') · 굵기가 다르면('3-HD22+2-HD19') 그대로
+  function layerBars(v, b) {
+    const m = /^(\d+)-([A-Z]*D\d{2})$/.exec(String(v || "").replace(/\s/g, "").toUpperCase());
+    if (!m || !(+b > 0)) return v;
+    const n = +m[1], cap = Math.max(1, Math.round(+b / 100 + 1));
+    if (n <= cap) return v;
+    let n1 = cap, n2 = Math.min(n - cap, cap); n1 += n - cap - n2;
+    return `${n1}/${n2}-${m[2]}`;
+  }
+  function layerBeam(out, e) {
+    if (out.kind === "column" || out.kind === "wall") return out;
+    for (const p of out.pos || []) {
+      const b = +(p.b || out.b || e.b || 0);
+      if (p.top) p.top = layerBars(p.top, b);
+      if (p.bot) p.bot = layerBars(p.bot, b);
+    }
+    return out;
+  }
+  function recognize(e, src, fr) { return layerBeam(recognize0(e, src, fr), e); }
+  function recognize0(e, src, fr) {
     const kind = e.kind === "masonry" ? "wall" : (e.kind || "beam"), col = kind === "column";
     const out = { kind, b: e.b, h: e.h, pos: [], from: "" };
     if (src && fr) {
