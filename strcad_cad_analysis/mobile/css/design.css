@@ -366,3 +366,13 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .eq-strip .eq-sh { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .eq-strip .eq-sh b { color: #dc2626; font-size: 14px; } .eq-strip .eq-sh span { font-size: 12px; color: #64748b; }
 .eq-strip .photos { margin: 0; }
+
+/* (v2.77) 장비조사 입력 창 · 번호 창의 고르기 칩 = 장비조사 표 버튼과 같은 모양 (크게 · 누른 것 강조) */
+.sheet .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.sheet .chips .chip { min-height: 44px; min-width: 64px; padding: 0 16px; border: 1px solid #c7d2fe; background: #eef2ff; color: #1e3a8a;
+  border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background .12s, transform .06s; }
+.sheet .chips .chip:active { transform: scale(.96); filter: brightness(.94); }
+.sheet .chips .chip.on { background: #2563eb; border-color: #2563eb; color: #fff; box-shadow: 0 2px 6px rgba(37, 99, 235, .35); }
+.sheet .eq-f { margin: 10px 0; } .sheet .eq-f > b { display: block; font-size: 13px; color: #475569; margin-bottom: 6px; }
+.sheet .eq-u { display: flex; align-items: center; gap: 8px; } .sheet .eq-u span { min-width: 34px; font-weight: 700; color: #334155; }
+.sheet .eq-noin { width: 100%; font-size: 20px; font-weight: 700; text-align: center; }

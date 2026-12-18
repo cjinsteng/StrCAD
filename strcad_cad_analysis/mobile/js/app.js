@@ -100,9 +100,12 @@ function eqNoPick(t, cur, done) {
   const nx = eqNextNo(t.c);
   overlay((b, close) => {
     const inp = el("input", { type: "text", inputmode: "numeric", value: cur || String(nx), placeholder: "번호 (여러 개 = 39,40)", class: "eq-noin" });
+    // (v2.77) 번호 고르기 칩 = 지금 스타일 (누른 번호 강조, 직접 쳐도 맞으면 강조)
+    const chips = el("div", { class: "chips" }, [nx, nx + 1, nx + 2].map((n) => el("button", { class: "chip", "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${t.c}-${eqNoTxt(n)}`)));
+    const paint = () => chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.v === inp.value.trim()));
+    inp.addEventListener("input", paint); setTimeout(paint, 0);
     b.append(el("h3", {}, `${t.t} (${t.c}) 번호`),
-      el("div", { class: "chips" }, [nx, nx + 1, nx + 2].map((n) => el("button", { class: "chip", onclick: () => { inp.value = String(n); } }, `${t.c}-${eqNoTxt(n)}`))),
-      inp, el("p", { class: "small" }, "같은 위치에서 여러 번 시험했으면 39,40 처럼 쉼표로"),
+      chips, inp, el("p", { class: "small" }, "같은 위치에서 여러 번 시험했으면 39,40 처럼 쉼표로"),
       el("div", { class: "btns" }, cur ? el("button", { class: "b danger", onclick: () => { close(); done(""); } }, "등록 해제") : "", el("span", { class: "sp" }),
         el("button", { class: "b gray", onclick: close }, "취소"),
         el("button", { class: "b ok", onclick: () => { const v = inp.value.replace(/\s+/g, "").replace(/[^0-9,A-Za-z-]/g, ""); close(); done(v); } }, "등록")));

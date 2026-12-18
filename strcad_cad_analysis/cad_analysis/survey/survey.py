@@ -920,8 +920,16 @@ def unit_h(res):
 
 
 def text_w(t, h):
-    """글자 폭 대략 — CAD 맑은 고딕 기준 넉넉히 (한글 = 1.3h, 영문·숫자 = 0.72h, 빈칸 = 0.45h)"""
-    return sum((1.3 if ord(ch) > 0x2E80 else 0.45 if ch == " " else 0.72) * h for ch in str(t or ""))
+    """글자 폭 대략 — CAD 맑은 고딕 기준 (보내주신 도면 실측: 숫자 0.81h → 한글 ≈ 1.45h, 대문자 0.9h, 빈칸 0.45h)"""
+    def cw(ch):
+        if ord(ch) > 0x2E80:
+            return 1.45
+        if ch == " ":
+            return 0.45
+        if ch.isupper():
+            return 0.9
+        return 0.81 if ch.isdigit() else 0.72
+    return sum(cw(ch) * h for ch in str(t or ""))
 
 
 def bubble_half(rec, P, R):

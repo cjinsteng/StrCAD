@@ -208,7 +208,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
     devs: [(dev dict, 전개도 스케치 [..], 도면 이름)] — 어플 전개도 → 도면 오른쪽에 캐드 선으로"""
     import ezdxf
     from ezdxf.enums import TextEntityAlignment as TA
-    doc = ezdxf.new("R2010")
+    doc = ezdxf.new("R2004")                                    # (v2.77.1) 보내주신 AutoCAD 도면과 같은 판 (가림막 호환)
     doc.header["$INSUNITS"] = 4
     for name, pat in (("CENTER", [2.0, 1.25, -0.25, 0.25, -0.25]), ("DASHED", [0.6, 0.4, -0.2])):
         if name not in doc.linetypes:
@@ -239,7 +239,15 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
     def text(L, p, h, t, rot=0.0, align=TA.MIDDLE_CENTER, style="Standard"):
         t = (t or "").replace("📍", "").replace("✍", "").strip()
         if t:
-            msp.add_text(t, height=h, dxfattribs={**L, "rotation": rot, "style": style}).set_placement(p, align=align)
+            e = msp.add_text(t, height=h, dxfattribs={**L, "rotation": rot, "style": style})
+            e.set_placement(p, align=align)
+            # (v2.77.1) 삽입점(10)도 실제 글자 왼쪽 아래로 — 정렬점(11)만 보는 CAD 와 삽입점만 보는 뷰어 모두 같은 자리
+            ox = {TA.MIDDLE_CENTER: -0.5, TA.MIDDLE_LEFT: 0.0}.get(align)
+            if ox is not None:
+                w = SV.text_w(t, h)
+                dx, dy = ox * w, -h / 2
+                ca, sa = math.cos(math.radians(rot or 0)), math.sin(math.radians(rot or 0))
+                e.dxf.insert = (p[0] + dx * ca - dy * sa, p[1] + dx * sa + dy * ca, 0)
 
     # ---- 바탕
     if include_base:
@@ -294,17 +302,28 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         h.set_solid_fill(color=256)                            # 색 = 레이어
         h.paths.add_edge_path().add_arc(c, r, 0, 360)
 
-    def wipe_circle(L, c, r):
+    def _wipe(L, c, w, h, pts):
+        """(v2.77.1) 가림막 — AutoCAD 가 만든 것과 같은 꼴 (보내주신 도면 기준): 왼쪽 아래 = 삽입점, u = (0, 높이), v = (폭, 0),
+        경계 = -0.5~0.5 정규 좌표, 닫힌 점 목록 (원 = 20각형)"""
         try:
-            msp.add_wipeout([(c[0] + r * math.cos(k * math.pi / 24), c[1] + r * math.sin(k * math.pi / 24)) for k in range(48)]).dxf.layer = L["layer"]
+            e = msp.add_wipeout([(c[0] - w / 2, c[1] - h / 2), (c[0] + w / 2, c[1] - h / 2), (c[0] + w / 2, c[1] + h / 2), (c[0] - w / 2, c[1] + h / 2)])
+            e.dxf.layer = L["layer"]
+            e.dxf.insert = (c[0] - w / 2, c[1] - h / 2, 0)
+            e.dxf.u_pixel = (0, h, 0)
+            e.dxf.v_pixel = (w, 0, 0)
+            e.dxf.image_size = (1, 1)
+            e.dxf.flags = 7
+            e.dxf.clipping = 1
+            e.dxf.clipping_boundary_type = 2
+            e.boundary_path = pts
         except Exception:       # noqa: BLE001
             pass
 
+    def wipe_circle(L, c, r):
+        _wipe(L, c, 2 * r, 2 * r, [(0.5 * math.cos(math.radians(-90 - 18 * k)), 0.5 * math.sin(math.radians(-90 - 18 * k))) for k in range(21)])
+
     def wipe_rect(L, c, hw, hh):
-        try:
-            msp.add_wipeout([(c[0] - hw, c[1] - hh), (c[0] + hw, c[1] - hh), (c[0] + hw, c[1] + hh), (c[0] - hw, c[1] + hh)]).dxf.layer = L["layer"]
-        except Exception:       # noqa: BLE001
-            pass
+        _wipe(L, c, 2 * hw, 2 * hh, [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)])
 
     for rec in res.surveys:
         if not SV.is_placed(rec):
