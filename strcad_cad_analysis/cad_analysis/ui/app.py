@@ -2078,7 +2078,9 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                                    text=f"{float(val):,.0f}", angle=ang, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
                 elif kind == "free" and len(p) >= 6 and sk.get("fill"):     # 휴대폰 사각형·다각형·자유형: 채움 (솔리드 / 해치)
                     spts = [c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])]
-                    if sk.get("hatch"):
+                    if sk.get("hatch") == "none":                       # (v2.76) 채움 없음 = 테두리만
+                        cv.create_polygon(*spts, fill="", outline=col, width=2, tags=tag)
+                    elif sk.get("hatch"):
                         cv.create_polygon(*spts, fill="", outline=col, width=2, tags=tag)
                         for seg in hatch_segments(spts, sk["hatch"]):
                             cv.create_line(*seg, fill=col, width=1, tags=tag)
@@ -2098,7 +2100,8 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
                         cv.create_text(cx, cy, text=sk.get("text", ""), fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
                 elif kind == "text" and len(p) >= 2:
                     x, y = self.w2s(p[0], p[1])
-                    cv.create_text(x, y, text=sk.get("text", ""), fill=col, font=(TH.FAM, 10, "bold"), tags=tag)
+                    fpx = -int(max(9, min(300, float(sk.get("h") or 0) * self.s))) if sk.get("h") else 10      # (v2.76) 손글씨 글자 = 높이(mm)
+                    cv.create_text(x, y, text=sk.get("text", ""), fill=col, font=(TH.FAM, fpx, "bold"), tags=tag)
                 if sk.get("inspector") and kind not in ("axis", "dim") and len(p) >= 2:        # 작성자 서명
                     ex, ey = self.w2s(p[-2], p[-1]) if kind != "column" else self.w2s((p[0] + p[2]) / 2, min(p[1], p[3]))
                     sx0, sy0 = self.w2s(p[0], p[1])
@@ -3508,11 +3511,20 @@ class CadAnalysisApp(StageMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             return
         if self._sv_edit is not None and self._sv_edit.get("id") == rec["id"]:
             self._sv_edit = None
+        phs = [p for p in rec.get("photos", []) if isinstance(p, str) and os.path.isfile(p)]
+        trash = False
+        if phs:                                           # (v2.76) 찍은 사진도 같이 삭제 ('_삭제사진' 폴더로)
+            a = messagebox.askyesnocancel("검측위치 삭제", f"#{rec.get('no')} 검측위치를 삭제합니다.\n\n사진 {len(phs)}장도 같이 삭제할까요?\n"
+                                          "(예 = 사진도 삭제 → 사진 폴더의 '_삭제사진' 으로 옮김 · 아니오 = 기록만)", parent=self.root)
+            if a is None:
+                return
+            trash = bool(a)
         self._push_undo(light=True)
         self.res.surveys = [s for s in self.res.surveys if s["id"] != rec["id"]]
         if self.sel_sv == rec["id"]:
             self.sel_sv = None
-        self.log(f"검측위치 #{rec['no']} 삭제")
+        nt = SV.trash_photos(self.cfg, self.project, phs, [p for s in self.res.surveys for p in s.get("photos", [])]) if trash else 0
+        self.log(f"검측위치 #{rec['no']} 삭제" + (f" · 사진 {nt}장 → _삭제사진" if nt else ""))
         self._after_edit(select=self.sel)
 
     # ---------------------------------------------------------------- right panel (form)

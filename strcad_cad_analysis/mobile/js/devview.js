@@ -122,10 +122,8 @@ const DV = (() => {
   }
   async function create(line, v) {
     const par = S.sheet, base = [M, M];
-    const L = Math.hypot(line[2] - line[0], line[3] - line[1]) || 1, ux = (line[2] - line[0]) / L, uy = (line[3] - line[1]) / L, off = 34 / S.view.s;
-    const mk = [
+    const mk = [                                       // (v2.76) 구간 치수 하나 — 이름 'A' 는 치수 글자 위 네모로 (sketch.js · survey_dxf.py)
       putSk(par.id, par.origin, { kind: "dim", color: RED, pts: line.map(Math.round), val: v.X, dev: v.label }),
-      putSk(par.id, par.origin, { kind: "text", color: RED, text: v.label, pts: [Math.round(line[0] - ux * off), Math.round(line[1] - uy * off)], dev: v.label }),
     ];
     const ox = par.origin.ox || 0, oy = par.origin.oy || 0;
     const dev = { parent: par.id, pname: par.name, label: v.label, X: v.X, Y: v.Y, names: v.names, base, mk,
@@ -151,7 +149,8 @@ const DV = (() => {
     for (const u of d.mk || []) {                      // 평면의 구간 치수 · 이름도 같이
       const r = q("SELECT sheet_id, data FROM sketches WHERE uid=? AND deleted=0", [u])[0]; if (!r) continue;
       const sk = parse(r.data, null); if (!sk) continue;
-      if (sk.kind === "dim") sk.val = v.X; if (sk.kind === "text") sk.text = v.label; sk.dev = v.label;
+      if (sk.kind === "dim") sk.val = v.X; if (sk.kind === "text") { sk.text = v.label; sk.deleted = 1; } sk.dev = v.label;     // 예전 'A' 글자는 지움 (치수가 그림)
+      if (sk.deleted) { delSk(u); continue; }
       sk.updated = nowIso(); run("UPDATE sketches SET updated=?, data=? WHERE uid=?", [sk.updated, JSON.stringify(sk), u]); if (window.CO) CO.mark("sk", u);
     }
     if (window.CO) CO.mark("sheet", row.id);

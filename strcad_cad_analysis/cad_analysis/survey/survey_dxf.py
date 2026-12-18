@@ -265,7 +265,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             elif kind == "free":
                 pts = [(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)]
                 msp.add_lwpolyline(pts, dxfattribs=L, close=bool(sk.get("fill")))
-                if sk.get("fill") and len(pts) >= 3:          # 휴대폰 사각형·다각형·자유형 채움 → HATCH (솔리드 / 해치 무늬)
+                if sk.get("fill") and sk.get("hatch") != "none" and len(pts) >= 3:    # 휴대폰 사각형·다각형·자유형 채움 ('none' = 테두리만) → HATCH (솔리드 / 해치 무늬)
                     try:
                         pat = HATCH_PAT.get(sk.get("hatch") or "", None)
                         hh = msp.add_hatch(dxfattribs=L)
@@ -288,8 +288,15 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                     msp.add_line((v[0] + nx * k * 1.5, v[1] + ny * k * 1.5), (v[0] - nx * k * 1.5, v[1] - ny * k * 1.5), dxfattribs=L)
                 sg = 1 if _up(ang) == ang else -1
                 text(L, (mid[0] + nx * H * 0.7 * sg, mid[1] + ny * H * 0.7 * sg), H * 0.8, f"{float(sk.get('val') or Lx):,.0f}", _up(ang))
+                if sk.get("dev"):                          # (v2.76) 전개도 이름 'A' = 치수 글자 위 네모
+                    c = (mid[0] + nx * H * 2.3 * sg, mid[1] + ny * H * 2.3 * sg)
+                    w2, h2 = max(H * 1.4, len(str(sk["dev"])) * H * 0.9 + H * 0.6) / 2, H * 0.9
+                    text(L, c, H, str(sk["dev"]))
+                    msp.add_lwpolyline([(c[0] - w2, c[1] - h2), (c[0] + w2, c[1] - h2), (c[0] + w2, c[1] + h2), (c[0] - w2, c[1] + h2)], close=True, dxfattribs=L)
+            elif kind == "text" and sk.get("dev") and any(d.get("kind") == "dim" and d.get("dev") == sk.get("dev") for d in sks):
+                pass                                       # 예전(v2.75) 'A' 글자 — 치수가 대신 그림
             elif kind == "text":
-                text(L, P0, H, sk.get("text", ""))
+                text(L, P0, float(sk.get("h") or 0) or H, sk.get("text", ""))     # (v2.76) 손글씨 글자 = 쓴 높이(mm)
                 if sk.get("dev"):                          # (v2.75) 전개도 이름 'A' = 네모
                     w2, h2 = max(H * 1.4, len(str(sk.get("text", ""))) * H * 0.9 + H * 0.6) / 2, H * 0.9
                     msp.add_lwpolyline([(P0[0] - w2, P0[1] - h2), (P0[0] + w2, P0[1] - h2), (P0[0] + w2, P0[1] + h2), (P0[0] - w2, P0[1] + h2)], close=True, dxfattribs=L)

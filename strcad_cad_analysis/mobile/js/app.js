@@ -76,9 +76,10 @@ function equipTable(rec, editing, ro) {
   for (const t of EQUIP_TYPES) {
     const e = eq[t.c] || {}, nph = (e.ph || []).length, has = !!e.no, vs = eqVals(t, e.v || {});
     const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
-    cam.onchange = async (ev) => { const E = ed(); if (!E) return; const ids = await addPhotoFiles([...ev.target.files], S.edit); ev.target.value = "";
-      S.edit.photos.push(...ids); const x = E[t.c] = E[t.c] || {}; x.ph = [...(x.ph || []), ...ids];
-      if (!x.no) x.no = String(eqNextNo(t.c));                      // 촬영하면 등록도 같이
+    cam.onchange = async (ev) => { const E = ed(); if (!E) return; const x = E[t.c] = E[t.c] || {};
+      if (!x.no) x.no = String(eqNextNo(t.c));                      // 촬영하면 등록도 같이 (사진 이름에 번호: 장비조사_SH-01)
+      const ids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
+      S.edit.photos.push(...ids); x.ph = [...(x.ph || []), ...ids];
       renderForm(); draw(); toast(`${t.c} 사진 ${ids.length}장 — 저장을 누르세요`); };
     box.append(el("div", { class: "eq-row" + (has ? " on" : "") },
       el("div", { class: "eq-nm" }, t.k),
@@ -127,6 +128,26 @@ function eqInput(t, cur, done) {
   });
 }
 // 촬영본 보기 = 그 시험 사진만 (누르면 크게 · 편집 중이면 빼기)
+// (v2.76) 장비조사 폼 아래: 시험별 촬영본 줄 (SH-01 반발경도 · 사진들)
+function eqPhotoStrips(rec, can) {
+  const eq = ((rec.fields || {}).eq) || {}, box = el("div", { class: "eq-strips" }), used = new Set();
+  for (const t of EQUIP_TYPES) {
+    const e = eq[t.c]; if (!e || !(e.ph || []).length) continue;
+    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${t.c}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
+    const g = el("div", { class: "photos" });
+    for (const id of e.ph) { used.add(id); const u = photoURL(id); g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?")); }
+    row.append(g); row.onclick = (ev) => { if (ev.target.tagName !== "IMG") eqPhotos(t, rec, can); }; box.append(row);
+  }
+  const rest = (rec.photos || []).filter((id) => !used.has(id));
+  if (rest.length) {                                 // 예전 기록: 시험 없이 찍은 사진
+    const g = el("div", { class: "photos" });
+    for (const id of rest) { const u = photoURL(id); g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
+      can ? el("button", { class: "del", onclick: () => { if (!beginEdit()) return; S.edit.photos = S.edit.photos.filter((x) => x !== id); renderForm(); } }, "✕") : "")); }
+    box.append(el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, "기타"), el("span", {}, `시험 없는 사진 ${rest.length}장`)), g));
+  }
+  if (!box.children.length) box.append(el("p", { class: "small" }, "사진은 시험마다 [촬영] — 이름 장비조사_SH-01, 폴더 장비조사/SH_반발경도/"));
+  return box;
+}
 function eqPhotos(t, rec, can) {
   const e0 = (((rec.fields || {}).eq || {})[t.c]) || {}, ids = e0.ph || [];
   if (!ids.length) { toast(`${t.c} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
@@ -138,8 +159,14 @@ function eqPhotos(t, rec, can) {
         can ? el("button", { class: "del", onclick: () => { if (!beginEdit()) return; const x = S.edit.fields.eq[t.c]; x.ph = x.ph.filter((y) => y !== id);
           S.edit.photos = S.edit.photos.filter((y) => y !== id); close(); renderForm(); eqPhotos(t, S.edit, can); } }, "✕") : ""));
     }
+    const gal = el("input", { type: "file", accept: "image/*", multiple: "", style: "display:none" });
+    gal.onchange = async (ev) => { if (!beginEdit()) return; const x = (S.edit.fields.eq = S.edit.fields.eq || {})[t.c] = S.edit.fields.eq[t.c] || {};
+      if (!x.no) x.no = String(eqNextNo(t.c));
+      const nids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
+      S.edit.photos.push(...nids); x.ph = [...(x.ph || []), ...nids]; close(); renderForm(); draw(); eqPhotos(t, S.edit, can); };
     b.append(el("h3", {}, `${t.t} (${t.c}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
-      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
+      el("div", { class: "btns" }, can ? el("button", { class: "b gray", onclick: () => gal.click() }, "🖼 앨범에서 추가") : "", gal,
+        el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
   });
 }
 // ---- 균열검토: 종류별 번호 (CR1, LK1 …) · 입력 항목
@@ -625,9 +652,21 @@ function saveRec(rec) {
 
 function deleteRec(rec) {
   run("UPDATE surveys SET deleted=1, updated=? WHERE uid=?", [nowIso(), rec.uid]);
+  dropPhotos(rec);                                  // (v2.76) 찍은 사진도 같이 삭제 (표시용 · 원본 기록)
   if (window.CO) CO.mark("rec", rec.uid);
   S.recs = S.recs.filter((r) => r.uid !== rec.uid);
   persistSoon();
+}
+
+function dropPhotos(rec) {
+  const ids = new Set([...(rec.photos || []), ...q("SELECT uid FROM photos WHERE survey_uid=?", [rec.uid]).map((r) => r.uid)]);
+  for (const id of ids) {
+    if (S.recs.some((r) => r.uid !== rec.uid && (r.photos || []).includes(id))) continue;     // 다른 기록이 같이 쓰는 사진은 남김
+    run("DELETE FROM photos WHERE uid=?", [id]);
+    try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
+    const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
+  }
+  return ids.size;
 }
 
 function saveMeta(key, value) { run("INSERT OR REPLACE INTO meta (key, value) VALUES (?,?)", [key, value]); S.meta[key] = value; persistSoon(); }
@@ -675,8 +714,20 @@ async function withBusy(text, fn, sub = "") { const b = busy(text, sub); await p
 window.withBusy = withBusy; window.busy = busy; window.paint = paint;
 
 // 사진 저장 폴더: StrCAD › 사진 › 프로젝트 › 용도(균열검토 · 하중조사 …) ›
-function photoSub(rec) { const p = rec && rec.purpose ? safeName(rec.purpose) : ""; return p ? p + "/" : ""; }
-async function addPhotoFiles(files, rec) {
+function photoSub(rec, eqc) {                      // 용도별 폴더 · (v2.76) 장비조사는 시험별 하위 폴더 (장비조사/SH_반발경도/)
+  const p = rec && rec.purpose ? safeName(rec.purpose) : ""; if (!p) return "";
+  const t = eqc && EQUIP_BY[eqc]; return t ? `${p}/${safeName(t.c + "_" + t.k)}/` : p + "/";
+}
+// (v2.76) 장비조사 사진 이름 = 장비조사_SH-01 (두 번째부터 장비조사_SH-01_02 …)
+function eqPhotoName(rec, eqc) {
+  const e = (((rec.fields || {}).eq || {})[eqc]) || {};
+  const base = `${namePart(rec.purpose || "장비조사")}_${eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
+  const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
+  if (!used.has(base)) return base;
+  let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
+  return `${base}_${String(k).padStart(2, "0")}`;
+}
+async function addPhotoFiles(files, rec, eqc) {
   const imgs = [...files].filter((f) => f.type.startsWith("image/"));
   if (!imgs.length) return [];
   return withBusy("사진 올리는 중…", async (b) => {
@@ -686,12 +737,12 @@ async function addPhotoFiles(files, rec) {
     const id = "ph_" + uid().slice(0, 16);
     const no3 = String(rec.no).padStart(3, "0");
     const ext = ((f.name || "").match(/\.([A-Za-z0-9]{2,5})$/) || [, f.type === "image/png" ? "png" : "jpg"])[1].toLowerCase();
-    const base = photoBase(rec, f), nm = nextPhotoName(base);          // 프로젝트_도면_날짜_번호_용도_순번
+    const nm = eqc ? eqPhotoName(rec, eqc) : nextPhotoName(photoBase(rec, f));     // 프로젝트_도면_날짜_번호_용도_순번 / 장비조사_SH-01
     // 원본은 휴대폰 저장소에 그대로, DB에는 화면 표시용 축소본 (원본은 PC로 보낼 때 따로 전송)
     let origOk = false;
     if (NATIVE) {
       try {
-        const rel = `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec)}${nm}.${ext}`;      // 검측 용도별 폴더
+        const rel = `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}${nm}.${ext}`;      // 검측 용도별 폴더 (장비조사 = 시험별)
         const r = await saveToDevice(rel, new Uint8Array(await f.arrayBuffer()));
         run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [id, r.rel || rel, r.dir, f.size]);
         origOk = true;
@@ -759,6 +810,8 @@ async function saveToDevice(rel, bytes) {
   try { const uri = await writeBytesNative(rel, bytes, "EXTERNAL"); return { uri, dir: "EXTERNAL", rel, where: "내 파일 › Android › data › kr.strcad.survey › files › " + rel.split("/").join(" › ") + "  (Documents에 저장할 수 없어 앱 폴더에 저장)" }; }
   catch (e) { throw last || e; }
 }
+// (v2.76) 검측 삭제 → 휴대폰에 저장한 원본 사진도 지움 (실패해도 조용히)
+function deleteOnDevice(path, dir) { try { if (!path) return; FSP().deleteFile({ path, directory: dir || "DOCUMENTS" }).catch(() => {}); } catch (e) { /* 없음 */ } }
 function shareUri(uri, title) {
   return window.Capacitor.Plugins.Share.share({ title, dialogTitle: title, url: uri })
     .catch((e) => { if (!/cancel/i.test(String(e && e.message))) alert("공유 실패: " + (e.message || e) + "\n파일은 저장되어 있으니 내 파일 앱에서 보내세요."); });
@@ -2071,9 +2124,12 @@ function renderForm() {
   cam.onchange = onFiles; gal.onchange = onFiles;
   if (P.crack && !isPrev && TRACE_TYPES.includes((rec.fields || {}).ctype)) f.append(traceRow((rec.fields || {}).trace, editing && !ro,
     (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields.trace = S.edit.fields.trace === v ? "" : v; renderForm(); }));
-  if (!ro && !isPrev) f.append(el("div", { class: "row two" }, el("div", { class: "lab" }, "사진"),
-    el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")), cam, gal);
-  if (!isPrev) f.append(ph);
+  if (P.equip) f.append(eqPhotoStrips(rec, editing && !ro));       // (v2.76) 장비조사 = 시험별 촬영본만 (일반 사진 칸 없음)
+  else {
+    if (!ro && !isPrev) f.append(el("div", { class: "row two" }, el("div", { class: "lab" }, "사진"),
+      el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")), cam, gal);
+    if (!isPrev) f.append(ph);
+  }
   f.append(notesBox(rec, !ro, () => { if (!beginEdit()) return null; return S.edit; }, () => renderForm()));
   f.append(el("div", { class: "row", style: "margin-top:10px" }, el("div", { class: "lab" }, "조사일"), vbtn("date", { choices: [today()] })));
   const cres = (rec.calc || {}).result;

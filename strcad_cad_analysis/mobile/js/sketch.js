@@ -14,9 +14,9 @@ const SK = (() => {
   const KIND_NM = { beam: "보", column: "기둥", wall: "벽체", axis: "축", dim: "치수", text: "글자", free: "자유선", img: "그림" };
   const DEF = { tool: "member", mem: "beam", dbl: false, beamW: 400, colB: 500, colH: 500, colStep: 10, wallT: 200,
     autoName: true, ortho: true, snap: true, color: COLORS[0], memColor: "#2563eb", beamKind: "G", memOpen: false,
-    freeMode: "free", grid: false, gridStep: 1000, gridSnap: true, axisMode: "h", split: false, hatch: "" };
+    freeMode: "free", grid: false, gridStep: 1000, gridSnap: true, axisMode: "h", split: false, hatch: "", textMode: "type" };
   // 채움 무늬 — 사각형·다각형·자유형 (기본 = 반투명 솔리드)
-  const HATCHES = [["", "■ 솔리드"], ["diag", "／ 사선"], ["rdiag", "＼ 역사선"], ["cross", "✕ 크로스"], ["horiz", "═ 가로"], ["vert", "‖ 세로"], ["dots", "⋯ 점"]];
+  const HATCHES = [["none", "□ 채움없음"], ["", "■ 솔리드"], ["diag", "／ 사선"], ["rdiag", "＼ 역사선"], ["cross", "✕ 크로스"], ["horiz", "═ 가로"], ["vert", "‖ 세로"], ["dots", "⋯ 점"]];
   const patCache = new Map();
   function hatchPattern(ctx, kind, color) {        // 화면 기준 무늬 (확대해도 같은 간격)
     const k = kind + color; if (patCache.has(k)) return patCache.get(k);
@@ -35,6 +35,8 @@ const SK = (() => {
   const st = Object.assign({ open: new Set(), openSub: new Set(), selSet: null, act: null, openAuto: null, list: [], op: null, cur: null, pend: null, undo: [], sel: null, snapMark: null, ghost: null }, DEF);
   try { Object.assign(st, JSON.parse(localStorage.getItem("skOpts") || "{}")); } catch (e) { /* ignore */ }
   st.op = null;
+  st.ink = { strokes: [], cur: null, t0: 0 };        // (v2.76) 손글씨 인식: 도면 위에 쓴 획 (도면 좌표)
+  const inkOn = () => st.tool === "text" && st.textMode === "ink";
   const saveOpts = () => { try { localStorage.setItem("skOpts", JSON.stringify(Object.fromEntries(Object.keys(DEF).map((k) => [k, st[k]])))); } catch (e) { /* ignore */ } };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   // PC 에서 인식한 부재(src pc)는 회색조 — 거더·보·기둥·벽체 농도를 달리 (휴대폰에서 그린 것과 구분)
@@ -190,7 +192,8 @@ const SK = (() => {
         const [x0, x1] = [Math.min(p[0], p[2]), Math.max(p[0], p[2])], [y0, y1] = [Math.min(p[1], p[3]), Math.max(p[1], p[3])];
         if (x >= x0 - lim && x <= x1 + lim && y >= y0 - lim && y <= y1 + lim) return sk;
       } else if (sk.kind === "text") {
-        if (Math.abs(x - p[0]) < (sk.text.length * 9 + 10) / S.view.s && Math.abs(y - p[1]) < lim) return sk;
+        const fs = textPx(sk);
+        if (Math.abs(x - p[0]) < (sk.text.length * fs * 0.55 + 10) / S.view.s && Math.abs(y - p[1]) < Math.max(lim, fs * 0.7 / S.view.s)) return sk;
       } else if (sk.kind === "wall") {
         if (distSeg2(x, y, ...p) < Math.max(lim, (sk.t || 200) / 2)) return sk;
       } else if (sk.kind === "axis") {
@@ -271,6 +274,10 @@ const SK = (() => {
   // ------------------------------------------------------------------ pointer (app.js 에서 호출)
   function down(sx, sy) {
     const [x, y] = s2w(sx, sy);
+    if (inkOn() && !st.tf && st.op !== "erase" && st.op !== "move" && !st.act) {        // (v2.76) 손글씨: 쓰는 대로 획
+      if (!st.ink.t0) st.ink.t0 = Date.now();
+      st.pend = { sx, sy, x, y, ink: true, moved: false }; st.ink.cur = { x: [x], y: [y], t: [Date.now() - st.ink.t0] }; draw(); return;
+    }
     const p = st.pend = { sx, sy, x, y, hit: st.op === "erase" ? hitItem(x, y) : hitItem(x, y), moved: false, mode: null };
     clearTimeout(st.lpT);
     if (st.op === "erase") return;
@@ -301,6 +308,8 @@ const SK = (() => {
   }
   function move(sx, sy) {
     const p = st.pend; if (!p) return;
+    if (p.ink) { const c = st.ink.cur; if (!c) return; const [x, y] = s2w(sx, sy);
+      if (Math.hypot(x - c.x[c.x.length - 1], y - c.y[c.y.length - 1]) * S.view.s >= 1.5) { c.x.push(x); c.y.push(y); c.t.push(Date.now() - st.ink.t0); p.moved = true; draw(); } return; }
     if (!p.moved && Math.hypot(sx - p.sx, sy - p.sy) < 8) return;
     if (!p.moved) { p.moved = true; clearTimeout(st.lpT);
       if (!p.mode && st.op !== "erase") {
@@ -318,6 +327,9 @@ const SK = (() => {
   }
   function up(sx, sy, cancelled) {
     const p = st.pend; st.pend = null; clearTimeout(st.lpT);
+    if (p && p.ink) { const c = st.ink.cur; st.ink.cur = null;
+      if (c && !cancelled) { if (c.x.length === 1) { c.x.push(c.x[0] + 0.6 / S.view.s); c.y.push(c.y[0]); c.t.push(c.t[0] + 10); } st.ink.strokes.push(c); }
+      buildSub(); draw(); return; }
     const fin = () => { st.cur = null; st.ghost = null; st.snapMark = null; hint(""); draw(); };
     if (p && (p.mode === "tf" || p.mode === "tfmove" || p.mode === "tfnone")) { if (cancelled && p.mode !== "tfnone") restore(p); hint(""); draw(); return; }
     if (!p || cancelled) { if (p && (p.mode === "move" || p.mode === "grip")) restore(p); fin(); return; }
@@ -329,7 +341,7 @@ const SK = (() => {
     else if (p.mode === "copy") finishCopy(p);
     fin();
   }
-  function cancel() { const p = st.pend; st.pend = null; clearTimeout(st.lpT); if (p && (p.mode === "move" || p.mode === "grip")) restore(p); st.cur = null; st.ghost = null; st.snapMark = null; draw(); }
+  function cancel() { const p = st.pend; st.pend = null; if (p && p.ink) { st.ink.cur = null; draw(); return; } clearTimeout(st.lpT); if (p && (p.mode === "move" || p.mode === "grip")) restore(p); st.cur = null; st.ghost = null; st.snapMark = null; draw(); }
   function restore(p) { const i = st.list.findIndex((o) => o.uid === p.orig.uid); if (i >= 0) st.list[i] = clone(p.orig); }
 
   function toggleSel(hit) { st.selSet = null; st.sel = st.sel === hit.uid ? null : hit.uid; draw(); renderList(); }
@@ -843,6 +855,7 @@ const SK = (() => {
   function dimAt(x, y) { return hitItem(x, y, ["dim"]); }
 
   // ------------------------------------------------------------------ drawing
+  const textPx = (sk) => sk.h ? Math.max(9, Math.min(600, sk.h * S.view.s)) : 15;     // (v2.76) 손글씨 글자 = 높이(mm) 대로
   function label(t, x, y, col, size = 12, align = "center") {
     ctx.font = `bold ${size}px sans-serif`; ctx.textAlign = align; ctx.textBaseline = "middle";
     ctx.lineWidth = 3.5; ctx.strokeStyle = "#fff"; ctx.strokeText(t, x, y); ctx.fillStyle = col; ctx.fillText(t, x, y);
@@ -904,7 +917,8 @@ const SK = (() => {
       halo(() => { path(); ctx.stroke(); });
       if (sk.fill) {                                // 사각형·다각형·자유형: 반투명 솔리드 (도면이 비쳐 보이게) / 해치 무늬
         path();
-        if (sk.hatch) { const fs0 = ctx.fillStyle; ctx.fillStyle = hatchPattern(ctx, sk.hatch, col); ctx.globalAlpha = 0.85; ctx.fill(); ctx.fillStyle = fs0; }
+        if (sk.hatch === "none") { /* (v2.76) 채움 없음 = 테두리만 */ }
+        else if (sk.hatch) { const fs0 = ctx.fillStyle; ctx.fillStyle = hatchPattern(ctx, sk.hatch, col); ctx.globalAlpha = 0.85; ctx.fill(); ctx.fillStyle = fs0; }
         else { ctx.globalAlpha = 0.28; ctx.fill(); }
         ctx.globalAlpha = 1;
       }
@@ -948,10 +962,18 @@ const SK = (() => {
       const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), up = ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang;
       ctx.save(); ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(up);
       label(Math.round(val).toLocaleString(), 0, -10, col, 12); ctx.restore();
+      if (sk.dev) {                                    // (v2.76) 전개도 이름 = 치수 글자 위 네모 (화면 기준 똑바로)
+        const m = [(a[0] + b[0]) / 2 + 36 * Math.sin(up), (a[1] + b[1]) / 2 - 36 * Math.cos(up)], w = Math.max(28, String(sk.dev).length * 13 + 14);
+        ctx.save(); ctx.fillStyle = "#fff"; ctx.fillRect(m[0] - w / 2, m[1] - 14, w, 28); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(m[0] - w / 2, m[1] - 14, w, 28);
+        ctx.restore(); label(String(sk.dev), m[0], m[1], col, 16);
+      }
+    } else if (sk.kind === "text" && sk.dev && st.list.some((d) => d.kind === "dim" && d.dev === sk.dev && !d.deleted)) {
+      /* 예전(v2.75) 'A' 글자 — 치수가 대신 그림 */
     } else if (sk.kind === "text") {
-      const v = scr(p[0], p[1]);
-      halo(() => { ctx.lineWidth = 3; ctx.strokeRect(v[0] - sk.text.length * 8 - 4, v[1] - 12, sk.text.length * 16 + 8, 24); });
-      ctx.setLineDash([]); label(sk.text, v[0], v[1], col, 15);
+      const v = scr(p[0], p[1]), fs = textPx(sk);
+      ctx.font = `bold ${fs}px sans-serif`; const tw = ctx.measureText(sk.text).width;
+      halo(() => { ctx.lineWidth = 3; ctx.strokeRect(v[0] - tw / 2 - 4, v[1] - fs * 0.8, tw + 8, fs * 1.6); });
+      ctx.setLineDash([]); label(sk.text, v[0], v[1], col, fs);
       if (sk.dev) { const w = Math.max(26, sk.text.length * 13 + 12); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(v[0] - w / 2, v[1] - 14, w, 28); }     // (v2.75) 전개도 이름 = 네모
     } else if (sk.kind === "img") {                 // 손으로 그린 그림 (크기·회전)
       const v = scr(p[0], p[1]), w = sk.w * S.view.s, h = w * (sk.ar || 0.6), im = imgOf(sk);
@@ -1096,8 +1118,56 @@ const SK = (() => {
       ctx.save(); ctx.fillStyle = d.color; for (let i = 0; i < d.pts.length; i += 2) { const v = w2s(d.pts[i], d.pts[i + 1]); ctx.beginPath(); ctx.arc(v[0], v[1], i ? 4 : 6, 0, 7); ctx.fill(); } ctx.restore();
     }
     if (st.tf) tfDraw();
+    drawInk();
     drawGrips();
     drawSnap();
+  }
+  // ---- (v2.76) 손글씨 → 글자: 도면 위에 쓴 획 그리기 · 변환
+  function drawInk() {
+    const L = st.ink.strokes.concat(st.ink.cur ? [st.ink.cur] : []); if (!L.length) return;
+    ctx.save(); ctx.strokeStyle = st.color; ctx.lineWidth = 3; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.globalAlpha = 0.85;
+    for (const s0 of L) { ctx.beginPath(); s0.x.forEach((x, i) => { const v = w2s(x, s0.y[i]); i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1]); }); ctx.stroke(); }
+    const b = inkBox(); if (b && !st.ink.cur) { const a = w2s(b[0], b[3]), z = w2s(b[2], b[1]); ctx.globalAlpha = 0.7; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2; ctx.strokeStyle = "#64748b";
+      ctx.strokeRect(a[0] - 6, a[1] - 6, z[0] - a[0] + 12, z[1] - a[1] + 12); }
+    ctx.restore();
+  }
+  function inkBox() {
+    const L = st.ink.strokes; if (!L.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s0 of L) for (let i = 0; i < s0.x.length; i++) { x0 = Math.min(x0, s0.x[i]); x1 = Math.max(x1, s0.x[i]); y0 = Math.min(y0, s0.y[i]); y1 = Math.max(y1, s0.y[i]); }
+    return [x0, y0, x1, y1];
+  }
+  function inkClear() { st.ink = { strokes: [], cur: null, t0: 0 }; buildSub(); draw(); }
+  async function inkConvert() {
+    const L = st.ink.strokes, b = inkBox(); if (!L.length || !b) { toast("먼저 도면 위에 펜으로 글자를 쓰세요"); return; }
+    const k = Math.min(1, 240 / Math.max(1, (b[3] - b[1]) * S.view.s));          // 인식용 화면 좌표 (글자 높이 ~240px 이하)
+    const sx = (x) => (x - b[0]) * S.view.s * k + 12, sy = (y) => (b[3] - y) * S.view.s * k + 12;
+    const strokes = L.map((s0) => ({ x: s0.x.map(sx), y: s0.y.map(sy), t: s0.t.slice() }));
+    const W = (b[2] - b[0]) * S.view.s * k + 24, H = (b[3] - b[1]) * S.view.s * k + 24;
+    let cands = [];
+    hint("손글씨 인식 중…");
+    try { cands = window.hwRecognize ? await window.hwRecognize(strokes, W, H) : []; } catch (e) { cands = null; }
+    hint("");
+    const hmm = Math.max(50, Math.round((b[3] - b[1]) * 0.8 / 10) * 10);         // 쓴 크기 → 글자 높이 (mm)
+    const at = [Math.round((b[0] + b[2]) / 2), Math.round((b[1] + b[3]) / 2)];
+    let inp, useSize = true;
+    sheet((bx) => {
+      inp = el("input", { type: "text", class: "sk-input", value: (cands && cands[0]) || "", placeholder: cands === null ? "인식 실패 (인터넷 확인) — 직접 입력" : "인식한 글자" });
+      const done = () => { const t = inp.value.trim(); if (!t) { toast("글자가 비어 있습니다"); return; } $("#modal").classList.remove("show");
+        const sk = { kind: "text", color: st.color, pts: at, text: t, ink: 1 }; if (useSize) sk.h = hmm;
+        add(sk); st.ink = { strokes: [], cur: null, t0: 0 }; buildSub(); draw(); toast(`글자 '${t}'${useSize ? ` · 높이 ${hmm.toLocaleString()}mm` : ""}`); };
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(); });
+      const szBtn = el("button", { class: "on", onclick: () => { useSize = !useSize; szBtn.classList.toggle("on", useSize); szBtn.textContent = useSize ? `쓴 크기대로 (높이 ${hmm.toLocaleString()}mm)` : "기본 크기 (화면 글자)"; } },
+        `쓴 크기대로 (높이 ${hmm.toLocaleString()}mm)`);
+      bx.append(el("h3", {}, "✍ 손글씨 → 글자"),
+        cands && cands.length ? el("div", { class: "sk-presets" }, cands.slice(0, 8).map((c, i) => el("button", { class: i ? "" : "on", onclick: () => { inp.value = c; bx.querySelectorAll(".sk-presets button").forEach((x) => x.classList.toggle("on", x.textContent === c)); } }, c))) :
+          el("p", { class: "small" }, cands === null ? "인식하지 못했습니다 — 인터넷 연결을 확인하거나 아래에 직접 입력하세요" : "알아보지 못했습니다 — 직접 입력하거나 취소 후 다시 써 보세요"),
+        el("div", { class: "inrow" }, inp, window.penBtn ? window.penBtn(inp, "✍") : ""),
+        el("div", { class: "sk-presets" }, szBtn),
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { $("#modal").classList.remove("show"); } }, "다시 쓰기"),
+          el("button", { class: "b gray", onclick: () => { $("#modal").classList.remove("show"); inkClear(); } }, "획 지우기"),
+          el("span", { class: "sp" }), el("button", { class: "b ok", onclick: done }, "글자로 넣기")));
+    });
   }
   // ---- 점 잡고 끌어서 모양 바꾸기 (보·벽·치수·축 = 양끝점, 자유선·사각형·다각형 = 꺾인 점마다)
   function gripIdx(sk) {
@@ -1325,7 +1395,7 @@ const SK = (() => {
     return { member: { beam: `끌어서 ${st.beamKind === "B" ? "보" : "거더"} 그리기 (${st.dbl ? "복선" : "단선"} B${st.beamW})`, column: `누르면 ${st.colB}×${st.colH} 기둥 · 끌면 ${st.colStep}단위 크기`,
       wall: `끌어서 벽 그리기 (두께 ${st.wallT})` }[st.mem],
       axis: st.axisMode === "free" ? "끌어서 축선 → 이름 · 꾹 누르면 간격·평행 복사" : `누르면 도면 전체 ${st.axisMode === "v" ? "세로" : "가로"} 축 → 이름 · 꾹 누르면 간격·평행 복사`, free: st.freeMode === "line" ? "끌어서 직선 그리기 (직교·스냅 적용)" : st.freeMode === "rect" ? "끌어서 사각형 (안 채움 · ▦ 무늬)" : st.freeMode === "poly" ? "눌러서 점 찍기 → 완료 (안 채움 · ▦ 무늬)" : st.freeMode === "ffill" ? "자유선처럼 그리면 안이 채워짐 (▦ 무늬)" : "자유롭게 그리기", dim: "끌어서 거리 재기 · 치수를 누르면 수정/축척 맞추기",
-      text: "글자 넣을 곳을 누르세요" }[st.tool];
+      text: st.textMode === "ink" ? "도면 위에 펜으로 글자를 쓰고 [✔ 변환] — 쓴 자리 · 크기대로 글자가 들어갑니다" : "글자 넣을 곳을 누르세요" }[st.tool];
   }
   function chip(text, on, fn, cls = "") { return el("button", { class: (on ? "on " : "") + cls, onclick: fn }, text); }
   function pickNum(title, cur, chips, cb) {
@@ -1341,13 +1411,24 @@ const SK = (() => {
   const MEM_CHIPS = [["G", "━ 거더", "beam"], ["B", "─ 보", "beam"], ["C", "■ 기둥", "column"], ["W", "▬ 벽체", "wall"]];
   function buildSub() {
     const box = $("#skSub"); if (!box) return; box.innerHTML = "";
-    box.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis");
+    box.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis" && st.tool !== "text");
     paintTools();
     const set = (k, v) => { st[k] = v; if (["mem", "beamW", "colB", "wallT", "autoName"].includes(k)) st.preset = null;     // 직접 바꾸면 일람표 단면 해제
       saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1600); };
     if (st.tool === "axis") {
       box.append(chip("━ 가로", st.axisMode === "h", () => set("axisMode", "h")), chip("┃ 세로", st.axisMode === "v", () => set("axisMode", "v")),
         chip("╱ 자유", st.axisMode === "free", () => set("axisMode", "free")));
+      return;
+    }
+    if (st.tool === "text") {                      // (v2.76) 글자 = ⌨ 직접 입력 (누른 곳) / ✍ 손글씨 인식 (도면에 쓰고 변환)
+      const tm = (m) => () => { set("textMode", m); if (m !== "ink") inkClear(); hint(m === "ink" ? "도면 위에 펜으로 글자를 쓰고 [변환]" : "글자 넣을 곳을 누르세요"); setTimeout(() => hint(""), 1800); };
+      box.append(chip("⌨ 직접 입력", st.textMode !== "ink", tm("type")), chip("✍ 손글씨 인식", st.textMode === "ink", tm("ink")));
+      if (st.textMode === "ink") {
+        const n = st.ink.strokes.length;
+        box.append(el("button", { class: n ? "on" : "", onclick: inkConvert }, `✔ 변환${n ? ` (${n}획)` : ""}`),
+          el("button", { onclick: () => { st.ink.strokes.pop(); buildSub(); draw(); } }, "↶ 획"),
+          el("button", { onclick: inkClear }, "✕"));
+      }
       return;
     }
     if (st.tool === "free") {
@@ -1360,7 +1441,8 @@ const SK = (() => {
         box.append(chip(`▦ ${h[1]}`, !!st.hatch, () => sheet((b) => {
           b.append(el("h3", {}, "채움 무늬 — 사각형·다각형·자유형"), el("div", { class: "grid hatch-grid" }, HATCHES.map(([k, t]) => {
             const cv = el("canvas", { width: "56", height: "36" }), g = cv.getContext("2d");
-            g.strokeStyle = st.color; g.strokeRect(1, 1, 54, 34); g.fillStyle = k ? hatchPattern(g, k, st.color) : st.color; g.globalAlpha = k ? 1 : 0.28; g.fillRect(1, 1, 54, 34);
+            g.strokeStyle = st.color; g.lineWidth = k === "none" ? 2 : 1; g.strokeRect(1, 1, 54, 34);
+            if (k !== "none") { g.fillStyle = k ? hatchPattern(g, k, st.color) : st.color; g.globalAlpha = k ? 1 : 0.28; g.fillRect(1, 1, 54, 34); }
             return el("button", { class: "opt" + ((st.hatch || "") === k ? " on" : ""), onclick: () => { $("#modal").classList.remove("show"); set("hatch", k); } }, cv, el("small", {}, t));
           })), el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => $("#modal").classList.remove("show") }, "닫기")));
         }), "val"));

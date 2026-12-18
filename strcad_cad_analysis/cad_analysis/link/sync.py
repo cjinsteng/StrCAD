@@ -1062,6 +1062,12 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
                     res.surveys.remove(cur)
                     report["deleted"] += 1
                     changed = True
+                    try:                                # (v2.76) 어플에서 지운 검측 → 그 사진도 '_삭제사진' 으로
+                        keep = [p for r in res.surveys for p in r.get("photos", [])]
+                        report["photos_trashed"] = report.get("photos_trashed", 0) + SV.trash_photos(
+                            cfg, mt[1] if mt else project, cur.get("photos", []), keep)
+                    except Exception:       # noqa: BLE001
+                        pass
                 continue
             rec = json.loads(rj)
             if cur is None and any(int(x.get("no") or 0) == int(rec.get("no") or 0)
@@ -1071,9 +1077,10 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
                 rec["memo"] = (rec.get("memo", "") + f"\n(가져오기 시 번호 {old}→{rec['no']} 변경)").strip()
                 report["renumbered"] += 1
             # photo uids → files in the project photo folder (용도별 하위 폴더: 균열검토 · 하중조사 …)
-            rfolder = SV.purpose_folder(folder, rec.get("purpose"))
+            rfolder0 = rfolder = SV.purpose_folder(folder, rec.get("purpose"))
             paths = []
             for u in rec.get("photos", []):
+                rfolder = SV.equip_photo_folder(rfolder0, rec, u)     # (v2.76) 장비조사 = 시험별 폴더
                 if u in known_paths:
                     paths.append(known_paths[u])
                 elif u in photos and PH_RE.fullmatch(u or ""):

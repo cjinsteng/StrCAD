@@ -732,6 +732,43 @@ def photo_folder(cfg, project, floor):
     return os.path.join(base, safe(project), safe(floor))
 
 
+def trash_photos(cfg, project, paths, keep=()):
+    """(v2.76) 검측 삭제 → 그 사진 파일을 프로젝트 사진 폴더의 '_삭제사진' 으로 옮김 (사진 폴더 밖 파일 · 다른 기록이 쓰는 사진은 그대로)
+    돌려줌: 옮긴 개수"""
+    import shutil
+    base = os.path.normcase(os.path.abspath(os.path.dirname(photo_folder(cfg, project, "x"))))
+    keep = {os.path.normcase(os.path.abspath(k)) for k in keep or ()}
+    trash = os.path.join(os.path.dirname(photo_folder(cfg, project, "x")), "_삭제사진")
+    n = 0
+    for p in paths or ():
+        try:
+            ap = os.path.normcase(os.path.abspath(p))
+            if ap in keep or not os.path.isfile(p) or not ap.startswith(base + os.sep) or "_삭제사진" in ap:
+                continue
+            os.makedirs(trash, exist_ok=True)
+            dst = os.path.join(trash, os.path.basename(p))
+            k = 2
+            while os.path.exists(dst):
+                stem, ext = os.path.splitext(os.path.basename(p))
+                dst = os.path.join(trash, f"{stem}~{k}{ext}")
+                k += 1
+            shutil.move(p, dst)
+            n += 1
+        except OSError:
+            pass
+    return n
+
+
+def equip_photo_folder(folder, rec, photo):
+    """(v2.76) 장비조사 사진 → 시험별 하위 폴더 (…/장비조사/SH_반발경도/) — 그 시험의 ph 목록으로 찾음"""
+    eq = ((rec or {}).get("fields") or {}).get("eq") or {}
+    for c, _t, _f in EQUIP_TYPES:
+        e = eq.get(c) if isinstance(eq, dict) else None
+        if isinstance(e, dict) and photo in (e.get("ph") or []):
+            return os.path.join(folder, f"{c}_{EQUIP_SHORT.get(c, c)}")
+    return folder
+
+
 def purpose_folder(folder, purpose):
     """사진 폴더 안에서 검측 용도별로 나눔: …/도면/균열검토/, …/하중조사/ (용도 없으면 그 폴더 그대로)"""
     if not purpose:
@@ -842,6 +879,10 @@ EQUIP_TYPES = [
     ("CS", "콘크리트 압축강도 시험", [("fc", "압축강도", "MPa"), ("core", "코어 지름", "mm")]),
     ("CG", "균열 폭 계측", [("w", "균열 폭", "mm"), ("gauge", "계측기", "")]),
 ]
+
+
+EQUIP_SHORT = {"SH": "반발경도", "PH": "중성화", "RC": "철근탐사", "CO": "철근부식도", "CD": "균열깊이", "FP": "내화피복",
+               "PT": "침투탐상", "CT": "도막두께", "TM": "판두께", "CS": "압축강도", "CG": "균열폭"}   # 어플 EQUIP_TYPES.k 와 같게 (사진 폴더 이름)
 
 
 def eq_no_txt(no):
