@@ -1,0 +1,286 @@
+// StrCAD 현장조사 — 현장 실시간 협업 (v2.81)
+//  · 방장(탭 한 대)이 [방 만들기] → 근처 팀원이 [참가하기]에서 방을 골라 연결 요청 → 방장이 허락
+//  · 연결은 인터넷 없이 근처 기기끼리 (안드로이드 Nearby: 블루투스 · Wi-Fi Direct), 방장 중심(별 모양)
+//  · 주고받는 내용 = 현장 공유(.strsx)와 같은 '바뀐 것 묶음' → 같은 합치기 규칙 (사진 합침 · 번호 겹치면 나중 쪽 다음 번호)
+//  · 방장은 참가자에게 받은 묶음을 다른 참가자에게 그대로 전달
+//  · 끊기면 참가자는 같은 방을 다시 찾아 자동으로 다시 연결, 끊긴 동안 바뀐 것은 다시 연결되면 주고받음
+"use strict";
+
+const LV = (() => {
+  const st = { role: "", room: "", peers: new Map(), found: new Map(), hostId: "", busy: false, sending: false, timer: null, inbox: [], prog: "", lastErr: "", roster: [], reconnect: null, started: 0 };
+  let T = null, bound = false;
+
+  // ------------------------------------------------------------------ 연결 수단 (앱 = Nearby 플러그인)
+  function nativeT() {
+    const P = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.StrNearby;
+    if (!P || !NATIVE) return null;
+    return {
+      on: (ev, fn) => P.addListener(ev, fn),
+      ensurePerms: () => P.ensurePerms().then((r) => !!(r && r.granted)),
+      startHost: (name) => P.startHost({ name }), stopAdvertising: () => P.stopAdvertising(),
+      startDiscovery: () => P.startDiscovery(), stopDiscovery: () => P.stopDiscovery(),
+      connect: (id, name) => P.connect({ id, name }), accept: (id) => P.accept({ id }), reject: (id) => P.reject({ id }), disconnect: (id) => P.disconnect({ id }),
+      sendText: (ids, text) => P.sendText({ ids, text }),
+      async sendBytes(ids, bytes) { const uri = await writeBytesNative(`live/o_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.strsx`, bytes, "CACHE"); return P.sendFile({ ids, uri }); },
+      async readFile(ev) { const r = await fetch(window.Capacitor.convertFileSrc("file://" + ev.path)); return r.arrayBuffer(); },
+      stop: () => P.stop(), keepAwake: (on) => P.keepAwake({ on }),
+    };
+  }
+  function tr() { if (!T) T = nativeT(); if (T && !bound) bind(); return T; }
+  function useTransport(t) { T = t; bound = false; bind(); }       // 시험용
+
+  // 이름: 방장 = S1|방번호|사람·기기|프로젝트, 참가자 = G1|사람·기기|기기id
+  const cut = (s, n) => String(s || "").replace(/\|/g, "/").slice(0, n);
+  const hostName = () => `S1|${st.room}|${cut(FX.who(), 16)}|${cut(S.meta.project, 14)}`;
+  const guestName = () => `G1|${cut(FX.who(), 16)}|${FX.me()}`;
+  function parseName(n) { const a = String(n || "").split("|"); return a[0] === "S1" ? { host: true, room: a[1], who: a[2], project: a[3] } : a[0] === "G1" ? { host: false, who: a[1], me: a[2] } : { who: n }; }
+
+  const okPeers = () => [...st.peers.entries()].filter(([, p]) => p.ok).map(([id]) => id);
+  const active = () => !!st.role;
+  function say(t, ms) { toast("⚡ " + t, ms || 2200); }
+
+  // ------------------------------------------------------------------ 이벤트
+  function bind() {
+    if (!T || bound) return; bound = true;
+    T.on("found", (e) => {
+      const info = parseName(e.name); if (!info.host) return;
+      st.found.set(e.id, Object.assign({ id: e.id }, info)); paint();
+      if (st.role === "guest" && !st.hostId && !st.pendingHost && st.room && info.room === st.room && st.reconnect) join(e.id, true);     // 끊긴 뒤 같은 방 → 다시 연결
+    });
+    T.on("lost", (e) => { st.found.delete(e.id); paint(); });
+    T.on("connReq", (e) => {
+      const info = parseName(e.name);
+      if (!e.incoming) { T.accept(e.id).catch((x) => say("연결 실패: " + (x.message || x))); return; }        // 내가 요청한 연결
+      if (st.role !== "host") { T.reject(e.id); return; }
+      if (st.peers.size >= 7) { T.reject(e.id); say(`${info.who} — 인원이 가득 찼습니다`); return; }
+      const known = (FX.getK("live_ok") || "").split(",").includes(info.me);              // 이번 방에서 이미 허락한 기기 = 바로
+      if (known) { T.accept(e.id); st.peers.set(e.id, { who: info.who, me: info.me, ok: false }); paint(); return; }
+      approve(e.id, info, e.digits);
+    });
+    T.on("connResult", (e) => {
+      if (!e.ok) { const p = st.peers.get(e.id); st.peers.delete(e.id); if (st.role === "guest" && e.id === st.pendingHost) { st.pendingHost = ""; say("방장이 허락하지 않았거나 연결하지 못했습니다"); scheduleRetry(); } else if (p) say(`${p.who} 연결 실패`); paint(); return; }
+      const f = st.found.get(e.id);
+      if (!st.peers.has(e.id)) st.peers.set(e.id, { who: f ? f.who : "", ok: false });
+      if (st.role === "guest") { st.hostId = e.id; st.pendingHost = ""; st.reconnect = null; try { T.stopDiscovery(); } catch (x) { /* ignore */ } }
+      T.sendText([e.id], JSON.stringify({ t: "hello", me: FX.me(), who: FX.who(), project: S.meta.project || "", role: st.role, room: st.room }));
+      paint();
+    });
+    T.on("disconnected", (e) => {
+      const p = st.peers.get(e.id); st.peers.delete(e.id);
+      if (st.role === "guest" && e.id === st.hostId) { st.hostId = ""; say("방장과 연결이 끊겼습니다 — 다시 찾는 중", 3000); scheduleRetry(); }
+      else if (p && p.ok) say(`${p.who} 나감`);
+      if (st.role === "host") sendRoster();
+      paint();
+    });
+    T.on("msg", (e) => onMsg(e.id, e.text));
+    T.on("file", async (e) => {
+      st.prog = "";
+      try { const bytes = e.bytes || await T.readFile(e); st.inbox.push({ from: e.id, bytes }); if (st.role === "host") forward(e.id, bytes); pump(); }
+      catch (x) { console.warn("받은 묶음 읽기 실패", x); }
+      paint();
+    });
+    T.on("progress", (e) => {
+      if (e.status === 3 && e.total > 200000) { st.prog = `${e.out ? "보내는" : "받는"} 중 ${Math.round(100 * e.bytes / e.total)}%`; paintPill(); }
+      else if (e.status !== 3) { st.prog = ""; paintPill(); if (e.status === 2) say(e.out ? "보내기 실패 — 다시 보냅니다" : "받기 실패"); if (e.status === 2 && e.out) resetSince(e.id); }
+    });
+  }
+  function resetSince(id) { const p = st.peers.get(id); if (p && p.sentPrev != null) { p.since = p.sentPrev; } }
+
+  async function onMsg(id, text) {
+    let m; try { m = JSON.parse(text); } catch (x) { return; }
+    const p = st.peers.get(id) || {}; st.peers.set(id, p);
+    if (m.t === "hello") {
+      if (m.project && S.meta.project && m.project !== S.meta.project) {
+        T.sendText([id], JSON.stringify({ t: "bye", why: `다른 프로젝트입니다 (${S.meta.project})` })); setTimeout(() => T.disconnect(id), 500);
+        say(`${m.who} — 다른 프로젝트(${m.project})라 연결하지 않습니다`, 4000); return;
+      }
+      Object.assign(p, { who: m.who, me: m.me });
+      T.sendText([id], JSON.stringify({ t: "rx", rx: FX.getK("live_rx:" + m.me) || "" }));     // 내가 그 기기에서 마지막으로 받은 때 → 그 뒤 것만 보내 달라고
+      paint();
+    } else if (m.t === "rx") {
+      p.since = m.rx || null;                           // 상대가 나한테서 마지막으로 받은 때 (없으면 = 새 기기 → 전부)
+      p.catchup = true; p.ok = true;
+      if (st.role === "host") { const ok = new Set((FX.getK("live_ok") || "").split(",").filter(Boolean)); ok.add(p.me); FX.setK("live_ok", [...ok].join(",")); sendRoster(); }
+      say(`${m.who} 연결됨`); paint(); tick(true);
+    } else if (m.t === "bye") { say(m.why || "연결 종료", 4000); if (m.end && st.role === "guest") stop(true); }
+    else if (m.t === "roster") { st.roster = m.list || []; paint(); }
+  }
+  function sendRoster() {
+    if (st.role !== "host") return;
+    const list = [FX.who() + " (방장)", ...okPeers().map((id) => st.peers.get(id).who)];
+    st.roster = list; const ids = okPeers(); if (ids.length) T.sendText(ids, JSON.stringify({ t: "roster", list })).catch(() => {});
+  }
+  function forward(from, bytes) {             // 방장: 받은 묶음을 다른 참가자에게 그대로
+    const ids = okPeers().filter((x) => x !== from); if (!ids.length) return;
+    T.sendBytes(ids, new Uint8Array(bytes)).catch((x) => console.warn("전달 실패", x));
+  }
+
+  // ------------------------------------------------------------------ 받은 것 합치기 (입력 중이면 기다림)
+  async function pump() {
+    if (st.busy) return;
+    st.busy = true;
+    try {
+      while (st.inbox.length) {
+        if (S.edit || (window.SK && SK.busy)) { paintPill(); setTimeout(() => { st.busy = false; pump(); }, 1500); return; }
+        const it = st.inbox.shift(); const p = st.peers.get(it.from) || {};
+        try {
+          const rep = await FX.mergeBytes(it.bytes, "live.strsx");
+          if (rep.fromId && rep.until) { const k = "live_rx:" + rep.fromId; if (String(rep.until) > String(FX.getK(k) || "")) FX.setK(k, rep.until); }
+          if (rep.renum.length) say(`번호 겹침 → ${rep.renum.map((x) => x.t).join(", ")}`, 4000);
+          else if (rep.recNew || rep.ph || rep.recDel) say(`${p.who || rep.from}: ${FX.repTxt(rep)}`, 1800);
+        } catch (x) { console.warn("합치기 실패", x); say("합치기 실패: " + (x.message || x), 4000); }
+      }
+    } finally { if (st.busy) st.busy = false; paintPill(); }
+  }
+
+  // ------------------------------------------------------------------ 보내기 (바뀐 것이 있으면 1.5초마다)
+  function hasLocal(since) {
+    try { if (since == null) return true;
+      return !!(q("SELECT 1 FROM fx_log WHERE recv=0 AND t>? LIMIT 1", [since]).length || q("SELECT 1 FROM fx_phdel WHERE t>? LIMIT 1", [since]).length); } catch (e) { return false; }
+  }
+  async function tick(force) {
+    if (!active() || st.sending || !S.db) return;
+    const ids = okPeers(); if (!ids.length) return;
+    st.sending = true;
+    try {
+      const groups = new Map();                   // 처음(따라잡기) = 받은 것 포함 전부, 그다음 = 내가 바꾼 것만
+      for (const id of ids) { const p = st.peers.get(id); const k = (p.catchup ? "C|" : "N|") + (p.since == null ? "" : p.since);
+        if (!p.catchup && !hasLocal(p.since)) continue; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(id); }
+      for (const [k, g] of groups) {
+        const catchup = k.startsWith("C|"), since = k.slice(2) || null;
+        const { bytes, c } = await FX.build(!since, false, null, catchup, since || "");
+        const empty = !c.recs.length && !c.sks.length && !c.phs.length && !c.dels.length && !c.shChanged.size;
+        if (!empty) await T.sendBytes(g, bytes);
+        for (const id of g) { const p = st.peers.get(id); if (!p) continue; p.sentPrev = p.since; p.since = c.until; p.catchup = false; }
+      }
+      st.lastErr = "";
+    } catch (x) { st.lastErr = String(x.message || x); console.warn("실시간 보내기 실패", x); }
+    finally { st.sending = false; paintPill(); }
+  }
+  function startTimer() { stopTimer(); st.timer = setInterval(() => { tick(); if (st.inbox.length) pump(); }, 1500); }
+  function stopTimer() { if (st.timer) clearInterval(st.timer); st.timer = null; }
+
+  // ------------------------------------------------------------------ 방장 · 참가
+  async function ready() {
+    if (!S.db) { alert("먼저 조사 파일을 여세요 — 팀원 모두 같은 조사 파일(.strsv)로 시작합니다."); return false; }
+    if (!tr()) { alert("실시간 협업은 안드로이드 앱(StrCAD 현장조사 APK)에서만 됩니다.\n브라우저에서는 [현장 공유] 파일 주고받기를 쓰세요."); return false; }
+    if (!inspector()) { askInspector(); if (!inspector()) return false; }
+    FX.ensure();
+    let ok = false; try { ok = await T.ensurePerms(); } catch (e) { ok = false; }
+    if (!ok) { alert("근처 기기 연결 권한이 필요합니다.\n설정 › 애플리케이션 › StrCAD 현장조사 › 권한 에서 '근처 기기'(와 '위치')를 허용하세요."); return false; }
+    return true;
+  }
+  async function host() {
+    if (active()) { panel(); return; }
+    if (!(await ready())) return;
+    st.room = String(Math.floor(1000 + Math.random() * 9000)); st.role = "host"; st.peers.clear(); st.started = Date.now();
+    FX.setK("live_ok", "");
+    try { await T.startHost(hostName()); } catch (e) { st.role = ""; alert("방을 만들지 못했습니다: " + (e.message || e)); return; }
+    try { T.keepAwake(true); } catch (e) { /* ignore */ }
+    startTimer(); sendRoster(); panel();
+  }
+  async function search() {
+    if (active() && st.role === "host") { panel(); return; }
+    if (!(await ready())) return;
+    st.role = "guest"; st.found.clear(); st.room = ""; st.hostId = "";
+    try { await T.startDiscovery(); } catch (e) { st.role = ""; alert("찾기를 시작하지 못했습니다: " + (e.message || e)); return; }
+    try { T.keepAwake(true); } catch (e) { /* ignore */ }
+    startTimer(); panel();
+  }
+  async function join(id, auto) {
+    const f = st.found.get(id); if (!f || st.pendingHost || st.hostId) return;
+    if (f.project && S.meta.project && f.project !== cut(S.meta.project, 14) && !auto && !confirm(`다른 프로젝트 방 같습니다 (${f.project}). 그래도 연결할까요?`)) return;
+    st.room = f.room; st.pendingHost = id; st.peers.set(id, { who: f.who, ok: false });
+    try { await T.connect(id, guestName()); if (!auto) say(`방 ${f.room} — 방장의 허락을 기다리는 중…`, 3000); }
+    catch (e) { st.peers.delete(id); st.pendingHost = ""; if (!auto) alert("연결 요청 실패: " + (e.message || e)); else scheduleRetry(); }
+    paint();
+  }
+  function scheduleRetry() {
+    if (st.role !== "guest" || !st.room) return;
+    st.reconnect = Date.now();
+    setTimeout(async () => { if (st.role !== "guest" || st.hostId) return;
+      try { await T.stopDiscovery(); } catch (e) { /* ignore */ } try { await T.startDiscovery(); } catch (e) { /* ignore */ }
+      if (st.pendingHost) return;
+      for (const [id, f] of st.found) if (f.room === st.room) { join(id, true); break; }
+      if (!st.hostId && !st.pendingHost) scheduleRetry(); }, 2500);
+  }
+  async function stop(quiet) {
+    stopTimer();
+    if (st.role === "host" && T) { const ids = okPeers(); if (ids.length) { try { await T.sendText(ids, JSON.stringify({ t: "bye", end: true, why: "방장이 실시간 협업을 끝냈습니다" })); } catch (e) { /* ignore */ } await new Promise((r) => setTimeout(r, 400)); } }
+    try { if (T) await T.stop(); } catch (e) { /* ignore */ }
+    st.role = ""; st.room = ""; st.peers.clear(); st.found.clear(); st.hostId = ""; st.reconnect = null; st.roster = []; st.prog = "";
+    paint(); if (!quiet) say("실시간 협업을 끝냈습니다");
+  }
+  function approve(id, info, digits) {
+    overlay((b, close) => {
+      b.append(el("h3", {}, "⚡ 참가 요청"), el("p", {}, el("b", {}, info.who || "기기"), " 님이 방에 들어오려고 합니다."),
+        digits ? el("p", { class: "small" }, `확인 숫자 ${digits} (상대 화면과 같으면 허락)`) : "",
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { T.reject(id); close(); } }, "거절"), el("span", { class: "sp" }),
+          el("button", { class: "b ok", onclick: () => { T.accept(id).catch((x) => say("허락 실패: " + (x.message || x))); st.peers.set(id, { who: info.who, me: info.me, ok: false }); close(); paint(); } }, "허락")));
+    });
+  }
+
+  // ------------------------------------------------------------------ 화면
+  let panelOpen = false, closeP = null;
+  function paintPill() {
+    const b = $("#btnLive"); if (!b) return;
+    b.classList.toggle("hidden", !active());
+    if (!active()) return;
+    const n = okPeers().length, wait = st.inbox.length;
+    let t;
+    if (st.prog) t = `⚡ ${st.prog}`;
+    else if (st.role === "host") t = `⚡ 방 ${st.room} · ${n}명`;
+    else if (st.hostId && n) t = `⚡ ${st.room} 연결`;
+    else if (st.room) t = `⚡ 끊김 · 찾는 중`;
+    else t = "⚡ 방 찾는 중";
+    b.className = "pill live" + ((st.role === "host" || (st.hostId && n)) ? " ok" : " off") + (st.sending || st.busy || st.prog ? " busy" : "");
+    b.replaceChildren(t, wait ? el("i", { class: "badge" }, String(wait)) : "");
+    b.title = wait ? `받은 것 ${wait}개 — 입력창을 저장하면 합칩니다` : (st.lastErr || "");
+  }
+  function paint() { paintPill(); if (panelOpen && $("#modal").classList.contains("show") && $("#modalBody .lv-panel")) render(); else panelOpen = false; }
+  function render() {
+    const b = $("#modalBody"); b.replaceChildren(body());
+  }
+  function body() {
+    const box = el("div", { class: "lv-panel" });
+    box.append(el("h3", {}, "⚡ 실시간 협업 (근처 기기)"));
+    if (!active()) {
+      box.append(el("p", { class: "small" }, "인터넷 · 공유기 없이 근처 팀원 기기와 바로 연결해 검측 · 사진 · 스케치를 실시간으로 주고받습니다. 모두 같은 조사 파일(.strsv)로 시작하세요."),
+        el("div", { class: "lv-two" },
+          el("button", { class: "lv-big host", onclick: () => host() }, el("b", {}, "⚡ 방 만들기"), el("small", {}, "방장 — 보통 팀장 탭")),
+          el("button", { class: "lv-big", onclick: () => search() }, el("b", {}, "🔍 참가하기"), el("small", {}, "근처 방 찾기"))),
+        el("p", { class: "small" }, "처음 한 번 '근처 기기' 권한을 묻습니다. 방장 기기는 연결 중 화면이 꺼지지 않습니다."));
+    } else if (st.role === "host") {
+      box.append(el("div", { class: "lv-room" }, el("small", {}, "방 번호"), el("b", {}, st.room), el("small", {}, "팀원은 [참가하기]에서 이 번호의 방을 고르세요")));
+      const L = el("div", { class: "lv-list" }, el("div", { class: "lv-who me" }, "👑 ", FX.who(), el("small", {}, " 방장 (나)")));
+      for (const [, p] of st.peers) L.append(el("div", { class: "lv-who" + (p.ok ? "" : " wait") }, p.ok ? "🟢 " : "⏳ ", p.who || "기기", el("small", {}, p.ok ? (p.catchup ? " 맞추는 중…" : " 연결됨") : " 연결 중…")));
+      box.append(L);
+    } else {
+      if (st.hostId && okPeers().length) {
+        const h = st.peers.get(st.hostId) || {};
+        box.append(el("div", { class: "lv-room" }, el("small", {}, "연결된 방"), el("b", {}, st.room), el("small", {}, `방장 ${h.who || ""}`)));
+        if (st.roster.length) box.append(el("div", { class: "lv-list" }, ...st.roster.map((w) => el("div", { class: "lv-who" }, "🟢 ", w))));
+      } else {
+        box.append(el("p", { class: "small" }, st.room ? `방 ${st.room} 과 연결이 끊겨 다시 찾는 중… (가까이 가면 자동으로 다시 연결)` : "근처 방을 찾는 중… 방장이 [방 만들기]를 눌렀는지 확인하세요."));
+        const rooms = [...st.found.values()];
+        box.append(el("div", { class: "lv-list" }, rooms.length ? rooms.map((f) => el("button", { class: "lv-roomrow" + (st.pendingHost === f.id ? " wait" : ""), onclick: () => join(f.id) },
+          el("b", {}, `방 ${f.room}`), el("span", {}, `${f.who}${f.project ? " · " + f.project : ""}`), el("small", {}, st.pendingHost === f.id ? "허락 기다리는 중…" : "참가 ›"))) : el("div", { class: "lv-spin" }, "찾는 중…")));
+      }
+    }
+    if (active()) box.append(el("p", { class: "small" }, "연결 중에는 저장한 내용이 1~2초 안에 다른 팀원에게 갑니다. 번호가 겹치면 나중에 만든 쪽이 다음 번호로 바뀝니다 (사진 이름도). 원본 화질 사진은 [현장 공유]로 보내세요."));
+    box.append(el("div", { class: "btns" }, active() ? el("button", { class: "b danger", onclick: () => { if (confirm("실시간 협업을 끝낼까요?")) stop(); } }, "끝내기") : "",
+      el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { panelOpen = false; if (closeP) closeP(); } }, "닫기")));
+    return box;
+  }
+  function panel() {
+    $("#menu").classList.remove("show");
+    closeP = sheet((b) => b.append(body())); panelOpen = true;
+  }
+
+  // 헤더 알약
+  (() => { const sh = $("#btnShare"); if (sh && !$("#btnLive")) { const b = el("button", { class: "pill live hidden", id: "btnLive" }); sh.before(b); } const b = $("#btnLive"); if (b) b.onclick = () => panel(); })();
+  const mi = $("#miLive"); if (mi) mi.onclick = () => panel();
+
+  return { panel, host, search, join, stop, tick, pump, useTransport, active, get st() { return st; } };
+})();
+window.LV = LV;

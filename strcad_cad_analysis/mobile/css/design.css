@@ -475,3 +475,24 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .sh-reqbox { display: flex; align-items: center; gap: 6px; background: #fff7ed; border: 1px solid #fdba74; border-radius: 10px; padding: 8px 10px; color: #9a3412; font-weight: 700; }
 .sh-reqbox .b { margin-left: auto; }
 .sh-back { position: fixed; left: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 25; min-height: 48px; padding: 0 16px; border-radius: 24px; border: 0; background: #0f172a; color: #fff; font-weight: 800; font-size: 15px; box-shadow: 0 6px 18px rgba(15, 23, 42, .3); }
+
+/* (v2.81) ⚡ 실시간 협업 */
+#btnLive.pill { background: #334155; color: #fff; font-weight: 800; }
+#btnLive.pill.ok { background: #16a34a; }
+#btnLive.pill.off { background: #d97706; }
+#btnLive.pill.busy { box-shadow: 0 0 0 3px rgba(255, 255, 255, .35) inset; }
+#btnLive .badge { margin-left: 6px; background: #fff; color: #b45309; border-radius: 9px; padding: 0 6px; font-style: normal; font-size: 12px; }
+.lv-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.lv-big { min-height: 96px; border: 1px solid #c7d2fe; border-radius: 16px; background: #eef2ff; color: #1e3a8a; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.lv-big b { font-size: 19px; } .lv-big small { font-size: 13px; opacity: .8; }
+.lv-big.host { background: #16a34a; border-color: #16a34a; color: #fff; }
+.lv-room { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px; border-radius: 16px; background: #0f172a; color: #fff; margin: 8px 0 12px; }
+.lv-room b { font-size: 44px; letter-spacing: 8px; font-family: "Roboto Mono", ui-monospace, monospace; } .lv-room small { opacity: .75; }
+.lv-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.lv-who { padding: 10px 12px; border-radius: 12px; background: #f1f5f9; font-weight: 700; } .lv-who small { color: #64748b; font-weight: 500; }
+.lv-who.wait { opacity: .7; } .lv-who.me { background: #dcfce7; }
+.lv-roomrow { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: 60px; padding: 8px 12px; border: 1px solid #c7d2fe; border-radius: 14px; background: #fff; text-align: left; }
+.lv-roomrow b { font-size: 18px; color: #16a34a; font-family: "Roboto Mono", ui-monospace, monospace; } .lv-roomrow small { color: #2563eb; font-weight: 700; }
+.lv-roomrow.wait { border-color: #f59e0b; background: #fffbeb; }
+.lv-spin { text-align: center; color: #64748b; padding: 18px; }
+.fx-live { width: 100%; min-height: 50px; margin: 4px 0; }

@@ -61,9 +61,9 @@ const FX = (() => {
   function extRow(db, sid) { try { return qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect, image IS NOT NULL AS has_img FROM sheet_ext WHERE sheet_id=?", [sid])[0] || null; } catch (e) { return null; } }
 
   // ------------------------------------------------------------------ 보낼 것 모으기
-  function collect(full, relay) {
+  function collect(full, relay, sinceAt) {
     ensure();
-    const since = full ? "" : getK("sent");
+    const since = full ? "" : sinceAt != null ? sinceAt : getK("sent");
     const until = nowT();
     const logged = (kind) => new Set(q(`SELECT uid FROM fx_log WHERE kind=? AND t>?${relay ? "" : " AND recv=0"}`, [kind, since || ""]).map((r) => r.uid));
     const recs = full ? q("SELECT uid, sheet_id, updated, deleted FROM surveys") : (() => { const L = logged("rec"); return q("SELECT uid, sheet_id, updated, deleted FROM surveys").filter((r) => L.has(r.uid)); })();
@@ -72,8 +72,8 @@ const FX = (() => {
     const phs = full ? q("SELECT uid, survey_uid, LENGTH(data) AS n FROM photos").filter((p) => live.has(p.survey_uid))
       : (() => { const L = logged("ph"); return q("SELECT uid, survey_uid, LENGTH(data) AS n FROM photos").filter((p) => L.has(p.uid)); })();
     const dels = full ? q("SELECT uid, t FROM fx_phdel") : q("SELECT uid, t FROM fx_phdel WHERE t>?", [since || ""]);      // 지운 사진 표시는 늘 (작음)
-    const shChanged = full ? new Set([...q("SELECT DISTINCT uid FROM fx_log WHERE kind='sheet'").map((r) => +r.uid),
-      ...(() => { try { return q("SELECT sheet_id FROM sheet_ext").map((r) => r.sheet_id); } catch (e) { return []; } })()]) : new Set([...logged("sheet")].map(Number));
+    // 도면 통째로 = 조사 파일을 연 뒤 새로 만들거나 바뀐 도면만 (처음 조사 파일에 있던 도면은 모두 가지고 있음)
+    const shChanged = full ? new Set(q("SELECT DISTINCT uid FROM fx_log WHERE kind='sheet'").map((r) => +r.uid)) : new Set([...logged("sheet")].map(Number));
     let origN = 0, origB = 0;
     try { for (const p of phs) { const o = q("SELECT size FROM orig WHERE uid=?", [p.uid])[0]; if (o) { origN++; origB += o.size || 0; } } } catch (e) { /* 표 없음 */ }
     const phB = phs.reduce((a, p) => a + (p.n || 0), 0);
@@ -92,8 +92,8 @@ const FX = (() => {
     catch (e) { console.warn("원본 읽기 실패", o.path, e); return null; }
   }
 
-  async function build(full, withOrig, bz, relay) {
-    const c = collect(full, relay);
+  async function build(full, withOrig, bz, relay, sinceAt) {
+    const c = collect(full, relay, sinceAt);
     await loadSQL();
     const D = new S.SQL.Database();
     D.run("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)");
@@ -215,6 +215,13 @@ const FX = (() => {
   function authorName(r) { return r.author_name || r.inspector || ""; }
   function createdOf(r) { return r.created_at || (r.date ? r.date + "T00:00:00" : "") || r.updated || "9999"; }
 
+  // 받은 쪽이 더 나중인가: 고친 시각(초) → 같으면 삭제가 이김 → 그래도 같으면 내용 글자 순 (양쪽 기기가 같은 결과)
+  function newer(tIn, tLoc, dIn, dLoc, bodyIn, bodyLoc) {
+    const a = String(tIn || ""), b = String(tLoc || "");
+    if (a !== b) return a > b;
+    if (dIn !== dLoc) return dIn;
+    return String(bodyIn || "") > String(bodyLoc || "");
+  }
   function unionPhotos(win, lose, tomb) {
     let added = false;
     win.photos = (win.photos || []).filter((x) => !tomb.has(x));
@@ -411,7 +418,7 @@ const FX = (() => {
       }
       if (loc.rec === r.rec && !!loc.deleted === !!r.deleted) continue;
       const inc = JSON.parse(r.rec), L = JSON.parse(loc.rec);
-      const incNewer = String(r.updated || "") > String(loc.updated || "");
+      const incNewer = newer(r.updated, loc.updated, !!r.deleted, !!loc.deleted, r.rec, loc.rec);
       const win = incNewer ? inc : L, lose = incNewer ? L : inc, winDel = incNewer ? !!r.deleted : !!loc.deleted;
       const added = winDel ? false : unionPhotos(win, lose, tomb);
       if (!incNewer && !added) continue;
@@ -427,7 +434,7 @@ const FX = (() => {
       const sid = smap.get(s.skey); if (sid == null) { rep.missing++; continue; }
       const loc = q("SELECT updated, deleted, data FROM sketches WHERE uid=?", [s.uid])[0];
       if (loc && (loc.data === s.data && !!loc.deleted === !!s.deleted)) continue;
-      if (loc && !(String(s.updated || "") > String(loc.updated || ""))) continue;
+      if (loc && !newer(s.updated, loc.updated, !!s.deleted, !!loc.deleted, s.data, loc.data)) continue;
       run("INSERT OR REPLACE INTO sketches (uid, sheet_id, updated, deleted, data) VALUES (?,?,?,?,?)", [s.uid, sid, s.updated, s.deleted ? 1 : 0, s.data]);
       rep.sk++;
     }
@@ -448,10 +455,10 @@ const FX = (() => {
   function refreshUI(sheetsChanged) {
     if (sheetsChanged) { S.sheets = sheetList(); const pl = $("#pgLbl"); if (pl && S.sheet) pl.textContent = `${S.sheetIdx + 1}/${S.sheets.length}`; }
     if (!S.sheet) return;
-    const keepView = { ...S.view }, selU = S.sel && S.sel.uid;
-    if (!S.edit) { loadSheet(Math.max(0, S.sheets.findIndex((s) => s.id === S.sheet.id))); S.view = keepView; }
-    else { loadRecs(); if (window.SK && !SK.busy) SK.load(); }
+    const selU = S.sel && S.sel.uid;                 // 화면 · 열린 창은 그대로, 기록 · 스케치만 다시 읽음
+    loadRecs(); if (window.SK && !SK.busy) SK.load();
     if (selU) S.sel = S.recs.find((r) => r.uid === selU) || null;
+    if (S.sel && !S.edit && !$("#panel").classList.contains("hidden")) renderForm();
     renderList(); draw();
     if (window.SH && SH.isOpen()) SH.render();
   }
@@ -502,6 +509,18 @@ const FX = (() => {
       b.append(el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b ok", onclick: close }, "닫기")));
     });
   }
+  // (v2.81) 실시간 협업: 조용히 합치기 (창 없이) — 받은 묶음 하나
+  async function mergeBytes(bytes, name) {
+    await loadSQL();
+    const p = parse(bytes, name);
+    try {
+      if (p.meta.project && S.meta.project && p.meta.project !== S.meta.project) throw new Error(`다른 프로젝트(${p.meta.project})`);
+      const { rep, sheetsChanged } = await merge(p, null);
+      rep.fromId = p.meta.from_id || ""; rep.until = p.meta.until || "";
+      persistSoon(); refreshUI(sheetsChanged);
+      return rep;
+    } finally { try { p.close(); } catch (e) { /* ignore */ } }
+  }
   async function isDeltaFile(f) {
     if (/\.strsx$/i.test(f.name || "")) return true;
     try { await loadSQL(); const db = new S.SQL.Database(new Uint8Array(await f.arrayBuffer())); let ok = false;
@@ -551,6 +570,7 @@ const FX = (() => {
             el("li", {}, "팀원: 받은 .strsv 를 열어 시작 (탭 · 휴대폰 모두)"),
             el("li", {}, "작업 중 수시로: [퀵쉐어로 보내기] → 받은 사람은 [받은 파일 합치기]"),
             el("li", {}, "번호가 겹치면 나중에 만든 쪽이 다음 번호로 바뀌고 사진 이름도 같이 바뀝니다"))),
+        el("button", { class: "b edit fx-live", onclick: () => { close(); if (window.LV) LV.panel(); } }, window.LV && LV.active() ? "⚡ 실시간 협업 — 연결 중" : "⚡ 실시간 협업 (근처 기기와 바로 연결)"),
         el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { close(); SH.open(); } }, "📷 촬영 목록"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
     });
   }
@@ -565,7 +585,7 @@ const FX = (() => {
           const v = prompt("휴대폰 촬영 목록에 보일 요청 (예: 균열 끝부분 근접, 반대면)", ""); if (v == null) return; set({ note: v.trim() || "추가 촬영", by: inspector(), t: nowIso() }); } }, "요청하기"));
   }
 
-  return { me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName };
+  return { mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName };
 })();
 window.FX = FX;
 
