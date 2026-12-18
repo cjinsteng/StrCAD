@@ -76,7 +76,7 @@ const CO = (() => {
     const p = st.people.find((x) => String(x.login).toLowerCase() === String(o.owner || "").toLowerCase());
     return o.inspector || (p && p.name) || o.owner || "다른 검토자";
   }
-  function stamp(o) { if (active() && me()) o.owner = me().login; return o; }
+  function stamp(o) { if (window.FX) FX.stamp(o); if (active() && me()) o.owner = me().login; return o; }      // (v2.80) 현장 공유: 만든 사람(기기) · 만든 시각
 
   // ------------------------------------------------------------------ sync
   function b64(bytes) { let s = ""; const CH = 0x8000; for (let i = 0; i < bytes.length; i += CH) s += String.fromCharCode.apply(null, bytes.subarray(i, i + CH)); return btoa(s); }

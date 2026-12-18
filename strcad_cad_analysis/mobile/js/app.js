@@ -637,6 +637,7 @@ async function openBytes(bytes, name) {
   persistSoon();
   toast(`${meta.project || ""} — 도면 ${S.sheets.length}장`);
   if (window.CO) CO.onOpen();
+  if (window.FX) FX.onOpen();                         // (v2.80) 현장 공유: 바뀐 것 기록(트리거)
 }
 
 // ---- DXF 없이 만든 도면(빈 도면·사진): 배경 이미지
@@ -832,7 +833,8 @@ function photoBase(rec, f) {
     return { exact: `NO.${namePart(rec.label)}_${t ? t.code : "ET"}_${dd}` };
   }
   const taken = new Date(f && f.lastModified ? f.lastModified : Date.now());
-  return [namePart(S.meta.project || "프로젝트"), namePart(S.sheet ? S.sheet.name : "도면"), ymd(taken),
+  const shp = S.photoSheet || S.sheet;               // (v2.80) 촬영 목록에서는 그 기록의 도면
+  return [namePart(S.meta.project || "프로젝트"), namePart(shp ? shp.name : "도면"), ymd(taken),
     String(rec.no).padStart(3, "0"), purposeCode(rec.purpose)].join("_");
 }
 function exactPhotoName(base) {                     // (v2.78) 첫 장 = 그 이름 그대로, 두 번째부터 _02 …
@@ -1824,7 +1826,7 @@ function crackAdd(at, opt) {
         const s2 = b.querySelector(".ck-scroll"); if (s2) s2.scrollLeft = x; }));      // 종류 — 모든 종류 공통
       b.append(el("div", { class: "row two" }, el("div", { class: "lab" }, `사진 ${rec.photos.length}장`),
         el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
-        el("p", { class: "small" }, `사진 이름: crack_${rec.label}_01, _02 …`), cam, gal, ph, notesBox(rec, true, () => rec, render));
+        el("p", { class: "small" }, `사진 이름: NO.${rec.label}_${type.code || "CR"}_날짜, _02 …`), cam, gal, ph, notesBox(rec, true, () => rec, render));
       b.append(el("div", { class: "btns" },
         el("button", { class: "b gray", onclick: () => { page2 = !!type.custom; type = null; delete rec.label; render(); } }, "‹ 종류"),
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { drop(); close(); } }, "취소"),
@@ -2313,6 +2315,7 @@ function renderForm() {
       el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")), cam, gal);
     if (!isPrev) f.append(ph);
   }
+  if (!isPrev && window.FX) f.append(FX.reqRow(rec, editing && !ro));      // (v2.80) 📌 추가촬영 요청 → 휴대폰 촬영 목록
   f.append(notesBox(rec, !ro, () => { if (!beginEdit()) return null; return S.edit; }, () => renderForm()));
   f.append(el("div", { class: "row", style: "margin-top:10px" }, el("div", { class: "lab" }, "조사일"), vbtn("date", { choices: [today()] })));
   const cres = (rec.calc || {}).result;
@@ -3584,6 +3587,7 @@ $("#btnPrevOv").onclick = () => { if (window.PV) PV.toggleOverlay(); };
 $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.toggleHidden(); };
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;
+  if (S.db && window.FX && await FX.isDeltaFile(f)) { FX.receiveFiles([f]); return; }      // (v2.80) 현장 공유 파일(.strsx) = 지금 조사에 합치기
   if (S.db && !confirm("지금 열린 조사를 닫고 새 파일을 열까요?\n(저장 안 한 내용은 '저장/공유'로 먼저 내보내세요)")) return;
   try { await withBusy("파일 여는 중…", async () => openBytes(await f.arrayBuffer(), f.name), f.name); } catch (err) { alert(err.message); }
 };

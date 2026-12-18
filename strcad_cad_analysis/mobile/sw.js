@@ -1,8 +1,8 @@
 /* offline cache for the app shell (works when served over https, e.g. GitHub Pages) */
-const CACHE = "strcad-survey-v79";
+const CACHE = "strcad-survey-v80";
 const FILES = ["./", "index.html", "manifest.webmanifest",
   "css/theme.css", "css/app.css", "css/design.css",
-  "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js",
+  "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js",
   "img/icon-192.png", "img/icon-512.png", "img/logo.png",
   "vendor/sql-wasm.js", "vendor/sql-wasm.wasm", "vendor/pdfjs/pdf.min.js", "vendor/pdfjs/pdf.worker.min.js"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
