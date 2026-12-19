@@ -1,0 +1,15 @@
+# (v2.82) Supabase 무료 프로젝트는 1주 동안 요청이 없으면 일시정지 → 3일마다 한 번 깨움
+# 공개 키(publishable)만 씀 — 앱에도 들어 있는 공개 값
+name: supabase-keepalive
+on:
+  schedule:
+    - cron: "17 3 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: ping app_public
+        run: |
+          curl -sS -m 30 -X POST "https://badacceioyimzjszakox.supabase.co/rest/v1/rpc/app_public" \
+            -H "apikey: sb_publishable_9DOM_Nvm2OK9dMz04VHKsA_F1ytla3J" -H "Content-Type: application/json" -d '{}' || true

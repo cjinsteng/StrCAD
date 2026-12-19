@@ -339,7 +339,11 @@ const CO = (() => {
     if (Date.now() - lastActive() > AWAY_MS && $("#login").classList.contains("hidden")) startScreen(true); else if ($("#login").classList.contains("hidden")) touchActive();
   });
   window.addEventListener("pagehide", () => { if ($("#login").classList.contains("hidden")) touchActive(); });
-  function startScreen(force) {
+  function startScreen(force) {                // (v2.82) 구글 로그인 시작 화면 (js/account.js) — PC 협업 서버 로그인은 그 안의 '예전 방식'
+    if (window.ACC) return ACC.startScreen(force);
+    return legacyStart(force);
+  }
+  function legacyStart(force) {
     const fresh = Date.now() - lastActive() <= AWAY_MS;
     if (!force && fresh && st.auth && st.auth.token && me()) { verifyToken(); touchActive(); return; }
     if (!force && fresh && localStorage.getItem("offlineStart") === "1" && inspector()) { touchActive(); return; }
@@ -483,10 +487,11 @@ const CO = (() => {
   (async () => { if (base() || NATIVE) return; try { const r = await fetch("api/ping", { cache: "no-store" }); const j = await r.json(); if (j.collab) localStorage.setItem("collabUrlHint", location.origin + location.pathname.replace(/[^/]*$/, "")); } catch (e) { /* no server */ } })();
 
   $("#miCollab").onclick = () => { $("#menu").classList.remove("show"); hub(); };
-  $("#miLogin").onclick = () => { $("#menu").classList.remove("show"); if (!confirm(`${me() ? me().name : inspector() || ""} 님 로그아웃하고 로그인 화면으로 갈까요?`)) return; if (me()) logout(true); else { try { localStorage.setItem("offlineStart", "0"); } catch (e) { /* ignore */ } startScreen(true); } };
+  $("#miLogin").onclick = () => { $("#menu").classList.remove("show"); const who = (window.ACC && ACC.loggedIn() && ACC.status && ACC.status.name) || (me() ? me().name : inspector() || "");
+    if (!confirm(`${who} 님 로그아웃하고 로그인 화면으로 갈까요?`)) return; if (window.ACC && ACC.loggedIn()) ACC.signOut(true); else if (me()) logout(true); else { try { localStorage.setItem("offlineStart", "0"); } catch (e) { /* ignore */ } startScreen(true); } };
   startScreen(false);
   $("#btnCollab").onclick = () => hub();
   $("#btnShare").onclick = () => sync(false);
-  return { startScreen, logout, onOpen, mark, mine, ownerName, stamp, sync, hub, active, me, suidOf, renumber, get people() { return st.people; } };
+  return { startScreen, legacyStart, logout, onOpen, mark, mine, ownerName, stamp, sync, hub, active, me, suidOf, renumber, get people() { return st.people; } };
 })();
 window.CO = CO;

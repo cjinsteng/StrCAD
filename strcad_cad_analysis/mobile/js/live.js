@@ -172,6 +172,7 @@ const LV = (() => {
   }
   async function host() {
     if (active()) { panel(); return; }
+    if (window.ACC && !ACC.need("실시간 협업")) return;          // (v2.82) 프로 기능
     if (!(await ready())) return;
     st.room = String(Math.floor(1000 + Math.random() * 9000)); st.role = "host"; st.peers.clear(); st.started = Date.now();
     FX.setK("live_ok", "");
@@ -181,6 +182,7 @@ const LV = (() => {
   }
   async function search() {
     if (active() && st.role === "host") { panel(); return; }
+    if (window.ACC && !ACC.need("실시간 협업")) return;
     if (!(await ready())) return;
     st.role = "guest"; st.found.clear(); st.room = ""; st.hostId = "";
     try { await T.startDiscovery(); } catch (e) { st.role = ""; alert("찾기를 시작하지 못했습니다: " + (e.message || e)); return; }

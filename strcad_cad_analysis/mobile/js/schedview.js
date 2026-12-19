@@ -347,6 +347,7 @@
       bClose.onclick = () => close();
       bRec.onclick = async () => {
         if (recog) { recog = null; editRecog = false; bRec.textContent = "▾ 인식"; recBox.innerHTML = ""; return; }
+        if (window.ACC && !ACC.need("일람표 인식")) return;          // (v2.82) 프로 기능
         if (src && bg && bg.pdf && !src.L.length && !src.T.length) {          // PDF 일람표 = PDF 글자로
           bRec.textContent = "⏳ 읽는 중";
           try { src.T = (await pdfTexts(bg.pdf, bg.rect)).map(([t, x, y, h, a]) => [t, x - src.ox, y - src.oy, h, a, "c"]); } catch (er) { src.T = []; }

@@ -464,6 +464,7 @@ const FX = (() => {
   }
 
   async function receiveBytesList(list) {      // list: [{bytes, name}]
+    if (window.ACC && !ACC.need("현장 공유 합치기")) return null;       // (v2.82) 프로 기능
     if (!S.db) { alert("먼저 조사 파일(.strsv)을 여세요 — 팀장이 보낸 조사 파일로 시작한 뒤 [받기]로 합칩니다."); return null; }
     if (S.edit && !guardEdit()) return null;
     await loadSQL();

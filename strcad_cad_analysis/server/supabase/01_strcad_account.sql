@@ -1,0 +1,303 @@
+-- =====================================================================
+-- StrCAD 계정 · 등급(베이직/프로) · 회사 명단 · 쿠폰  (v2.82)
+-- Supabase › SQL Editor › New query 에 전체를 붙여넣고 Run.
+-- 여러 번 실행해도 안전합니다 (이미 있으면 건너뜀 / 함수는 새로 덮어씀).
+-- =====================================================================
+
+-- ▼▼▼ 관리자 이메일: 아래 'admin@example.com' 을 진의 구글 이메일로 바꾸세요 ▼▼▼
+create table if not exists public.app_config (k text primary key, v text);
+insert into public.app_config (k, v) values ('admin_email', 'admin@example.com') on conflict (k) do update set v = excluded.v;
+-- ▲▲▲ 여기까지만 바꾸면 됩니다 ▲▲▲
+
+insert into public.app_config (k, v) values ('enforce', '0'), ('offline_days', '3') on conflict (k) do nothing;
+
+-- ---------------------------------------------------------------- 표
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text,
+  name text,
+  org text,
+  role text not null default 'user',            -- user | admin
+  pro_until timestamptz,                         -- 쿠폰 · 관리자가 준 프로 만료일
+  revoked boolean not null default false,        -- 관리자가 이용권 중지
+  created_at timestamptz not null default now(),
+  last_seen timestamptz
+);
+create table if not exists public.roster (       -- 회사 명단: 여기 있는(active) 구글 이메일 = 프로(회사)
+  email text primary key,
+  name text,
+  dept text,
+  active boolean not null default true,
+  added_at timestamptz not null default now(),
+  removed_at timestamptz
+);
+create table if not exists public.coupons (
+  code text primary key,
+  days int not null check (days > 0),
+  max_uses int not null default 1 check (max_uses > 0),
+  used int not null default 0,
+  expires_at timestamptz,                        -- 등록 마감 (없으면 계속)
+  memo text,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.coupon_uses (
+  code text not null references public.coupons (code) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  used_at timestamptz not null default now(),
+  primary key (code, user_id)
+);
+create table if not exists public.redeem_fails (user_id uuid not null, at timestamptz not null default now());
+
+-- 표는 앱에서 직접 못 읽고, 아래 함수로만 (함수가 권한을 확인)
+alter table public.app_config enable row level security;
+alter table public.profiles enable row level security;
+alter table public.roster enable row level security;
+alter table public.coupons enable row level security;
+alter table public.coupon_uses enable row level security;
+alter table public.redeem_fails enable row level security;
+revoke all on public.app_config, public.profiles, public.roster, public.coupons, public.coupon_uses, public.redeem_fails from anon, authenticated;
+
+-- ---------------------------------------------------------------- 도우미
+create or replace function public._cfg(p_k text) returns text
+language sql stable security definer set search_path = public as $$
+  select v from public.app_config where k = p_k
+$$;
+
+create or replace function public._my_email() returns text
+language sql stable as $$
+  select lower(coalesce(auth.jwt() ->> 'email', ''))
+$$;
+
+create or replace function public._is_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select auth.uid() is not null and (
+    exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')
+    or public._my_email() = lower(coalesce(public._cfg('admin_email'), '-'))
+  )
+$$;
+
+create or replace function public._need_admin() returns void
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not public._is_admin() then raise exception '관리자만 할 수 있습니다'; end if;
+end $$;
+
+-- 한 사람의 상태 (등급 · 출처)
+create or replace function public._status_of(p_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  p public.profiles;
+  adm boolean;
+  company boolean;
+  plan text := 'basic';
+  src text := 'none';
+begin
+  select * into p from public.profiles where id = p_id;
+  if not found then return null; end if;
+  adm := p.role = 'admin' or lower(coalesce(p.email, '')) = lower(coalesce(public._cfg('admin_email'), '-'));
+  company := exists (select 1 from public.roster r where lower(r.email) = lower(coalesce(p.email, '')) and r.active);
+  if adm then plan := 'pro'; src := 'admin';
+  elsif p.revoked then plan := 'basic'; src := 'revoked';
+  elsif company then plan := 'pro'; src := 'company';
+  elsif p.pro_until is not null and p.pro_until > now() then plan := 'pro'; src := 'coupon';
+  end if;
+  return jsonb_build_object(
+    'id', p.id, 'email', p.email, 'name', p.name, 'org', p.org, 'role', p.role,
+    'is_admin', adm, 'company', company, 'plan', plan, 'source', src,
+    'pro_until', p.pro_until, 'revoked', p.revoked,
+    'created_at', p.created_at, 'last_seen', p.last_seen);
+end $$;
+
+-- ---------------------------------------------------------------- 앱 (누구나)
+-- 로그인 없이: 프로 잠금 여부 · 오프라인 일수
+create or replace function public.app_public() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'))
+$$;
+
+-- 로그인 후: 내 정보 만들기/고치기 + 상태
+create or replace function public.my_status(p_name text default null, p_org text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  em text := public._my_email();
+  nm text := nullif(trim(coalesce(p_name, '')), '');
+  og text := nullif(trim(coalesce(p_org, '')), '');
+  st jsonb;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  insert into public.profiles (id, email, name, org, last_seen)
+  values (uid, em, coalesce(nm, auth.jwt() -> 'user_metadata' ->> 'full_name', auth.jwt() -> 'user_metadata' ->> 'name'), og, now())
+  on conflict (id) do update set
+    email = excluded.email,
+    name = coalesce(nm, public.profiles.name, excluded.name),
+    org = coalesce(og, public.profiles.org),
+    last_seen = now();
+  st := public._status_of(uid);
+  return st || jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'));
+end $$;
+
+-- 쿠폰 등록 (틀린 코드는 오류 대신 {"error": …} 로 돌려줌 — 틀린 횟수 기록이 남도록)
+create or replace function public.redeem_coupon(p_code text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  c public.coupons;
+  code_n text := upper(regexp_replace(coalesce(p_code, ''), '\s', '', 'g'));
+  fails int;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  select count(*) into fails from public.redeem_fails where user_id = uid and at > now() - interval '10 minutes';
+  if fails >= 5 then return jsonb_build_object('error', '쿠폰을 여러 번 틀렸습니다. 10분 뒤에 다시 해 주세요'); end if;
+  select * into c from public.coupons where code = code_n for update;
+  if not found or not c.active then
+    insert into public.redeem_fails (user_id) values (uid);
+    return jsonb_build_object('error', '없는 쿠폰이거나 사용할 수 없는 쿠폰입니다');
+  end if;
+  if c.expires_at is not null and c.expires_at < now() then return jsonb_build_object('error', '등록 기간이 끝난 쿠폰입니다'); end if;
+  if c.used >= c.max_uses then return jsonb_build_object('error', '사용 인원이 다 찬 쿠폰입니다'); end if;
+  if exists (select 1 from public.coupon_uses where code = code_n and user_id = uid) then return jsonb_build_object('error', '이미 등록한 쿠폰입니다'); end if;
+  perform public.my_status();
+  insert into public.coupon_uses (code, user_id) values (code_n, uid);
+  update public.coupons set used = used + 1 where code = code_n;
+  update public.profiles
+     set pro_until = greatest(coalesce(pro_until, now()), now()) + make_interval(days => c.days),
+         revoked = false
+   where id = uid;
+  return public.my_status() || jsonb_build_object('added_days', c.days);
+end $$;
+
+-- 회원 탈퇴 (내 계정과 기록 삭제)
+create or replace function public.delete_my_account() returns jsonb
+language plpgsql security definer set search_path = public, auth as $$
+declare uid uuid := auth.uid();
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  delete from public.coupon_uses where user_id = uid;
+  delete from public.redeem_fails where user_id = uid;
+  delete from public.profiles where id = uid;
+  delete from auth.users where id = uid;
+  return jsonb_build_object('deleted', true);
+end $$;
+
+-- ---------------------------------------------------------------- 관리자
+create or replace function public.admin_users(p_q text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  return coalesce((select jsonb_agg(public._status_of(p.id) order by p.last_seen desc nulls last)
+    from public.profiles p
+    where p_q is null or p_q = '' or p.email ilike '%' || p_q || '%' or p.name ilike '%' || p_q || '%' or p.org ilike '%' || p_q || '%'), '[]'::jsonb);
+end $$;
+
+-- 회원 고치기: 프로 만료일 · 이용권 중지 · 관리자 지정 (null = 그대로)
+create or replace function public.admin_set_user(p_id uuid, p_pro_until timestamptz default null, p_clear_pro boolean default false,
+  p_revoked boolean default null, p_role text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  update public.profiles set
+    pro_until = case when p_clear_pro then null when p_pro_until is not null then p_pro_until else pro_until end,
+    revoked = coalesce(p_revoked, revoked),
+    role = case when p_role in ('user', 'admin') then p_role else role end
+  where id = p_id;
+  return public._status_of(p_id);
+end $$;
+
+create or replace function public.admin_roster() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  return coalesce((select jsonb_agg(jsonb_build_object('email', r.email, 'name', r.name, 'dept', r.dept, 'active', r.active,
+      'added_at', r.added_at, 'removed_at', r.removed_at,
+      'joined', exists (select 1 from public.profiles p where lower(p.email) = lower(r.email)))
+    order by r.active desc, r.dept nulls last, r.name) from public.roster r), '[]'::jsonb);
+end $$;
+
+-- 회사 명단 추가 · 고치기 · 해제 (p_active=false = 퇴사 처리)
+create or replace function public.admin_roster_set(p_email text, p_name text default null, p_dept text default null, p_active boolean default true) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare em text := lower(trim(coalesce(p_email, '')));
+begin
+  perform public._need_admin();
+  if em !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception '이메일 형식이 아닙니다: %', p_email; end if;
+  insert into public.roster (email, name, dept, active, removed_at)
+  values (em, nullif(trim(coalesce(p_name, '')), ''), nullif(trim(coalesce(p_dept, '')), ''), p_active, case when p_active then null else now() end)
+  on conflict (email) do update set
+    name = coalesce(nullif(trim(coalesce(p_name, '')), ''), public.roster.name),
+    dept = coalesce(nullif(trim(coalesce(p_dept, '')), ''), public.roster.dept),
+    active = p_active,
+    removed_at = case when p_active then null else now() end;
+  return public.admin_roster();
+end $$;
+
+create or replace function public.admin_coupons() returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  return coalesce((select jsonb_agg(jsonb_build_object('code', c.code, 'days', c.days, 'max_uses', c.max_uses, 'used', c.used,
+      'expires_at', c.expires_at, 'memo', c.memo, 'active', c.active, 'created_at', c.created_at,
+      'users', coalesce((select jsonb_agg(jsonb_build_object('email', p.email, 'name', p.name, 'at', u.used_at) order by u.used_at desc)
+                          from public.coupon_uses u left join public.profiles p on p.id = u.user_id where u.code = c.code), '[]'::jsonb))
+    order by c.created_at desc) from public.coupons c), '[]'::jsonb);
+end $$;
+
+-- 쿠폰 만들기: STR-XXXX-XXXX (헷갈리는 글자 0 O 1 I 뺌)
+create or replace function public.admin_coupon_create(p_days int, p_max_uses int default 1, p_expires_at timestamptz default null,
+  p_memo text default null, p_code text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  abc text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  cd text;
+  i int;
+begin
+  perform public._need_admin();
+  if coalesce(p_days, 0) <= 0 then raise exception '기간(일)을 넣으세요'; end if;
+  cd := upper(regexp_replace(coalesce(p_code, ''), '\s', '', 'g'));
+  if cd = '' then
+    loop
+      cd := 'STR-';
+      for i in 1..8 loop
+        cd := cd || substr(abc, 1 + floor(random() * length(abc))::int, 1);
+        if i = 4 then cd := cd || '-'; end if;
+      end loop;
+      exit when not exists (select 1 from public.coupons where code = cd);
+    end loop;
+  elsif exists (select 1 from public.coupons where code = cd) then
+    raise exception '이미 있는 쿠폰 코드입니다: %', cd;
+  end if;
+  insert into public.coupons (code, days, max_uses, expires_at, memo) values (cd, p_days, greatest(1, coalesce(p_max_uses, 1)), p_expires_at, p_memo);
+  return jsonb_build_object('code', cd);
+end $$;
+
+create or replace function public.admin_coupon_set(p_code text, p_active boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  update public.coupons set active = p_active where code = upper(p_code);
+  return public.admin_coupons();
+end $$;
+
+-- 설정: enforce (프로 잠금 '1'/'0'), offline_days (오프라인 이용권 일수)
+create or replace function public.admin_config_set(p_k text, p_v text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  if p_k not in ('enforce', 'offline_days') then raise exception '바꿀 수 없는 설정: %', p_k; end if;
+  if p_k = 'offline_days' and (p_v !~ '^\d+$' or p_v::int < 1 or p_v::int > 30) then raise exception '오프라인 일수는 1~30'; end if;
+  insert into public.app_config (k, v) values (p_k, p_v) on conflict (k) do update set v = excluded.v;
+  return public.app_public();
+end $$;
+
+-- ---------------------------------------------------------------- 권한
+revoke all on function public._cfg(text), public._is_admin(), public._need_admin(), public._status_of(uuid) from public, anon, authenticated;
+revoke execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
+  public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text), public.admin_roster(),
+  public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
+  public.admin_coupon_set(text, boolean), public.admin_config_set(text, text) from public, anon;
+grant execute on function public.app_public() to anon, authenticated;
+grant execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
+  public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text), public.admin_roster(),
+  public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
+  public.admin_coupon_set(text, boolean), public.admin_config_set(text, text) to authenticated;
