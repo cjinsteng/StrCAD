@@ -1,6 +1,8 @@
 package kr.strcad.survey;
 
+import android.os.Build;
 import android.os.CancellationSignal;
+import android.provider.Settings;
 
 import androidx.annotation.NonNull;
 import androidx.credentials.ClearCredentialStateRequest;
@@ -72,6 +74,18 @@ public class GoogleAuthPlugin extends Plugin {
                     call.reject(e.getClass().getSimpleName() + ": " + e.getMessage(), code);
                 }
             });
+    }
+
+    // (v2.84) 기기 수 제한용 기기 번호 — ANDROID_ID (앱 서명 키 + 기기마다 다르고, 앱을 지웠다 깔아도 같음)
+    //   앱에서 한 번 더 SHA-256 으로 감춰서 서버에 보냄. model = 기기 이름 표시용 (예: samsung SM-X710)
+    @PluginMethod
+    public void deviceInfo(PluginCall call) {
+        JSObject r = new JSObject();
+        String id = null;
+        try { id = Settings.Secure.getString(getContext().getContentResolver(), Settings.Secure.ANDROID_ID); } catch (Exception ignored) { }
+        r.put("id", id == null ? "" : id);
+        r.put("model", ((Build.MANUFACTURER == null ? "" : Build.MANUFACTURER) + " " + (Build.MODEL == null ? "" : Build.MODEL)).trim());
+        call.resolve(r);
     }
 
     @PluginMethod
