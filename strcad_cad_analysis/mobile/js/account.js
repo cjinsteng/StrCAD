@@ -293,6 +293,58 @@ const ACC = (() => {
   const fmtPhone = (v) => { const d = String(v || "").replace(/\D/g, "").slice(0, 11);
     return d.length < 4 ? d : d.length < 8 ? d.slice(0, 3) + "-" + d.slice(3) : d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`; };
   const birthTxt = (iso) => (iso ? String(iso).slice(0, 10).replace(/-/g, ".") : "");
+  // (v2.86) 생년월일 고르기 — 년 · 월 · 일 바퀴를 위아래로 끌어서 (다른 앱처럼). 확인 = "YYYY-MM-DD", 취소 = null
+  function wheelDate(cur) {
+    return new Promise((done) => {
+      const now = new Date(), maxY = now.getFullYear() - 14, minY = 1920, IH = 44;
+      let [y, m, d] = /^\d{4}-\d{2}-\d{2}/.test(cur || "") ? String(cur).slice(0, 10).split("-").map(Number) : [1990, 1, 1];
+      y = Math.min(maxY, Math.max(minY, y));
+      const dim = () => new Date(y, m, 0).getDate();
+      const title = el("div", { class: "wd-title" });
+      const age = () => { let a = now.getFullYear() - y; if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) a--; return a; };
+      const paint = () => { title.textContent = `${y}년 ${m}월 ${d}일 (만 ${age()}세)`; };
+      const mk = (vals, get, set, fmt) => {
+        const c = el("div", { class: "wd-col" });
+        const fill = () => {
+          c.replaceChildren(el("div", { class: "wd-pad" }), ...vals().map((v) => el("div", { class: "wd-it" + (v === get() ? " on" : ""), "data-v": v, onclick: () => c.scrollTo({ top: vals().indexOf(v) * IH, behavior: "smooth" }) }, fmt(v))), el("div", { class: "wd-pad" }));
+          c.scrollTop = Math.max(0, vals().indexOf(get())) * IH;
+        };
+        let t = null;
+        c.addEventListener("scroll", () => {
+          clearTimeout(t);
+          t = setTimeout(() => {
+            const vs = vals(), i = Math.max(0, Math.min(vs.length - 1, Math.round(c.scrollTop / IH)));
+            if (vs[i] !== get()) { set(vs[i]); c.querySelectorAll(".wd-it").forEach((e) => e.classList.toggle("on", +e.dataset.v === vs[i])); }
+          }, 90);
+        });
+        return { c, fill };
+      };
+      const range = (a, b, step = 1) => { const r = []; for (let i = a; step > 0 ? i <= b : i >= b; i += step) r.push(i); return r; };
+      let D;
+      const fixDay = () => { if (d > dim()) d = dim(); D.fill(); paint(); };
+      const Y = mk(() => range(maxY, minY, -1), () => y, (v) => { y = v; fixDay(); }, (v) => v + "년");
+      const M = mk(() => range(1, 12), () => m, (v) => { m = v; fixDay(); }, (v) => v + "월");
+      D = mk(() => range(1, dim()), () => d, (v) => { d = v; paint(); }, (v) => v + "일");
+      const close = (v) => { ov.remove(); done(v); };
+      const ov = el("div", { class: "wd-ov", onclick: (e) => { if (e.target === ov) close(null); } },
+        el("div", { class: "wd-box" }, el("div", { class: "wd-head" }, el("b", {}, "생년월일"), title),
+          el("div", { class: "wd-wheels" }, el("div", { class: "wd-band" }), Y.c, M.c, D.c),
+          el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => close(null) }, "취소"), el("span", { class: "sp" }),
+            el("button", { class: "b ok", onclick: () => close(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`) }, "확인"))));
+      document.body.append(ov);
+      Y.fill(); M.fill(); D.fill(); paint();
+    });
+  }
+  // 생년월일 칸: 눌러서 바퀴로 고름, 값은 "1990.01.01"
+  function birthField(iso) {
+    const f = el("input", { type: "text", class: "sk-input wd-field", readonly: "", placeholder: "눌러서 고르기 (년 · 월 · 일)", value: iso ? birthTxt(iso) : "" });
+    f.addEventListener("click", async () => {
+      const cur = f.value ? f.value.replace(/\./g, "-") : "";
+      const v = await wheelDate(cur); if (v) { f.value = birthTxt(v); f.dispatchEvent(new Event("change")); }
+    });
+    return f;
+  }
+
   // 가입 마무리 (처음 가입 · 옛 가입자): 아이디 · 비밀번호 · 가입 정보 중 빠진 것만 묻고, 다 넣기 전에는 닫히지 않음
   function profileForm() {
     $("#menu").classList.remove("show");
@@ -307,7 +359,7 @@ const ACC = (() => {
       const pw1 = inp({ type: "password", placeholder: "영문 + 숫자 8자 이상", autocomplete: "new-password" });
       const pw2 = inp({ type: "password", placeholder: "한 번 더", autocomplete: "new-password" });
       const nm = inp({ type: "text", value: st0.name || (sess && sess.user.name) || "", placeholder: "홍길동", autocomplete: "name" });
-      const bd = inp({ type: "text", inputmode: "numeric", maxlength: "10", value: "", placeholder: "19850315 (8자리)" });
+      const bd = birthField("");
       const og = inp({ type: "text", value: st0.org || "", placeholder: "회사 이름 (개인이면 개인)", autocomplete: "organization" });
       const ph = inp({ type: "tel", inputmode: "numeric", value: "", placeholder: "010-1234-5678", autocomplete: "tel" });
       ph.addEventListener("input", () => { ph.value = fmtPhone(ph.value); });
@@ -322,7 +374,7 @@ const ACC = (() => {
         if (needInfo) {
           const d8 = bd.value.replace(/\D/g, "");
           if (nm.value.trim().length < 2) return err("성함을 넣어 주세요", nm);
-          if (!/^(19|20)\d{6}$/.test(d8)) return err("생년월일 8자리를 넣어 주세요 (예: 19850315)", bd);
+          if (!/^(19|20)\d{6}$/.test(d8)) return err("생년월일을 골라 주세요 (칸을 누르면 년 · 월 · 일 바퀴)", bd);
           birth = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6)}`;
           if (isNaN(Date.parse(birth))) return err("생년월일을 확인해 주세요", bd);
           if (!og.value.trim()) return err("회사 이름을 넣어 주세요 (개인이면 개인)", og);
@@ -355,7 +407,7 @@ const ACC = (() => {
       if (needPw) b.append(row("비밀번호", pw1), row("비밀번호 확인", pw2));
       if (needInfo) b.append(el("div", { class: "grp" }, "가입 정보"),
         el("div", { class: "acc-warn-box" }, "⚠ 성함 · 생년월일 · 휴대폰은 가입 후 직접 바꿀 수 없습니다 (내 정보 수정 › 변경 요청 → 관리자 승인). 정확히 입력해 주세요."),
-        row("성함", nm, "실명"), row("생년월일", bd, "만 14세 이상"), row("휴대폰", ph, "번호 하나에 계정 하나"), row("회사", og, "나중에 내 정보 수정에서 바로 바꿀 수 있음"),
+        row("성함", nm, "실명"), row("생년월일", bd, "눌러서 년 · 월 · 일을 위아래로 끌어 고르세요 · 만 14세 이상"), row("휴대폰", ph, "번호 하나에 계정 하나"), row("회사", og, "나중에 내 정보 수정에서 바로 바꿀 수 있음"),
         el("label", { class: "acc-ck" }, ag, el("span", {}, el("b", {}, "[필수] "), "개인정보 수집 · 이용 동의 — 아이디 · 성함 · 생년월일 · 회사 · 휴대폰 · 구글 이메일 · 기기 정보를 회원 관리 · 부정 이용 방지에 씁니다 (탈퇴하면 지움). ",
           el("a", { href: CFG.privacy, target: "_blank" }, "자세히"))),
         el("label", { class: "acc-ck" }, mk, el("span", {}, el("b", {}, "[선택] "), "행사 · 이벤트 · 새 기능 안내 받기 (휴대폰 · 이메일). 동의하지 않아도 앱을 쓸 수 있고, 내 정보 수정에서 언제든 끌 수 있습니다.")));
@@ -429,6 +481,7 @@ const ACC = (() => {
     if (tag) b.append(el("i", { class: "acc-badge" + (locked ? " off" : tag === "체험" ? " trial" : "") }, tag));
     const mi = $("#miAcc"); if (mi) { const s = mi.querySelector("small"); if (s) s.textContent = loggedIn() ? `${(status && status.email) || sess.user.email} · ${planTxt()}` : "구글 로그인 · 쿠폰 · 등급"; }
     const ma = $("#miAdmin"); if (ma) ma.classList.toggle("hidden", !isAdmin());
+    if (window.HOME) HOME.paint();
   }
 
   // ------------------------------------------------------------------ 시작 화면 (앱을 열면)
@@ -582,7 +635,7 @@ const ACC = (() => {
       const b = el("div", { class: "acc-sheet acc-prof" }); b0.append(b);
       const inp = (o) => el("input", Object.assign({ class: "sk-input" }, o));
       const nm = inp({ type: "text", value: st0.name || "" });
-      const bd = inp({ type: "text", inputmode: "numeric", maxlength: "10", value: st0.birth ? String(st0.birth).slice(0, 10).replace(/-/g, "") : "" });
+      const bd = birthField(st0.birth ? String(st0.birth).slice(0, 10) : "");
       const ph = inp({ type: "tel", inputmode: "numeric", value: st0.phone || "" }); ph.addEventListener("input", () => { ph.value = fmtPhone(ph.value); });
       const why = inp({ type: "text", placeholder: "바꾸는 이유 (예: 번호 변경, 오타)" });
       const og = inp({ type: "text", value: st0.org || "" });
@@ -591,7 +644,7 @@ const ACC = (() => {
       const say = (m, t, ok) => { m.textContent = t; m.className = "acc-msg " + (ok ? "ok" : "err"); };
       const reqChange = async () => {
         const d8 = bd.value.replace(/\D/g, "");
-        if (!/^(19|20)\d{6}$/.test(d8)) return say(m1, "생년월일 8자리를 넣어 주세요");
+        if (!/^(19|20)\d{6}$/.test(d8)) return say(m1, "생년월일을 골라 주세요");
         const birth = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6)}`;
         try {
           const r = await withBusy("요청 중…", () => rpc("request_change", { p_name: nm.value.trim(), p_birth: birth, p_phone: ph.value, p_reason: why.value.trim() || null }));
@@ -613,7 +666,7 @@ const ACC = (() => {
         el("p", { class: "small" }, "직접 바꿀 수 없고, 고쳐서 [변경 요청]을 누르면 관리자가 승인 · 거절합니다."),
         chgNote(c),
         c && c.status === "pending" ? el("button", { class: "b gray", onclick: async () => { try { status = await withBusy("취소 중…", () => rpc("cancel_change")); LS.set("acc_status", status); toast("요청 취소"); editForm(); } catch (e) { alert(e.message || e); } } }, "요청 취소") : "",
-        row("성함", nm), row("생년월일 (8자리)", bd), row("휴대폰", ph), why, m1,
+        row("성함", nm), row("생년월일", bd), row("휴대폰", ph), why, m1,
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b ok", onclick: reqChange }, c && c.status === "pending" ? "다시 요청 (이전 요청 대신)" : "변경 요청")),
         el("div", { class: "grp" }, "회사 · 행사 안내 — 바로 저장"),
         row("회사", og),
@@ -835,7 +888,7 @@ const ACC = (() => {
   setInterval(() => { if (document.visibilityState === "visible") background(); }, 3600 * 1000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && sess.expires_at < nowSec()) background(); });
 
-  return { couponSheet, editInfo, editForm, pwForm, signInPw, profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
+  return { wheelDate, couponSheet, editInfo, editForm, pwForm, signInPw, profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
     get status() { return status; }, get lic() { return lic(); } };
 })();
 window.ACC = ACC;

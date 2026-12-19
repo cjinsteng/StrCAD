@@ -1,0 +1,95 @@
+// StrCAD — 홈 (v2.86): 로그인 후 앱 고르기 — 현장조사 · 부재검토 · 기준확인 · 3D View
+//  · 현장조사 = 지금 앱 (이 index.html 그대로)
+//  · 나머지 3개 = modules/<id>/index.html 을 전체 화면 iframe 으로 띄움 (같은 출처라 로그인 · 등급 공유)
+//  · 모듈은 window.parent.STRHOST 로 앱 기능을 씀 → modules/_shared/host.js 가 감싸서 STR 로 제공
+//    (모듈 쪽 규칙 · API 설명: modules/README.md)
+"use strict";
+
+const HOME = (() => {
+  const APPS = [
+    { id: "survey", name: "현장조사", sub: "검측점 · 사진 · 스케치 · 하중조사 · 전개도", tone: "blue",
+      svg: '<path d="M9 4h6l1 2h3v14H5V6h3z"/><path d="M9 11h6M9 15h4"/>' },
+    { id: "review", name: "부재검토", sub: "보 · 기둥 · 슬래브 · 벽 강도 검토", tone: "green", src: "modules/review/index.html",
+      svg: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h8"/>' },
+    { id: "code", name: "기준확인", sub: "KDS · KBC 조항 찾기 · 확인", tone: "amber", src: "modules/code/index.html",
+      svg: '<path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6M9 11h5"/>' },
+    { id: "view3d", name: "3D View", sub: "도면 · 부재를 3D로 보기", tone: "violet", src: "modules/view3d/index.html",
+      svg: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' },
+  ];
+  const $h = () => document.getElementById("home");
+  let frame = null, cur = null, modBack = null;
+
+  function svgIc(path) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.innerHTML = path; return s; }
+  function paint() {
+    const h = $h(); if (!h) return;
+    const st = (window.ACC && ACC.status) || {};
+    const who = (window.ACC && ACC.loggedIn && ACC.loggedIn()) ? (st.name || "") : "";
+    h.replaceChildren(
+      el("div", { class: "hm-top" },
+        el("img", { src: "img/logo.png", alt: "" }),
+        el("div", { class: "hm-brand" }, el("b", {}, "StrCAD"), el("small", {}, "구조 현장 도구")),
+        el("span", { class: "sp" }),
+        el("button", { class: "hm-me", onclick: () => window.ACC && ACC.myInfo() }, ic("user", 17), el("span", {}, who || "내 정보"),
+          window.ACC && ACC.isPro && ACC.isPro() ? el("i", { class: "acc-badge" }, "PRO") : "")),
+      el("div", { class: "hm-grid" }, ...APPS.map((a) => el("button", { class: "hm-card " + a.tone, "data-app": a.id, onclick: () => open(a.id) },
+        el("span", { class: "hm-ic" }, svgIc(a.svg)), el("b", {}, a.name), el("small", {}, a.sub)))),
+      el("p", { class: "hm-foot" }, `© 2026 StrCAD${window.APP_VERSION ? " · v" + window.APP_VERSION : ""}`));
+  }
+  function show() { const h = $h(); if (!h) return; paint(); h.classList.remove("hidden"); cur = null; }
+  function hide() { const h = $h(); if (h) h.classList.add("hidden"); }
+  const isShown = () => { const h = $h(); return !!h && !h.classList.contains("hidden"); };
+
+  function open(id) {
+    const a = APPS.find((x) => x.id === id); if (!a) return;
+    try { localStorage.setItem("home_last", id); } catch (e) { /* ignore */ }
+    if (id === "survey") { hide(); cur = "survey"; return; }
+    closeModule(true);
+    frame = el("iframe", { id: "modFrame", src: a.src + "?v=" + encodeURIComponent(window.APP_VERSION || ""), title: a.name, allow: "fullscreen" });
+    document.body.append(frame);
+    cur = id; modBack = null;
+  }
+  function closeModule(quiet) {
+    if (frame) { frame.remove(); frame = null; }
+    modBack = null;
+    if (!quiet) { cur = null; show(); }
+  }
+  // 안드로이드 뒤로 버튼: 모듈 안 뒤로(모듈이 setBack 으로 등록) → 모듈 닫기 → 홈. true = 처리함
+  function back() {
+    if (frame) { try { if (modBack && modBack() === true) return true; } catch (e) { console.error(e); } closeModule(); return true; }
+    return false;
+  }
+
+  const hasDb = () => typeof S !== "undefined" && !!S.db;      // S = app.js 의 상태 (const 라 window.S 아님)
+  // ---------------------------------------------------------------- 모듈이 쓰는 앱 기능 (modules/_shared/host.js 가 감쌈)
+  window.STRHOST = {
+    api: 1,
+    get version() { return window.APP_VERSION || ""; },
+    native: !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()),
+    user() { const st = (window.ACC && ACC.status) || {}; return window.ACC && ACC.loggedIn() ? { name: st.name || "", email: st.email || "", login_id: st.login_id || "", org: st.org || "" } : null; },
+    plan() { const L = window.ACC && ACC.lic; return L ? L.plan : null; },              // "pro" | "trial" | "expired" | null
+    planText() { return window.ACC ? ACC.planTxt() : ""; },
+    isPro() { return !!(window.ACC && ACC.isPro()); },
+    canWork() { return !window.ACC || ACC.canWork(); },                                 // false = 뷰어 (체험 끝 · 정지 · 기기 초과)
+    need(feature) { return !window.ACC || ACC.need(feature); },                        // 프로 기능 확인 (아니면 안내 창)
+    myInfo() { if (window.ACC) ACC.myInfo(); },
+    toast(msg, ms) { if (window.toast) toast(msg, ms); },
+    close() { closeModule(); },
+    setBack(fn) { modBack = typeof fn === "function" ? fn : null; },
+    // 현장조사에서 열어 둔 조사 파일 (sql.js) — 읽기 전용 질의. 파일이 없으면 null
+    survey() { return hasDb() ? { name: S.fileName || S.name || "", sheets: (S.sheets || []).map((x) => ({ id: x.id, name: x.name, lv: x.lv })) } : null; },
+    query(sql, params) {
+      if (!hasDb()) return null;
+      if (!/^\s*(select|with|pragma)\b/i.test(String(sql))) throw new Error("읽기(SELECT)만 됩니다");
+      return q(sql, params || []);
+    },
+  };
+
+  // 앱 버전 (안드로이드 앱 = 설치된 버전)
+  try { const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App; if (A && A.getInfo) A.getInfo().then((i) => { window.APP_VERSION = i.version; paint(); }).catch(() => {}); } catch (e) { /* ignore */ }
+  // 메뉴에 '홈' 항목
+  const mh = document.getElementById("miHome");
+  if (mh) mh.onclick = () => { document.getElementById("menu").classList.remove("show"); show(); };
+  paint();
+  return { show, hide, open, back, closeModule, isShown, paint, get current() { return cur; }, APPS };
+})();
+window.HOME = HOME;

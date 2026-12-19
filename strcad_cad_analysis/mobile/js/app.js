@@ -3750,14 +3750,18 @@ window.addEventListener("beforeunload", (e) => { if (S.edit) { e.preventDefault(
 
 // ======================================================================= 휴대폰 뒤로가기: 열린 창을 하나씩 닫고, 마지막엔 두 번 눌러 종료
 function backStep() {
+  const wd = document.querySelector(".wd-ov"); if (wd) { wd.querySelector(".b.gray").click(); return true; }   // 생년월일 바퀴
   const top = [...document.querySelectorAll(".modal.show, .ce-ov")].filter((x) => x.id !== "welcome" && x.id !== "modal").pop();
   if (top) { const c = top.querySelector("[data-close], .b.gray"); if (top.classList.contains("ce-ov") && c) c.click(); else top.remove(); return true; }   // 겹친 창 (철근·추가사항 등)
   if ($("#modal").classList.contains("show")) { $("#modal").classList.remove("show"); if (S.leadPick) { S.leadPick = null; draw(); } return true; }
+  if (window.HOME && HOME.back()) return true;                                       // (v2.86) 부재검토 · 기준확인 · 3D 화면 → 홈
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
+  if (window.HOME && HOME.isShown()) return false;                                   // 홈에서는 두 번 눌러 종료
   if (S.leadAct || (S.areaPending && (S.mode !== "load" || S.polyDraft)) || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = S.mode === "load" ? { purpose: loadPurpose() } : null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }
   if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; $("#welcome").classList.add("show"); return true; }   // 작업 화면 → 시작 화면
+  if (window.HOME && $("#login").classList.contains("hidden")) { HOME.show(); return true; }   // 현장조사 시작 화면 → 홈
   return false;
 }
 (() => {

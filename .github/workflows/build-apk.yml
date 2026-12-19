@@ -36,7 +36,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon || (sleep 60 && ./gradlew assembleDebug --no-daemon) || (sleep 120 && ./gradlew assembleDebug --no-daemon)
       # (v2.83) Play 스토어 업로드용 AAB — 저장소 Secrets 에 ANDROID_KEYSTORE_B64 가 있을 때만 만듦
       - name: Gradle bundleRelease (Play AAB)
-        if: ${{ env.HAS_KS == 'true' }}
+        if: ${{ env.HAS_KS == 'true' && github.ref == 'refs/heads/main' }}
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -56,13 +56,17 @@ jobs:
           name: StrCAD_survey-apk
           path: StrCAD_survey.apk
       # 휴대폰에서 바로 받을 수 있게 Releases 에도 올림 (항상 최신 1개)
-      - name: Publish release "apk-latest"
+      # (v2.86) main = "apk-latest", 다른 브랜치(예: mod/review) = "apk-mod-review" — 모듈 작업 계정이 자기 APK 로 시험
+      - name: Publish release (main → apk-latest, 브랜치 → apk-<브랜치>)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          gh release delete apk-latest -y --cleanup-tag || true
-          gh release create apk-latest StrCAD_survey.apk --title "StrCAD 현장조사 APK (최신)" \
-            --notes "커밋 ${GITHUB_SHA::7} 에서 빌드된 디버그 APK. 휴대폰에서 받아 설치하세요." --target "$GITHUB_SHA" --latest=false
+          BR="${GITHUB_REF_NAME}"
+          if [ "$BR" = "main" ]; then TAG=apk-latest; TITLE="StrCAD 현장조사 APK (최신)"; else TAG="apk-$(echo "$BR" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-')"; TITLE="StrCAD APK — 브랜치 $BR (시험용)"; fi
+          gh release delete "$TAG" -y --cleanup-tag || true
+          gh release create "$TAG" StrCAD_survey.apk --title "$TITLE" \
+            --notes "브랜치 $BR · 커밋 ${GITHUB_SHA::7} 에서 빌드된 디버그 APK. 휴대폰에서 받아 설치하세요." --target "$GITHUB_SHA" --latest=false --prerelease=$([ "$BR" = "main" ] && echo false || echo true)
       - name: Publish release "aab-latest" (Play 업로드용)
+        if: ${{ github.ref == 'refs/heads/main' }}
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           if [ -f StrCAD_survey.aab ]; then
