@@ -3,7 +3,7 @@
 //  · 등급 = 서버(Supabase, server/supabase/01_strcad_account.sql)가 정하고, 이용권(license)은 서버가 Ed25519 로 서명
 //    → 앱은 공개 키로 확인해 현장 오프라인에서도 며칠(기본 3일) 등급 유지
 //  · 프로 잠금(enforce)은 관리자가 켤 때까지 꺼짐 = 모두 모든 기능 사용 (켜면 프로 기능은 프로만)
-//  · 로그인 없이도 '이름만 넣고 시작'(베이직) 그대로 가능
+//  · (v2.83) 가입 필수 · 가입 후 무료 체험(기본 14일, 베이직) → 끝나면 '체험 종료' = 뷰어(보기 · 저장 · 공유만), 쿠폰 · 회사 명단으로 프로
 "use strict";
 
 const ACC = (() => {
@@ -89,6 +89,13 @@ const ACC = (() => {
     return true;
   }
   function isPro() { const L = lic(); return !!(L && L.plan === "pro" && L.exp > nowSec() && clockOk(L)); }
+  // 입력할 수 있나 (잠금이 켜졌을 때: 프로 · 무료 체험 중만) — 아니면 뷰어(보기 · 저장 · 공유)
+  function canWork() {
+    if (!enforced()) return true;
+    const L = lic();
+    return !!(L && (L.plan === "pro" || L.plan === "trial") && L.exp > nowSec() && clockOk(L));
+  }
+  const daysLeft = (iso) => Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 864e5));
   function enforced() { const L = lic(); return String((L && L.enf) || pub.enforce || "0") === "1" || String(pub.enforce) === "1"; }
   function loggedIn() { return !!(sess && sess.user && sess.user.id); }
   function isAdmin() { const L = lic(); return !!((L && L.adm && L.exp > nowSec()) || (status && status.is_admin && loggedIn())); }
@@ -96,7 +103,8 @@ const ACC = (() => {
     const L = lic();
     if (!loggedIn()) return "로그인 안 함 · 베이직";
     if (!L) return "확인 필요";
-    if (L.plan !== "pro") return L.src === "revoked" ? "베이직 (이용권 중지)" : "베이직";
+    if (L.plan === "trial") return `베이직 · 무료 체험${L.tu ? ` ~${String(L.tu).slice(5, 10).replace("-", "/")} (${daysLeft(L.tu)}일 남음)` : ""}`;
+    if (L.plan !== "pro") return L.src === "revoked" ? "이용 중지" : "무료 체험 끝";
     const src = { admin: "관리자", company: "회사", coupon: "쿠폰" }[L.src] || "";
     const pu = L.src === "coupon" && L.pu ? ` ~${String(L.pu).slice(0, 10)}` : "";
     return `프로${src ? " (" + src + ")" : ""}${pu}`;
@@ -107,19 +115,19 @@ const ACC = (() => {
     const j = await http("/functions/v1/license", { body: extra || {} });
     if (!parseLic(j.license)) throw new Error("이용권 서명이 맞지 않습니다 (앱을 최신으로 업데이트하세요)");
     licTok = j.license; status = j.status; LS.set("acc_lic", licTok); LS.set("acc_status", status);
-    if (status) { pub = { enforce: String(status.enforce || "0"), offline_days: String(status.offline_days || "3") }; LS.set("acc_pub", pub); }
+    if (status) { pub = { enforce: String(status.enforce || "0"), offline_days: String(status.offline_days || "3"), trial_days: String(status.trial_days || "14") }; LS.set("acc_pub", pub); }
     if (status && status.name) { try { localStorage.setItem("inspector", status.name); } catch (e) { /* ignore */ } if (window.showInspector) showInspector(); }
-    paintBadge();
+    applyLock();
     return status;
   }
   async function fetchPublic() {
-    try { const j = await http("/rest/v1/rpc/app_public", { auth: false, body: {} }); if (j) { pub = { enforce: String(j.enforce || "0"), offline_days: String(j.offline_days || "3") }; LS.set("acc_pub", pub); } }
+    try { const j = await http("/rest/v1/rpc/app_public", { auth: false, body: {} }); if (j) { pub = { enforce: String(j.enforce || "0"), offline_days: String(j.offline_days || "3"), trial_days: String(j.trial_days || "14") }; LS.set("acc_pub", pub); } }
     catch (e) { /* 오프라인 = 마지막 값 */ }
   }
   async function background() {           // 앱을 열 때 · 6시간마다: 등급 다시 확인 (퇴사 처리 · 쿠폰 반영)
     if (loggedIn()) { try { await refreshLicense(); } catch (e) { /* 오프라인 = 저장된 이용권 */ } }
     else await fetchPublic();
-    paintBadge();
+    applyLock();
   }
 
   // ------------------------------------------------------------------ 로그인 · 로그아웃
@@ -164,8 +172,44 @@ const ACC = (() => {
   // ------------------------------------------------------------------ 프로 기능 확인
   function need(feature) {
     if (!enforced() || isPro()) return true;
+    if (!canWork()) { lockedPrompt(); return false; }
     paywall(feature);
     return false;
+  }
+  // 체험 종료 · 이용 중지 · 이용권 기간 지남 → 뷰어로, 안내
+  function lockedPrompt() {
+    const L = lic(), stale = L && (L.plan === "pro" || L.plan === "trial") && L.exp <= nowSec();
+    sheet((b0) => {
+      const b = el("div", { class: "acc-sheet" }); b0.append(b);
+      b.append(el("h3", {}, stale ? "⏳ 이용권 확인 필요" : L && L.src === "revoked" ? "⛔ 이용 중지" : "⏰ 무료 체험이 끝났습니다"),
+        el("p", {}, stale ? "저장된 이용권 기간이 지났습니다. 인터넷에 연결한 뒤 [다시 확인]을 누르세요."
+          : L && L.src === "revoked" ? "관리자가 이용을 중지했습니다. 관리자에게 문의하세요."
+          : "계속 입력하려면 쿠폰을 등록하거나, 회사 직원이면 관리자에게 회사 명단 등록을 요청하세요."),
+        el("p", { class: "small" }, "지금은 뷰어입니다 — 조사 파일을 열어 보고, 저장 · 공유 · 내보내기는 할 수 있습니다."),
+        el("div", { class: "btns" },
+          loggedIn() ? el("button", { class: "b gray", onclick: async () => { try { await withBusy("확인 중…", () => refreshLicense()); closeModal(); applyLock(); toast(planTxt()); } catch (e) { alert(e.message || e); } } }, "다시 확인") : "",
+          el("span", { class: "sp" }),
+          loggedIn() ? el("button", { class: "b ok", onclick: () => { closeModal(); myInfo(true); } }, "쿠폰 등록")
+            : el("button", { class: "b ok", onclick: async () => { closeModal(); if (await signIn()) applyLock(); } }, "Google로 로그인")));
+    });
+  }
+  let lockShown = false, trialTold = "", forcedView = false;
+  function applyLock() {
+    const ok = canWork();
+    document.body.classList.toggle("acc-locked", !ok);
+    if (!ok) {
+      if (window.setViewOnly && !S.viewOnly) { setViewOnly(true); forcedView = true; }
+      if (!lockShown) { lockShown = true; setTimeout(lockedPrompt, 400); }
+    } else {
+      lockShown = false;
+      if (forcedView) { forcedView = false; if (S.viewOnly && window.setViewOnly) setViewOnly(false); }      // 쿠폰 등록 등으로 풀리면 편집으로 되돌림
+    }
+    const L = lic();
+    if (ok && enforced() && L && L.plan === "trial" && L.tu && daysLeft(L.tu) <= 3) {
+      const k = new Date().toDateString(); if (trialTold !== k) { trialTold = k; toast(`무료 체험 ${daysLeft(L.tu)}일 남음 — 메뉴 › 내 정보 · 쿠폰`, 3500); }
+    }
+    paintBadge();
+    return ok;
   }
   function paywall(feature) {
     sheet((b) => {
@@ -184,11 +228,12 @@ const ACC = (() => {
   // ------------------------------------------------------------------ 헤더 표시
   function paintBadge() {
     const b = $("#btnInsp"); if (!b) return;
-    const pro = loggedIn() && isPro();
+    const pro = loggedIn() && isPro(), L = lic(), locked = enforced() && !canWork();
+    const tag = pro ? "PRO" : locked ? "뷰어" : L && L.plan === "trial" && enforced() ? "체험" : "";
     b.classList.toggle("pro", pro);
     let t = b.querySelector(".acc-badge");
-    if (pro && !t) { t = el("i", { class: "acc-badge" }, "PRO"); b.append(t); }
-    if (!pro && t) t.remove();
+    if (t) t.remove();
+    if (tag) b.append(el("i", { class: "acc-badge" + (locked ? " off" : tag === "체험" ? " trial" : "") }, tag));
     const mi = $("#miAcc"); if (mi) { const s = mi.querySelector("small"); if (s) s.textContent = loggedIn() ? `${(status && status.email) || sess.user.email} · ${planTxt()}` : "구글 로그인 · 쿠폰 · 등급"; }
     const ma = $("#miAdmin"); if (ma) ma.classList.toggle("hidden", !isAdmin());
   }
@@ -201,28 +246,20 @@ const ACC = (() => {
   function startScreen(force) {
     const fresh = Date.now() - lastActive() <= AWAY_MS;
     const co = window.CO && CO.me && CO.me();
-    if (!force && fresh && (loggedIn() || co || (localStorage.getItem("offlineStart") === "1" && inspector()))) { touch(); paintBadge(); return true; }
+    if (!force && fresh && loggedIn()) { touch(); applyLock(); return true; }
     const box = $("#login"); box.innerHTML = ""; box.classList.remove("hidden");
     const card = el("div", { class: "lg-card" });
     card.append(el("div", { class: "lg-head" }, el("img", { src: "img/logo.png", alt: "" }), el("div", {}, el("b", {}, "StrCAD 현장조사"), el("small", {}, "검토자 로그인"))));
     if (loggedIn()) {
       const nm = (status && status.name) || sess.user.name || sess.user.email;
-      card.append(el("button", { class: "bigbtn navy acc-cont", onclick: () => { hide(); background(); } }, el("b", {}, `${nm} 님으로 계속`), el("small", {}, `${sess.user.email} · ${planTxt()}`)),
-        el("button", { class: "bigbtn ghost", onclick: async () => { await signOut(false); if (await signIn()) hide(); else startScreen(true); } }, "다른 구글 계정으로"));
+      card.append(el("button", { class: "bigbtn navy acc-cont", onclick: () => { hide(); applyLock(); background(); } }, el("b", {}, `${nm} 님으로 계속`), el("small", {}, `${sess.user.email} · ${planTxt()}`)),
+        el("button", { class: "bigbtn ghost", onclick: async () => { await signOut(false); if (await signIn()) { hide(); applyLock(); } else startScreen(true); } }, "다른 구글 계정으로"));
     } else {
-      card.append(el("button", { class: "bigbtn acc-google", onclick: async () => { if (await signIn()) hide(); } }, el("span", { class: "g" }, "G"), " Google로 계속하기"),
-        el("p", { class: "small" }, "처음이면 자동으로 가입됩니다 (베이직). 회사 직원은 관리자가 명단에 넣으면 프로가 됩니다."));
+      card.append(el("button", { class: "bigbtn acc-google", onclick: async () => { if (await signIn()) { hide(); applyLock(); } } }, el("span", { class: "g" }, "G"), " Google로 계속하기"),
+        el("p", { class: "small" }, `처음이면 자동으로 가입되고 ${pub.trial_days || 14}일 동안 무료로 씁니다 (베이직). 쿠폰을 등록하거나, 회사 직원은 관리자가 명단에 넣으면 프로가 됩니다.`));
     }
-    const nm = el("input", { type: "text", class: "sk-input", placeholder: "검토자 이름", value: inspector() });
-    const off = () => { const v = nm.value.trim(); if (!v) { toast("검토자 이름을 넣으세요"); nm.focus(); return; }
-      try { localStorage.setItem("inspector", v); localStorage.setItem("offlineStart", "1"); } catch (e) { /* ignore */ }
-      if (window.showInspector) showInspector(); hide(); toast(`${v} — 로그인 없이 시작 (베이직)`, 2600); };
-    nm.addEventListener("keydown", (e) => { if (e.key === "Enter") off(); });
-    card.append(el("div", { class: "lg-or" }, el("span", {}, "또는 로그인 없이")),
-      el("div", { class: "lg-off" }, nm, el("button", { class: "b gray", onclick: off }, "이름만 넣고 시작")),
-      el("details", { class: "acc-legacy" }, el("summary", {}, "PC 협업 서버로 로그인 (예전 방식)"),
-        el("button", { class: "b gray", onclick: () => { if (window.CO && CO.legacyStart) CO.legacyStart(true); } }, "PC 협업 서버 로그인 화면")),
-      el("p", { class: "small" }, el("a", { href: CFG.privacy, target: "_blank" }, "개인정보처리방침")));
+    if (!loggedIn()) card.append(el("p", { class: "small" }, "처음 로그인할 때 한 번은 인터넷이 필요합니다. 그 뒤에는 현장에서 인터넷이 없어도 며칠 동안 그대로 쓸 수 있습니다."));
+    card.append(el("p", { class: "small" }, el("a", { href: CFG.privacy, target: "_blank" }, "개인정보처리방침")));
     box.append(card);
     return true;
   }
@@ -235,7 +272,7 @@ const ACC = (() => {
       b.append(el("h3", {}, "👤 내 정보 · 쿠폰"));
       if (!loggedIn()) {
         b.append(el("p", {}, "구글 계정으로 로그인하면 쿠폰을 등록하거나 회사 프로 이용권을 받을 수 있습니다."),
-          el("table", { class: "acc-plans" }, el("tr", {}, el("th", {}, "베이직"), el("td", {}, "검측점 · 사진 · 스케치 · 하중조사 · 전개도 · 파일 저장/공유 · 촬영 목록")),
+          el("table", { class: "acc-plans" }, el("tr", {}, el("th", {}, "베이직"), el("td", {}, `가입 후 ${pub.trial_days || 14}일 무료 — 검측점 · 사진 · 스케치 · 하중조사 · 전개도 · 파일 저장/공유 · 촬영 목록`)),
             el("tr", {}, el("th", {}, "프로"), el("td", {}, "베이직 + 실시간 협업 · 현장 공유 합치기 · 일람표 인식"))),
           el("button", { class: "bigbtn acc-google", onclick: async () => { closeModal(); if (await signIn()) myInfo(); } }, el("span", { class: "g" }, "G"), " Google로 로그인"),
           el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "닫기")));
@@ -252,16 +289,17 @@ const ACC = (() => {
         try {
           const r = await withBusy("쿠폰 확인 중…", () => rpc("redeem_coupon", { p_code: v }));
           if (r && r.error) { msg.textContent = r.error; msg.className = "acc-msg err"; return; }
-          await refreshLicense(); closeModal(); toast(`쿠폰 등록 — 프로 +${(r && r.added_days) || ""}일 (${planTxt()})`, 3200); myInfo();
+          await refreshLicense(); closeModal();
+          toast(`쿠폰 등록 — 프로 +${(r && r.added_days) || ""}일 (${planTxt()})`, 3200); myInfo();
         } catch (e) { msg.textContent = e.offline ? "쿠폰 등록은 인터넷이 필요합니다" : e.message || String(e); msg.className = "acc-msg err"; }
       };
       cpIn.addEventListener("keydown", (e) => { if (e.key === "Enter") redeem(); });
       const pro = isPro();
       b.append(el("div", { class: "acc-card" + (pro ? " pro" : "") },
-          el("div", { class: "acc-plan" }, pro ? "⭐ 프로" : "베이직", el("small", {}, planTxt())),
+          el("div", { class: "acc-plan" }, pro ? "⭐ 프로" : L && L.plan === "trial" ? "베이직 (무료 체험)" : L ? "뷰어 (입력 잠김)" : "베이직", el("small", {}, planTxt())),
           el("div", { class: "acc-who" }, el("b", {}, st0.name || sess.user.name || ""), el("span", {}, sess.user.email)),
           el("small", {}, L ? `이용권 확인: ${new Date(L.iat * 1000).toLocaleString()} · 오프라인 사용 ~${new Date(L.exp * 1000).toLocaleDateString()}` : "이용권 없음 — 인터넷 연결 후 [다시 확인]"),
-          enforced() ? "" : el("small", { class: "acc-note" }, "지금은 프로 잠금이 꺼져 있어 모든 기능을 쓸 수 있습니다")),
+          enforced() ? "" : el("small", { class: "acc-note" }, "지금은 잠금이 꺼져 있어 기간과 상관없이 모든 기능을 쓸 수 있습니다")),
         el("div", { class: "grp" }, "쿠폰 등록"),
         el("div", { class: "acc-row" }, cpIn, el("button", { class: "b ok", onclick: redeem }, "등록")), msg,
         el("div", { class: "grp" }, "이름 · 소속"),
@@ -285,7 +323,8 @@ const ACC = (() => {
 
   // ------------------------------------------------------------------ 관리자
   const d10 = (s) => (s ? String(s).slice(0, 10) : "");
-  const srcTxt = (u) => (u.plan === "pro" ? { admin: "프로 (관리자)", company: "프로 (회사)", coupon: `프로 (쿠폰 ~${d10(u.pro_until)})` }[u.source] || "프로" : u.revoked ? "베이직 (중지)" : "베이직");
+  const srcTxt = (u) => (u.plan === "pro" ? { admin: "프로 (관리자)", company: "프로 (회사)", coupon: `프로 (쿠폰 ~${d10(u.pro_until)})` }[u.source] || "프로"
+    : u.plan === "trial" ? `무료 체험 ~${d10(u.trial_until)}` : u.revoked ? "이용 중지" : "체험 끝");
   let adminTab = "users";
   function admin(tab) {
     if (tab) adminTab = tab;
@@ -308,7 +347,7 @@ const ACC = (() => {
     body.replaceChildren(qi, el("p", { class: "small" }, `${list.length}명 · 회사 명단 직원은 [회사 명단]에서 관리`),
       el("div", { class: "adm-list" }, ...list.map((u) => el("div", { class: "adm-item" },
         el("div", { class: "adm-main" }, el("b", {}, u.name || "(이름 없음)"), el("span", {}, u.email), el("small", {}, [u.org, u.last_seen ? "최근 " + d10(u.last_seen) : ""].filter(Boolean).join(" · "))),
-        el("span", { class: "adm-badge " + (u.plan === "pro" ? "pro" : u.revoked ? "off" : "") }, srcTxt(u)),
+        el("span", { class: "adm-badge " + (u.plan === "pro" ? "pro" : u.plan === "trial" ? "" : "off") }, srcTxt(u)),
         el("div", { class: "adm-acts" },
           el("button", { class: "b gray", onclick: () => { const v = prompt("프로 기간 더하기 (일)", "30"); if (!v || !(+v > 0)) return;
             const base = u.pro_until && Date.parse(u.pro_until) > Date.now() ? Date.parse(u.pro_until) : Date.now();
@@ -370,12 +409,16 @@ const ACC = (() => {
   }
   async function admConfig(body) {
     const p = await http("/rest/v1/rpc/app_public", { body: {} });
-    const set = async (k, v) => { try { const r = await rpc("admin_config_set", { p_k: k, p_v: String(v) }); pub = { enforce: String(r.enforce), offline_days: String(r.offline_days) }; LS.set("acc_pub", pub); await refreshLicense(); toast("저장"); admConfig(body); } catch (e) { alert(e.message || e); } };
+    const set = async (k, v) => { try { const r = await rpc("admin_config_set", { p_k: k, p_v: String(v) }); pub = { enforce: String(r.enforce), offline_days: String(r.offline_days), trial_days: String(r.trial_days || 14) }; LS.set("acc_pub", pub); await refreshLicense(); toast("저장"); admConfig(body); } catch (e) { alert(e.message || e); } };
     const on = String(p.enforce) === "1";
     body.replaceChildren(
-      el("div", { class: "grp" }, "프로 잠금"),
-      el("p", { class: "small" }, on ? "켜짐 — 프로 기능(실시간 협업 · 현장 공유 합치기 · 일람표 인식)은 프로만 씁니다." : "꺼짐 — 모든 사람이 모든 기능을 씁니다. 회사 명단 · 쿠폰 준비가 끝나면 켜세요."),
-      el("button", { class: "bigbtn " + (on ? "ghost" : "navy"), onclick: () => { if (confirm(on ? "프로 잠금을 끌까요? (모두 모든 기능 사용)" : "프로 잠금을 켤까요?\n회사 명단에 없는 직원은 베이직이 됩니다.")) set("enforce", on ? "0" : "1"); } }, on ? "프로 잠금 끄기" : "프로 잠금 켜기"),
+      el("div", { class: "grp" }, "잠금 (무료 체험 기간 · 프로 기능)"),
+      el("p", { class: "small" }, on ? `켜짐 — 가입 후 ${p.trial_days}일 무료 체험(베이직)이 끝나면 뷰어(보기 · 저장 · 공유만). 프로 기능(실시간 협업 · 현장 공유 합치기 · 일람표 인식)은 프로만.`
+        : "꺼짐 — 기간과 상관없이 모든 사람이 모든 기능을 씁니다. 회사 명단 · 쿠폰 준비가 끝나면 켜세요."),
+      el("button", { class: "bigbtn " + (on ? "ghost" : "navy"), onclick: () => { if (confirm(on ? "잠금을 끌까요? (모두 모든 기능 사용)" : `잠금을 켤까요?\n가입 후 ${p.trial_days}일이 지난 사람 중 회사 명단 · 쿠폰이 없는 사람은 뷰어가 됩니다.`)) set("enforce", on ? "0" : "1"); } }, on ? "잠금 끄기" : "잠금 켜기"),
+      el("div", { class: "grp" }, "무료 체험 일수 (가입한 날부터)"),
+      el("div", { class: "chips" }, ...[7, 14, 30].map((d) => el("button", { class: "chip" + (String(d) === String(p.trial_days) ? " on" : ""), onclick: () => set("trial_days", d) }, `${d}일`)),
+        el("button", { class: "chip", onclick: () => { const v = prompt("무료 체험 일수 (0 = 체험 없음)", p.trial_days); if (v != null && /^\d+$/.test(v.trim())) set("trial_days", v.trim()); } }, "직접")),
       el("div", { class: "grp" }, "오프라인 이용권 일수"),
       el("p", { class: "small" }, "인터넷이 끊겨도 프로가 유지되는 날수. 짧을수록 퇴사 처리가 빨리 반영됩니다."),
       el("div", { class: "chips" }, ...[1, 3, 7, 14].map((d) => el("button", { class: "chip" + (String(d) === String(p.offline_days) ? " on" : ""), onclick: () => set("offline_days", d) }, `${d}일`))),
@@ -403,7 +446,7 @@ const ACC = (() => {
   setInterval(() => { if (document.visibilityState === "visible") background(); }, 6 * 3600 * 1000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && sess.expires_at < nowSec()) background(); });
 
-  return { startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
+  return { canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
     get status() { return status; }, get lic() { return lic(); } };
 })();
 window.ACC = ACC;

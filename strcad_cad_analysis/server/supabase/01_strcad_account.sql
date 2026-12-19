@@ -1,15 +1,16 @@
 -- =====================================================================
 -- StrCAD 계정 · 등급(베이직/프로) · 회사 명단 · 쿠폰  (v2.82)
 -- Supabase › SQL Editor › New query 에 전체를 붙여넣고 Run.
--- 여러 번 실행해도 안전합니다 (이미 있으면 건너뜀 / 함수는 새로 덮어씀).
+-- 여러 번 실행해도 안전합니다 (이미 있으면 건너뜀 / 함수는 새로 덮어씀 / 관리자 이메일은 처음 한 번만 들어감).
+-- v2.83: 가입 후 무료 체험(trial_days, 기본 14일) → 끝나면 체험 종료(쿠폰 · 회사 명단 · 관리자가 준 프로만 사용)
 -- =====================================================================
 
 -- ▼▼▼ 관리자 이메일: 아래 'admin@example.com' 을 진의 구글 이메일로 바꾸세요 ▼▼▼
 create table if not exists public.app_config (k text primary key, v text);
-insert into public.app_config (k, v) values ('admin_email', 'admin@example.com') on conflict (k) do update set v = excluded.v;
+insert into public.app_config (k, v) values ('admin_email', 'admin@example.com') on conflict (k) do nothing;
 -- ▲▲▲ 여기까지만 바꾸면 됩니다 ▲▲▲
 
-insert into public.app_config (k, v) values ('enforce', '0'), ('offline_days', '3') on conflict (k) do nothing;
+insert into public.app_config (k, v) values ('enforce', '0'), ('offline_days', '3'), ('trial_days', '14') on conflict (k) do nothing;
 
 -- ---------------------------------------------------------------- 표
 create table if not exists public.profiles (
@@ -90,22 +91,27 @@ declare
   p public.profiles;
   adm boolean;
   company boolean;
-  plan text := 'basic';
-  src text := 'none';
+  plan text := 'expired';
+  src text := 'trial_end';
+  tdays int := coalesce(nullif(public._cfg('trial_days'), '')::int, 14);
+  trial_until timestamptz;
 begin
   select * into p from public.profiles where id = p_id;
   if not found then return null; end if;
+  trial_until := p.created_at + make_interval(days => tdays);
   adm := p.role = 'admin' or lower(coalesce(p.email, '')) = lower(coalesce(public._cfg('admin_email'), '-'));
   company := exists (select 1 from public.roster r where lower(r.email) = lower(coalesce(p.email, '')) and r.active);
+  -- 등급: pro(관리자 · 회사 명단 · 쿠폰) / trial(가입 후 무료 체험 = 베이직) / expired(체험 끝 · 이용 중지)
   if adm then plan := 'pro'; src := 'admin';
-  elsif p.revoked then plan := 'basic'; src := 'revoked';
+  elsif p.revoked then plan := 'expired'; src := 'revoked';
   elsif company then plan := 'pro'; src := 'company';
   elsif p.pro_until is not null and p.pro_until > now() then plan := 'pro'; src := 'coupon';
+  elsif trial_until > now() then plan := 'trial'; src := 'trial';
   end if;
   return jsonb_build_object(
     'id', p.id, 'email', p.email, 'name', p.name, 'org', p.org, 'role', p.role,
     'is_admin', adm, 'company', company, 'plan', plan, 'source', src,
-    'pro_until', p.pro_until, 'revoked', p.revoked,
+    'pro_until', p.pro_until, 'revoked', p.revoked, 'trial_until', trial_until,
     'created_at', p.created_at, 'last_seen', p.last_seen);
 end $$;
 
@@ -113,7 +119,7 @@ end $$;
 -- 로그인 없이: 프로 잠금 여부 · 오프라인 일수
 create or replace function public.app_public() returns jsonb
 language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'))
+  select jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'), 'trial_days', coalesce(public._cfg('trial_days'), '14'))
 $$;
 
 -- 로그인 후: 내 정보 만들기/고치기 + 상태
@@ -135,7 +141,7 @@ begin
     org = coalesce(og, public.profiles.org),
     last_seen = now();
   st := public._status_of(uid);
-  return st || jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'));
+  return st || jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'), 'trial_days', coalesce(public._cfg('trial_days'), '14'));
 end $$;
 
 -- 쿠폰 등록 (틀린 코드는 오류 대신 {"error": …} 로 돌려줌 — 틀린 횟수 기록이 남도록)
@@ -279,13 +285,14 @@ begin
   return public.admin_coupons();
 end $$;
 
--- 설정: enforce (프로 잠금 '1'/'0'), offline_days (오프라인 이용권 일수)
+-- 설정: enforce (잠금 '1'/'0' — 체험 종료 잠금 + 프로 기능 잠금), offline_days (오프라인 이용권 일수), trial_days (무료 체험 일수)
 create or replace function public.admin_config_set(p_k text, p_v text) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
   perform public._need_admin();
-  if p_k not in ('enforce', 'offline_days') then raise exception '바꿀 수 없는 설정: %', p_k; end if;
+  if p_k not in ('enforce', 'offline_days', 'trial_days') then raise exception '바꿀 수 없는 설정: %', p_k; end if;
   if p_k = 'offline_days' and (p_v !~ '^\d+$' or p_v::int < 1 or p_v::int > 30) then raise exception '오프라인 일수는 1~30'; end if;
+  if p_k = 'trial_days' and (p_v !~ '^\d+$' or p_v::int > 365) then raise exception '무료 체험 일수는 0~365'; end if;
   insert into public.app_config (k, v) values (p_k, p_v) on conflict (k) do update set v = excluded.v;
   return public.app_public();
 end $$;

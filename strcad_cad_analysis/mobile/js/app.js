@@ -2029,7 +2029,7 @@ function guardEdit() {
 }
 function isMine(r) { return !window.CO || CO.mine(r); }
 function notMineToast(r) { toast(`👁 ${window.CO ? CO.ownerName(r) : ""} 님 기록 — 보기만 가능합니다`); }
-function beginEdit() { if (!S.sel) return false; if (!isMine(S.sel)) { notMineToast(S.sel); return false; } if (!S.edit || S.edit.uid !== S.sel.uid) S.edit = JSON.parse(JSON.stringify(S.sel)); return true; }
+function beginEdit() { if (!S.sel) return false; if (window.ACC && !ACC.canWork()) { ACC.lockedPrompt(); return false; } if (!isMine(S.sel)) { notMineToast(S.sel); return false; } if (!S.edit || S.edit.uid !== S.sel.uid) S.edit = JSON.parse(JSON.stringify(S.sel)); return true; }
 function inspector() { try { return localStorage.getItem("inspector") || ""; } catch (e) { return ""; } }
 function showInspector() { const b = $("#btnInsp"), n = inspector(); b.replaceChildren(ic("user", 17), el("span", { class: "tx" }, n || "검토자")); b.classList.toggle("none", !n); }
 function askInspector() {
@@ -3725,7 +3725,7 @@ async function sendOriginals() {
   toast(`원본 사진 ${ok}장 PC 전송` + (fail ? ` · 실패 ${fail}장 (다음에 다시 보냄)` : ""), 4000);
 }
 $("#btnInsp").onclick = () => (S.db ? showInspectors() : (window.CO && CO.me() ? CO.hub() : askInspector()));
-$("#btnEditMode").onclick = () => setViewOnly(!S.viewOnly);
+$("#btnEditMode").onclick = () => { if (S.viewOnly && window.ACC && !ACC.canWork()) { ACC.lockedPrompt(); return; } setViewOnly(!S.viewOnly); };   // (v2.83) 체험 종료 = 뷰어 고정
 $("#btnPen").onclick = () => setPenOnly(!S.penOnly);
 syncInputBtns();
 $("#btnPcGet").onclick = pcGet; $("#miPcGet").onclick = pcGet; $("#miPcPut").onclick = pcPut;

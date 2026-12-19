@@ -1,4 +1,4 @@
-// StrCAD 이용권 서명 함수 (Supabase Edge Function 이름: license) — v2.82
+// StrCAD 이용권 서명 함수 (Supabase Edge Function 이름: license) — v2.82 · v2.83 무료 체험(trial)
 // 앱 → POST /functions/v1/license  (Authorization: Bearer <로그인 토큰>, apikey: <공개 키>)
 //   body {name?, org?}  →  {status, license}
 // license = base64url(내용 JSON) + "." + base64url(Ed25519 서명) — 앱에 든 공개 키로 확인 (현장 오프라인에서도 등급 유지)
@@ -57,9 +57,10 @@ Deno.serve(async (req: Request) => {
     const days = Math.min(30, Math.max(1, Number(st.offline_days) || 3));
     let exp = now + days * 86400;
     if (st.plan === "pro" && st.source === "coupon" && st.pro_until) exp = Math.min(exp, Math.floor(Date.parse(st.pro_until) / 1000));
+    if (st.plan === "trial" && st.trial_until) exp = Math.min(exp, Math.floor(Date.parse(st.trial_until) / 1000));   // (v2.83) 무료 체험은 끝나는 날까지
     const lic = await sign({
       v: 1, sub: user.id, email: st.email, name: st.name ?? "", plan: st.plan, src: st.source,
-      adm: !!st.is_admin, enf: String(st.enforce ?? "0"), pu: st.pro_until ?? null, iat: now, exp,
+      adm: !!st.is_admin, enf: String(st.enforce ?? "0"), pu: st.pro_until ?? null, tu: st.trial_until ?? null, iat: now, exp,
     });
     return json({ status: st, license: lic });
   } catch (e) {

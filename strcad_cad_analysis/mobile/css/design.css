@@ -531,3 +531,4 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .adm-bulkbox { margin: 6px 0; } .adm-bulkbox .b { margin-top: 6px; }
 .adm-cpform label { display: flex; flex-direction: column; font-size: 12.5px; color: #64748b; flex: 1; min-width: 90px; }
 .adm-made { display: flex; align-items: center; gap: 10px; margin: 8px 0; } .adm-made b { font-size: 22px; font-family: "Roboto Mono", ui-monospace, monospace; letter-spacing: 1px; color: #0f172a; }
+#btnInsp .acc-badge.trial { background: #2563eb; } #btnInsp .acc-badge.off { background: #64748b; }
