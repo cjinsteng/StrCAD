@@ -1,6 +1,6 @@
-// StrCAD 이용권 서명 함수 (Supabase Edge Function 이름: license) — v2.82 · v2.83 무료 체험(trial)
+// StrCAD 이용권 서명 함수 (Supabase Edge Function 이름: license) — v2.82 · v2.83 무료 체험(trial) · v2.84 기기 수 제한
 // 앱 → POST /functions/v1/license  (Authorization: Bearer <로그인 토큰>, apikey: <공개 키>)
-//   body {name?, org?}  →  {status, license}
+//   body {name?, org?, dev, dev_label}  →  {status, license}   (기기 수 초과면 409 {status, device:{code:'device_limit', devices…}})
 // license = base64url(내용 JSON) + "." + base64url(Ed25519 서명) — 앱에 든 공개 키로 확인 (현장 오프라인에서도 등급 유지)
 // 비밀값: LICENSE_PRIVATE_KEY (PKCS8 DER 를 base64 한 한 줄) — Edge Functions › Secrets 에 넣기
 // 외부 패키지 없음 (fetch + WebCrypto)
@@ -53,6 +53,15 @@ Deno.serve(async (req: Request) => {
     const st = await rr.json();
     if (!rr.ok) return json({ error: st?.message ?? "상태 확인 실패" }, 400);
 
+    // (v2.84) 이 기기로 써도 되나 — 기기 수 넘으면 이용권 안 줌
+    const dev = String(body?.dev ?? "").slice(0, 80);
+    const cr = await fetch(`${url}/rest/v1/rpc/claim_device`, {
+      method: "POST", headers: H, body: JSON.stringify({ p_dev: dev, p_label: body?.dev_label ?? null }),
+    });
+    const cl = await cr.json();
+    if (!cr.ok) return json({ error: cl?.message ?? "기기 확인 실패" }, 400);
+    if (!cl.ok) return json({ status: st, device: cl, error: cl.error ?? "기기 수 초과" }, 409);
+
     const now = Math.floor(Date.now() / 1000);
     const days = Math.min(30, Math.max(1, Number(st.offline_days) || 3));
     let exp = now + days * 86400;
@@ -60,7 +69,8 @@ Deno.serve(async (req: Request) => {
     if (st.plan === "trial" && st.trial_until) exp = Math.min(exp, Math.floor(Date.parse(st.trial_until) / 1000));   // (v2.83) 무료 체험은 끝나는 날까지
     const lic = await sign({
       v: 1, sub: user.id, email: st.email, name: st.name ?? "", plan: st.plan, src: st.source,
-      adm: !!st.is_admin, enf: String(st.enforce ?? "0"), pu: st.pro_until ?? null, tu: st.trial_until ?? null, iat: now, exp,
+      adm: !!st.is_admin, enf: String(st.enforce ?? "0"), pu: st.pro_until ?? null, tu: st.trial_until ?? null,
+      dev: dev || null, pf: !!st.profile_ok, iat: now, exp,
     });
     return json({ status: st, license: lic });
   } catch (e) {

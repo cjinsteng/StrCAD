@@ -3,6 +3,7 @@
 -- Supabase › SQL Editor › New query 에 전체를 붙여넣고 Run.
 -- 여러 번 실행해도 안전합니다 (이미 있으면 건너뜀 / 함수는 새로 덮어씀 / 관리자 이메일은 처음 한 번만 들어감).
 -- v2.83: 가입 후 무료 체험(trial_days, 기본 14일) → 끝나면 체험 종료(쿠폰 · 회사 명단 · 관리자가 준 프로만 사용)
+-- v2.84: 가입 정보(성함 · 생년월일 · 회사 · 휴대폰 · 행사 안내 동의), 관리자 메모, 기기 수 제한(베이직 1 · 프로 2) · 기기 바꾸기 횟수
 -- =====================================================================
 
 -- ▼▼▼ 관리자 이메일: 아래 'admin@example.com' 을 진의 구글 이메일로 바꾸세요 ▼▼▼
@@ -10,7 +11,8 @@ create table if not exists public.app_config (k text primary key, v text);
 insert into public.app_config (k, v) values ('admin_email', 'admin@example.com') on conflict (k) do nothing;
 -- ▲▲▲ 여기까지만 바꾸면 됩니다 ▲▲▲
 
-insert into public.app_config (k, v) values ('enforce', '0'), ('offline_days', '3'), ('trial_days', '14') on conflict (k) do nothing;
+insert into public.app_config (k, v) values ('enforce', '0'), ('offline_days', '3'), ('trial_days', '14'),
+  ('dev_basic', '1'), ('dev_pro', '2'), ('dev_swaps', '3') on conflict (k) do nothing;
 
 -- ---------------------------------------------------------------- 표
 create table if not exists public.profiles (
@@ -24,6 +26,31 @@ create table if not exists public.profiles (
   created_at timestamptz not null default now(),
   last_seen timestamptz
 );
+-- (v2.84) 가입 정보 · 관리자 메모 · 기기 수 (이미 만든 표에도 칸만 더함)
+alter table public.profiles
+  add column if not exists birth date,
+  add column if not exists phone text,                 -- 010-1234-5678 (한 번호 = 한 계정)
+  add column if not exists marketing boolean not null default false,   -- 행사 · 이벤트 안내 받기 (선택 동의)
+  add column if not exists marketing_at timestamptz,   -- 동의/철회한 때
+  add column if not exists joined_at timestamptz,      -- 가입 정보를 넣은 때 (없으면 아직 가입 정보 입력 전)
+  add column if not exists memo text,                  -- 관리자 메모 (본인에게는 안 보임)
+  add column if not exists dev_limit int;              -- 관리자가 정한 기기 수 (없으면 등급 기본값)
+create unique index if not exists profiles_phone_uq on public.profiles (phone) where phone is not null;
+
+create table if not exists public.devices (          -- 이 계정으로 쓰는 기기 (탭 · 휴대폰)
+  user_id uuid not null references auth.users (id) on delete cascade,
+  dev_id text not null,                                -- 기기 번호(앱이 만든 값을 한 번 더 감춘 것)
+  label text,                                          -- 예: samsung SM-X710
+  first_at timestamptz not null default now(),
+  last_at timestamptz not null default now(),
+  primary key (user_id, dev_id)
+);
+create table if not exists public.device_swaps (     -- 다른 기기를 빼고 바꾼 기록 (30일 횟수 제한)
+  user_id uuid not null references auth.users (id) on delete cascade,
+  at timestamptz not null default now(),
+  old_label text
+);
+
 create table if not exists public.roster (       -- 회사 명단: 여기 있는(active) 구글 이메일 = 프로(회사)
   email text primary key,
   name text,
@@ -57,6 +84,8 @@ alter table public.roster enable row level security;
 alter table public.coupons enable row level security;
 alter table public.coupon_uses enable row level security;
 alter table public.redeem_fails enable row level security;
+alter table public.devices enable row level security;
+alter table public.device_swaps enable row level security;
 revoke all on public.app_config, public.profiles, public.roster, public.coupons, public.coupon_uses, public.redeem_fails from anon, authenticated;
 
 -- ---------------------------------------------------------------- 도우미
@@ -95,6 +124,7 @@ declare
   src text := 'trial_end';
   tdays int := coalesce(nullif(public._cfg('trial_days'), '')::int, 14);
   trial_until timestamptz;
+  dlim int;
 begin
   select * into p from public.profiles where id = p_id;
   if not found then return null; end if;
@@ -108,18 +138,25 @@ begin
   elsif p.pro_until is not null and p.pro_until > now() then plan := 'pro'; src := 'coupon';
   elsif trial_until > now() then plan := 'trial'; src := 'trial';
   end if;
+  -- (v2.84) 기기 수: 관리자 = 제한 없음(99), 관리자가 정한 값, 아니면 프로 dev_pro · 그 밖(체험 포함) dev_basic
+  dlim := case when adm then 99 else coalesce(p.dev_limit, case when plan = 'pro'
+            then coalesce(nullif(public._cfg('dev_pro'), '')::int, 2) else coalesce(nullif(public._cfg('dev_basic'), '')::int, 1) end) end;
   return jsonb_build_object(
     'id', p.id, 'email', p.email, 'name', p.name, 'org', p.org, 'role', p.role,
     'is_admin', adm, 'company', company, 'plan', plan, 'source', src,
     'pro_until', p.pro_until, 'revoked', p.revoked, 'trial_until', trial_until,
-    'created_at', p.created_at, 'last_seen', p.last_seen);
+    'created_at', p.created_at, 'last_seen', p.last_seen,
+    'birth', p.birth, 'phone', p.phone, 'marketing', p.marketing, 'marketing_at', p.marketing_at, 'joined_at', p.joined_at,
+    'profile_ok', p.joined_at is not null, 'dev_limit', dlim, 'dev_limit_set', p.dev_limit,
+    'dev_n', (select count(*) from public.devices d where d.user_id = p.id));
 end $$;
 
 -- ---------------------------------------------------------------- 앱 (누구나)
 -- 로그인 없이: 프로 잠금 여부 · 오프라인 일수
 create or replace function public.app_public() returns jsonb
 language sql stable security definer set search_path = public as $$
-  select jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'), 'trial_days', coalesce(public._cfg('trial_days'), '14'))
+  select jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'), 'trial_days', coalesce(public._cfg('trial_days'), '14'),
+    'dev_basic', coalesce(public._cfg('dev_basic'), '1'), 'dev_pro', coalesce(public._cfg('dev_pro'), '2'), 'dev_swaps', coalesce(public._cfg('dev_swaps'), '3'))
 $$;
 
 -- 로그인 후: 내 정보 만들기/고치기 + 상태
@@ -142,6 +179,122 @@ begin
     last_seen = now();
   st := public._status_of(uid);
   return st || jsonb_build_object('enforce', coalesce(public._cfg('enforce'), '0'), 'offline_days', coalesce(public._cfg('offline_days'), '3'), 'trial_days', coalesce(public._cfg('trial_days'), '14'));
+end $$;
+
+-- (v2.84) 가입 정보 저장: 성함 · 생년월일 · 회사 · 휴대폰 (필수) + 행사 · 이벤트 안내 (선택)
+--   틀리면 {"error": …} 로 돌려줌. 만 14세 미만은 가입 불가, 휴대폰 번호 하나 = 계정 하나.
+create or replace function public.save_profile(p_name text, p_birth date, p_phone text, p_org text, p_marketing boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  nm text := trim(coalesce(p_name, ''));
+  og text := trim(coalesce(p_org, ''));
+  ph text := regexp_replace(coalesce(p_phone, ''), '\D', '', 'g');
+  mk boolean := coalesce(p_marketing, false);
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  if length(nm) < 2 or length(nm) > 30 then return jsonb_build_object('error', '성함을 2~30자로 넣어 주세요'); end if;
+  if p_birth is null or p_birth < date '1900-01-01' or p_birth > current_date then return jsonb_build_object('error', '생년월일을 확인해 주세요'); end if;
+  if p_birth > (current_date - interval '14 years')::date then return jsonb_build_object('error', '만 14세 이상만 가입할 수 있습니다'); end if;
+  if ph !~ '^01[016789][0-9]{7,8}$' then return jsonb_build_object('error', '휴대폰 번호를 확인해 주세요 (예: 010-1234-5678)'); end if;
+  ph := case when length(ph) = 11 then substr(ph, 1, 3) || '-' || substr(ph, 4, 4) || '-' || substr(ph, 8, 4)
+             else substr(ph, 1, 3) || '-' || substr(ph, 4, 3) || '-' || substr(ph, 7, 4) end;
+  if length(og) < 1 or length(og) > 60 then return jsonb_build_object('error', '회사 이름을 넣어 주세요 (개인이면 개인)'); end if;
+  if exists (select 1 from public.profiles where phone = ph and id <> uid) then
+    return jsonb_build_object('error', '이미 다른 계정에 등록된 휴대폰 번호입니다. 관리자에게 문의해 주세요');
+  end if;
+  perform public.my_status();
+  update public.profiles set
+    name = nm, birth = p_birth, phone = ph, org = og,
+    marketing_at = case when marketing is distinct from mk then now() else marketing_at end,
+    marketing = mk,
+    joined_at = coalesce(joined_at, now())
+  where id = uid;
+  return public.my_status();
+end $$;
+
+-- (v2.84) 기기: 30일 안에 남은 '기기 바꾸기' 횟수
+create or replace function public._swaps_left(p_id uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select case when (public._status_of(p_id) ->> 'is_admin')::boolean then 99
+    else greatest(0, coalesce(nullif(public._cfg('dev_swaps'), '')::int, 3)
+      - (select count(*) from public.device_swaps where user_id = p_id and at > now() - interval '30 days')::int) end
+$$;
+create or replace function public._dev_list(p_id uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('dev_id', dev_id, 'label', label, 'first_at', first_at, 'last_at', last_at) order by last_at desc), '[]'::jsonb)
+  from public.devices where user_id = p_id
+$$;
+
+-- 이 기기로 써도 되나 (license 함수가 부름). 기기 수 안이면 등록 · 최근 사용 시각 갱신.
+--   이미 등록된 기기 = 최근에 쓴 순서로 '기기 수' 안에 들면 OK (등급이 내려가 기기 수가 줄면 오래 안 쓴 기기부터 막힘)
+--   잠금(enforce)이 꺼져 있으면 기록만 하고 막지 않음
+create or replace function public.claim_device(p_dev text, p_label text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid();
+  dv text := left(trim(coalesce(p_dev, '')), 80);
+  enf boolean := coalesce(public._cfg('enforce'), '0') = '1';
+  lim int; n int; ok boolean; st jsonb;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  if dv = '' then
+    if enf then return jsonb_build_object('ok', false, 'code', 'old_app', 'error', '앱을 최신 버전으로 업데이트해 주세요'); end if;
+    return jsonb_build_object('ok', true);
+  end if;
+  st := public._status_of(uid);
+  lim := (st ->> 'dev_limit')::int;
+  -- 체험 끝 · 정지 = 어차피 뷰어 → 기기 수로 막지 않음 (기록만)
+  if st ->> 'plan' not in ('pro', 'trial') then enf := false; end if;
+  if exists (select 1 from public.devices where user_id = uid and dev_id = dv) then
+    ok := dv in (select dev_id from public.devices where user_id = uid order by last_at desc limit lim);
+  else
+    select count(*) into n from public.devices where user_id = uid;
+    ok := n < lim;
+  end if;
+  if ok or not enf then
+    insert into public.devices (user_id, dev_id, label) values (uid, dv, left(p_label, 60))
+    on conflict (user_id, dev_id) do update set last_at = now(), label = coalesce(excluded.label, public.devices.label);
+    return jsonb_build_object('ok', true, 'limit', lim);
+  end if;
+  return jsonb_build_object('ok', false, 'code', 'device_limit', 'limit', lim, 'swaps_left', public._swaps_left(uid), 'devices', public._dev_list(uid),
+    'error', format('이 계정은 기기 %s대까지 쓸 수 있습니다', lim));
+end $$;
+
+-- 다른 기기를 빼고 이 기기로 (30일에 dev_swaps 번까지) — 빠진 기기는 다음에 인터넷에 연결될 때 잠김
+create or replace function public.replace_device(p_old text, p_dev text, p_label text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); ol text;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  if p_old is null or p_old = coalesce(p_dev, '') then return jsonb_build_object('error', '뺄 기기를 고르세요'); end if;
+  select label into ol from public.devices where user_id = uid and dev_id = p_old;
+  if found then
+    if public._swaps_left(uid) <= 0 then
+      return jsonb_build_object('error', format('30일 동안 기기 바꾸기를 %s번 다 했습니다. 관리자에게 문의해 주세요', coalesce(public._cfg('dev_swaps'), '3')));
+    end if;
+    delete from public.devices where user_id = uid and dev_id = p_old;
+    insert into public.device_swaps (user_id, old_label) values (uid, ol);
+  end if;
+  if coalesce(p_dev, '') = '' then return jsonb_build_object('ok', true); end if;
+  return public.claim_device(p_dev, p_label);
+end $$;
+
+-- 로그아웃 = 이 기기 자리 비움 (바꾸기 횟수 안 셈)
+create or replace function public.release_device(p_dev text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다'; end if;
+  delete from public.devices where user_id = auth.uid() and dev_id = p_dev;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- 내 기기 목록
+create or replace function public.my_devices() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다'; end if;
+  return jsonb_build_object('devices', public._dev_list(auth.uid()), 'limit', (public._status_of(auth.uid()) ->> 'dev_limit')::int, 'swaps_left', public._swaps_left(auth.uid()));
 end $$;
 
 -- 쿠폰 등록 (틀린 코드는 오류 대신 {"error": …} 로 돌려줌 — 틀린 횟수 기록이 남도록)
@@ -182,6 +335,8 @@ begin
   if uid is null then raise exception '로그인이 필요합니다'; end if;
   delete from public.coupon_uses where user_id = uid;
   delete from public.redeem_fails where user_id = uid;
+  delete from public.devices where user_id = uid;
+  delete from public.device_swaps where user_id = uid;
   delete from public.profiles where id = uid;
   delete from auth.users where id = uid;
   return jsonb_build_object('deleted', true);
@@ -192,22 +347,49 @@ create or replace function public.admin_users(p_q text default null) returns jso
 language plpgsql security definer set search_path = public as $$
 begin
   perform public._need_admin();
-  return coalesce((select jsonb_agg(public._status_of(p.id) order by p.last_seen desc nulls last)
+  return coalesce((select jsonb_agg(public._status_of(p.id) || jsonb_build_object(
+      'memo', p.memo,
+      -- 같은 성함 + 생년월일인데 다른 구글 계정 수 (여러 계정으로 체험 반복 의심)
+      'dup', (select count(*) from public.profiles x where x.id <> p.id and x.birth = p.birth and x.name = p.name))
+    order by p.last_seen desc nulls last)
     from public.profiles p
-    where p_q is null or p_q = '' or p.email ilike '%' || p_q || '%' or p.name ilike '%' || p_q || '%' or p.org ilike '%' || p_q || '%'), '[]'::jsonb);
+    where p_q is null or p_q = '' or p.email ilike '%' || p_q || '%' or p.name ilike '%' || p_q || '%' or p.org ilike '%' || p_q || '%'
+       or replace(coalesce(p.phone, ''), '-', '') like '%' || replace(p_q, '-', '') || '%'), '[]'::jsonb);
 end $$;
 
--- 회원 고치기: 프로 만료일 · 이용권 중지 · 관리자 지정 (null = 그대로)
+-- (v2.84) 회원 기기 목록 · 빼기
+create or replace function public.admin_user_devices(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  return jsonb_build_object('devices', public._dev_list(p_id), 'limit', (public._status_of(p_id) ->> 'dev_limit')::int,
+    'swaps_left', public._swaps_left(p_id),
+    'swaps', coalesce((select jsonb_agg(jsonb_build_object('at', at, 'old_label', old_label) order by at desc) from public.device_swaps where user_id = p_id and at > now() - interval '30 days'), '[]'::jsonb));
+end $$;
+create or replace function public.admin_device_del(p_id uuid, p_dev text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  delete from public.devices where user_id = p_id and dev_id = p_dev;
+  return public.admin_user_devices(p_id);
+end $$;
+
+-- 회원 고치기: 프로 만료일 · 이용 중지 · 관리자 지정 · (v2.84) 메모 · 기기 수 · 바꾸기 횟수 초기화 (null = 그대로)
+drop function if exists public.admin_set_user(uuid, timestamptz, boolean, boolean, text);
 create or replace function public.admin_set_user(p_id uuid, p_pro_until timestamptz default null, p_clear_pro boolean default false,
-  p_revoked boolean default null, p_role text default null) returns jsonb
+  p_revoked boolean default null, p_role text default null, p_memo text default null, p_dev_limit int default null,
+  p_reset_swaps boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
   perform public._need_admin();
   update public.profiles set
     pro_until = case when p_clear_pro then null when p_pro_until is not null then p_pro_until else pro_until end,
     revoked = coalesce(p_revoked, revoked),
-    role = case when p_role in ('user', 'admin') then p_role else role end
+    role = case when p_role in ('user', 'admin') then p_role else role end,
+    memo = case when p_memo is null then memo else nullif(trim(p_memo), '') end,
+    dev_limit = case when p_dev_limit is null then dev_limit when p_dev_limit < 1 then null else least(p_dev_limit, 20) end   -- 0 = 등급 기본값
   where id = p_id;
+  if p_reset_swaps then delete from public.device_swaps where user_id = p_id; end if;
   return public._status_of(p_id);
 end $$;
 
@@ -290,7 +472,9 @@ create or replace function public.admin_config_set(p_k text, p_v text) returns j
 language plpgsql security definer set search_path = public as $$
 begin
   perform public._need_admin();
-  if p_k not in ('enforce', 'offline_days', 'trial_days') then raise exception '바꿀 수 없는 설정: %', p_k; end if;
+  if p_k not in ('enforce', 'offline_days', 'trial_days', 'dev_basic', 'dev_pro', 'dev_swaps') then raise exception '바꿀 수 없는 설정: %', p_k; end if;
+  if p_k in ('dev_basic', 'dev_pro') and (p_v !~ '^\d+$' or p_v::int < 1 or p_v::int > 10) then raise exception '기기 수는 1~10'; end if;
+  if p_k = 'dev_swaps' and (p_v !~ '^\d+$' or p_v::int > 30) then raise exception '바꾸기 횟수는 0~30'; end if;
   if p_k = 'offline_days' and (p_v !~ '^\d+$' or p_v::int < 1 or p_v::int > 30) then raise exception '오프라인 일수는 1~30'; end if;
   if p_k = 'trial_days' and (p_v !~ '^\d+$' or p_v::int > 365) then raise exception '무료 체험 일수는 0~365'; end if;
   insert into public.app_config (k, v) values (p_k, p_v) on conflict (k) do update set v = excluded.v;
@@ -298,13 +482,20 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------- 권한
-revoke all on function public._cfg(text), public._is_admin(), public._need_admin(), public._status_of(uuid) from public, anon, authenticated;
+revoke all on function public._cfg(text), public._is_admin(), public._need_admin(), public._status_of(uuid),
+  public._swaps_left(uuid), public._dev_list(uuid) from public, anon, authenticated;
 revoke execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
-  public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text), public.admin_roster(),
+  public.save_profile(text, date, text, text, boolean), public.claim_device(text, text), public.replace_device(text, text, text),
+  public.release_device(text), public.my_devices(),
+  public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text, text, int, boolean), public.admin_roster(),
   public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
-  public.admin_coupon_set(text, boolean), public.admin_config_set(text, text) from public, anon;
+  public.admin_coupon_set(text, boolean), public.admin_config_set(text, text),
+  public.admin_user_devices(uuid), public.admin_device_del(uuid, text) from public, anon;
 grant execute on function public.app_public() to anon, authenticated;
 grant execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
-  public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text), public.admin_roster(),
+  public.save_profile(text, date, text, text, boolean), public.claim_device(text, text), public.replace_device(text, text, text),
+  public.release_device(text), public.my_devices(),
+  public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text, text, int, boolean), public.admin_roster(),
   public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
-  public.admin_coupon_set(text, boolean), public.admin_config_set(text, text) to authenticated;
+  public.admin_coupon_set(text, boolean), public.admin_config_set(text, text),
+  public.admin_user_devices(uuid), public.admin_device_del(uuid, text) to authenticated;

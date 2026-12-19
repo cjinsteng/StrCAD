@@ -2697,10 +2697,11 @@ function delCurrent() {
 
 // ======================================================================= pickers
 function sheet(build) {
-  const m = $("#modal"), b = $("#modalBody"); b.innerHTML = ""; build(b); m.classList.add("show");
+  const m = $("#modal"), b = $("#modalBody"); b.innerHTML = ""; delete m.dataset.lock; build(b); m.classList.add("show");
   return () => m.classList.remove("show");
 }
-$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") $("#modal").classList.remove("show"); });
+// 바깥을 누르면 닫힘 (dataset.lock = 꼭 입력해야 하는 창 — 예: 가입 정보)
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" && !$("#modal").dataset.lock) $("#modal").classList.remove("show"); });
 function drawingValues(key, m) {
   if (!m) return [];
   if (key === "mkind") return [KIND_KO[m.k]].filter(Boolean);

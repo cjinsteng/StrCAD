@@ -3,6 +3,7 @@
 //  · 등급 = 서버(Supabase, server/supabase/01_strcad_account.sql)가 정하고, 이용권(license)은 서버가 Ed25519 로 서명
 //    → 앱은 공개 키로 확인해 현장 오프라인에서도 며칠(기본 3일) 등급 유지
 //  · 프로 잠금(enforce)은 관리자가 켤 때까지 꺼짐 = 모두 모든 기능 사용 (켜면 프로 기능은 프로만)
+//  · (v2.84) 가입 정보(성함 · 생년월일 · 회사 · 휴대폰 · 행사 안내 동의) 필수 입력, 기기 수 제한(베이직 1대 · 프로 2대, 다른 기기 빼기는 30일 3번)
 //  · (v2.83) 가입 필수 · 가입 후 무료 체험(기본 14일, 베이직) → 끝나면 '체험 종료' = 뷰어(보기 · 저장 · 공유만), 쿠폰 · 회사 명단으로 프로
 "use strict";
 
@@ -38,7 +39,7 @@ const ACC = (() => {
       const r = await hooks.fetch(CFG.url + path, { method, headers: h, body: body == null ? undefined : JSON.stringify(body), signal: ctl.signal });
       const txt = await r.text(); let j = null;
       try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = { message: txt }; }
-      if (!r.ok) { const e = new Error((j && (j.error_description || j.msg || j.message || j.error)) || "HTTP " + r.status); e.status = r.status; throw e; }
+      if (!r.ok) { const e = new Error((j && (j.error_description || j.msg || j.message || j.error)) || "HTTP " + r.status); e.status = r.status; e.data = j; throw e; }
       return j;
     } catch (e) {
       if (e.name === "AbortError" || e instanceof TypeError) { const x = new Error("인터넷에 연결할 수 없습니다"); x.offline = true; throw x; }
@@ -79,8 +80,22 @@ const ACC = (() => {
   function lic() {
     const L = parseLic(licTok); if (!L) return null;
     if (sess && sess.user && L.sub !== sess.user.id) return null;
+    if (L.dev && devC && devC.id && L.dev !== devC.id) return null;          // (v2.84) 다른 기기에서 받은 이용권
     return L;
   }
+  // (v2.84) 이 기기 번호: 안드로이드 = ANDROID_ID 를 SHA-256 (앱을 지웠다 깔아도 같음), 그 밖 = 무작위 (한 번 만들고 저장)
+  let devC = LS.get("acc_dev");             // {id, label}
+  async function myDev() {
+    if (devC && devC.id) return devC;
+    let id = "", label = "";
+    const P = plugin();
+    try { if (P && P.deviceInfo) { const r = await P.deviceInfo(); if (r && r.id) { id = (await sha256hex("strcad-dev:" + r.id)).slice(0, 40); label = r.model || ""; } } } catch (e) { /* 무작위로 */ }
+    if (!id) id = "w" + hex(crypto.getRandomValues(new Uint8Array(16)));
+    if (!label) label = NATIVE ? "Android" : /Android/i.test(navigator.userAgent) ? "Android 브라우저" : /iPhone|iPad/i.test(navigator.userAgent) ? "iOS 브라우저" : "PC 브라우저";
+    devC = { id, label }; LS.set("acc_dev", devC); return devC;
+  }
+  let devBlock = null;                      // 기기 수 초과 정보 (서버가 409 로 알려줌)
+  const needProfile = () => loggedIn() && !!status && status.profile_ok === false;
   function clockOk(L) {                       // 기기 날짜를 되돌리면 이용권 무효
     const n = nowSec(), mx = +(LS.get("acc_maxt") || 0);
     if (L && n < L.iat - 600) return false;
@@ -91,6 +106,8 @@ const ACC = (() => {
   function isPro() { const L = lic(); return !!(L && L.plan === "pro" && L.exp > nowSec() && clockOk(L)); }
   // 입력할 수 있나 (잠금이 켜졌을 때: 프로 · 무료 체험 중만) — 아니면 뷰어(보기 · 저장 · 공유)
   function canWork() {
+    if (needProfile()) return false;          // (v2.84) 가입 정보 입력 전
+    if (devBlock && loggedIn()) return false; // (v2.84) 기기 수 초과 (서버가 잠금 켜짐일 때만 알려줌)
     if (!enforced()) return true;
     const L = lic();
     return !!(L && (L.plan === "pro" || L.plan === "trial") && L.exp > nowSec() && clockOk(L));
@@ -104,18 +121,31 @@ const ACC = (() => {
     if (!loggedIn()) return "로그인 안 함 · 베이직";
     if (!L) return "확인 필요";
     if (L.plan === "trial") return `베이직 · 무료 체험${L.tu ? ` ~${String(L.tu).slice(5, 10).replace("-", "/")} (${daysLeft(L.tu)}일 남음)` : ""}`;
-    if (L.plan !== "pro") return L.src === "revoked" ? "이용 중지" : "무료 체험 끝";
+    if (L.plan !== "pro") return L.src === "revoked" ? "이용 정지" : "무료 체험 끝";
     const src = { admin: "관리자", company: "회사", coupon: "쿠폰" }[L.src] || "";
     const pu = L.src === "coupon" && L.pu ? ` ~${String(L.pu).slice(0, 10)}` : "";
     return `프로${src ? " (" + src + ")" : ""}${pu}`;
   }
 
+  function setPub(o) { pub = { enforce: String(o.enforce || "0"), offline_days: String(o.offline_days || "3"), trial_days: String(o.trial_days || "14") }; LS.set("acc_pub", pub); }
   async function refreshLicense(extra) {
     if (!loggedIn()) return null;
-    const j = await http("/functions/v1/license", { body: extra || {} });
+    const d = await myDev();
+    let j;
+    try { j = await http("/functions/v1/license", { body: Object.assign({}, extra || {}, { dev: d.id, dev_label: d.label }) }); }
+    catch (e) {
+      if (e.status === 409 && e.data && e.data.device) {           // 기기 수 초과 → 이용권 지우고 뷰어 + 기기 고르기
+        devBlock = e.data.device; licTok = null; LS.set("acc_lic", null);
+        if (e.data.status) { status = e.data.status; LS.set("acc_status", status); setPub(status); }
+        lockShown = false; applyLock();
+        e.devLimit = true;
+      }
+      throw e;
+    }
+    devBlock = null;
     if (!parseLic(j.license)) throw new Error("이용권 서명이 맞지 않습니다 (앱을 최신으로 업데이트하세요)");
     licTok = j.license; status = j.status; LS.set("acc_lic", licTok); LS.set("acc_status", status);
-    if (status) { pub = { enforce: String(status.enforce || "0"), offline_days: String(status.offline_days || "3"), trial_days: String(status.trial_days || "14") }; LS.set("acc_pub", pub); }
+    if (status) setPub(status);
     if (status && status.name) { try { localStorage.setItem("inspector", status.name); } catch (e) { /* ignore */ } if (window.showInspector) showInspector(); }
     applyLock();
     return status;
@@ -124,7 +154,7 @@ const ACC = (() => {
     try { const j = await http("/rest/v1/rpc/app_public", { auth: false, body: {} }); if (j) { pub = { enforce: String(j.enforce || "0"), offline_days: String(j.offline_days || "3"), trial_days: String(j.trial_days || "14") }; LS.set("acc_pub", pub); } }
     catch (e) { /* 오프라인 = 마지막 값 */ }
   }
-  async function background() {           // 앱을 열 때 · 6시간마다: 등급 다시 확인 (퇴사 처리 · 쿠폰 반영)
+  async function background() {           // 앱을 열 때 · 1시간마다: 등급 · 기기 다시 확인 (퇴사 처리 · 쿠폰 반영 · 다른 기기에서 빠짐)
     if (loggedIn()) { try { await refreshLicense(); } catch (e) { /* 오프라인 = 저장된 이용권 */ } }
     else await fetchPublic();
     applyLock();
@@ -150,18 +180,23 @@ const ACC = (() => {
       const r = await withBusy("로그인 중…", () => http("/auth/v1/token?grant_type=id_token", { auth: false, body: { provider: "google", id_token: g.idToken, nonce: raw } }));
       saveSession(r);
       if (!sess.user.name && g.name) sess.user.name = g.name;
-      await withBusy("등급 확인 중…", () => refreshLicense({ name: status && status.name ? null : g.name || null }));
+      try { await withBusy("등급 확인 중…", () => refreshLicense({ name: status && status.name ? null : g.name || null })); }
+      catch (e) { if (!e.devLimit) throw e; return true; }          // 기기 수 초과 = 로그인은 됨, 기기 고르기 화면
+      if (needProfile()) return true;                               // 가입 정보 입력 화면은 applyLock 이 띄움
       toast(`${(status && status.name) || g.email} · ${planTxt()}`, 2600);
       return true;
     } catch (e) { alert("로그인 실패: " + (e.message || e)); return false; }
   }
   function clearLogin() {
-    sess = null; licTok = null; status = null;
+    sess = null; licTok = null; status = null; devBlock = null;
     LS.set("acc_sess", null); LS.set("acc_lic", null); LS.set("acc_status", null);
     paintBadge();
   }
   async function signOut(toStart) {
-    if (loggedIn()) http("/auth/v1/logout", { body: {} }).catch(() => {});
+    if (loggedIn()) {                         // (v2.84) 이 기기 자리 비우기 (인터넷 없으면 그냥 로그아웃)
+      try { const d = await myDev(); await Promise.race([rpc("release_device", { p_dev: d.id }), new Promise((r) => setTimeout(r, 3000))]); } catch (e) { /* 오프라인 */ }
+      http("/auth/v1/logout", { body: {} }).catch(() => {});
+    }
     const P = plugin(); if (P && P.signOut) P.signOut().catch(() => {});
     clearLogin();
     try { localStorage.setItem("offlineStart", "0"); } catch (e) { /* ignore */ }
@@ -178,12 +213,14 @@ const ACC = (() => {
   }
   // 체험 종료 · 이용 중지 · 이용권 기간 지남 → 뷰어로, 안내
   function lockedPrompt() {
+    if (needProfile()) { profileForm(true); return; }
+    if (devBlock && loggedIn()) { deviceChooser(); return; }
     const L = lic(), stale = L && (L.plan === "pro" || L.plan === "trial") && L.exp <= nowSec();
     sheet((b0) => {
       const b = el("div", { class: "acc-sheet" }); b0.append(b);
-      b.append(el("h3", {}, stale ? "⏳ 이용권 확인 필요" : L && L.src === "revoked" ? "⛔ 이용 중지" : "⏰ 무료 체험이 끝났습니다"),
+      b.append(el("h3", {}, stale ? "⏳ 이용권 확인 필요" : L && L.src === "revoked" ? "⛔ 이용 정지" : "⏰ 무료 체험이 끝났습니다"),
         el("p", {}, stale ? "저장된 이용권 기간이 지났습니다. 인터넷에 연결한 뒤 [다시 확인]을 누르세요."
-          : L && L.src === "revoked" ? "관리자가 이용을 중지했습니다. 관리자에게 문의하세요."
+          : L && L.src === "revoked" ? "관리자가 이용을 정지했습니다. 관리자에게 문의하세요."
           : "계속 입력하려면 쿠폰을 등록하거나, 회사 직원이면 관리자에게 회사 명단 등록을 요청하세요."),
         el("p", { class: "small" }, "지금은 뷰어입니다 — 조사 파일을 열어 보고, 저장 · 공유 · 내보내기는 할 수 있습니다."),
         el("div", { class: "btns" },
@@ -199,7 +236,8 @@ const ACC = (() => {
     document.body.classList.toggle("acc-locked", !ok);
     if (!ok) {
       if (window.setViewOnly && !S.viewOnly) { setViewOnly(true); forcedView = true; }
-      if (!lockShown) { lockShown = true; setTimeout(lockedPrompt, 400); }
+      const login = $("#login"), onStart = login && !login.classList.contains("hidden");
+      if (!lockShown && !onStart) { lockShown = true; setTimeout(lockedPrompt, 400); }
     } else {
       lockShown = false;
       if (forcedView) { forcedView = false; if (S.viewOnly && window.setViewOnly) setViewOnly(false); }      // 쿠폰 등록 등으로 풀리면 편집으로 되돌림
@@ -225,6 +263,91 @@ const ACC = (() => {
     });
   }
 
+  // ------------------------------------------------------------------ (v2.84) 가입 정보
+  const fmtPhone = (v) => { const d = String(v || "").replace(/\D/g, "").slice(0, 11);
+    return d.length < 4 ? d : d.length < 8 ? d.slice(0, 3) + "-" + d.slice(3) : d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`; };
+  const birthTxt = (iso) => (iso ? String(iso).slice(0, 10).replace(/-/g, ".") : "");
+  function profileForm(required) {
+    $("#menu").classList.remove("show");
+    const st0 = status || {};
+    sheet((b0) => {
+      if (required) $("#modal").dataset.lock = "1";
+      const b = el("div", { class: "acc-sheet acc-prof" }); b0.append(b);
+      const nm = el("input", { type: "text", class: "sk-input", value: st0.name || (sess && sess.user.name) || "", placeholder: "홍길동", autocomplete: "name" });
+      const bd = el("input", { type: "text", class: "sk-input", inputmode: "numeric", maxlength: "10", value: st0.birth ? String(st0.birth).slice(0, 10).replace(/-/g, "") : "", placeholder: "19850315 (8자리)" });
+      const og = el("input", { type: "text", class: "sk-input", value: st0.org || "", placeholder: "회사 이름 (개인이면 개인)", autocomplete: "organization" });
+      const ph = el("input", { type: "tel", class: "sk-input", inputmode: "numeric", value: st0.phone || "", placeholder: "010-1234-5678", autocomplete: "tel" });
+      ph.addEventListener("input", () => { ph.value = fmtPhone(ph.value); });
+      const ag = el("input", { type: "checkbox" }); ag.checked = !!st0.profile_ok;
+      const mk = el("input", { type: "checkbox" }); mk.checked = !!st0.marketing;
+      const msg = el("div", { class: "acc-msg" });
+      const err = (t, f) => { msg.textContent = t; msg.className = "acc-msg err"; if (f) f.focus(); };
+      const save = async () => {
+        const d8 = bd.value.replace(/\D/g, "");
+        if (nm.value.trim().length < 2) return err("성함을 넣어 주세요", nm);
+        if (!/^(19|20)\d{6}$/.test(d8)) return err("생년월일 8자리를 넣어 주세요 (예: 19850315)", bd);
+        const birth = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6)}`;
+        if (isNaN(Date.parse(birth))) return err("생년월일을 확인해 주세요", bd);
+        if (!og.value.trim()) return err("회사 이름을 넣어 주세요 (개인이면 개인)", og);
+        if (!/^01[016789]\d{7,8}$/.test(ph.value.replace(/\D/g, ""))) return err("휴대폰 번호를 확인해 주세요", ph);
+        if (!ag.checked) return err("개인정보 수집 · 이용에 동의해 주세요 (필수)");
+        try {
+          const r = await withBusy("저장 중…", () => rpc("save_profile", { p_name: nm.value.trim(), p_birth: birth, p_phone: ph.value, p_org: og.value.trim(), p_marketing: mk.checked }));
+          if (r && r.error) return err(r.error);
+          const first = !st0.profile_ok;
+          try { await withBusy("등급 확인 중…", () => refreshLicense()); } catch (e) { if (!e.devLimit && !e.offline) throw e; }
+          closeModal(); lockShown = false; applyLock();
+          toast(first ? `가입 완료 · ${planTxt()}` : "가입 정보 저장", 2600);
+        } catch (e) { err(e.offline ? "가입 정보 저장은 인터넷이 필요합니다" : e.message || String(e)); }
+      };
+      const row = (t, inp, note) => el("label", { class: "acc-f" }, el("span", {}, t), inp, note ? el("small", {}, note) : "");
+      b.append(el("h3", {}, required ? "📝 가입 정보 입력" : "📝 가입 정보 수정"),
+        required ? el("p", { class: "small" }, `${(sess && sess.user.email) || ""} — 처음 한 번만 넣으면 됩니다.`) : "",
+        row("성함", nm), row("생년월일", bd, "만 14세 이상"), row("회사", og), row("휴대폰", ph, "번호 하나에 계정 하나"),
+        el("label", { class: "acc-ck" }, ag, el("span", {}, el("b", {}, "[필수] "), "개인정보 수집 · 이용 동의 — 성함 · 생년월일 · 회사 · 휴대폰 · 구글 이메일 · 기기 정보를 회원 관리 · 부정 이용 방지에 씁니다 (탈퇴하면 지움). ",
+          el("a", { href: CFG.privacy, target: "_blank" }, "자세히"))),
+        el("label", { class: "acc-ck" }, mk, el("span", {}, el("b", {}, "[선택] "), "행사 · 이벤트 · 새 기능 안내 받기 (휴대폰 · 이메일). 동의하지 않아도 앱을 쓸 수 있고, 내 정보에서 언제든 끌 수 있습니다.")),
+        msg,
+        el("div", { class: "btns" },
+          required ? el("button", { class: "b gray", onclick: () => { delete $("#modal").dataset.lock; closeModal(); signOut(true); } }, "로그아웃")
+            : el("button", { class: "b gray", onclick: closeModal }, "닫기"),
+          el("span", { class: "sp" }), el("button", { class: "b ok", onclick: save }, required ? "가입 완료" : "저장")));
+      if (required) setTimeout(() => (nm.value ? bd : nm).focus(), 120);
+    });
+  }
+
+  // ------------------------------------------------------------------ (v2.84) 기기 수
+  const dt16 = (s) => (s ? new Date(s).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
+  async function swapTo(oldDev, label) {
+    const d = await myDev();
+    if (!confirm(`'${label || "기기"}' 를 이 계정에서 뺄까요?\n그 기기는 다음에 인터넷에 연결될 때 잠깁니다 (조사 파일은 그대로).\n30일에 정해진 횟수까지만 바꿀 수 있습니다.`)) return false;
+    const r = await withBusy("기기 바꾸는 중…", () => rpc("replace_device", { p_old: oldDev, p_dev: d.id, p_label: d.label }));
+    if (r && r.error) { alert(r.error); return false; }
+    try { await withBusy("등급 확인 중…", () => refreshLicense()); } catch (e) { if (!e.devLimit) alert(e.message || e); return false; }
+    return true;
+  }
+  function deviceChooser() {
+    const info = devBlock || {};
+    sheet((b0) => {
+      $("#modal").dataset.lock = "1";
+      const b = el("div", { class: "acc-sheet" }); b0.append(b);
+      const left = +info.swaps_left || 0;
+      b.append(el("h3", {}, "📱 기기 수 초과"),
+        el("p", {}, `이 계정(${status && status.plan === "pro" ? "프로" : "베이직"})은 기기 ${info.limit || 1}대까지 함께 쓸 수 있습니다. 이 기기에서 쓰려면 다른 기기를 하나 빼세요.`),
+        el("p", { class: "small" }, `빼기는 30일에 남은 ${left}번 · 빠진 기기는 다음에 인터넷에 연결될 때 뷰어로 바뀝니다. 지금은 이 기기도 뷰어입니다.`),
+        el("div", { class: "adm-list" }, ...(info.devices || []).map((d) => el("div", { class: "adm-item" },
+          el("div", { class: "adm-main" }, el("b", {}, d.label || "기기"), el("small", {}, `마지막 사용 ${dt16(d.last_at)} · 처음 ${d10(d.first_at)}`)),
+          el("div", { class: "adm-acts" }, el("button", { class: "b ok", disabled: left <= 0 ? "" : null,
+            onclick: async () => { try { if (await swapTo(d.dev_id, d.label)) { delete $("#modal").dataset.lock; closeModal(); toast(`이 기기로 바꿈 · ${planTxt()}`, 2600); } } catch (e) { alert(e.message || e); } } }, "빼고 이 기기 쓰기"))))),
+        left <= 0 ? el("p", { class: "acc-msg err" }, "30일 바꾸기 횟수를 다 썼습니다. 관리자에게 문의하거나, 다른 기기에서 로그아웃하면 자리가 비워집니다.") : "",
+        el("div", { class: "btns" },
+          el("button", { class: "b gray", onclick: async () => { delete $("#modal").dataset.lock; closeModal(); await signOut(true); } }, "로그아웃"),
+          el("span", { class: "sp" }),
+          el("button", { class: "b gray", onclick: async () => { try { await withBusy("확인 중…", () => refreshLicense()); delete $("#modal").dataset.lock; closeModal(); toast(planTxt()); } catch (e) { if (e.devLimit) deviceChooser(); else alert(e.message || e); } } }, "다시 확인"),
+          el("button", { class: "b gray", onclick: () => { delete $("#modal").dataset.lock; closeModal(); } }, "뷰어로 보기")));
+    });
+  }
+
   // ------------------------------------------------------------------ 헤더 표시
   function paintBadge() {
     const b = $("#btnInsp"); if (!b) return;
@@ -242,7 +365,7 @@ const ACC = (() => {
   const AWAY_MS = 60 * 60 * 1000;
   const lastActive = () => { try { return +(localStorage.getItem("lastActive") || 0); } catch (e) { return 0; } };
   const touch = () => { try { localStorage.setItem("lastActive", String(Date.now())); } catch (e) { /* ignore */ } };
-  const hide = () => { const s0 = $("#login"); if (s0) s0.classList.add("hidden"); touch(); paintBadge(); };
+  const hide = () => { const s0 = $("#login"); if (s0) s0.classList.add("hidden"); touch(); paintBadge(); lockShown = false; };
   function startScreen(force) {
     const fresh = Date.now() - lastActive() <= AWAY_MS;
     const co = window.CO && CO.me && CO.me();
@@ -279,8 +402,16 @@ const ACC = (() => {
         return;
       }
       const L = lic(), st0 = status || {};
-      const nmIn = el("input", { type: "text", class: "sk-input", value: st0.name || sess.user.name || "", placeholder: "이름" });
-      const orgIn = el("input", { type: "text", class: "sk-input", value: st0.org || "", placeholder: "소속 (회사 · 부서)" });
+      const devBox = el("div", { class: "adm-list acc-devs" }, el("small", {}, "불러오는 중…"));
+      (async () => {
+        try {
+          const me = await myDev(), r = await rpc("my_devices");
+          devBox.replaceChildren(el("small", {}, `${r.devices.length}/${r.limit >= 99 ? "제한 없음" : r.limit + "대"} · 30일 남은 바꾸기 ${r.swaps_left >= 99 ? "제한 없음" : r.swaps_left + "번"}`),
+            ...r.devices.map((d) => el("div", { class: "adm-item" + (d.dev_id === me.id ? " me" : "") },
+              el("div", { class: "adm-main" }, el("b", {}, (d.label || "기기") + (d.dev_id === me.id ? " (이 기기)" : "")), el("small", {}, `마지막 사용 ${dt16(d.last_at)}`)),
+              d.dev_id === me.id ? "" : el("div", { class: "adm-acts" }, el("button", { class: "b gray", onclick: async () => { try { if (await swapTo(d.dev_id, d.label)) { closeModal(); myInfo(); toast("기기를 뺐습니다"); } } catch (e) { alert(e.message || e); } } }, "빼기")))));
+        } catch (e) { devBox.replaceChildren(el("small", {}, e.offline ? "기기 목록은 인터넷이 필요합니다" : e.message || String(e))); }
+      })();
       const cpIn = el("input", { type: "text", class: "sk-input acc-cp", placeholder: "STR-XXXX-XXXX", autocapitalize: "characters" });
       const msg = el("div", { class: "acc-msg" });
       const redeem = async () => {
@@ -302,9 +433,14 @@ const ACC = (() => {
           enforced() ? "" : el("small", { class: "acc-note" }, "지금은 잠금이 꺼져 있어 기간과 상관없이 모든 기능을 쓸 수 있습니다")),
         el("div", { class: "grp" }, "쿠폰 등록"),
         el("div", { class: "acc-row" }, cpIn, el("button", { class: "b ok", onclick: redeem }, "등록")), msg,
-        el("div", { class: "grp" }, "이름 · 소속"),
-        el("div", { class: "acc-row" }, nmIn, orgIn, el("button", { class: "b gray", onclick: async () => {
-          try { await withBusy("저장 중…", () => refreshLicense({ name: nmIn.value.trim() || null, org: orgIn.value.trim() || null })); toast("저장"); } catch (e) { alert(e.message || e); } } }, "저장")),
+        el("div", { class: "grp" }, "가입 정보"),
+        el("div", { class: "acc-info" },
+          el("div", {}, el("span", {}, "생년월일"), el("b", {}, birthTxt(st0.birth) || "-")),
+          el("div", {}, el("span", {}, "회사"), el("b", {}, st0.org || "-")),
+          el("div", {}, el("span", {}, "휴대폰"), el("b", {}, st0.phone || "-")),
+          el("div", {}, el("span", {}, "행사 안내"), el("b", {}, st0.marketing ? "받음" : "안 받음")),
+          el("button", { class: "b gray", onclick: () => profileForm(false) }, "수정")),
+        el("div", { class: "grp" }, "내 기기"), devBox,
         el("div", { class: "btns acc-btns" },
           isAdmin() ? el("button", { class: "b edit", onclick: () => { closeModal(); admin(); } }, "🛠 관리자") : "",
           el("button", { class: "b gray", onclick: async () => { try { await withBusy("확인 중…", () => refreshLicense()); closeModal(); myInfo(); toast(planTxt()); } catch (e) { alert(e.message || e); } } }, "다시 확인"),
@@ -324,7 +460,7 @@ const ACC = (() => {
   // ------------------------------------------------------------------ 관리자
   const d10 = (s) => (s ? String(s).slice(0, 10) : "");
   const srcTxt = (u) => (u.plan === "pro" ? { admin: "프로 (관리자)", company: "프로 (회사)", coupon: `프로 (쿠폰 ~${d10(u.pro_until)})` }[u.source] || "프로"
-    : u.plan === "trial" ? `무료 체험 ~${d10(u.trial_until)}` : u.revoked ? "이용 중지" : "체험 끝");
+    : u.plan === "trial" ? `무료 체험 ~${d10(u.trial_until)}` : u.revoked ? "정지" : "체험 끝");
   let adminTab = "users";
   function admin(tab) {
     if (tab) adminTab = tab;
@@ -339,23 +475,60 @@ const ACC = (() => {
       ({ users: admUsers, roster: admRoster, coupons: admCoupons, config: admConfig })[adminTab](body).catch((e) => { body.replaceChildren(el("p", { class: "acc-msg err" }, e.offline ? "관리자 기능은 인터넷이 필요합니다" : e.message || String(e))); });
     });
   }
+  let admFilter = "all";
   async function admUsers(body, q) {
     const list = await rpc("admin_users", { p_q: q || null });
-    const qi = el("input", { type: "search", class: "sk-input", placeholder: "이름 · 이메일 · 소속 찾기", value: q || "" });
+    const qi = el("input", { type: "search", class: "sk-input", placeholder: "성함 · 이메일 · 회사 · 휴대폰 찾기", value: q || "" });
     qi.addEventListener("keydown", (e) => { if (e.key === "Enter") admUsers(body, qi.value.trim()).catch((x) => alert(x.message)); });
-    const set = async (u, args, done) => { try { await rpc("admin_set_user", Object.assign({ p_id: u.id }, args)); toast(done); await admUsers(body, qi.value.trim()); } catch (e) { alert(e.message || e); } };
-    body.replaceChildren(qi, el("p", { class: "small" }, `${list.length}명 · 회사 명단 직원은 [회사 명단]에서 관리`),
-      el("div", { class: "adm-list" }, ...list.map((u) => el("div", { class: "adm-item" },
-        el("div", { class: "adm-main" }, el("b", {}, u.name || "(이름 없음)"), el("span", {}, u.email), el("small", {}, [u.org, u.last_seen ? "최근 " + d10(u.last_seen) : ""].filter(Boolean).join(" · "))),
+    const reload = () => admUsers(body, qi.value.trim()).catch((x) => alert(x.message));
+    const set = async (u, args, done) => { try { await rpc("admin_set_user", Object.assign({ p_id: u.id }, args)); toast(done); await reload(); } catch (e) { alert(e.message || e); } };
+    const F = { all: ["전체", () => true], mk: ["행사 동의", (u) => u.marketing], stop: ["정지", (u) => u.revoked], dup: ["중복 의심", (u) => +u.dup > 0], noprof: ["가입 정보 없음", (u) => !u.profile_ok] };
+    const shown = list.filter(F[admFilter][1]);
+    const devBox = (u) => {
+      const box = el("div", { class: "adm-devs" }, el("small", {}, "불러오는 중…"));
+      const load = async () => {
+        const r = await rpc("admin_user_devices", { p_id: u.id });
+        const lim = u.dev_limit_set;
+        box.replaceChildren(
+          el("small", {}, `기기 ${r.devices.length}/${r.limit >= 99 ? "제한 없음" : r.limit + "대"} · 30일 바꾸기 ${r.swaps.length}번 (남은 ${r.swaps_left >= 99 ? "제한 없음" : r.swaps_left})`),
+          ...r.devices.map((d) => el("div", { class: "adm-dev" }, el("span", {}, `${d.label || "기기"} · 마지막 ${dt16(d.last_at)} · 처음 ${d10(d.first_at)}`),
+            el("button", { class: "b gray", onclick: async () => { if (!confirm(`${d.label || "기기"} 를 빼까요? (바꾸기 횟수 안 셈)`)) return; try { await rpc("admin_device_del", { p_id: u.id, p_dev: d.dev_id }); toast("기기 뺌"); load(); } catch (e) { alert(e.message); } } }, "빼기"))),
+          el("div", { class: "chips" }, el("span", { class: "small" }, "기기 수"),
+            ...[[0, "등급 기본"], [1, "1대"], [2, "2대"], [3, "3대"], [5, "5대"]].map(([v, t]) => el("button", { class: "chip" + ((v === 0 && !lim) || v === lim ? " on" : ""), onclick: () => set(u, { p_dev_limit: v }, `기기 수 ${t}`) }, t))),
+          r.swaps.length ? el("button", { class: "b gray", onclick: () => set(u, { p_reset_swaps: true }, "바꾸기 횟수 초기화") }, "바꾸기 횟수 초기화") : "");
+      };
+      return { box, load };
+    };
+    const item = (u) => {
+      const dv = devBox(u);
+      const det = el("details", { class: "adm-more" }, el("summary", {}, `📱 기기 ${u.dev_n || 0}${u.dev_limit >= 99 ? "" : "/" + u.dev_limit} · 메모`),
+        el("div", { class: "adm-memo" }, u.memo ? el("p", {}, "📝 " + u.memo) : "",
+          el("button", { class: "b gray", onclick: () => { const v = prompt("관리자 메모 (본인에게는 안 보임, 비우면 지움)", u.memo || ""); if (v != null) set(u, { p_memo: v }, "메모 저장"); } }, u.memo ? "메모 고치기" : "메모")),
+        dv.box);
+      det.addEventListener("toggle", () => { if (det.open && !det.dataset.ld) { det.dataset.ld = "1"; dv.load().catch((e) => dv.box.replaceChildren(el("small", {}, e.message))); } });
+      return el("div", { class: "adm-item adm-user" + (u.revoked ? " off" : "") },
+        el("div", { class: "adm-main" },
+          el("b", {}, u.name || "(이름 없음)", u.birth ? el("small", {}, " " + birthTxt(u.birth)) : ""),
+          el("span", {}, [u.org, u.phone].filter(Boolean).join(" · ") || "가입 정보 입력 전"),
+          el("span", {}, u.email),
+          el("small", {}, [u.joined_at ? "가입 " + d10(u.joined_at) : "로그인 " + d10(u.created_at), u.last_seen ? "최근 " + d10(u.last_seen) : "", u.marketing ? "행사 안내 동의 " + d10(u.marketing_at) : ""].filter(Boolean).join(" · ")),
+          +u.dup > 0 ? el("small", { class: "acc-warn" }, `⚠ 같은 성함 · 생년월일의 다른 계정 ${u.dup}개`) : "",
+          u.memo ? el("small", { class: "adm-memo1" }, "📝 " + u.memo) : ""),
         el("span", { class: "adm-badge " + (u.plan === "pro" ? "pro" : u.plan === "trial" ? "" : "off") }, srcTxt(u)),
         el("div", { class: "adm-acts" },
           el("button", { class: "b gray", onclick: () => { const v = prompt("프로 기간 더하기 (일)", "30"); if (!v || !(+v > 0)) return;
             const base = u.pro_until && Date.parse(u.pro_until) > Date.now() ? Date.parse(u.pro_until) : Date.now();
             set(u, { p_pro_until: new Date(base + +v * 864e5).toISOString(), p_revoked: false }, `+${v}일`); } }, "+기간"),
-          u.revoked ? el("button", { class: "b gray", onclick: () => set(u, { p_revoked: false }, "이용권 다시 켬") }, "중지 해제")
-            : el("button", { class: "b danger", onclick: () => { if (confirm(`${u.name || u.email} 의 프로 이용권을 중지할까요?\n(회사 명단 직원은 명단에서도 해제하세요)`)) set(u, { p_revoked: true, p_clear_pro: true }, "이용권 중지"); } }, "중지"),
+          u.revoked ? el("button", { class: "b gray", onclick: () => set(u, { p_revoked: false }, "정지 해제") }, "정지 해제")
+            : el("button", { class: "b danger", onclick: () => { const why = prompt(`${u.name || u.email} 을(를) 이용 정지할까요?\n체험 · 쿠폰 · 회사 명단 모두 막히고 뷰어가 됩니다.\n\n정지 이유 (메모에 남음):`, u.memo || "이상 가입"); if (why == null) return; set(u, { p_revoked: true, p_clear_pro: true, p_memo: why }, "이용 정지"); } }, "정지"),
           u.role === "admin" ? el("button", { class: "b gray", onclick: () => { if (confirm("관리자 지정을 해제할까요?")) set(u, { p_role: "user" }, "관리자 해제"); } }, "관리자 해제")
-            : el("button", { class: "b gray", onclick: () => { if (confirm(`${u.name || u.email} 을(를) 관리자로 지정할까요?`)) set(u, { p_role: "admin" }, "관리자 지정"); } }, "관리자로"))))));
+            : el("button", { class: "b gray", onclick: () => { if (confirm(`${u.name || u.email} 을(를) 관리자로 지정할까요?`)) set(u, { p_role: "admin" }, "관리자 지정"); } }, "관리자로")),
+        det);
+    };
+    body.replaceChildren(qi,
+      el("div", { class: "chips" }, ...Object.entries(F).map(([k, [t, f]]) => el("button", { class: "chip" + (admFilter === k ? " on" : ""), onclick: () => { admFilter = k; reload(); } }, `${t} ${list.filter(f).length}`))),
+      el("p", { class: "small" }, `${shown.length}명 · 회사 명단 직원은 [회사 명단]에서 관리`),
+      el("div", { class: "adm-list" }, ...shown.map(item)));
   }
   async function admRoster(body) {
     const list = await rpc("admin_roster");
@@ -419,21 +592,37 @@ const ACC = (() => {
       el("div", { class: "grp" }, "무료 체험 일수 (가입한 날부터)"),
       el("div", { class: "chips" }, ...[7, 14, 30].map((d) => el("button", { class: "chip" + (String(d) === String(p.trial_days) ? " on" : ""), onclick: () => set("trial_days", d) }, `${d}일`)),
         el("button", { class: "chip", onclick: () => { const v = prompt("무료 체험 일수 (0 = 체험 없음)", p.trial_days); if (v != null && /^\d+$/.test(v.trim())) set("trial_days", v.trim()); } }, "직접")),
+      el("div", { class: "grp" }, "기기 수 (한 계정으로 동시에 쓰는 탭 · 휴대폰)"),
+      el("p", { class: "small" }, "잠금이 켜져 있을 때만 막습니다. 넘으면 다른 기기를 빼야 씁니다 (빠진 기기는 다음 접속 때 뷰어). 회원별로 따로 정할 수도 있습니다 (회원 › 기기)."),
+      el("div", { class: "chips" }, el("span", { class: "small" }, "베이직 · 체험"), ...[1, 2, 3].map((d) => el("button", { class: "chip" + (String(d) === String(p.dev_basic) ? " on" : ""), onclick: () => set("dev_basic", d) }, `${d}대`))),
+      el("div", { class: "chips" }, el("span", { class: "small" }, "프로"), ...[1, 2, 3, 5].map((d) => el("button", { class: "chip" + (String(d) === String(p.dev_pro) ? " on" : ""), onclick: () => set("dev_pro", d) }, `${d}대`))),
+      el("div", { class: "chips" }, el("span", { class: "small" }, "30일 기기 바꾸기"), ...[1, 3, 5, 10].map((d) => el("button", { class: "chip" + (String(d) === String(p.dev_swaps) ? " on" : ""), onclick: () => set("dev_swaps", d) }, `${d}번`))),
       el("div", { class: "grp" }, "오프라인 이용권 일수"),
       el("p", { class: "small" }, "인터넷이 끊겨도 프로가 유지되는 날수. 짧을수록 퇴사 처리가 빨리 반영됩니다."),
       el("div", { class: "chips" }, ...[1, 3, 7, 14].map((d) => el("button", { class: "chip" + (String(d) === String(p.offline_days) ? " on" : ""), onclick: () => set("offline_days", d) }, `${d}일`))),
       el("div", { class: "grp" }, "백업"),
-      el("button", { class: "b gray", onclick: exportCsv }, "회원 · 명단 · 쿠폰 내보내기 (CSV)"));
+      el("button", { class: "b gray", onclick: () => exportCsv(false) }, "회원 · 명단 · 쿠폰 내보내기 (CSV)"),
+      el("button", { class: "b gray", onclick: () => exportCsv(true) }, "행사 안내 동의자만 내보내기 (CSV)"),
+      el("p", { class: "small" }, "행사 · 이벤트 문자/메일은 '행사 안내 동의'한 회원에게만 보내세요 (광고성 정보는 수신 동의 필요)."));
   }
-  async function exportCsv() {
+  async function exportCsv(mkOnly) {
     try {
       const [u, r, c] = await withBusy("내보내는 중…", () => Promise.all([rpc("admin_users"), rpc("admin_roster"), rpc("admin_coupons")]));
       const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-      const lines = ["[회원]", "이메일,이름,소속,등급,출처,프로만료,중지,관리자,가입,최근"]
-        .concat(u.map((x) => [x.email, x.name, x.org, x.plan, x.source, x.pro_until, x.revoked, x.is_admin, x.created_at, x.last_seen].map(q).join(",")))
+      const d = new Date(), ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+      if (mkOnly) {
+        const m = u.filter((x) => x.marketing && !x.revoked);
+        const lines = ["성함,회사,휴대폰,이메일,동의일"].concat(m.map((x) => [x.name, x.org, x.phone, x.email, d10(x.marketing_at)].map(q).join(",")));
+        const bytes = utf8("\ufeff" + lines.join("\r\n")), fn = `StrCAD_행사안내동의_${ymd}.csv`;
+        if (NATIVE) await nativeShare(bytes, fn, "행사 안내 동의자 CSV");
+        else { const a = el("a", { href: URL.createObjectURL(new Blob([bytes], { type: "text/csv" })), download: fn }); document.body.append(a); a.click(); a.remove(); }
+        toast(`${m.length}명`); return;
+      }
+      const lines = ["[회원]", "이메일,성함,생년월일,회사,휴대폰,행사안내동의,동의일,등급,출처,프로만료,정지,관리자,기기수,메모,첫로그인,가입정보입력,최근"]
+        .concat(u.map((x) => [x.email, x.name, x.birth, x.org, x.phone, x.marketing, x.marketing_at, x.plan, x.source, x.pro_until, x.revoked, x.is_admin, x.dev_n, x.memo, x.created_at, x.joined_at, x.last_seen].map(q).join(",")))
         .concat(["", "[회사 명단]", "이메일,이름,부서,재직,추가,해제"]).concat(r.map((x) => [x.email, x.name, x.dept, x.active, x.added_at, x.removed_at].map(q).join(",")))
         .concat(["", "[쿠폰]", "코드,일수,인원,사용,마감,메모,사용가능,만든날"]).concat(c.map((x) => [x.code, x.days, x.max_uses, x.used, x.expires_at, x.memo, x.active, x.created_at].map(q).join(",")));
-      const bytes = utf8("\ufeff" + lines.join("\r\n")), d = new Date(), fn = `StrCAD_계정백업_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}.csv`;
+      const bytes = utf8("\ufeff" + lines.join("\r\n")), fn = `StrCAD_계정백업_${ymd}.csv`;
       if (NATIVE) await nativeShare(bytes, fn, "계정 백업 CSV");
       else { const a = el("a", { href: URL.createObjectURL(new Blob([bytes], { type: "text/csv" })), download: fn }); document.body.append(a); a.click(); a.remove(); }
     } catch (e) { alert(e.message || e); }
@@ -443,10 +632,10 @@ const ACC = (() => {
   const mi = $("#miAcc"); if (mi) mi.onclick = () => myInfo();
   const ma = $("#miAdmin"); if (ma) ma.onclick = () => admin();
   setTimeout(background, 1500);
-  setInterval(() => { if (document.visibilityState === "visible") background(); }, 6 * 3600 * 1000);
+  setInterval(() => { if (document.visibilityState === "visible") background(); }, 3600 * 1000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && sess.expires_at < nowSec()) background(); });
 
-  return { canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
+  return { profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
     get status() { return status; }, get lic() { return lic(); } };
 })();
 window.ACC = ACC;
