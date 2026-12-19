@@ -12,6 +12,8 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      HAS_KS: ${{ secrets.ANDROID_KEYSTORE_B64 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -32,6 +34,21 @@ jobs:
           chmod +x gradlew
           # Maven Central 이 가끔 429(요청 많음)로 막음 → 잠시 쉬고 두 번 더
           ./gradlew assembleDebug --no-daemon || (sleep 60 && ./gradlew assembleDebug --no-daemon) || (sleep 120 && ./gradlew assembleDebug --no-daemon)
+      # (v2.83) Play 스토어 업로드용 AAB — 저장소 Secrets 에 ANDROID_KEYSTORE_B64 가 있을 때만 만듦
+      - name: Gradle bundleRelease (Play AAB)
+        if: ${{ env.HAS_KS == 'true' }}
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: strcad_cad_analysis/android-app/android
+        run: |
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/upload.jks"
+          ./gradlew bundleRelease --no-daemon || (sleep 60 && ./gradlew bundleRelease --no-daemon)
+          rm -f "$RUNNER_TEMP/upload.jks"
+          cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/StrCAD_survey.aab"
       - name: Rename
         run: cp strcad_cad_analysis/android-app/android/app/build/outputs/apk/debug/app-debug.apk StrCAD_survey.apk
       - uses: actions/upload-artifact@v4
@@ -45,3 +62,11 @@ jobs:
           gh release delete apk-latest -y --cleanup-tag || true
           gh release create apk-latest StrCAD_survey.apk --title "StrCAD 현장조사 APK (최신)" \
             --notes "커밋 ${GITHUB_SHA::7} 에서 빌드된 디버그 APK. 휴대폰에서 받아 설치하세요." --target "$GITHUB_SHA" --latest=false
+      - name: Publish release "aab-latest" (Play 업로드용)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if [ -f StrCAD_survey.aab ]; then
+            gh release delete aab-latest -y --cleanup-tag || true
+            gh release create aab-latest StrCAD_survey.aab --title "StrCAD 현장조사 AAB (Play 업로드용, 최신)" \
+              --notes "커밋 ${GITHUB_SHA::7} · 업로드 키로 서명된 AAB. Play Console › 테스트/프로덕션 › 새 버전 만들기 에 올리세요." --target "$GITHUB_SHA" --latest=false
+          else echo "ANDROID_KEYSTORE_B64 secret 없음 → AAB 건너뜀"; fi
