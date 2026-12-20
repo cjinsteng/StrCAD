@@ -1,5 +1,20 @@
 # 부재검토 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-20 (2차) — 재료 계수 · 골조 종류, 배근 화면 정리, 결과(검토서) · PDF, 부재 추가 방식
+- `calc_beam.js`
+  - `seismicCheck()` · `SEIS` 표 새로: 중간 · 특수 모멘트골조 보의 내진 상세(접합면 정/부 휨강도 비, 최소 휨강도, 후프 · 스터럽 간격, 특수는 주근비 · 보 폭). **PC 에 없는 계산이라 `SEIS` 의 숫자는 KDS 14 20 80 원문과 대조 필요**
+  - `checkSection()`: 단면마다 `sec.maxN`(1단 최대 직접 입력)이면 폭 검토 건너뜀, 결과에 `asTop` · `asBot` · `shear.avs` 추가
+- 새 파일 `report.js`: `REPORT.beamSvg()`(검토서 한 장 그리기) · `svgToJpeg()` · `jpegPdf()`(PDF 파일 쓰기) · `REPORT.beamPdf()`
+- `app.js`
+  - ① 재료 `panelMat()`: 골조 종류 · 휨/전단 강도감소계수 · 균열 계수 칸 추가 (`specFor()` 의 `frame` · `phiF` · `phiV` · `kcr`), 기본값 `DEF`, 예전 저장 자료 채우기 `norm()`
+  - ② 형식 `panelForm()`: 이름을 전단면 · 양단부 · 불연속부(`FORM_NAMES`)로, 설명 글 삭제, 1단 최대 개수 줄 삭제
+  - ③ 배근 `panelBars()`: "leg 수", 그 아래 "1단 최대 개수"(단면마다, `specFor()` 의 `maxN`). `secSvg()` 에 폭 · 춤 치수선(`dims`), `picsHtml()` 글을 `2-D10@200` 꼴로(`stir()`). 그림을 누르면 [다른 단면에 복사] · [완료]만 (`specFor()` 의 `pic`)
+  - 결과: 단계에 "결과" 추가(`STEPS`), `panelReport()`(위에 단면 그림, 휨 · 전단 · 내진 표), [PDF로 저장] `savePdf()`
+  - 부재 추가: `askAdd()`(빈 번호 / 마지막 번호 고르기) · `addBeam()`(지금 부재 복사) · `numbering()`
+- `style.css`: `.rv-rail.wide`, 검토서 `.rv-rpt` · `.rv-rp` · `.rv-info`. 좁은 화면에서는 위 결과 띠만 보이고 누르면 결과 단계로
+- `REQUESTS.md`: `STR.saveFile` 요청 (앱 안에서 PDF 저장)
+- 시험: PC 식 비교 400가지 그대로 일치. 화면 자동 시험(1280×800 · 412×900): 예전 저장 자료 열기, 골조 · 계수 바꾸기, 그림 눌러 복사, 1단 최대, 하중, 결과, PDF 내려받기, 빈 번호 추가 — 콘솔 오류 0
+
 ## 2026-12-20 — RC 보 검토 1차 (모듈 계정)
 - 새 파일 `calc_beam.js`: PC `basic_design/rc/beam_calc.py` 를 옮긴 계산. `BEAM.calc()`(보 전체) · `checkSection()`(단면 하나: 휨 · 균열 · 전단) · `analyze()`(휨 단면 해석) · `layersOf()`(철근 층 위치) · `maxBars()`(1단 최대 개수) · `stressBlock()` · `phiOf()`
 - `app.js` 새로 씀

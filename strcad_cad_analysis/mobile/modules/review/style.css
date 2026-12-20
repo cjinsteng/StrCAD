@@ -110,8 +110,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .rv-li { min-height: 44px; border-right: 1px solid #EEF0F4; } .rv-li b { flex: none; }
   .rv-add { margin: 4px; padding: 0 12px; white-space: nowrap; }
   .rv-res { overflow: visible; gap: 6px; }
-  .rv-res:not(.open) > :not(.rv-ban) { display: none; }
-  .rv-res.open { position: absolute; z-index: 15; left: 8px; right: 8px; top: 60px; bottom: 8px; overflow-y: auto; background: var(--bg, #EEF0F4); }
   .rv-ban { padding: 8px 12px; } .rv-ban b.k { font-size: 20px; } .rv-ban .tg { display: block; }
   .rv-step { min-height: 48px; padding: 4px 6px; text-align: center; align-items: center; } .rv-step .v { display: none; } .rv-step .l { font-size: 14px; }
   .rv-steps { gap: 4px; }
@@ -125,3 +123,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .rv-seg button { font-size: 13px; }
 }
 .m-dev { pointer-events: none; bottom: auto; top: 60px; right: 4px; opacity: .8; z-index: 5; }
+
+/* 2차: 넓은 레일 칸 · 결과(검토서) 화면 */
+.rv-rail.wide { padding: 3px calc(50% - 56px); } .rv-rail.wide button { flex-basis: 112px; font-size: 16px; } .rv-rail.wide button[aria-pressed="true"] { font-size: 18px; }
+div.rv-pic { cursor: default; }
+.rv-rpt { display: flex; flex-direction: column; gap: 8px; }
+.rv-rpt h3 { margin: 8px 0 0; font-size: 16px; font-weight: 800; }
+.rv-info { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; } .rv-info span { color: #5F6B80; } .rv-info b { font-weight: 500; }
+.rv-rp { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+.rv-rp thead th { background: #DCE1EA; font-weight: 800; text-align: right; padding: 6px 8px; }
+.rv-rp tbody th { text-align: left; font-weight: 500; padding: 5px 8px 5px 4px; } .rv-rp tbody th small { color: #5F6B80; font-size: 11px; }
+.rv-rp td { text-align: right; padding: 5px 8px; font-variant-numeric: tabular-nums; }
+.rv-rp td.r { color: #1D3FB8; font-weight: 800; } .rv-rp td.ng { color: #C2362B; font-weight: 800; } .rv-rp td.z { color: #5F6B80; font-weight: 400; }
+.rv-rp tr.gap td { height: 8px; padding: 0; }
+.rv-ban .tg { display: block; font-size: 20px; }
+@media (max-width: 999px) {
+  .rv-res > :not(.rv-ban) { display: none; }
+  .rv-step .l { font-size: 13px; }
+}
+@media (max-width: 719px) { .rv-rp { font-size: 12px; } .rv-rp td, .rv-rp thead th { padding: 5px 4px; } .rv-info { font-size: 13px; } }
+.rv-rp td { white-space: nowrap; }

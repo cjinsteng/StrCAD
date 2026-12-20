@@ -3,6 +3,7 @@
 //   휨: 변형률 적합 복근보 해석 (KDS 14 20 20) · 최소 휨강도 1.2Mcr 또는 4/3Mu · 균열 간격 (4.2.3)
 //   전단: KDS 14 20 22 식 (4.2-3) · 최소 전단철근 · 최대 간격
 //   아직 안 옮긴 것: 비틀림 (Tu) · 측면철근 · 겹침이음 폭
+//   PC 에 없는 것(앱에서 추가): 중간 · 특수 모멘트골조 보의 내진 상세 검토 — seismicCheck() (KDS 14 20 80)
 // 단위: 길이 mm, 힘 kN, 모멘트 kN·m, 강도 MPa
 "use strict";
 const BEAM = (function () {
@@ -93,8 +94,9 @@ const BEAM = (function () {
     const [ds, av1] = BARS[sec.vb], lay = layersOf(sec, b, h, cc), sqf = Math.sqrt(fck);
     const mcr = 0.63 * sqf * (b * h ** 3 / 12) / (h / 2) / 1e6;
     const res = { label, mcr, warn: [], ok: true, flex: {} };
+    res.asTop = (sec.tn1 + sec.tn2) * BARS[sec.tb][1]; res.asBot = (sec.bn1 + sec.bn2) * BARS[sec.bb][1];
     // 한 단 폭 (1단 최대 개수를 직접 정했으면 checkWidth = false 로 건너뜀)
-    if (com.checkWidth !== false) {
+    if (com.checkWidth !== false && !sec.maxN) {
       const avail = b - 2 * (cc + ds);
       for (const [nm, n, bar] of [["상부 1단", sec.tn1, sec.tb], ["하부 1단", sec.bn1, sec.bb], ["상부 2단", sec.tn2, sec.tb], ["하부 2단", sec.bn2, sec.bb]]) {
         const need = layerWidth(n, BARS[bar][0]);
@@ -151,6 +153,7 @@ const BEAM = (function () {
     sh.vsProv = sh.sUse ? av * fys * d / sh.sUse / 1000 : 0;
     sh.phiVn = sh.sUse ? pv * (vc + sh.vsProv) : pvc;
     sh.ratio = sh.phiVn > 0 ? vu / sh.phiVn : 0;
+    sh.avs = sh.sUse ? av / sh.sUse * 1000 : 0;       // 전단철근량 Av/s [mm²/m]
     res.shear = sh;
     res.ok = res.ok && sh.ok && sh.sOk;
     res.ratioM = Math.max(res.flex.neg ? res.flex.neg.ratio : 0, res.flex.pos ? res.flex.pos.ratio : 0);
@@ -158,12 +161,47 @@ const BEAM = (function () {
     return res;
   }
 
-  // inp = {b,h,cc,fck,fy,fys,phiF,phiV,kcr,checkWidth, sections:[{tn1,tn2,tb,bn1,bn2,bb,vb,vl,vs,mn,mp,vu}]}
+  // ── 내진 상세 (KDS 14 20 80) — frame: "omf" 보통 | "imf" 중간 | "smf" 특수 ──
+  // 값을 고치려면 아래 SEIS 표만 고치면 됨.
+  //   face  : 접합면(단부) 정휨강도 ≥ 부휨강도 × face
+  //   any   : 어느 단면이든 정 · 부 휨강도 ≥ 접합면 최대 휨강도 × any
+  //   hoop  : 단부(2h 구간) 후프 최대 간격 = min(d/4, db배수 × 주근 최소 지름, dbh배수 × 후프 지름, 한계 mm)
+  //   mid   : 그 밖 구간 스터럽 최대 간격 = d × mid
+  const SEIS = {
+    imf: { name: "중간모멘트골조", face: 1 / 3, any: 1 / 5, hoop: { db: 8, dbh: 24, lim: 300 }, mid: 0.5 },
+    smf: { name: "특수모멘트골조", face: 1 / 2, any: 1 / 4, hoop: { db: 6, dbh: 0, lim: 150 }, mid: 0.5, rhoMax: 0.025, bMin: (h) => Math.min(0.3 * h, 250) },
+  };
+  function seismicCheck(inp, out) {
+    const R = SEIS[inp.frame]; if (!R) return null;
+    const n = out.length, isEnd = (i) => n === 1 || (n === 2 ? i === 0 : i !== 1);
+    const mnOf = (s, k) => (s.flex[k] ? s.flex[k].mn : 0);
+    const faceMax = Math.max(...out.map((s, i) => (isEnd(i) ? Math.max(mnOf(s, "neg"), mnOf(s, "pos")) : 0)));
+    const rows = [];
+    out.forEach((s, i) => {
+      const sec = inp.sections[i], end = isEnd(i), mnN = mnOf(s, "neg"), mnP = mnOf(s, "pos"), d = s.shear.d, r = { label: s.label, end, items: [] };
+      const add = (name, val, lim, ok) => { r.items.push({ name, val, lim, ok }); if (!ok) { s.ok = false; s.warn.push(`${R.name}: ${name} ${val} (기준 ${lim})`); } };
+      if (end) add("접합면 정/부 휨강도 비", (mnN > 0 ? mnP / mnN : 0).toFixed(2), `${R.face.toFixed(2)} 이상`, mnN <= 0 || mnP >= R.face * mnN - 1e-9);
+      add("최소 휨강도 / 접합면 최대", (faceMax > 0 ? Math.min(mnN, mnP) / faceMax : 0).toFixed(2), `${R.any.toFixed(2)} 이상`, Math.min(mnN, mnP) >= R.any * faceMax - 1e-9);
+      const dbMin = Math.min(BARS[sec.tb][0], BARS[sec.bb][0]), dbh = BARS[sec.vb][0], sUse = s.shear.sUse || sec.vs;
+      const sLim = end ? Math.min(d / 4, R.hoop.db * dbMin, R.hoop.dbh ? R.hoop.dbh * dbh : 1e9, R.hoop.lim) : d * R.mid;
+      add(end ? "후프 간격 (단부 2h 구간)" : "스터럽 간격", `@${sUse}`, `${Math.floor(sLim)} mm 이하`, sUse <= sLim + 1e-9);
+      if (R.rhoMax) {
+        const rho = Math.max(s.asTop, s.asBot) / (inp.b * d);
+        add("주근비 ρ", rho.toFixed(4), `${R.rhoMax} 이하`, rho <= R.rhoMax + 1e-9);
+      }
+      if (R.bMin && i === 0) add("보 폭 b", `${inp.b}`, `${R.bMin(inp.h).toFixed(0)} mm 이상`, inp.b >= R.bMin(inp.h) - 1e-9);
+      rows.push(r);
+    });
+    return { name: R.name, rows };
+  }
+
+  // inp = {b,h,cc,fck,fy,fys,phiF,phiV,kcr,checkWidth,frame, sections:[{tn1,tn2,tb,bn1,bn2,bb,vb,vl,vs,mn,mp,vu}]}
   function calc(inp) {
     const labels = LABELS[inp.sections.length];
     const out = inp.sections.map((s, i) => checkSection(s, labels[i], inp));
-    return { sections: out, ok: out.every((s) => s.ok), maxRatio: Math.max(...out.map((s) => Math.max(s.ratioM, s.ratioV))) };
+    const seis = seismicCheck(inp, out);
+    return { seis, sections: out, ok: out.every((s) => s.ok), maxRatio: Math.max(...out.map((s) => Math.max(s.ratioM, s.ratioV))) };
   }
-  return { BARS, LABELS, stressBlock, analyze, layersOf, maxBars, barSpacing, calc };
+  return { BARS, LABELS, SEIS, stressBlock, analyze, layersOf, maxBars, barSpacing, calc };
 })();
 if (typeof module !== "undefined") module.exports = BEAM;
