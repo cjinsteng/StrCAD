@@ -1,2 +1,127 @@
-/* 부재검토 모듈 전용 모양 (공용: ../_shared/base.css) */
-.m-soon b { color: #15803d; }
+/* 부재검토 모듈 전용 모양 (공용: ../_shared/base.css) — 이름은 모두 rv- 로 시작 */
+html, body { overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--bg, #EEF0F4); color: var(--ink, #1C2433); user-select: none; -webkit-user-select: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+#app { flex: 1; min-height: 0; position: relative; }
+.rv-hide { display: none !important; }
+.rv-ico { min-width: 44px; font-size: 20px; padding: 0; }
+.rv-who { color: #A9B4CC; font-size: 12px; }
+.m-top .m-back { min-height: 44px; }
+
+/* ── 홈 ─────────────────────────── */
+.rv-home { height: 100%; overflow-y: auto; padding: 14px; max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.rv-h2 { font-size: 14px; font-weight: 800; color: var(--muted, #5F6B80); margin: 4px 2px 0; }
+.rv-types { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.rv-type { min-height: 92px; text-align: left; background: #fff; border: 1px solid #DCE1EA; border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.rv-type b { font-size: 18px; } .rv-type span { font-size: 13px; color: #5F6B80; }
+.rv-type.soon { opacity: .62; }
+.rv-tag { align-self: flex-start; font-size: 11px; font-weight: 800; border-radius: 8px; padding: 2px 7px; background: #EAF0FF; color: #1D3FB8; }
+.rv-type.soon .rv-tag { background: #EEF0F4; color: #5F6B80; }
+.rv-mlist { background: #fff; border: 1px solid #DCE1EA; border-radius: 16px; overflow: hidden; }
+.rv-mrow { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 14px; background: #fff; border: 0; border-bottom: 1px solid #EEF0F4; text-align: left; font-size: 16px; }
+.rv-mrow:last-child { border-bottom: 0; } .rv-mrow b { flex: 1; } .rv-mrow span { font-size: 13px; color: #5F6B80; }
+.rv-pill { font-size: 13px; font-weight: 800; border-radius: 9px; padding: 4px 9px; color: #fff; background: #15803D; }
+.rv-pill.ng { background: #C2362B; } .rv-pill.none { background: #5F6B80; }
+.rv-note { font-size: 13px; color: #5F6B80; line-height: 1.6; padding: 0 2px; }
+
+/* ── 작업 화면 ───────────────────── */
+.rv-wk { height: 100%; display: grid; gap: 10px; padding: 10px; grid-template-columns: 150px minmax(0, 1fr) 300px; grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas: "list steps res" "list panel res" "list nav res"; }
+.rv-list { grid-area: list; background: #fff; border: 1px solid #DCE1EA; border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; }
+.rv-list-in { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+.rv-li { min-height: 52px; display: flex; align-items: center; gap: 6px; padding: 0 12px; border: 0; background: #fff; text-align: left; font-size: 15px; flex-shrink: 0; }
+.rv-li b { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rv-li i { font-style: normal; font-size: 13px; font-weight: 800; }
+.rv-li.on { background: #EAF0FF; } .rv-li.on b { font-weight: 800; color: #1D3FB8; }
+.rv-add { margin: 8px; min-height: 44px; border-radius: 12px; border: 0; background: #2F5BEA; color: #fff; font-weight: 800; flex-shrink: 0; }
+.rv-steps { grid-area: steps; display: flex; gap: 8px; }
+.rv-step { flex: 1; min-width: 0; min-height: 64px; border: 1px solid #DCE1EA; border-radius: 14px; background: #fff; padding: 6px 12px; display: flex; flex-direction: column; justify-content: center; gap: 1px; text-align: left; }
+.rv-step .l { font-size: 13px; font-weight: 800; color: #5F6B80; } .rv-step .v { font-size: 15px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-step.on { border: 2px solid #2F5BEA; background: #F7F9FF; } .rv-step.on .l { color: #1D3FB8; }
+.rv-panel { grid-area: panel; background: #fff; border: 1px solid #DCE1EA; border-radius: 16px; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.rv-nav { grid-area: nav; display: flex; gap: 8px; }
+.rv-btn { min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid #C9D0DC; background: #fff; font-weight: 800; font-size: 15px; }
+.rv-btn.pri { background: #2F5BEA; border-color: #2F5BEA; color: #fff; }
+.rv-nav .rv-btn { flex: 1; } .rv-nav .rv-btn.pri { flex: 2; }
+.rv-res { grid-area: res; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+
+/* 그림 줄 */
+.rv-seg { display: flex; background: #F6F7FA; border: 1px solid #DCE1EA; border-radius: 12px; padding: 3px; gap: 3px; }
+.rv-seg button { flex: 1; min-height: 44px; border: 0; border-radius: 9px; background: transparent; font-weight: 800; font-size: 14px; padding: 0 6px; }
+.rv-seg button[aria-selected="true"] { background: #14213D; color: #fff; }
+.rv-pics { display: flex; gap: 8px; }
+.rv-pic { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 8px; border-radius: 14px; border: 1px solid #DCE1EA; background: #fff; text-align: left; }
+.rv-pic.on { border: 2px solid #2F5BEA; background: #F7F9FF; }
+.rv-pic .t { display: flex; flex-direction: column; gap: 3px; font-size: 14px; min-width: 0; } .rv-pic .t b { font-size: 16px; } .rv-pic.on .t b { color: #1D3FB8; }
+.rv-pic svg { flex-shrink: 0; }
+.rv-hint { font-size: 13px; color: #5F6B80; line-height: 1.5; }
+
+/* 표 (칸을 눌러 고치기) */
+.rv-tb { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.rv-tb th { font-size: 14px; font-weight: 800; padding: 0 0 2px; }
+.rv-tb th[scope="row"] { text-align: left; font-weight: 700; padding: 3px 6px 3px 0; line-height: 1.25; }
+.rv-tb th small { display: block; font-size: 11px; font-weight: 500; color: #5F6B80; }
+.rv-tb td { padding: 3px 4px; }
+.rv-cell { width: 100%; min-height: 46px; border-radius: 12px; border: 1px solid #DCE1EA; background: #fff; font-size: 17px; font-weight: 800; padding: 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-cell.dim { font-weight: 500; color: #5F6B80; }
+.rv-cell.sel { border: 2px solid #2F5BEA; background: #EAF0FF; color: #1D3FB8; }
+.rv-cell.over { border-color: #B45309; color: #8A4B00; background: #FFFBEB; }
+
+/* 결과 */
+.rv-ban { border-radius: 14px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; color: #fff; background: #15803D; border: 0; text-align: left; width: 100%; }
+.rv-ban.ng { background: #C2362B; } .rv-ban.none { background: #5F6B80; }
+.rv-ban b.k { font-size: 26px; line-height: 1; } .rv-ban .d { display: flex; flex-direction: column; gap: 1px; flex: 1; } .rv-ban .d b { font-size: 15px; } .rv-ban .d span { font-size: 12px; opacity: .95; }
+.rv-ban .tg { display: none; font-size: 18px; }
+.rv-box { background: #fff; border: 1px solid #DCE1EA; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.rv-box h3 { margin: 0; font-size: 13px; font-weight: 800; color: #5F6B80; }
+.rv-rt { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.rv-rt th { font-size: 12px; font-weight: 500; color: #5F6B80; text-align: right; padding: 0 0 4px; }
+.rv-rt th[scope="row"] { text-align: left; font-size: 14px; font-weight: 700; color: #1C2433; padding: 4px 0; }
+.rv-rt td { text-align: right; font-size: 15px; font-weight: 800; padding: 4px 0; color: #166534; }
+.rv-rt td.w { color: #B45309; } .rv-rt td.ng { color: #C2362B; } .rv-rt td.z { color: #5F6B80; font-weight: 500; } .rv-rt td.cap { color: #1C2433; font-weight: 500; font-size: 14px; }
+.rv-warn { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: #B3261E; }
+.rv-det { font-size: 13px; line-height: 1.7; color: #1C2433; } .rv-det b { color: #1D3FB8; }
+
+/* 입력창 (칸을 누르면 뜸) */
+.rv-back { position: absolute; inset: 0; z-index: 20; }
+.rv-pop { position: absolute; z-index: 21; width: 400px; max-width: calc(100% - 16px); background: #fff; border: 2px solid #2F5BEA; border-radius: 16px; box-shadow: 0 12px 32px rgba(20, 33, 61, .28); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.rv-pop .hd { display: flex; align-items: center; gap: 8px; } .rv-pop .hd b { flex: 1; font-size: 18px; color: #1D3FB8; } .rv-pop .hd span { font-size: 12px; color: #5F6B80; }
+.rv-ed { display: flex; flex-direction: column; gap: 4px; }
+.rv-ed .lb { display: flex; align-items: center; font-size: 13px; font-weight: 800; color: #5F6B80; min-height: 20px; } .rv-ed .lb span { flex: 1; } .rv-ed .lb em { font-style: normal; color: #B45309; }
+.rv-mini { min-height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid #C9D0DC; background: #fff; font-size: 13px; font-weight: 700; }
+.rv-rail { position: relative; display: flex; align-items: center; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; background: #F0F2F6; border: 1px solid #DCE1EA; border-radius: 14px; padding: 3px calc(50% - 32px); overscroll-behavior: contain; touch-action: pan-x; }
+.rv-rail::-webkit-scrollbar { display: none; }
+.rv-rail button { flex: 0 0 64px; height: 52px; border: 0; border-radius: 12px; background: transparent; font-size: 18px; font-weight: 700; scroll-snap-align: center; padding: 0; }
+.rv-rail button[aria-pressed="true"] { background: #14213D; color: #fff; font-size: 23px; font-weight: 800; }
+.rv-rail button.lock { color: #5F6B80; text-decoration: line-through; font-weight: 500; }
+.rv-rail button.lock[aria-pressed="true"] { background: #B45309; color: #fff; text-decoration: none; }
+.rv-num { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; min-height: 52px; border: 2px solid #2F5BEA; border-radius: 12px; padding: 4px 14px; font-size: 28px; font-weight: 800; }
+.rv-num small { font-size: 14px; font-weight: 500; color: #5F6B80; }
+.rv-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.rv-keys button { min-height: 52px; border-radius: 12px; border: 1px solid #C9D0DC; background: #F6F7FA; font-size: 22px; font-weight: 700; }
+.rv-pop .bt { display: flex; gap: 6px; flex-wrap: wrap; } .rv-pop .bt .rv-btn { flex: 1; padding: 0 8px; font-size: 14px; white-space: nowrap; }
+.rv-pop .mn { display: flex; flex-direction: column; gap: 6px; } .rv-pop .mn .rv-btn { text-align: left; }
+.rv-text { width: 100%; min-height: 48px; border: 2px solid #2F5BEA; border-radius: 12px; padding: 0 12px; font: inherit; font-size: 18px; font-weight: 700; user-select: text; -webkit-user-select: text; }
+
+/* ── 좁은 화면 (휴대폰 · 탭 세로) ── */
+@media (max-width: 999px) {
+  .rv-wk { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto; grid-template-areas: "list" "res" "steps" "panel" "nav"; gap: 8px; padding: 8px; }
+  .rv-list { flex-direction: row; border-radius: 12px; align-items: center; }
+  .rv-list-in { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .rv-li { min-height: 44px; border-right: 1px solid #EEF0F4; } .rv-li b { flex: none; }
+  .rv-add { margin: 4px; padding: 0 12px; white-space: nowrap; }
+  .rv-res { overflow: visible; gap: 6px; }
+  .rv-res:not(.open) > :not(.rv-ban) { display: none; }
+  .rv-res.open { position: absolute; z-index: 15; left: 8px; right: 8px; top: 60px; bottom: 8px; overflow-y: auto; background: var(--bg, #EEF0F4); }
+  .rv-ban { padding: 8px 12px; } .rv-ban b.k { font-size: 20px; } .rv-ban .tg { display: block; }
+  .rv-step { min-height: 48px; padding: 4px 6px; text-align: center; align-items: center; } .rv-step .v { display: none; } .rv-step .l { font-size: 14px; }
+  .rv-steps { gap: 4px; }
+}
+@media (max-width: 719px) {
+  .rv-who { display: none; }
+  .rv-pop { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-width: none; border-radius: 18px 18px 0 0; border-width: 2px 0 0; padding-bottom: 16px; }
+  .rv-pic { flex-direction: column; gap: 4px; padding: 6px 4px; } .rv-pic .t { font-size: 12px; align-items: center; text-align: center; } .rv-pic .t b { font-size: 14px; }
+  .rv-cell { font-size: 15px; } .rv-tb th[scope="row"] { font-size: 13px; }
+  .rv-panel { padding: 10px 8px; }
+  .rv-seg button { font-size: 13px; }
+}
+.m-dev { pointer-events: none; bottom: auto; top: 60px; right: 4px; opacity: .8; z-index: 5; }

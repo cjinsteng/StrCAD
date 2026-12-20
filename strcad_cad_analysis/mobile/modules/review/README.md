@@ -2,28 +2,38 @@
 
 규칙: 저장소 맨 위 `CLAUDE.md` 2~5절 (이 폴더만 · 브랜치 `mod/review` · 빌드 도구 없음 · STR API).
 
-## 목표 (처음 안 — 진과 맞춰 가며 고치기)
-현장 · 사무실에서 **부재 하나를 빠르게 검토**: 단면 · 재료 · 배근 · 하중을 넣으면 강도와 N.G/O.K.
-- RC: 보(휨 · 전단), 기둥(P-M 상관 · 전단), 슬래브(1방향/2방향 간이), 벽 — KDS 41 20 00 / KDS 14 20 20 · 22
-- 철골: 보(휨 · 횡좌굴 · 전단), 기둥(압축 · 조합) — KDS 41 30 10, 형강 목록
-- 결과: 소요/설계강도 비, 계산 과정(식 · 조항 번호) 펼쳐 보기, 공유(이미지 · PDF 는 나중)
-- 현장조사 연동: 조사 파일의 검측 부재(치수 · 철근 탐사)를 골라 바로 검토 (`STR.query`)
-- 프로 기능 후보: 여러 부재 한꺼번에, 보고서 내보내기 → `STR.need("부재검토 보고서")`
+## 지금 되는 것 (1차)
+- **RC 보** 검토: ① 재료 → ② 형식 → ③ 배근 → ④ 하중, 결과는 값을 바꿀 때마다 바로 계산
+  - 단면 구성 1 · 2 · 3개 (전단면 같음 / 양단부 같음 / 연속 · 불연속단) — 그림과 표의 열이 같이 바뀜
+  - 입력: 표의 칸을 누르면 입력창 → 좌우로 밀거나 눌러서 고르기 (개수 · 지름 · 간격), 하중은 숫자 패드
+  - 1단 최대 개수: 자동(순간격 25 mm 또는 철근 지름) 또는 직접, 넘으면 "넘는 만큼 2단으로"
+  - 계산: 휨(복근보 변형률 적합) · 최소 휨강도 · 균열 간격 · 전단 — PC `basic_design/rc/beam_calc.py` 와 같은 식
+- 부재 여러 개, 자동 저장(이 기기), 되돌리기, 복사, 삭제
+- 화면: 탭 가로(목록 · 입력 · 결과 3단) / 휴대폰 · 탭 세로(한 줄, 결과는 위 띠를 눌러 펼침)
 
-## 참고 코드 (계산식은 여기서 옮겨 오기 — 단위 mm · kN · MPa)
-- `mobile/js/check.js` (CK) — 지금 현장조사의 간이 N.G 계산 (RC 보 · 기둥, H형강, 철근 면적표)
-- PC: `basic_design/rc/beam_calc.py` · `column_calc.py` · `slab_calc.py`, `basic_design/steel/member_calc.py` · `sections.py`
-
-## 현장조사 데이터 쓰기 (선택)
-`STR.survey()` 로 열린 조사 파일이 있는지 보고, `STR.query("SELECT ...")` 로 읽기:
-- `sheets(id, name, origin, extents, members, grid, ...)` — 도면. `members` = 도면에서 인식한 부재 JSON 배열 (k = 종류 c 기둥 · b 보 …, n = 부재 이름, 치수 b/h/w/d, 길이 L …) · `grid` = 축선
-- `surveys(uid, sheet_id, deleted, rec)` — 검측점. `rec` = JSON (purpose 용도, name 부재명, fields 입력값, x/y 위치 …)
-- `meta(key, value)` — 프로젝트 정보
-정확한 모양은 `mobile/js/app.js` 에서 `members` · `rec.fields` 를 쓰는 곳을 찾아 확인.
+## 아직 안 된 것 (다음 차례)
+- 슬래브 · 기둥 · 벽체 · 기초, 철골 (홈에 "준비 중"으로 보임)
+- 보: 비틀림(Tu) · 측면철근 · 겹침이음 폭, 계산서 PDF, 결과 공유, 현장조사 자료 가져오기(`STR.query`)
+- 프로 전용 기능 구분 (`STR.need`) — 지금은 뷰어 상태(`STR.canWork`)만 막음
 
 ## 파일
 - `index.html` — 화면 뼈대 (맨 위 [← 홈] 유지)
-- `app.js` — 동작
-- `style.css` — 이 모듈 모양 (공용: `../_shared/base.css`)
+- `calc_beam.js` — RC 보 계산 (`BEAM.calc` · `BEAM.maxBars` …). 화면과 무관, 식을 고칠 때는 여기만
+- `app.js` — 화면과 동작 (그리기 `render` · `refresh`, 입력창 `specFor` · `openPop` · `drawPop`)
+- `style.css` — 이 모듈 모양 (이름이 모두 `rv-` 로 시작, 공용: `../_shared/base.css`)
 - `CHANGELOG.md` — 바뀐 기록 (파일 · 함수 이름까지)
 - `REQUESTS.md` — 메인 계정에 부탁할 것
+
+## 고칠 때 자주 찾는 곳
+- 기본값(새 보의 치수 · 철근): `app.js` `newBeam()` · `newSec()`
+- 고를 수 있는 값 목록(강도 · 지름 · 간격 …): `app.js` `specFor()`
+- 강도감소계수 · κcr: `app.js` 맨 위 `PHI_F` · `PHI_V` · `KCR`
+- 결과 표 · 판정 글: `app.js` `resHtml()`
+- 색 · 크기: `style.css`
+
+## 시험
+```bash
+cd strcad_cad_analysis/mobile && python3 -m http.server 8080
+# http://localhost:8080/modules/review/index.html  (개발 모드)
+```
+계산은 PC 식과 같은 입력 400가지로 비교해 값이 모두 같았음 (2026-12-20).
