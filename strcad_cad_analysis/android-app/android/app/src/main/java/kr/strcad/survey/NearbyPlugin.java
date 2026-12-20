@@ -314,9 +314,12 @@ public class NearbyPlugin extends Plugin {
                         String path = saveIncoming(p);
                         if (path != null) {
                             o.put("path", path);
+                            o.put("size", new File(path).length());
                             notifyListeners("file", o);
                             return;
                         }
+                        o.put("status", PayloadTransferUpdate.Status.FAILURE);   // (v2.90) 받았는데 꺼내지 못함 → JS 가 다시 보내 달라고 함
+                        o.put("why", lastSaveErr);
                     }
                 }
                 if (out) outgoing.remove(pid);
@@ -325,29 +328,47 @@ public class NearbyPlugin extends Plugin {
         }
     };
 
+    // (v2.90) 받은 파일 꺼내기 — Google 안내대로 asUri() + ContentResolver 로 처음부터 읽음.
+    //   (예전: asParcelFileDescriptor() 로 읽었는데, Nearby 가 쓰고 난 뒤 읽는 위치가 파일 끝에 있어 빈 파일 → '.strsx 가 아닙니다')
+    private String lastSaveErr = "";
     private String saveIncoming(Payload p) {
         Payload.File f = p.asFile();
-        if (f == null) return null;
+        if (f == null) { lastSaveErr = "no file"; return null; }
         File dir = new File(getContext().getCacheDir(), "live_in");
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
         File outF = new File(dir, p.getId() + ".strsx");
-        ParcelFileDescriptor pfd = f.asParcelFileDescriptor();
-        if (pfd == null) return null;
-        try (InputStream in = new FileInputStream(pfd.getFileDescriptor()); OutputStream os = new FileOutputStream(outF)) {
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        Uri u = null;
+        try { u = f.asUri(); } catch (Throwable ignore) { /* 옛 Play 서비스 */ }
+        long n = 0;
+        InputStream in = null;
+        ParcelFileDescriptor pfd = null;
+        try {
+            if (u != null) in = getContext().getContentResolver().openInputStream(u);
+            if (in == null) {
+                pfd = f.asParcelFileDescriptor();
+                if (pfd == null) { lastSaveErr = "no fd"; return null; }
+                FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
+                try { fis.getChannel().position(0); } catch (Exception ignore) { /* 처음으로 못 돌리면 그대로 */ }
+                in = fis;
+            }
+            try (OutputStream os = new FileOutputStream(outF)) {
+                byte[] buf = new byte[65536];
+                int k;
+                while ((k = in.read(buf)) > 0) { os.write(buf, 0, k); n += k; }
+            }
         } catch (Exception e) {
+            lastSaveErr = String.valueOf(e.getMessage());
             return null;
         } finally {
-            try { pfd.close(); } catch (Exception ignore) { /* ignore */ }
+            try { if (in != null) in.close(); } catch (Exception ignore) { /* ignore */ }
+            try { if (pfd != null) pfd.close(); } catch (Exception ignore) { /* ignore */ }
         }
+        if (n <= 0) { lastSaveErr = "empty (0 bytes)"; return null; }
+        long want = f.getSize();
+        if (want > 0 && n != want) { lastSaveErr = "size " + n + " / " + want; return null; }
         // Nearby 가 다운로드 폴더에 만든 원래 파일은 지움
-        try {
-            Uri u = f.asUri();
-            if (u != null) getContext().getContentResolver().delete(u, null, null);
-        } catch (Throwable ignore) { /* 지우지 못하면 그대로 */ }
+        try { if (u != null) getContext().getContentResolver().delete(u, null, null); } catch (Throwable ignore) { /* 지우지 못하면 그대로 */ }
         return outF.getAbsolutePath();
     }
 
