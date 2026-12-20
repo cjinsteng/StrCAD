@@ -599,3 +599,24 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .acc-box { border: 1px solid #bfdbfe; background: #f8fbff; border-radius: 12px; padding: 4px 12px 10px; margin: 6px 0; }
 .acc-box .acc-f { margin: 4px 0; } .acc-boxnote { display: block; color: #64748b; font-size: 12px; margin-top: 4px; }
 .acc-who span + span { flex-basis: 100%; }
+/* (v2.88) 관리자 회원: 소속별 묶음 · 이름/소속만 목록 · 소속 맞추기 */
+.adm-groups { display: flex; flex-direction: column; gap: 8px; }
+.adm-grp { border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
+.adm-grp > summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; cursor: pointer; list-style: none; min-height: 44px; }
+.adm-grp > summary::-webkit-details-marker, .adm-u > summary::-webkit-details-marker { display: none; }
+.adm-grp > summary::before, .adm-u > summary::before { content: "▸"; color: #94a3b8; } .adm-grp[open] > summary::before, .adm-u[open] > summary::before { content: "▾"; }
+.adm-grp > summary b { font-size: 15px; } .adm-grp-n { color: #64748b; font-size: 13px; }
+.adm-grp > .adm-list { padding: 0 8px 8px; }
+.adm-simbadge { font-style: normal; font-size: 12px; font-weight: 700; color: #b45309; background: #fef3c7; border-radius: 8px; padding: 2px 8px; }
+.adm-sim { margin: 0 12px 8px; padding: 8px 10px; border-radius: 10px; background: #fffbeb; border: 1px solid #fde68a; font-size: 13px; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.adm-u { border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+.adm-u.off { opacity: .75; }
+.adm-u > summary { display: flex; align-items: center; gap: 8px; padding: 8px 10px; min-height: 44px; cursor: pointer; list-style: none; flex-wrap: wrap; }
+.adm-u > summary .sp { flex: 1; } .adm-u-org { color: #475569; font-size: 13px; } .adm-see { color: #2563eb; font-size: 12px; font-weight: 700; }
+.adm-u[open] .adm-see { color: #94a3b8; } .adm-u > .adm-item { border: 0; border-top: 1px dashed #e2e8f0; border-radius: 0 0 10px 10px; margin: 0; }
+.adm-sug { font-style: normal; font-size: 11px; font-weight: 700; border-radius: 8px; padding: 1px 7px; background: #e0e7ff; color: #3730a3; }
+.adm-sug.accepted { background: #dcfce7; color: #166534; } .adm-sug.rejected { background: #fee2e2; color: #991b1b; }
+.adm-morefilter > summary { cursor: pointer; color: #475569; font-size: 13px; margin: 4px 0; }
+.adm-canon .acc-ck { align-items: center; } .adm-canon .acc-ck span { flex: 1; } .adm-canon .chip { flex: none; }
+.acc-sug { border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.acc-sug > div { display: flex; gap: 10px; align-items: baseline; } .acc-sug span { color: #64748b; font-size: 13px; min-width: 64px; } .acc-sug s { color: #94a3b8; } .acc-sug b { font-size: 16px; color: #1e3a8a; }

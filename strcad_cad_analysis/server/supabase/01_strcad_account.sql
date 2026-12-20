@@ -6,6 +6,7 @@
 -- v2.84: 가입 정보(성함 · 생년월일 · 회사 · 휴대폰 · 행사 안내 동의), 관리자 메모, 기기 수 제한(베이직 1 · 프로 2) · 기기 바꾸기 횟수
 -- v2.85: 아이디 · 비밀번호 로그인(가입은 구글로), 성함 · 생년월일 · 휴대폰은 변경 요청 → 관리자 승인/거절
 -- v2.87: 소속 구분(회사 · 개인 · 학생 + 회사/학교 이름) — 바꿀 때도 변경 요청 → 관리자 승인
+-- v2.88: 학생 = 학교 + 학과 따로, 관리자가 비슷한 소속 이름을 하나로 맞추자고 제안 → 사용자가 앱에서 수락/거절
 
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;   -- 비밀번호 확인용 (Supabase 에는 이미 있음)
@@ -59,6 +60,18 @@ alter table public.profiles add column if not exists org_type text;
 alter table public.change_requests add column if not exists new_org_type text, add column if not exists new_org text;
 update public.profiles set org_type = case when org = '개인' then 'personal' else 'company' end
  where org_type is null and joined_at is not null;
+-- (v2.88) 학생 학과 · 소속 이름 맞추기 제안
+alter table public.profiles add column if not exists org_dept text;
+alter table public.change_requests add column if not exists new_org_dept text;
+create table if not exists public.org_suggest (
+  id bigserial primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  org_type text, old_org text, new_org text not null,
+  status text not null default 'pending',               -- pending | accepted | rejected | canceled
+  created_at timestamptz not null default now(), created_by text,
+  decided_at timestamptz
+);
+alter table public.org_suggest enable row level security;
 
 create table if not exists public.devices (          -- 이 계정으로 쓰는 기기 (탭 · 휴대폰)
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -167,7 +180,7 @@ begin
   dlim := case when adm then 99 else coalesce(p.dev_limit, case when plan = 'pro'
             then coalesce(nullif(public._cfg('dev_pro'), '')::int, 2) else coalesce(nullif(public._cfg('dev_basic'), '')::int, 1) end) end;
   return jsonb_build_object(
-    'id', p.id, 'email', p.email, 'name', p.name, 'org', p.org, 'org_type', p.org_type, 'role', p.role,
+    'id', p.id, 'email', p.email, 'name', p.name, 'org', p.org, 'org_type', p.org_type, 'org_dept', p.org_dept, 'role', p.role,
     'is_admin', adm, 'company', company, 'plan', plan, 'source', src,
     'pro_until', p.pro_until, 'revoked', p.revoked, 'trial_until', trial_until,
     'created_at', p.created_at, 'last_seen', p.last_seen,
@@ -176,8 +189,10 @@ begin
     'login_id', p.login_id,
     'has_pw', coalesce((select u.encrypted_password from auth.users u where u.id = p.id), '') <> '',
     'change', (select jsonb_build_object('id', c.id, 'status', c.status, 'new_name', c.new_name, 'new_birth', c.new_birth, 'new_phone', c.new_phone,
-        'new_org_type', c.new_org_type, 'new_org', c.new_org, 'reason', c.reason, 'reject_reason', c.reject_reason, 'created_at', c.created_at, 'decided_at', c.decided_at)
+        'new_org_type', c.new_org_type, 'new_org', c.new_org, 'new_org_dept', c.new_org_dept, 'reason', c.reason, 'reject_reason', c.reject_reason, 'created_at', c.created_at, 'decided_at', c.decided_at)
       from public.change_requests c where c.user_id = p.id and c.status <> 'canceled' order by c.id desc limit 1),
+    'org_suggest', (select jsonb_build_object('id', g.id, 'status', g.status, 'old_org', g.old_org, 'new_org', g.new_org, 'created_at', g.created_at, 'decided_at', g.decided_at)
+      from public.org_suggest g where g.user_id = p.id and g.status <> 'canceled' order by g.id desc limit 1),
     'dev_n', (select count(*) from public.devices d where d.user_id = p.id));
 end $$;
 
@@ -221,6 +236,7 @@ end $$;
 --   틀리면 {"error": …} 로 돌려줌. 만 14세 미만은 가입 불가, 휴대폰 번호 하나 = 계정 하나.
 drop function if exists public.save_profile(text, date, text, text, boolean);
 drop function if exists public.save_profile(text, date, text, text, boolean, text);
+drop function if exists public.save_profile(text, date, text, text, boolean, text, text);
 -- 휴대폰 번호 정리 (010-1234-5678), 틀리면 null
 create or replace function public._norm_phone(p text) returns text
 language plpgsql immutable as $$
@@ -241,15 +257,21 @@ begin
   end if;
   return null;
 end $$;
--- (v2.87) 소속 확인 → 정리된 이름, 틀리면 오류 문구는 er 로
-create or replace function public._norm_org(p_type text, p_org text, out o_org text, out o_err text)
+-- (v2.87) 소속 확인 → 정리된 이름, 틀리면 오류 문구는 o_err 로 / (v2.88) 학생은 학과(o_dept)도 필수
+drop function if exists public._norm_org(text, text);
+create or replace function public._norm_org(p_type text, p_org text, p_dept text, out o_org text, out o_dept text, out o_err text)
 language plpgsql immutable as $$
-declare og text := trim(coalesce(p_org, ''));
+declare og text := trim(coalesce(p_org, '')); dp text := trim(coalesce(p_dept, ''));
 begin
   if p_type not in ('company', 'personal', 'student') then o_err := '소속(회사 · 개인 · 학생)을 골라 주세요'; return; end if;
   if p_type = 'personal' then o_org := '개인'; return; end if;
   if length(og) < 1 then o_err := case when p_type = 'student' then '학교 이름을 넣어 주세요' else '회사 이름을 넣어 주세요' end; return; end if;
   if length(og) > 60 then o_err := '이름이 너무 깁니다 (60자까지)'; return; end if;
+  if p_type = 'student' then
+    if length(dp) < 1 then o_err := '학과를 넣어 주세요'; return; end if;
+    if length(dp) > 60 then o_err := '학과 이름이 너무 깁니다 (60자까지)'; return; end if;
+    o_dept := dp;
+  end if;
   o_org := og;
 end $$;
 -- 아이디 확인 (틀리면 오류 문구)
@@ -264,7 +286,7 @@ end $$;
 -- 처음 가입 정보 저장: 아이디 · 성함 · 생년월일 · 회사 · 휴대폰 (필수) + 행사 · 이벤트 안내 (선택)
 --   틀리면 {"error": …}. 만 14세 미만 불가, 휴대폰 번호 하나 = 계정 하나.
 --   이미 가입 정보가 있으면 성함 · 생년월일 · 휴대폰은 request_change(변경 요청)로만 바뀜
-create or replace function public.save_profile(p_name text, p_birth date, p_phone text, p_org text, p_marketing boolean default false, p_login text default null, p_org_type text default 'company') returns jsonb
+create or replace function public.save_profile(p_name text, p_birth date, p_phone text, p_org text, p_marketing boolean default false, p_login text default null, p_org_type text default 'company', p_org_dept text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
@@ -273,7 +295,7 @@ declare
   ph text := public._norm_phone(p_phone);
   lg text := lower(trim(coalesce(p_login, '')));
   mk boolean := coalesce(p_marketing, false);
-  er text;
+  er text; od text;
   p public.profiles;
 begin
   if uid is null then raise exception '로그인이 필요합니다'; end if;
@@ -287,14 +309,14 @@ begin
   if p_birth is null then return jsonb_build_object('error', '생년월일을 넣어 주세요'); end if;
   er := public._check_person(nm, p_birth); if er is not null then return jsonb_build_object('error', er); end if;
   if ph is null then return jsonb_build_object('error', '휴대폰 번호를 확인해 주세요 (예: 010-1234-5678)'); end if;
-  select o_org, o_err into og, er from public._norm_org(p_org_type, p_org);
+  select o_org, o_dept, o_err into og, od, er from public._norm_org(p_org_type, p_org, p_org_dept);
   if er is not null then return jsonb_build_object('error', er); end if;
   if exists (select 1 from public.profiles where phone = ph and id <> uid) then
     return jsonb_build_object('error', '이미 다른 계정에 등록된 휴대폰 번호입니다. 관리자에게 문의해 주세요');
   end if;
   update public.profiles set
     login_id = coalesce(login_id, lg),
-    name = nm, birth = p_birth, phone = ph, org = og, org_type = p_org_type,
+    name = nm, birth = p_birth, phone = ph, org = og, org_type = p_org_type, org_dept = od,
     marketing_at = case when marketing is distinct from mk then now() else marketing_at end,
     marketing = mk,
     joined_at = now()
@@ -370,24 +392,25 @@ end $$;
 
 -- (v2.85) 성함 · 생년월일 · 휴대폰 · (v2.87) 소속 변경 요청 (관리자가 승인해야 바뀜, 대기 중인 요청은 새 요청으로 바뀜)
 drop function if exists public.request_change(text, date, text, text);
+drop function if exists public.request_change(text, date, text, text, text, text);
 create or replace function public.request_change(p_name text default null, p_birth date default null, p_phone text default null, p_reason text default null,
-  p_org_type text default null, p_org text default null) returns jsonb
+  p_org_type text default null, p_org text default null, p_org_dept text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid(); p public.profiles;
   nm text := nullif(trim(coalesce(p_name, '')), '');
   bd date := p_birth;
   ph text := null; er text;
-  ot text := null; og text := null;
+  ot text := null; og text := null; od text := null;
 begin
   if uid is null then raise exception '로그인이 필요합니다'; end if;
   select * into p from public.profiles where id = uid;
   if not found or p.joined_at is null then return jsonb_build_object('error', '가입 정보를 먼저 넣어 주세요'); end if;
   if p_org_type is not null then
-    select o_org, o_err into og, er from public._norm_org(p_org_type, p_org);
+    select o_org, o_dept, o_err into og, od, er from public._norm_org(p_org_type, p_org, p_org_dept);
     if er is not null then return jsonb_build_object('error', er); end if;
     ot := p_org_type;
-    if ot = coalesce(p.org_type, '') and og = coalesce(p.org, '') then ot := null; og := null; end if;
+    if ot = coalesce(p.org_type, '') and og = coalesce(p.org, '') and coalesce(od, '') = coalesce(p.org_dept, '') then ot := null; og := null; od := null; end if;
   end if;
   if nullif(trim(coalesce(p_phone, '')), '') is not null then
     ph := public._norm_phone(p_phone);
@@ -402,7 +425,7 @@ begin
     return jsonb_build_object('error', '이미 다른 계정에 등록된 휴대폰 번호입니다. 관리자에게 문의해 주세요');
   end if;
   update public.change_requests set status = 'canceled', decided_at = now() where user_id = uid and status = 'pending';
-  insert into public.change_requests (user_id, new_name, new_birth, new_phone, new_org_type, new_org, reason) values (uid, nm, bd, ph, ot, og, left(nullif(trim(coalesce(p_reason, '')), ''), 200));
+  insert into public.change_requests (user_id, new_name, new_birth, new_phone, new_org_type, new_org, new_org_dept, reason) values (uid, nm, bd, ph, ot, og, od, left(nullif(trim(coalesce(p_reason, '')), ''), 200));
   return public.my_status();
 end $$;
 create or replace function public.cancel_change() returns jsonb
@@ -538,6 +561,7 @@ begin
   delete from public.devices where user_id = uid;
   delete from public.device_swaps where user_id = uid;
   delete from public.change_requests where user_id = uid;
+  delete from public.org_suggest where user_id = uid;
   delete from public.profiles where id = uid;
   delete from auth.users where id = uid;
   return jsonb_build_object('deleted', true);
@@ -566,8 +590,8 @@ begin
   return coalesce((select jsonb_agg(x order by (x ->> 'status') <> 'pending', (x ->> 'id')::bigint desc) from (
     select jsonb_build_object('id', c.id, 'user_id', c.user_id, 'status', c.status, 'reason', c.reason, 'reject_reason', c.reject_reason,
       'created_at', c.created_at, 'decided_at', c.decided_at, 'decided_by', c.decided_by,
-      'new_name', c.new_name, 'new_birth', c.new_birth, 'new_phone', c.new_phone, 'new_org_type', c.new_org_type, 'new_org', c.new_org,
-      'name', p.name, 'birth', p.birth, 'phone', p.phone, 'email', p.email, 'login_id', p.login_id, 'org', p.org, 'org_type', p.org_type) as x
+      'new_name', c.new_name, 'new_birth', c.new_birth, 'new_phone', c.new_phone, 'new_org_type', c.new_org_type, 'new_org', c.new_org, 'new_org_dept', c.new_org_dept,
+      'name', p.name, 'birth', p.birth, 'phone', p.phone, 'email', p.email, 'login_id', p.login_id, 'org', p.org, 'org_type', p.org_type, 'org_dept', p.org_dept) as x
     from public.change_requests c left join public.profiles p on p.id = c.user_id
     where c.status = 'pending' or c.id in (select id from public.change_requests where status in ('approved', 'rejected') order by id desc limit 30)) t), '[]'::jsonb);
 end $$;
@@ -583,13 +607,57 @@ begin
       return jsonb_build_object('error', '그 휴대폰 번호는 이미 다른 계정에 있습니다 — 거절하세요');
     end if;
     update public.profiles set name = coalesce(c.new_name, name), birth = coalesce(c.new_birth, birth), phone = coalesce(c.new_phone, phone),
-      org_type = coalesce(c.new_org_type, org_type), org = case when c.new_org_type is not null then c.new_org else org end where id = c.user_id;
+      org_type = coalesce(c.new_org_type, org_type), org = case when c.new_org_type is not null then c.new_org else org end,
+      org_dept = case when c.new_org_type is not null then c.new_org_dept else org_dept end where id = c.user_id;
+    -- 소속이 바뀌면 대기 중인 '소속 이름 맞추기' 제안은 취소
+    if c.new_org_type is not null then update public.org_suggest set status = 'canceled', decided_at = now() where user_id = c.user_id and status = 'pending'; end if;
     update public.change_requests set status = 'approved', decided_at = now(), decided_by = public._my_email() where id = p_id;
   else
     update public.change_requests set status = 'rejected', decided_at = now(), decided_by = public._my_email(),
       reject_reason = left(nullif(trim(coalesce(p_reason, '')), ''), 200) where id = p_id;
   end if;
   return jsonb_build_object('ok', true);
+end $$;
+
+-- (v2.88) 소속 이름 맞추기: 관리자가 고른 회원들에게 '이 이름이 맞나요?' 제안 (이미 같은 이름이면 건너뜀)
+create or replace function public.admin_org_suggest(p_ids uuid[], p_org text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare og text := trim(coalesce(p_org, '')); n int := 0; r record;
+begin
+  perform public._need_admin();
+  if length(og) < 1 or length(og) > 60 then return jsonb_build_object('error', '맞출 이름을 넣어 주세요 (60자까지)'); end if;
+  for r in select id, org, org_type from public.profiles where id = any(p_ids) and org_type in ('company', 'student') and org is distinct from og loop
+    update public.org_suggest set status = 'canceled', decided_at = now() where user_id = r.id and status = 'pending';
+    insert into public.org_suggest (user_id, org_type, old_org, new_org, created_by) values (r.id, r.org_type, r.org, og, public._my_email());
+    n := n + 1;
+  end loop;
+  return jsonb_build_object('ok', true, 'sent', n);
+end $$;
+create or replace function public.admin_org_suggest_cancel(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  update public.org_suggest set status = 'canceled', decided_at = now() where user_id = p_id and status = 'pending';
+  return jsonb_build_object('ok', true);
+end $$;
+-- 사용자: 제안 수락(소속 이름 바뀜) / 거절(그대로)
+create or replace function public.answer_org_suggest(p_id bigint, p_ok boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); g public.org_suggest; p public.profiles;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  select * into g from public.org_suggest where id = p_id and user_id = uid for update;
+  if not found or g.status <> 'pending' then return public.my_status(); end if;
+  select * into p from public.profiles where id = uid;
+  if p_ok and p.org_type is not distinct from g.org_type then
+    update public.profiles set org = g.new_org where id = uid;
+    update public.org_suggest set status = 'accepted', decided_at = now() where id = p_id;
+  elsif p_ok then
+    update public.org_suggest set status = 'canceled', decided_at = now() where id = p_id;     -- 그 사이 소속 구분이 바뀜
+  else
+    update public.org_suggest set status = 'rejected', decided_at = now() where id = p_id;
+  end if;
+  return public.my_status();
 end $$;
 
 -- (v2.84) 회원 기기 목록 · 빼기
@@ -721,7 +789,7 @@ revoke all on function public._cfg(text), public._is_admin(), public._need_admin
   public._swaps_left(uuid), public._dev_list(uuid), public._check_login(text, uuid) from public, anon, authenticated;
 grant execute on function public.login_lookup(text, text) to anon, authenticated;
 revoke execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
-  public.save_profile(text, date, text, text, boolean, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
+  public.save_profile(text, date, text, text, boolean, text, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text, text), public.admin_org_suggest(uuid[], text), public.admin_org_suggest_cancel(uuid), public.answer_org_suggest(bigint, boolean), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
   public.release_device(text), public.my_devices(),
   public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text, text, int, boolean), public.admin_roster(),
   public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
@@ -729,7 +797,7 @@ revoke execute on function public.my_status(text, text), public.redeem_coupon(te
   public.admin_user_devices(uuid), public.admin_device_del(uuid, text) from public, anon;
 grant execute on function public.app_public() to anon, authenticated;
 grant execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
-  public.save_profile(text, date, text, text, boolean, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
+  public.save_profile(text, date, text, text, boolean, text, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text, text), public.admin_org_suggest(uuid[], text), public.admin_org_suggest_cancel(uuid), public.answer_org_suggest(bigint, boolean), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
   public.release_device(text), public.my_devices(),
   public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text, text, int, boolean), public.admin_roster(),
   public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
