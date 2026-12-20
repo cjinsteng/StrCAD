@@ -35,6 +35,19 @@ const LV = (() => {
   const guestName = () => `G1|${cut(FX.who(), 16)}|${FX.me()}`;
   function parseName(n) { const a = String(n || "").split("|"); return a[0] === "S1" ? { host: true, room: a[1], who: a[2], project: a[3] } : a[0] === "G1" ? { host: false, who: a[1], me: a[2] } : { who: n }; }
 
+  // (v2.89) 연결 실패 이유를 쉬운 말로 (Nearby 상태 코드 이름 기준) — 원래 코드는 괄호 안에 남김
+  function why(e) {
+    const m = String((e && e.message) || e || "");
+    const tip = /LOCATION_MUST_BE_ON|SETTING_LOCATION/.test(m) ? "휴대폰 설정에서 '위치'를 켜 주세요"
+      : /PERMISSION/.test(m) ? "근처 기기 권한이 없습니다 — 설정 › 애플리케이션 › StrCAD › 권한 › '근처 기기'(Android 12 이하는 '위치'도) 허용"
+      : /RADIO_ERROR|BLUETOOTH_ERROR|BLUETOOTH|WIFI/.test(m) ? "블루투스와 Wi-Fi 를 켜 주세요 (비행기 모드 끄기)"
+      : /ALREADY_HAVE_ACTIVE_STRATEGY|ALREADY_ADVERTISING|ALREADY_DISCOVERING|OUT_OF_ORDER/.test(m) ? "이전 연결이 남아 있습니다 — [끝내기] 후 다시 해 주세요"
+      : /ENDPOINT_UNKNOWN|NOT_CONNECTED/.test(m) ? "방이 사라졌습니다 — 방장 기기 가까이에서 다시 찾아 주세요"
+      : /CONNECTION_REJECTED/.test(m) ? "방장이 허락하지 않았습니다"
+      : /ENDPOINT_IO_ERROR|TIMEOUT|8012/.test(m) ? "연결이 중간에 끊겼습니다 — 가까이에서 다시 해 주세요"
+      : "";
+    return tip ? `${tip}\n(${m})` : m;
+  }
   const okPeers = () => [...st.peers.entries()].filter(([, p]) => p.ok).map(([id]) => id);
   const active = () => !!st.role;
   function say(t, ms) { toast("⚡ " + t, ms || 2200); }
@@ -50,7 +63,7 @@ const LV = (() => {
     T.on("lost", (e) => { st.found.delete(e.id); paint(); });
     T.on("connReq", (e) => {
       const info = parseName(e.name);
-      if (!e.incoming) { T.accept(e.id).catch((x) => say("연결 실패: " + (x.message || x))); return; }        // 내가 요청한 연결
+      if (!e.incoming) { T.accept(e.id).catch((x) => say("연결 실패: " + why(x), 5000)); return; }        // 내가 요청한 연결
       if (st.role !== "host") { T.reject(e.id); return; }
       if (st.peers.size >= 7) { T.reject(e.id); say(`${info.who} — 인원이 가득 찼습니다`); return; }
       const known = (FX.getK("live_ok") || "").split(",").includes(info.me);              // 이번 방에서 이미 허락한 기기 = 바로
@@ -58,7 +71,7 @@ const LV = (() => {
       approve(e.id, info, e.digits);
     });
     T.on("connResult", (e) => {
-      if (!e.ok) { const p = st.peers.get(e.id); st.peers.delete(e.id); if (st.role === "guest" && e.id === st.pendingHost) { st.pendingHost = ""; say("방장이 허락하지 않았거나 연결하지 못했습니다"); scheduleRetry(); } else if (p) say(`${p.who} 연결 실패`); paint(); return; }
+      if (!e.ok) { const p = st.peers.get(e.id); st.peers.delete(e.id); if (st.role === "guest" && e.id === st.pendingHost) { st.pendingHost = ""; say(`방장이 허락하지 않았거나 연결하지 못했습니다 (code ${e.code})`, 3500); scheduleRetry(); } else if (p) say(`${p.who} 연결 실패 (code ${e.code})`); paint(); return; }
       const f = st.found.get(e.id);
       if (!st.peers.has(e.id)) st.peers.set(e.id, { who: f ? f.who : "", ok: false });
       if (st.role === "guest") { st.hostId = e.id; st.pendingHost = ""; st.reconnect = null; try { T.stopDiscovery(); } catch (x) { /* ignore */ } }
@@ -176,7 +189,7 @@ const LV = (() => {
     if (!(await ready())) return;
     st.room = String(Math.floor(1000 + Math.random() * 9000)); st.role = "host"; st.peers.clear(); st.started = Date.now();
     FX.setK("live_ok", "");
-    try { await T.startHost(hostName()); } catch (e) { st.role = ""; alert("방을 만들지 못했습니다: " + (e.message || e)); return; }
+    try { await T.startHost(hostName()); } catch (e) { st.role = ""; alert("방을 만들지 못했습니다\n" + why(e)); return; }
     try { T.keepAwake(true); } catch (e) { /* ignore */ }
     startTimer(); sendRoster(); panel();
   }
@@ -185,7 +198,12 @@ const LV = (() => {
     if (window.ACC && !ACC.need("실시간 협업")) return;
     if (!(await ready())) return;
     st.role = "guest"; st.found.clear(); st.room = ""; st.hostId = "";
-    try { await T.startDiscovery(); } catch (e) { st.role = ""; alert("찾기를 시작하지 못했습니다: " + (e.message || e)); return; }
+    try { await T.startDiscovery(); }
+    catch (e) {
+      // (v2.89) 이전 것이 남아 있으면 한 번 정리하고 다시
+      try { await T.stop(); await T.startDiscovery(); }
+      catch (e2) { st.role = ""; alert("방 찾기를 시작하지 못했습니다\n" + why(e2)); return; }
+    }
     try { T.keepAwake(true); } catch (e) { /* ignore */ }
     startTimer(); panel();
   }
@@ -194,7 +212,7 @@ const LV = (() => {
     if (f.project && S.meta.project && f.project !== cut(S.meta.project, 14) && !auto && !confirm(`다른 프로젝트 방 같습니다 (${f.project}). 그래도 연결할까요?`)) return;
     st.room = f.room; st.pendingHost = id; st.peers.set(id, { who: f.who, ok: false });
     try { await T.connect(id, guestName()); if (!auto) say(`방 ${f.room} — 방장의 허락을 기다리는 중…`, 3000); }
-    catch (e) { st.peers.delete(id); st.pendingHost = ""; if (!auto) alert("연결 요청 실패: " + (e.message || e)); else scheduleRetry(); }
+    catch (e) { st.peers.delete(id); st.pendingHost = ""; if (!auto) alert("참가 요청을 보내지 못했습니다\n" + why(e)); else scheduleRetry(); }
     paint();
   }
   function scheduleRetry() {
@@ -218,7 +236,7 @@ const LV = (() => {
       b.append(el("h3", {}, "⚡ 참가 요청"), el("p", {}, el("b", {}, info.who || "기기"), " 님이 방에 들어오려고 합니다."),
         digits ? el("p", { class: "small" }, `확인 숫자 ${digits} (상대 화면과 같으면 허락)`) : "",
         el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { T.reject(id); close(); } }, "거절"), el("span", { class: "sp" }),
-          el("button", { class: "b ok", onclick: () => { T.accept(id).catch((x) => say("허락 실패: " + (x.message || x))); st.peers.set(id, { who: info.who, me: info.me, ok: false }); close(); paint(); } }, "허락")));
+          el("button", { class: "b ok", onclick: () => { T.accept(id).catch((x) => say("허락 실패: " + why(x), 5000)); st.peers.set(id, { who: info.who, me: info.me, ok: false }); close(); paint(); } }, "허락")));
     });
   }
 
@@ -267,6 +285,8 @@ const LV = (() => {
         const rooms = [...st.found.values()];
         box.append(el("div", { class: "lv-list" }, rooms.length ? rooms.map((f) => el("button", { class: "lv-roomrow" + (st.pendingHost === f.id ? " wait" : ""), onclick: () => join(f.id) },
           el("b", {}, `방 ${f.room}`), el("span", {}, `${f.who}${f.project ? " · " + f.project : ""}`), el("small", {}, st.pendingHost === f.id ? "허락 기다리는 중…" : "참가 ›"))) : el("div", { class: "lv-spin" }, "찾는 중…")));
+        if (!rooms.length) box.append(el("p", { class: "small" }, "안 보이면: 두 기기 모두 블루투스 · Wi-Fi 켜기, 1~2 m 가까이, 방장 화면이 켜져 있는지 확인 → ",
+          el("button", { class: "lg-link", onclick: async () => { try { await T.stop(); st.found.clear(); await T.startDiscovery(); say("다시 찾는 중"); } catch (e) { alert("방 찾기를 시작하지 못했습니다\n" + why(e)); } paint(); } }, "다시 찾기")));
       }
     }
     if (active()) box.append(el("p", { class: "small" }, "연결 중에는 저장한 내용이 1~2초 안에 다른 팀원에게 갑니다. 번호가 겹치면 나중에 만든 쪽이 다음 번호로 바뀝니다 (사진 이름도). 원본 화질 사진은 [현장 공유]로 보내세요."));
@@ -283,6 +303,6 @@ const LV = (() => {
   (() => { const sh = $("#btnShare"); if (sh && !$("#btnLive")) { const b = el("button", { class: "pill live hidden", id: "btnLive" }); sh.before(b); } const b = $("#btnLive"); if (b) b.onclick = () => panel(); })();
   const mi = $("#miLive"); if (mi) mi.onclick = () => panel();
 
-  return { panel, host, search, join, stop, tick, pump, useTransport, active, get st() { return st; } };
+  return { panel, host, search, join, stop, tick, pump, useTransport, active, why, get st() { return st; } };
 })();
 window.LV = LV;
