@@ -1,5 +1,5 @@
 /* offline cache for the app shell (works when served over https, e.g. GitHub Pages) */
-const CACHE = "strcad-survey-v90";
+const CACHE = "strcad-survey-v91";
 const FILES = ["./", "index.html", "manifest.webmanifest",
   "css/theme.css", "css/app.css", "css/design.css",
   "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/home.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",

@@ -89,8 +89,10 @@ const LV = (() => {
     T.on("file", async (e) => {
       st.prog = "";
       try {
-        const bytes = e.bytes || await T.readFile(e);
-        if (!isDb(bytes)) { askResend(e.id, `받은 묶음이 깨짐 (${bytes ? bytes.byteLength : 0}B / ${e.size || "?"}B)`); paint(); return; }   // (v2.90)
+        // (v2.91) 앱이 보내는 e.bytes 는 '받은 바이트 수(숫자)'라 내용이 아님 → 내용은 항상 파일(path)에서 읽음
+        const isBuf = (x) => x instanceof ArrayBuffer || ArrayBuffer.isView(x);
+        const bytes = isBuf(e.data) ? e.data : await T.readFile(e);
+        if (!isDb(bytes)) { askResend(e.id, `받은 묶음이 깨짐 (${bytes && bytes.byteLength != null ? bytes.byteLength : "?"}B / ${e.size || "?"}B)`); paint(); return; }   // (v2.90)
         st.inbox.push({ from: e.id, bytes }); if (st.role === "host") forward(e.id, bytes); pump();
       }
       catch (x) { console.warn("받은 묶음 읽기 실패", x); askResend(e.id, "받은 묶음 읽기 실패: " + (x.message || x)); }
