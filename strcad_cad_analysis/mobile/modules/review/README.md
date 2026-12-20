@@ -45,7 +45,7 @@
 - 내진 기준 숫자: `calc_beam.js` `SEIS`, `calc_col.js` `SEIS`
 - 뚫림 전단 식: `calc_found.js` `PUNCH()`.  벽체 최소 철근비 · 간격: `calc_wall.js` `calc()`
 - 검토서 표 내용: 각 `t_*.js` `report()`,  PDF 배치: `report.js` `pagesSvg()`
-- 새 부재 종류를 더하려면: `calc_x.js` + `t_x.js` 를 만들고 `RV.reg("x", {...})`, `rv.js` 의 `order` 와 `index.html` 에 추가 (`rv.js` 머리말 참고)
+- 새 부재 종류를 더하려면: `calc_x.js` + `t_x.js` 를 만들고 `RV.reg("x", {...})`, `rv.js` 의 `menu`(홈 화면 탭 · 묶음) 와 `index.html` 에 추가 (`rv.js` 머리말 참고)
 
 ## 시험
 ```bash
