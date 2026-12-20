@@ -102,8 +102,8 @@
       return `<button class="rv-mrow" data-open="${x.id}"><b>${esc(x.name)}</b><span>${T.name} · ${T.size(x)}</span><i class="rv-pill ${!l ? "none" : r.ok ? "" : "ng"}" style="font-style:normal">${!l ? "하중 없음" : (r.ok ? "O.K " : "N.G ") + f2(r.maxRatio)}</i></button>`;
     }).join("");
     const tab = RV.menu.find((t) => t.id === homeTab) || RV.menu[0];
-    const groups = tab.groups.map((g) => `<div class="rv-grp"><b class="rv-gname">${g.name}</b><div class="rv-types">${g.items.filter(([id]) => RV.types[id]).map(([id, n, d]) =>
-      `<button class="rv-type" data-new="${id}"><b>${n}</b><span>${d}</span></button>`).join("")}</div></div>`).join("");
+    const groups = tab.groups.map((g) => `<div class="rv-grp"><b class="rv-gname">${g.name}</b><div class="rv-types">${g.items.map(([id, n, d]) => (RV.types[id] ? `<button class="rv-type" data-new="${id}"><b>${n}</b><span>${d}</span></button>`
+      : `<button class="rv-type soon" data-soon="${esc(n)}" aria-disabled="true"><b>${n}<i>준비 중</i></b><span>${d}</span></button>`)).join("")}</div></div>`).join("");
     return `<div class="rv-home">
       <div class="rv-tabs" role="tablist" aria-label="구조 종류">${RV.menu.map((t) => `<button role="tab" aria-selected="${t.id === tab.id}" data-tab="${t.id}"><b>${t.name}</b><span>${t.sub}</span></button>`).join("")}</div>
       ${tab.groups.length ? groups : `<div class="rv-empty"><b>${tab.name} 부재 검토는 준비 중입니다</b><span>다음 업데이트에서 넣을 예정입니다.</span></div>`}
@@ -232,7 +232,7 @@
         h += `<div class="rv-ed"><div class="lb"><span>${e.label} <em data-note="${i}"></em></span>${e.direct ? `<button class="rv-mini" data-direct="${i}">직접 입력</button>` : ""}</div>`
           + `<div class="rv-rail${e.wide ? " wide" : ""}${e.xwide ? " xwide" : ""}" data-rail="${i}">${e.vals.map((v, j) => `<button data-j="${j}">${e.fmt ? e.fmt(v) : v}</button>`).join("")}</div></div>`;
       } else if (e.t === "num") {
-        h += `<div class="rv-ed">${e.label ? `<div class="lb"><span>${e.label}</span></div>` : ""}<div class="rv-num" data-num="${i}"><span></span><small>${e.unit || ""}</small></div>`
+        h += `<div class="rv-ed">${e.label ? `<div class="lb"><span>${e.label}</span></div>` : ""}<div class="rv-num" data-num="${i}"><input class="rv-numin" type="text" inputmode="decimal" autocomplete="off" maxlength="9" aria-label="${esc(sp.title)} 값 (눌러서 직접 입력)"><small>${e.unit || ""}</small></div><div class="rv-numhint">값 칸을 누르면 자판으로 직접 넣을 수 있습니다</div>`
           + `<div class="rv-keys" data-keys="${i}">${["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "⌫"].map((c) => `<button data-c="${c}"${c === "⌫" ? ' aria-label="지우기"' : ""}>${c}</button>`).join("")}</div></div>`;
       } else if (e.t === "text") {
         h += `<div class="rv-ed"><input class="rv-text" data-text="${i}" maxlength="12" value="${esc(e.get())}" aria-label="${esc(sp.title)}"></div>`;
@@ -265,7 +265,17 @@
         center(j, true);
       });
     });
-    el.querySelectorAll("[data-num]").forEach((box) => { const e = sp.eds[+box.dataset.num]; e.str = String(e.get() || 0); e.fresh = true; });
+    el.querySelectorAll("[data-num]").forEach((box) => {
+      const e = sp.eds[+box.dataset.num], inp = box.firstElementChild; e.str = String(e.get() || 0); e.fresh = true;
+      // 직접 입력: 값 칸을 눌러 기기 자판(또는 키보드)으로 넣음. 숫자와 점만 받음
+      inp.addEventListener("focus", () => inp.select());
+      inp.addEventListener("input", () => {
+        let v = inp.value.replace(/[^0-9.]/g, ""); const k = v.indexOf("."); if (k >= 0) v = v.slice(0, k + 1) + v.slice(k + 1).replace(/\./g, "");
+        if (v !== inp.value) inp.value = v;
+        e.str = v || "0"; e.fresh = false; e.set(parseFloat(v) || 0); save(); refresh();
+      });
+      inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { inp.blur(); closePop(); } });
+    });
     const tx = $(".rv-text", el);
     if (tx) { tx.addEventListener("input", () => { sp.eds[+tx.dataset.text].set(tx.value); save(); }); tx.addEventListener("keydown", (ev) => { if (ev.key === "Enter") closePop(); }); tx.focus(); tx.select(); }
     syncPop();
@@ -279,7 +289,7 @@
       for (const b of rail.children) { const x = e.vals[+b.dataset.j]; b.setAttribute("aria-pressed", x === v); b.classList.toggle("lock", !!(e.lock && e.lock(x))); }
       const nt = $(`[data-note="${i}"]`, el); if (nt) nt.textContent = e.note ? "· " + e.note() : e.vals.includes(v) ? "" : `· 지금 ${e.fmt ? e.fmt(v) : v}`;
     });
-    el.querySelectorAll("[data-num]").forEach((box) => { box.firstElementChild.textContent = sp.eds[+box.dataset.num].str; });
+    el.querySelectorAll("[data-num]").forEach((box) => { const inp = box.firstElementChild; if (document.activeElement !== inp) inp.value = sp.eds[+box.dataset.num].str; });
     el.querySelectorAll("[data-pbtn]").forEach((b) => { const x = sp.btns[+b.dataset.pbtn]; b.classList.toggle("rv-hide", !!(x.show && !x.show())); });
   }
 
@@ -301,7 +311,7 @@
         if (c === "⌫") e.str = e.fresh ? "0" : e.str.slice(0, -1) || "0";
         else if (c === ".") e.str = e.fresh ? "0." : e.str.includes(".") ? e.str : e.str + ".";
         else e.str = e.fresh || e.str === "0" ? c : (e.str.replace(".", "").length < 6 ? e.str + c : e.str);
-        e.fresh = false; e.set(parseFloat(e.str) || 0); commit();
+        e.fresh = false; e.set(parseFloat(e.str) || 0); if (document.activeElement && document.activeElement.classList.contains("rv-numin")) document.activeElement.blur(); commit();
       } else if (dr) {
         const e = sp.eds[+dr.dataset.direct], mx = e.direct.max || 1e9;
         pop.spec = { title: sp.title, eds: [{ t: "num", unit: e.direct.unit, get: e.get, set: (v) => { if (v > 0 && v <= mx) e.set(v); } }], btns: [] };
@@ -316,6 +326,7 @@
     if (d.k) return openPop(d.k, b);
     if (d.new) { step = 1; return addMember(d.new, null); }
     if (d.tab) { homeTab = d.tab; return render(); }
+    if (d.soon) return STR.toast(`${d.soon} 은(는) 준비 중입니다`);
     if (d.open) { P.cur = d.open; save(); view = "work"; return render(); }
     if (d.step) { step = +d.step; closePop(true); $("#panel").scrollTop = 0; return refresh(); }
     if (d.pop) return openPop(d.pop, b);

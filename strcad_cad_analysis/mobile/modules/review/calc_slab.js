@@ -27,7 +27,8 @@ const SLAB = (function () {
   const CASE_EDGES = { 1: [0,0,0,0], 2: [1,1,1,1], 3: [1,1,0,0], 4: [1,0,1,0], 5: [0,0,1,1], 6: [0,0,1,0], 7: [1,0,0,0], 8: [1,1,1,0], 9: [1,0,1,1] };
   const CASE_DESC = {"1": "4변 불연속", "2": "4변 연속", "3": "단변 2개 연속", "4": "인접 2변 연속", "5": "장변 2개 연속", "6": "장변 1개 연속", "7": "단변 1개 연속", "8": "장변 1개 불연속", "9": "단변 1개 불연속"};
   // 1방향 지지: [이름, 최소 두께 l/n 의 n, 표 4.2-1 구분]
-  const SUPPORTS = { SS: ["단순 – 단순", 20, "단순 지지"], DC: ["불연속(단순) – 연속", 24, "1단 연속"], DCI: ["불연속(보 일체) – 연속", 24, "1단 연속"], CC: ["연속 – 연속", 28, "양단 연속"], CANT: ["캔틸레버", 10, "캔틸레버"] };
+  const SP = typeof SPAN !== "undefined" ? SPAN : require("./calc_span.js"), PL = typeof PLATE !== "undefined" ? PLATE : require("./calc_plate.js");
+  const SUPPORTS = { USER: ["양 끝 직접 설정", 20, "직접 설정"],  SS: ["단순 – 단순", 20, "단순 지지"], DC: ["불연속(단순) – 연속", 24, "1단 연속"], DCI: ["불연속(보 일체) – 연속", 24, "1단 연속"], CC: ["연속 – 연속", 28, "양단 연속"], CANT: ["캔틸레버", 10, "캔틸레버"] };
 
   function interp(tb, m, cs) {
     m = Math.max(0.5, Math.min(1, m));
@@ -77,32 +78,62 @@ const SLAB = (function () {
     return r;
   }
 
-  // inp = {kind:"1way"|"2way", t, cc, fck, fy, phiF, phiV, kcr, wd, wl,
+  // inp = {kind:"1way"|"2way", t, cc, fck, fy, phiF, phiV, kcr, wd, wl, wuDirect(계수하중 직접 — 없으면 안 씀),
+  //        1방향 sup "USER" 일 때 e1 · e2 = {k, r} (양 끝 조건),  2방향 edges = {t, b, l, r} 가 있으면 판 해석
   //        1방향: L, sup, spans, main:{e:{b,s}, m:{b,s}}, temp:{b,s}
   //        2방향: lx, ly, cs(1~9), short:{e,m}, long:{e,m} }     e = 단부(상부근), m = 중앙(하부근)
   function calc(inp) {
     const { t, cc, fck, fy } = inp, pf = inp.phiF, pv = inp.phiV, kcr = inp.kcr, c = { fck, fy, phiF: pf };
-    const F = factored(inp.wd, inp.wl), warn = [], checks = [], rows = [], shear = [];
+    // wuDirect > 0 이면 계수하중을 직접 넣은 것 (2방향 계수법에서는 더 불리한 활하중 계수로 계산)
+    const F = inp.wuDirect > 0 ? { wu: inp.wuDirect, wdu: 0, wlu: inp.wuDirect, txt: "직접 입력" } : inp.wuDirect === 0 ? { wu: 0, wdu: 0, wlu: 0, txt: "직접 입력" } : factored(inp.wd, inp.wl), warn = [], checks = [], rows = [], shear = [];
     const add = (sec, name, val, lim, ok, ref, soft) => checks.push({ sec, name, val, lim, st: ok ? "ok" : soft ? "chk" : "ng", ref });
-    const loaded = inp.wd + inp.wl > 0;
+    const loaded = F.wu > 0, direct = inp.wuDirect !== undefined && inp.wuDirect !== null;
     const fs = 2 / 3 * fy, sCrack = Math.min(375 * kcr / fs - 2.5 * cc, 300 * kcr / fs), sTemp = Math.min(5 * t, 450);
     const dOf = (bar, inner) => t - cc - BARS[bar.b][0] / 2 - (inner ? BARS[inner.b][0] : 0);
     let hReq, hTxt, res;
     if (inp.kind === "1way") {
-      const L = inp.L, f = oneWayForces(F.wu, L, inp.sup, inp.spans), sMain = Math.max(Math.min(2 * t, 300, sCrack), 0);
+      const L = inp.L, user = inp.sup === "USER";
+      let f, nUser = 20, nmUser = "단순 지지";
+      if (user) {      // 양 끝을 직접 설정: 고정 / 고정률 / 핀 / 자유 (calc_span.js)
+        const u = SP.forces(F.wu, L, inp.e1, inp.e2), mom = [], cf = (c) => (c > 0 ? `${c.toFixed(4)}·Wu·L²` : "0");
+        if (u.cant) { mom.push({ key: "Cont", loc: "고정단", mu: Math.max(u.M1, u.M2), txt: "Wu·L²/2 (캔틸레버)" }); nUser = 10; nmUser = "캔틸레버"; if ((u.fixedEnd === 1 ? inp.e1 : inp.e2).k !== "fix") warn.push("한쪽이 자유인 캔틸레버는 반대쪽을 완전 고정으로 보고 계산했습니다."); }
+        else {
+          if (u.M1 > 1e-9 || u.M2 > 1e-9) mom.push({ key: "Cont", loc: "단부", mu: Math.max(u.M1, u.M2), txt: `${cf(Math.max(u.c1, u.c2))} (왼쪽 ${SP.endText(inp.e1)}, 오른쪽 ${SP.endText(inp.e2)})` });
+          mom.push({ key: "Pos", loc: "중앙부", mu: u.Mpos, txt: cf(u.cp) });
+          const nc = (SP.gam(inp.e1) >= 0.5 ? 1 : 0) + (SP.gam(inp.e2) >= 0.5 ? 1 : 0); nUser = [20, 24, 28][nc]; nmUser = ["단순 지지", "1단 연속", "양단 연속"][nc];
+        }
+        f = { mom, vu: Math.max(u.V1, u.V2), vTxt: u.cant ? "Wu·L" : "Wu·L/2 ± (M1 − M2)/L", user: u };
+      } else f = oneWayForces(F.wu, L, inp.sup, inp.spans);
+      const sMain = Math.max(Math.min(2 * t, 300, sCrack), 0);
       const neg = f.mom.filter((x) => x.key !== "Pos"), pos = f.mom.find((x) => x.key === "Pos");
       const big = neg.length ? neg.reduce((a, b) => (b.mu > a.mu ? b : a)) : null;
-      if (big) rows.push(rowCheck("주근", "단부", big.mu, `Wu·L²/${big.n}` + (big.note ? ` (${big.note})` : ""), dOf(inp.main.e), inp.main.e, t, sMain, c));
-      if (pos) rows.push(rowCheck("주근", "중앙", pos.mu, `Wu·L²/${pos.n}`, dOf(inp.main.m), inp.main.m, t, sMain, c));
+      if (big) rows.push(rowCheck("주근", "단부", big.mu, big.txt || `Wu·L²/${big.n}` + (big.note ? ` (${big.note})` : ""), dOf(inp.main.e), inp.main.e, t, sMain, c));
+      if (pos) rows.push(rowCheck("주근", "중앙", pos.mu, pos.txt || `Wu·L²/${pos.n}`, dOf(inp.main.m), inp.main.m, t, sMain, c));
       const d = Math.min(...rows.map((r) => r.d)), pvc = phiVc(d, fck, pv);
       shear.push({ label: "전단", vu: f.vu, txt: f.vTxt, d, phiVc: pvc, ok: f.vu <= pvc + 1e-9 });
       const asT = BARS[inp.temp.b][1] / inp.temp.s * 1000, asMin = rhoMin(fy) * 1000 * t;
       add("배력근", "철근량 (수축 · 온도)", asT.toFixed(0), `${asMin.toFixed(0)} mm²/m 이상`, asT >= asMin - 1e-6, "KDS 14 20 50 4.6.2");
       add("배력근", "간격", `@${inp.temp.s}`, `${sTemp.toFixed(0)} mm 이하 (5t, 450)`, inp.temp.s <= sTemp + 1e-9, "KDS 14 20 50 4.6.2");
-      const kfy = Math.abs(fy - 400) < 1e-6 ? 1 : 0.43 + fy / 700, n = SUPPORTS[inp.sup][1];
-      hReq = L * 1000 / n * kfy; hTxt = `${SUPPORTS[inp.sup][2]} l/${n}`;
-      if (inp.sup !== "SS" && inp.sup !== "CANT" && inp.wl > 3 * inp.wd) warn.push("활하중이 고정하중의 3배를 넘어 근사해법(모멘트 계수)을 쓸 수 없습니다.");
+      const kfy = Math.abs(fy - 400) < 1e-6 ? 1 : 0.43 + fy / 700, n = user ? nUser : SUPPORTS[inp.sup][1];
+      hReq = L * 1000 / n * kfy; hTxt = `${user ? nmUser : SUPPORTS[inp.sup][2]} l/${n}`;
+      if (!user && !direct && inp.sup !== "SS" && inp.sup !== "CANT" && inp.wl > 3 * inp.wd) warn.push("활하중이 고정하중의 3배를 넘어 근사해법(모멘트 계수)을 쓸 수 없습니다.");
       res = { forces: f, sMain };
+    } else if (inp.edges) {      // 2방향: 네 변을 직접 설정 → 판 해석 (calc_plate.js). 단변 = 가로(X, Lx) 방향 철근, 장변 = 세로(Y, Ly) 방향 철근
+      const { lx, ly } = inp, sFlex = Math.min(2 * t, 300), p = PL.solve({ lx, ly, q: F.wu, edges: inp.edges }), E = inp.edges, tx = (a, b) => `${SP.endText(a)} · ${SP.endText(b)}`;
+      const c = (v, span) => (F.wu > 0 ? (v / (F.wu * span * span)).toFixed(4) : "0");
+      const cc_ = { fck, fy, phiF: pf };
+      rows.push(rowCheck("가로(X)", "상부", p.xTop, `판 해석 ${c(p.xTop, lx)}·Wu·Lx² (좌우 변: ${tx(E.l, E.r)})`, dOf(inp.short.e), inp.short.e, t, sFlex, cc_));
+      rows.push(rowCheck("가로(X)", "하부", p.xBot, `판 해석 ${c(p.xBot, lx)}·Wu·Lx²`, dOf(inp.short.m), inp.short.m, t, sFlex, cc_));
+      rows.push(rowCheck("세로(Y)", "상부", p.yTop, `판 해석 ${c(p.yTop, ly)}·Wu·Ly² (위아래 변: ${tx(E.t, E.b)})`, dOf(inp.long.e, inp.short.e), inp.long.e, t, sFlex, cc_));
+      rows.push(rowCheck("세로(Y)", "하부", p.yBot, `판 해석 ${c(p.yBot, ly)}·Wu·Ly²`, dOf(inp.long.m, inp.short.m), inp.long.m, t, sFlex, cc_));
+      const ds = Math.min(rows[0].d, rows[1].d), dl = Math.min(rows[2].d, rows[3].d);
+      for (const [label, vu, d] of [["좌우 변 전단", p.vx, ds], ["위아래 변 전단", p.vy, dl]]) { const pvc = phiVc(d, fck, pv); shear.push({ label, vu, txt: "받침 변 반력 (판 해석)", d, phiVc: pvc, ok: vu <= pvc + 1e-9 }); }
+      const ec = SP.ecOf(fck), Dp = ec * t ** 3 / (12 * (1 - PL.NU ** 2)) / 1e6, wSvc = inp.wuDirect !== undefined && inp.wuDirect !== null ? 0 : inp.wd + inp.wl;      // D [kN·m]
+      const defl = F.wu > 0 && wSvc > 0 ? p.wMax / F.wu * wSvc / Dp * 1000 : 0, beta = Math.max(lx, ly) / Math.min(lx, ly), freeN = ["t", "b", "l", "r"].filter((k) => E[k].k === "free").length;
+      hReq = Math.max(Math.max(lx, ly) * 1000 * (800 + fy / 1.4) / (36000 + 9000 * beta), 90); hTxt = "ln(800 + fy/1.4)/(36000 + 9000β), 네 변이 보로 지지될 때";
+      if (defl > 0) add("", "탄성 처짐 (균열 전 단면, 사용하중 Wd + Wl)", `${defl.toFixed(1)} mm`, "참고 값 — 균열 · 장기 처짐은 이보다 큼", true, "", true);
+      if (freeN) warn.push("자유인 변이 있습니다. 자유 변 둘레의 보강 철근과 처짐은 따로 확인해 주세요.");
+      res = { plate: p, edges: E, sFlex, defl };
     } else {
       const { lx, ly } = inp, m = lx / ly, cs = inp.cs, e = CASE_EDGES[cs], k = coefficients(m, cs), sFlex = Math.min(2 * t, 300);
       if (lx > ly + 1e-9) warn.push("Lx 는 짧은 변, Ly 는 긴 변입니다. Lx ≤ Ly 로 넣어 주세요.");
@@ -135,6 +166,7 @@ const SLAB = (function () {
     add("", "피복 두께", `${cc}`, "20 mm 이상 (옥내 슬래브, D35 이하)", cc >= 20, "KDS 14 20 50 4.3", true);
     shear.forEach((s) => { if (!s.ok && loaded) warn.push(`${s.label}: Vu ${s.vu.toFixed(1)} > φVc ${s.phiVc.toFixed(1)} kN/m`); });
     const ok = rows.every((r) => r.ok) && shear.every((s) => s.ok) && checks.every((x) => x.st !== "ng") && !warn.some((w) => /Lx 는|변장비|근사해법/.test(w));
+    rows.forEach((r) => { if (r.mu <= 1e-9) r.ratio = 0; });
     const maxRatio = Math.max(0, ...rows.map((r) => r.ratio), ...shear.map((s) => s.vu / s.phiVc));
     return Object.assign(res, { kind: inp.kind, F, rows, shear, checks, warn, hReq, hOk, hTxt, sTemp, sCrack, ok, maxRatio });
   }

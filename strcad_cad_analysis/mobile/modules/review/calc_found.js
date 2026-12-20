@@ -76,21 +76,44 @@ const FOUND = (function () {
     return { A, dx, dy, d, bearing, q0, quMax: qu(Bm_ / 2), quMin: qu(-Bm_ / 2), flex, shear, punch, checks, warn, ok, maxRatio };
   }
   // ── 파일(말뚝) 기초 ──  PC 프로그램에 없어 앱에서 새로 만든 것 (값 확인 필요)
-  //   말뚝은 가로 npx 줄 × 세로 npy 줄 격자(간격 spx · spy), 기초 가운데에 맞춤. 기초판은 강체로 봄
+  //   말뚝 배치는 개수 np 로 정함 (pileLayout): 1 · 2(가로) · 3(삼각) · 4 · 5(네 귀 + 가운데) · 6(3×2) · 7(육각 + 가운데) · 8(3-2-3) · 9(3×3), 그보다 많으면 격자.  간격 spx · spy, 기초 가운데에 맞춤. 기초판은 강체로 봄
+  //   파일 종류별 기본값 PILE_TYPES: 지름, 간격(× 지름), 말뚝 중심 ~ 기초 가장자리(× 지름).  기성 말뚝 2.5D · 1.25D, 현장타설 2.5D · 1.0D — 설계기준 · 현장 조건에 맞게 확인
   //   말뚝 반력 R = P/n ± M·x/Σx²  (사용하중 + 자중 → 허용지지력 ra 와 비교,  계수하중 → 전단 · 휨)
   //   위험단면에 걸친 말뚝 (KDS 14 20 70): 중심이 단면 밖으로 dp/2 이상 = 전부, 안으로 dp/2 이상 = 0, 그 사이는 직선 보간
   //   1방향 전단: 기둥 면에서 d,  뚫림 전단: 기둥 면에서 d/2 (PUNCH),  말뚝 하나의 뚫림: 말뚝 면에서 d/2 (원 둘레, 모서리면 가장자리까지)
   //   휨: 기둥 면 밖 말뚝 반력 × 거리.   유효깊이 d = h − 피복 − 철근 (피복에 말뚝 머리 묻힘을 넣어서 입력)
+  const PILE_TYPES = { phc: { name: "PHC 파일", dp: 500, sf: 2.5, ef: 1.25 }, steel: { name: "강관 파일", dp: 508, sf: 2.5, ef: 1.25 }, cip: { name: "현장타설 말뚝", dp: 1000, sf: 2.5, ef: 1.0 },
+    micro: { name: "마이크로 파일", dp: 200, sf: 3.0, ef: 1.5 }, etc: { name: "기타", dp: 400, sf: 2.5, ef: 1.25 } };
+  // 말뚝 좌표 [{x, y}] (기초 가운데가 0, mm)
+  function pileLayout(n, sx, sy) {
+    const q = Math.sqrt(3) / 2, P = (a) => a.map(([x, y]) => ({ x: x * sx, y: y * sy }));
+    switch (n) {
+      case 1: return P([[0, 0]]);
+      case 2: return P([[-0.5, 0], [0.5, 0]]);
+      case 3: return P([[-0.5, -q / 3], [0.5, -q / 3], [0, 2 * q / 3]]);
+      case 5: return P([[-Math.SQRT1_2, -Math.SQRT1_2], [Math.SQRT1_2, -Math.SQRT1_2], [0, 0], [-Math.SQRT1_2, Math.SQRT1_2], [Math.SQRT1_2, Math.SQRT1_2]]);
+      case 7: return P([[-0.5, -q], [0.5, -q], [-1, 0], [0, 0], [1, 0], [-0.5, q], [0.5, q]]);
+      case 8: return P([[-1, -q], [0, -q], [1, -q], [-0.5, 0], [0.5, 0], [-1, q], [0, q], [1, q]]);
+    }
+    const cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols), out = [];
+    for (let j = 0; j < rows; j++) { const k = j === rows - 1 ? n - cols * (rows - 1) : cols; for (let i = 0; i < k; i++) out.push({ x: (i - (k - 1) / 2) * sx, y: (j - (rows - 1) / 2) * sy }); }
+    return out;
+  }
+  // 말뚝에 맞춘 기초 크기 (50 mm 올림): 말뚝 바깥 중심 + 가장자리 거리 ef × 지름
+  function fitSize(n, sx, sy, dp, ef) {
+    const pl = pileLayout(n, sx, sy), up = (v) => Math.ceil(v / 50 - 1e-9) * 50;
+    return { B: up(2 * Math.max(...pl.map((p) => Math.abs(p.x))) + 2 * ef * dp), L: up(2 * Math.max(...pl.map((p) => Math.abs(p.y))) + 2 * ef * dp) };
+  }
   function calcPile(inp) {
-    const { B, L, h, cc, cx, cy, fck, fy, dp, npx, npy, spx, spy } = inp, pf = inp.phiF, pv = inp.phiV, sq = Math.sqrt(fck), checks = [], warn = [];
+    const { B, L, h, cc, cx, cy, fck, fy, dp, spx, spy } = inp, np = Math.max(1, Math.min(Math.round(inp.np || 4), 36)), sfac = inp.psf || 2.5, efac = inp.pef || 1.25, pf = inp.phiF, pv = inp.phiV, sq = Math.sqrt(fck), checks = [], warn = [];
     const add = (sec, name, val, lim, ok, ref, soft) => checks.push({ sec, name, val, lim, st: ok ? "ok" : soft ? "chk" : "ng", ref });
     const A = B * L / 1e6, [dbx, abx] = BARS[inp.xb], [dby, aby] = BARS[inp.yb], dx = h - cc - dbx / 2, dy = h - cc - dbx - dby / 2, d = (dx + dy) / 2;
     if (dy <= 50) { const e = new Error("두께에 비해 피복이 너무 큽니다 (유효깊이 부족)."); e.input = true; throw e; }
-    const piles = []; for (let j = 0; j < npy; j++) for (let i = 0; i < npx; i++) piles.push({ x: (i - (npx - 1) / 2) * spx, y: (j - (npy - 1) / 2) * spy });
+    const piles = pileLayout(np, spx, spy);
     const n = piles.length, sx2 = piles.reduce((s, p) => s + p.x * p.x, 0);
     const W = inp.self ? GAMMA_C * A * h / 1000 : 0, P = inp.ps + W, ms = Math.abs(inp.ms), mu = Math.abs(inp.mu);
     for (const p of piles) { p.rs = P / n + (sx2 > 0 ? ms * 1000 * p.x / sx2 : 0); p.ru = inp.pu / n + (sx2 > 0 ? mu * 1000 * p.x / sx2 : 0); }
-    if (sx2 <= 0 && (ms > 0 || mu > 0)) warn.push("말뚝이 가로로 1줄이라 모멘트를 받을 수 없습니다. 가로 줄 수를 늘려 주세요.");
+    if (sx2 <= 0 && (ms > 0 || mu > 0)) warn.push("말뚝이 가로로 1줄이라 모멘트를 받을 수 없습니다. 말뚝 수를 늘려 주세요.");
     const rmax = Math.max(...piles.map((p) => p.rs)), rmin = Math.min(...piles.map((p) => p.rs)), ruMax = Math.max(...piles.map((p) => p.ru)), ruMin = Math.min(...piles.map((p) => p.ru));
     const bearing = { W, P, e: P > 0 ? ms / P : 0, full: rmin >= -1e-9, qmax: rmax, qmin: rmin, qa: inp.ra, ratio: inp.ra > 0 ? rmax / inp.ra : 0, ok: rmax <= inp.ra + 1e-9 };
     const frac = (dist) => Math.min(Math.max(dist / dp + 0.5, 0), 1), xf = cx / 2, yf = cy / 2, flex = [], shear = [];
@@ -114,11 +137,13 @@ const FOUND = (function () {
     const vuP = inside ? sum((p) => pos(p.ru) * frac(Math.max(Math.abs(p.x) - b1 / 2, Math.abs(p.y) - b2 / 2))) : 0, phiVcP = pv * pn.vc * b0 * d / 1000;
     const punch = Object.assign(pn, { name: "뚫림 전단 (기둥)", vu: vuP, d, b0, rho, phiVc: phiVcP, old: pv * sq * b0 * d / 3 / 1000, ratio: phiVcP > 0 ? vuP / phiVcP : 0, ok: vuP <= phiVcP + 1e-9, inside });
     // 말뚝 하나의 뚫림 (가장 큰 반력을 받는 모서리 말뚝)
-    const ex = B / 2 - (npx - 1) / 2 * spx, ey = L / 2 - (npy - 1) / 2 * spy, bFull = Math.PI * (dp + d), bCor = Math.PI * (dp + d) / 4 + ex + ey, corner = bCor < bFull, b0p = Math.min(bFull, bCor);
+    const ex = B / 2 - Math.max(...piles.map((p) => Math.abs(p.x))), ey = L / 2 - Math.max(...piles.map((p) => Math.abs(p.y)));
+    let smin = Infinity; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) smin = Math.min(smin, Math.hypot(piles[i].x - piles[j].x, piles[i].y - piles[j].y));
+    const bFull = Math.PI * (dp + d), bCor = Math.PI * (dp + d) / 4 + ex + ey, corner = bCor < bFull, b0p = Math.min(bFull, bCor);
     const pp = PUNCH(fck, d, b0p, rho, corner ? 2.0 : 1.0), phiVcPile = pv * pp.vc * b0p * d / 1000;
     const pilePunch = Object.assign(pp, { name: "뚫림 전단 (말뚝)", vu: pos(ruMax), d, b0: b0p, corner, phiVc: phiVcPile, ratio: phiVcPile > 0 ? pos(ruMax) / phiVcPile : 0, ok: pos(ruMax) <= phiVcPile + 1e-9 });
-    add("", "말뚝 간격", `${Math.min(npx > 1 ? spx : Infinity, npy > 1 ? spy : Infinity) === Infinity ? "–" : Math.min(npx > 1 ? spx : Infinity, npy > 1 ? spy : Infinity)}`, `2.5 × 말뚝 지름 = ${(2.5 * dp).toFixed(0)} mm 이상`, (npx < 2 || spx >= 2.5 * dp) && (npy < 2 || spy >= 2.5 * dp), "KDS 11 50 15", true);
-    add("", "말뚝 중심에서 기초 가장자리", `${Math.min(ex, ey).toFixed(0)}`, `말뚝 지름 ${dp} mm 이상 (보통 1.25 배)`, Math.min(ex, ey) >= dp - 1e-9, "", Math.min(ex, ey) >= dp / 2);
+    if (n > 1) add("", "말뚝 중심 간격 (가장 좁은 곳)", smin.toFixed(0), `${sfac} × 지름 = ${(sfac * dp).toFixed(0)} mm 이상`, smin >= sfac * dp - 1e-6, "KDS 11 50 15", true);
+    add("", "말뚝 중심에서 기초 가장자리", `${Math.min(ex, ey).toFixed(0)}`, `${efac} × 지름 = ${(efac * dp).toFixed(0)} mm 이상`, Math.min(ex, ey) >= efac * dp - 1e-6, "", Math.min(ex, ey) >= dp / 2);
     add("", "말뚝 위 기초판 깊이", `${(h - cc - dbx - dby).toFixed(0)}`, "300 mm 이상", h - cc - dbx - dby >= 300, "KDS 14 20 70 4.2.3", true);
     if (inp.ps > 0) add("", "가장 작은 말뚝 반력", rmin.toFixed(0), "0 kN 이상 (뽑히는 말뚝 없음)", rmin >= -1e-9, "", true);
     const svc = inp.ps > 0, ult = inp.pu > 0;
@@ -129,8 +154,8 @@ const FOUND = (function () {
     }
     const ok = (!svc || bearing.ok) && flex.every((f) => f.ok) && shear.every((s) => s.ok) && punch.ok && pilePunch.ok && checks.every((c) => c.st !== "ng");
     const maxRatio = Math.max(svc ? bearing.ratio : 0, ...flex.map((f) => f.ratio), ...shear.map((s) => s.ratio), punch.ratio, pilePunch.ratio);
-    return { pile: true, A, dx, dy, d, bearing, piles, n, ruMax, ruMin, quMax: ruMax, quMin: ruMin, flex, shear, punch, pilePunch, checks, warn, ok, maxRatio };
+    return { pile: true, A, dx, dy, d, bearing, piles, n, ruMax, ruMin, quMax: ruMax, quMin: ruMin, flex, shear, punch, pilePunch, checks, warn, ok, maxRatio, smin, ex, ey };
   }
-  return { PUNCH, calc: (inp) => (inp.ftype === "pile" ? calcPile(inp) : calc(inp)), calcPile };
+  return { PUNCH, calc: (inp) => (inp.ftype === "pile" ? calcPile(inp) : calc(inp)), calcPile, pileLayout, fitSize, PILE_TYPES };
 })();
 if (typeof module !== "undefined") module.exports = FOUND;

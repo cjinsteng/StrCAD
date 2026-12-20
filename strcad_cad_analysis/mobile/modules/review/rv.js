@@ -23,8 +23,17 @@ const RV = (function () {
       { name: "기둥", items: [["col", "기둥 검토", "P-M · 전단 · 띠철근"]] },
       { name: "벽체", items: [["wall", "벽체 검토", "면내 휨 · 전단 · 철근비"]] },
       { name: "기초", items: [["found", "기초 검토", "지내력기초 · 파일기초"]] }] },
-    { id: "steel", name: "STEEL", sub: "철골", groups: [] },
-    { id: "src", name: "SRC", sub: "철골철근콘크리트", groups: [] },
+    // STEEL 은 PC 프로그램 Basic Design 의 Steel 메뉴와 같은 구성. 아직 화면이 없는 종류(RV.reg 안 된 id)는 홈에서 "준비 중"으로 보임
+    { id: "steel", name: "STEEL", sub: "강구조", groups: [
+      { name: "부재 LIST", items: [["st_list", "철골부재 LIST", "H형강 · 강관 · 강봉 · 박스 · ㄷ · ㄱ 단면 성능"]] },
+      { name: "보 · 기둥", items: [["st_bc", "철골보 / 기둥", "압축 · 휨 · 전단 · 조합력"]] },
+      { name: "합성보", items: [["st_cexp", "노출형 합성보", "데크 · 스터드 합성보"], ["st_cemb", "매립형 합성보", "콘크리트 매립 강재보"]] },
+      { name: "접합", items: [["st_conn", "보 접합", "전단접합 · 모멘트접합"], ["st_base", "베이스플레이트", "기둥 주각 · 앵커볼트"]] },
+      { name: "계단", items: [["st_stair", "철골 계단", "측판 · 디딤판"]] }] },
+    // SRC 는 PC 프로그램에 아직 없어 앱에서 정한 구성
+    { id: "src", name: "SRC", sub: "철골철근콘크리트", groups: [
+      { name: "보", items: [["src_beam", "SRC 보", "휨 · 전단"]] },
+      { name: "기둥", items: [["src_col", "SRC 기둥", "매입형 · 충전형(CFT) 압축 · 휨"]] }] },
   ];
   const R = {
     esc, f2, range, types, menu, selKey: null,

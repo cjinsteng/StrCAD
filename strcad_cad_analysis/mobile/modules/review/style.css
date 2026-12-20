@@ -168,3 +168,10 @@ div.rv-pic { cursor: default; }
 .rv-grp .rv-types { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rv-grp .rv-type { min-height: 64px; padding: 10px 14px; justify-content: center; } .rv-grp .rv-type b { font-size: 16px; }
 .rv-empty { background: #fff; border: 1px dashed #C9D0DC; border-radius: 16px; padding: 28px 16px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; } .rv-empty span { color: #5F6B80; font-size: 14px; }
 @media (max-width: 719px) { .rv-grp { grid-template-columns: 58px minmax(0, 1fr); gap: 6px; } .rv-gname { font-size: 14px; } .rv-grp .rv-types { gap: 6px; } .rv-grp .rv-type { padding: 8px 10px; } .rv-grp .rv-type span { font-size: 12px; } }
+
+/* 6차: 숫자 입력창의 값 칸 = 직접 입력 칸 */
+.rv-numin { flex: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; font: inherit; color: inherit; text-align: right; padding: 0; min-height: 44px; }
+.rv-num:focus-within { box-shadow: 0 0 0 3px rgba(47, 91, 234, .25); }
+.rv-numhint { font-size: 12px; color: #5F6B80; margin: 4px 2px 6px; }
+.rv-type.soon { opacity: .55; }
+.rv-type.soon i { font-style: normal; font-size: 11px; font-weight: 700; color: #B45309; margin-left: 6px; }

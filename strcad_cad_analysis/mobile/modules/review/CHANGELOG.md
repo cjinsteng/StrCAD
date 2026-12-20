@@ -1,5 +1,19 @@
 # 부재검토 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-21 (6차) 슬래브 지점 조건 · 보 DL/LL 과 처짐 · 직접 입력 · 파일기초 정리 · STEEL/SRC 메뉴
+
+- **한 경간 계산** (새 파일): 끝 조건(고정 / 고정률 / 핀 / 자유)별 모멘트 · 전단, 처짐 — `calc_span.js` `SPAN.forces()` · `deflect()` · `iCracked()` · `iEff()` · `ecOf()` (**앱에서 새로 만든 식.** 고정률은 고정도 계수 γ: M1 = wL²/12 · 3γ1(2 − γ2)/(4 − γ1γ2))
+- **판 해석** (새 파일): 네 변 조건을 따로 주는 2방향 슬래브용 유한요소(ACM 요소 12 × 12, ν 0.2, Wood–Armer) — `calc_plate.js` `PLATE.solve()` · `element()` (**앱에서 새로 만든 해석, 값 확인 필요.** 교과서 값과 비교: 네 변 단순 0.0446qa² (정해 0.0442), 네 변 고정 끝 0.0508 (0.0513))
+- **슬래브 1방향**: 지지 조건에 "양 끝 직접 설정" → 왼쪽 · 오른쪽 끝을 고정 / 고정률 / 핀 / 자유 — `calc_slab.js` `calc()` (sup "USER"), `t_slab.js` `endSpec()` · `e1` `e2`
+- **슬래브 2방향**: 지지 방식 "변마다 직접 설정" → 위 · 아래 · 왼쪽 · 오른쪽 변을 고정 / 고정률 / 핀 / 자유 — `calc_slab.js` `calc()` (`inp.edges`), `t_slab.js` `planUserSvg()` · `em` `ed`
+- **슬래브 하중**: "계수하중 직접" 방식 추가 (Wu 를 바로 넣음) — `t_slab.js` `wuMode` `wu`, `calc_slab.js` `wuDirect`
+- **보 하중**: "Mu · Vu 직접" / "DL · LL (처짐 계산)" 고르기. DL · LL 은 등분포 kN/m + 순경간 + 양 끝 조건 + 자중으로 Mu · Vu 를 구해 단면에 넣고, 처짐(활하중 L/360, 장기 L/240 · L/480)을 검토 — `t_beam.js` `dlLoads()` · `effSecs()` · `deflOf()` · `calc()`
+- **직접 입력**: 숫자 입력창의 값 칸을 누르면 기기 자판으로 바로 넣을 수 있음 (숫자판도 그대로) — `app.js` `drawPop()` · `syncPop()`, `style.css` `.rv-numin`
+- **기초**: ② 형식 표를 가로 · 세로 두 칸으로 (기초 크기, 기둥 크기, 말뚝 간격이 한 줄). 파일 종류(PHC · 강관 · 현장타설 · 마이크로 · 기타), 말뚝 개수(개수에 맞춰 배치), "파일에 맞춰 기초 사이즈 정리" 버튼 — `calc_found.js` `PILE_TYPES` · `pileLayout()` · `fitSize()` · `calcPile()`, `t_found.js` `pileRows()` · `fit()` · `act()`
+  - 기본 기준: 간격 2.5D, 가장자리 1.25D (현장타설 1.0D, 마이크로 3.0D · 1.5D). 기준 값은 화면에서 고칠 수 있음 — **값 확인 필요**
+- **홈 STEEL · SRC**: PC Basic Design 의 Steel 메뉴와 같은 묶음(부재 LIST, 보 · 기둥, 합성보, 접합, 계단). 아직 화면이 없는 것은 "준비 중" — `rv.js` `RV.menu`, `app.js` `homeHtml()`
+- 시험: 보 400 · 기둥 120 · 슬래브 200건 PC 비교 그대로 같음. 탭 · 휴대폰 화면 콘솔 오류 0
+
 ## 2026-12-20 (5차) 홈 탭(RC · STEEL · SRC) · 슬래브 리스트 · 깊은보 · 파일기초 · 기둥 입력 고침
 
 - **홈 화면**: RC · STEEL · SRC 탭. RC 는 슬래브(리스트 / 1 · 2방향 검토) · 보(보 검토 / 깊은보) · 기둥 · 벽체 · 기초로 묶음. STEEL · SRC 는 "준비 중" — `rv.js` `RV.menu` (목록은 여기서 고침), `app.js` `homeHtml()` · `homeTab`, `style.css` `.rv-tabs` `.rv-grp` `.rv-gname` `.rv-empty`
