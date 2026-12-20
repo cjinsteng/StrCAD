@@ -88,14 +88,28 @@ const LV = (() => {
     T.on("msg", (e) => onMsg(e.id, e.text));
     T.on("file", async (e) => {
       st.prog = "";
-      try { const bytes = e.bytes || await T.readFile(e); st.inbox.push({ from: e.id, bytes }); if (st.role === "host") forward(e.id, bytes); pump(); }
-      catch (x) { console.warn("받은 묶음 읽기 실패", x); }
+      try {
+        const bytes = e.bytes || await T.readFile(e);
+        if (!isDb(bytes)) { askResend(e.id, `받은 묶음이 깨짐 (${bytes ? bytes.byteLength : 0}B / ${e.size || "?"}B)`); paint(); return; }   // (v2.90)
+        st.inbox.push({ from: e.id, bytes }); if (st.role === "host") forward(e.id, bytes); pump();
+      }
+      catch (x) { console.warn("받은 묶음 읽기 실패", x); askResend(e.id, "받은 묶음 읽기 실패: " + (x.message || x)); }
       paint();
     });
     T.on("progress", (e) => {
       if (e.status === 3 && e.total > 200000) { st.prog = `${e.out ? "보내는" : "받는"} 중 ${Math.round(100 * e.bytes / e.total)}%`; paintPill(); }
-      else if (e.status !== 3) { st.prog = ""; paintPill(); if (e.status === 2) say(e.out ? "보내기 실패 — 다시 보냅니다" : "받기 실패"); if (e.status === 2 && e.out) resetSince(e.id); }
+      else if (e.status !== 3) { st.prog = ""; paintPill(); if (e.status === 2) { if (e.out) { say("보내기 실패 — 다시 보냅니다"); resetSince(e.id); } else askResend(e.id, "받기 실패" + (e.why ? " (" + e.why + ")" : "")); } }
     });
+  }
+  // (v2.90) 받은 묶음이 비었거나 깨졌으면: 보낸 기기에 '내가 마지막으로 받은 때'를 다시 알려 그 뒤 것을 다시 받음 (기기마다 1분에 3번까지)
+  const isDb = (b) => { try { const u = new Uint8Array(b, 0, 16); return String.fromCharCode(...u.subarray(0, 15)) === "SQLite format 3"; } catch (x) { return false; } };
+  function askResend(id, why) {
+    const p = st.peers.get(id); if (!p || !p.me) { say(why, 4000); return; }
+    const now = Date.now(); p.rs = (p.rs || []).filter((t) => now - t < 60000);
+    if (p.rs.length >= 3) { say(`${why} — 계속 실패합니다. [현장 공유]로 파일을 주고받아 주세요`, 5000); return; }
+    p.rs.push(now); console.warn("다시 보내기 요청", why);
+    say("받은 묶음이 깨져 다시 받는 중…", 2000);
+    T.sendText([id], JSON.stringify({ t: "rx", again: true, rx: FX.getK("live_rx:" + p.me) || "" })).catch(() => {});
   }
   function resetSince(id) { const p = st.peers.get(id); if (p && p.sentPrev != null) { p.since = p.sentPrev; } }
 
@@ -113,6 +127,7 @@ const LV = (() => {
     } else if (m.t === "rx") {
       p.since = m.rx || null;                           // 상대가 나한테서 마지막으로 받은 때 (없으면 = 새 기기 → 전부)
       p.catchup = true; p.ok = true;
+      if (m.again) { tick(true); return; }                 // (v2.90) 다시 보내 달라는 요청
       if (st.role === "host") { const ok = new Set((FX.getK("live_ok") || "").split(",").filter(Boolean)); ok.add(p.me); FX.setK("live_ok", [...ok].join(",")); sendRoster(); }
       say(`${m.who} 연결됨`); paint(); tick(true);
     } else if (m.t === "bye") { say(m.why || "연결 종료", 4000); if (m.end && st.role === "guest") stop(true); }
@@ -141,7 +156,11 @@ const LV = (() => {
           if (rep.fromId && rep.until) { const k = "live_rx:" + rep.fromId; if (String(rep.until) > String(FX.getK(k) || "")) FX.setK(k, rep.until); }
           if (rep.renum.length) say(`번호 겹침 → ${rep.renum.map((x) => x.t).join(", ")}`, 4000);
           else if (rep.recNew || rep.ph || rep.recDel) say(`${p.who || rep.from}: ${FX.repTxt(rep)}`, 1800);
-        } catch (x) { console.warn("합치기 실패", x); say("합치기 실패: " + (x.message || x), 4000); }
+        } catch (x) {
+          console.warn("합치기 실패", x);
+          if (/strsx|strsv|not a database|malformed/i.test(String(x.message || x))) askResend(it.from, "합치기 실패: 묶음이 깨짐");
+          else say("합치기 실패: " + (x.message || x), 4000);
+        }
       }
     } finally { if (st.busy) st.busy = false; paintPill(); }
   }

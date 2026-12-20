@@ -880,3 +880,9 @@ kind, name, size, 길이, 좌표, 절점 i/j) — 다른 모듈에서 `SELECT * 
 - 원인: Android 12 이상에서 근처 기기 찾기(참가하기) 권한에 Google 안내의 '위치에 안 씀(neverForLocation)' 표시가 없어, 위치 권한을 따로 요구 → 찾기 실패 (방 만들기는 됨).
 - AndroidManifest: BLUETOOTH_SCAN · NEARBY_WIFI_DEVICES 에 neverForLocation, 위치 권한은 Android 12L(32) 이하만.
 - 찾기 · 방 만들기 시작 전에 남은 연결 정리, 실패하면 한 번 정리 후 다시. 실패 이유를 쉬운 말로(블루투스 · Wi-Fi 켜기, 권한 등) + 원래 코드 표시. 참가 화면에 [다시 찾기].
+
+## v2.90.0 — 실시간 협업 '합치기 실패 (.strsx 가 아닙니다)' 고침
+
+- 원인: 받은 묶음 파일을 꺼낼 때 Nearby 가 쓰고 난 파일을 '이어서' 읽어 빈 파일이 됨 → 합치기에서 '.strsx/.strsv 가 아닙니다'.
+- 고침: Google 안내대로 asUri() + ContentResolver 로 처음부터 읽고, 받은 크기가 보낸 크기와 같은지 확인.
+- 받은 묶음이 비었거나 깨졌으면 보낸 기기에 자동으로 다시 보내 달라고 함 (1분에 3번까지, 그래도 안 되면 [현장 공유] 안내).
