@@ -1,5 +1,21 @@
 # 부재검토 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-20 (4차) 입력 방식 · 스터럽 다리 그림 · 기준 검토 표 · 슬래브 / 기둥 / 벽체 / 기초
+
+- **입력창**: 좌우로 밀면 움직이기만 하고, 값을 눌러야 들어감 — `app.js` `drawPop()` (밀다 멈춘 자리를 고르던 scroll 처리 삭제), `style.css` `.rv-rail` (멈춘 자리에 붙는 것 끔)
+- **스터럽 leg 그림**: leg 수가 2 보다 많으면 안쪽 다리를 같은 간격으로 그림 — `t_beam.js` `secSvg()`
+- **기준 검토 (KDS) 표**: 결과 화면과 PDF 에 항목 · 값 · 기준 · 판정 · 기준 번호 — `calc_beam.js` `codeChecks()` (새로), `rv.js` `RV.checksTable()`, `app.js` `reportHtml()`
+  - 보: 변형률, 최소 휨강도, 균열 간격, 철근 순간격, Vs 한계, 스터럽 간격, 피복, 처짐 최소 춤 · 깊은 보 · 횡지지(순경간을 넣었을 때), 표피철근
+  - 보 ② 형식에 "순경간 L" 칸 추가 (안 넣어도 됨) — `t_beam.js`
+- **구조 바꿈**: 부재 종류마다 파일을 나눔. `app.js` = 틀, `rv.js` = 공용 도구(새로), `t_*.js` = 부재별 화면(새로). 보 화면 코드는 `app.js` → `t_beam.js` 로 옮김
+- **슬래브** (새로): `calc_slab.js` `SLAB.calc()` (PC `slab_calc.py` 식), `t_slab.js`
+- **기둥** (새로): `calc_col.js` `COL.calc()` · `Section()` · `capacity()` · `slender()` · `shearDir()` (PC `column_calc.py` 식), `t_col.js` (단면 그림 `secSvg`, P-M 상관도 `pmSvg`)
+- **벽체** (새로, PC 에 없음): `calc_wall.js` `WALL.calc()` · `vertLayout()`, `t_wall.js`
+- **독립기초** (새로, PC 에 없음): `calc_found.js` `FOUND.calc()` · `PUNCH()`, `t_found.js`
+- **PDF**: 모든 부재 공용, 여러 쪽 — `report.js` `pagesSvg()` · `jpegPdf()` · `REPORT.pdf()` (예전 `beamSvg` · `beamPdf` 는 없앰)
+- 시험: PC 와 값 비교 (보 400건 · 기둥 120건 · 슬래브 200건 모두 같음). 화면은 탭 1280×800 · 휴대폰 412×900 에서 다섯 부재 모두 입력 → 결과 → PDF, 콘솔 오류 0. 예전에 저장한 보 자료도 그대로 열림. 실제 기기에서는 아직 못 해 봄.
+- **확인 필요**: 벽체 · 기초 식, 내진 상세 숫자, 기준 검토 표의 기준 번호는 기준 원문과 대조하지 못함 (`README.md` "계산식의 출처" 표)
+
 ## 2026-12-20 (3차) 앱 안에서 PDF 내보내기
 
 - `app.js` `savePdf()`: `STR.saveFile` 이 있으면 그것으로 내보냄. 공유 창을 그냥 닫은 것(취소)은 오류로 보지 않음.

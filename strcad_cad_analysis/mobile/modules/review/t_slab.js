@@ -1,0 +1,130 @@
+// StrCAD 부재검토 — RC 슬래브 화면 (재료 · 형식 · 배근 · 하중 · 검토서).  계산은 calc_slab.js (SLAB), 틀은 app.js, 공용 도구는 rv.js
+//   1방향: 순경간 L · 지지 조건,  2방향: Lx(짧은 변) · Ly(긴 변) · 지지 형식(Case 1~9, 4변이 보로 지지된 슬래브)
+//   배근: 단부(상부근) · 중앙(하부근) 을 "지름@간격" 으로.  se · sm = 주근/단변 방향,  le · lm = 장변 방향,  temp = 배력근(1방향)
+"use strict";
+(function () {
+  const { esc, f2, range } = RV;
+  const DEF = { phiF: 0.85, phiV: 0.75, kcr: 210 };
+  const bt = (o) => `${o.b}@${o.s}`;
+  const is1 = (m) => m.kind === "1way";
+
+  function inputOf(m) {
+    const c = { kind: m.kind, t: m.t, cc: m.cc, fck: m.fck, fy: m.fy, phiF: m.phiF, phiV: m.phiV, kcr: m.kcr, wd: m.wd, wl: m.wl };
+    return is1(m) ? Object.assign(c, { L: m.L, sup: m.sup, spans: m.spans, main: { e: m.se, m: m.sm }, temp: m.temp })
+      : Object.assign(c, { lx: m.lx, ly: m.ly, cs: m.cs, short: { e: m.se, m: m.sm }, long: { e: m.le, m: m.lm } });
+  }
+  // 슬래브 단면 띠 (폭 1 m). top = true 면 상부근(단부), false 면 하부근(중앙). cross = 직각 방향 철근(선으로)
+  function stripSvg(m, bar, top, w, h, hl) {
+    const ml = 28, mb = 22, W = w - ml - 6, sc = W / 1000, H = Math.max(m.t * sc * 1.6, 22), x0 = ml, y0 = (h - mb - H) / 2 + 2, vs = H / m.t;
+    const db = BEAM.BARS[bar.b][0], n = Math.floor(1000 / bar.s + 1e-9) + 1, r = Math.max(db / 2 * sc * 1.6, 2.4), y = top ? y0 + (m.cc + db / 2) * vs : y0 + H - (m.cc + db / 2) * vs, off = (1000 - (n - 1) * bar.s) / 2;
+    let o = `<rect x="${x0}" y="${y0}" width="${W}" height="${H}" fill="#F6F7FA" stroke="#1C2433" stroke-width="2"></rect>`
+      + `<line x1="${x0 + 4}" y1="${top ? y + r + 2 : y - r - 2}" x2="${x0 + W - 4}" y2="${top ? y + r + 2 : y - r - 2}" stroke="#5F6B80" stroke-width="1.5"></line>`;
+    for (let i = 0; i < n; i++) o += `<circle cx="${(x0 + (off + i * bar.s) * sc).toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${hl ? "#B45309" : top ? "#14213D" : "#2F5BEA"}"></circle>`;
+    o += RV.dimH(x0, x0 + W, y0 + H + 8, "1000") + RV.dimV(x0 - 10, y0, y0 + H, m.t);
+    return RV.svg(w, h, o, `슬래브 단면 두께 ${m.t}`);
+  }
+  // 2방향 평면: 연속인 변은 굵은 이중선. edges = [상, 하, 좌, 우]
+  function planSvg(m, w, h) {
+    const e = SLAB.CASE_EDGES[m.cs], ml = 30, mb = 24, sc = Math.min((w - ml - 10) / m.lx, (h - mb - 10) / m.ly), W = m.lx * sc, H = m.ly * sc, x0 = ml + (w - ml - 10 - W) / 2, y0 = 6 + (h - mb - 10 - H) / 2;
+    const edge = (x1, y1, x2, y2, on) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${on ? "#2F5BEA" : "#5F6B80"}" stroke-width="${on ? 6 : 1.5}"${on ? "" : ' stroke-dasharray="5 4"'}></line>`;
+    const o = `<rect x="${x0}" y="${y0}" width="${W}" height="${H}" fill="#F6F7FA"></rect>` + edge(x0, y0, x0 + W, y0, e[0]) + edge(x0, y0 + H, x0 + W, y0 + H, e[1]) + edge(x0, y0, x0, y0 + H, e[2]) + edge(x0 + W, y0, x0 + W, y0 + H, e[3])
+      + RV.dimH(x0, x0 + W, y0 + H + 10, `Lx ${m.lx}`) + RV.dimV(x0 - 10, y0, y0 + H, `Ly ${m.ly}`);
+    return RV.svg(w, h, o, `2방향 슬래브 평면: ${SLAB.CASE_DESC[m.cs]}`);
+  }
+  function kindSvg(two) {
+    const a = `stroke="#2F5BEA" stroke-width="2"`, o = `<rect x="40" y="6" width="${two ? 70 : 110}" height="48" fill="#F6F7FA" stroke="#5F6B80" stroke-width="1.5"></rect>`
+      + (two ? `<line x1="48" y1="30" x2="102" y2="30" ${a}></line><line x1="75" y1="12" x2="75" y2="48" ${a}></line>` : `<line x1="48" y1="30" x2="142" y2="30" ${a}></line>`);
+    return `<svg width="100%" height="60" viewBox="0 0 190 60" role="img" aria-label="${two ? "2방향" : "1방향"} 슬래브">${o}</svg>`;
+  }
+  const rowLabel = (m, r) => (is1(m) ? r.loc : `${r.dir} ${r.loc}`);
+  function figsOf(m, w, h, pk) {
+    return [{ label: is1(m) ? "단부 (상부근)" : "단변 단부 (상부근)", svg: stripSvg(m, m.se, true, w, h, pk === "se"), lines: [bt(m.se)], on: pk === "se" },
+      { label: is1(m) ? "중앙 (하부근)" : "단변 중앙 (하부근)", svg: stripSvg(m, m.sm, false, w, h, pk === "sm"), lines: [bt(m.sm)], on: pk === "sm" }];
+  }
+
+  RV.reg("slab", {
+    name: "RC 슬래브", short: "슬래브", desc: "1방향 · 2방향", prefix: "S", listNg: true,
+    create: () => Object.assign({ kind: "1way", fck: 24, fy: 400, t: 150, cc: 20, L: 3.6, sup: "CC", spans: 3, lx: 4, ly: 6, cs: 2,
+      se: { b: "D10", s: 200 }, sm: { b: "D10", s: 200 }, le: { b: "D10", s: 200 }, lm: { b: "D10", s: 200 }, temp: { b: "D10", s: 200 }, wd: 0, wl: 0 }, DEF),
+    norm(m) { for (const k in DEF) if (m[k] === undefined) m[k] = DEF[k]; },
+    calc: (m) => SLAB.calc(inputOf(m)),
+    hasLoad: (m) => m.wd + m.wl > 0,
+    size: (m) => (is1(m) ? `1방향 t${m.t} · L ${m.L} m` : `2방향 t${m.t} · ${m.lx} × ${m.ly} m`),
+    sums(m, R) { return [`fck ${m.fck} · SD${m.fy}`, is1(m) ? `1방향 · L ${m.L} m` : `2방향 · ${m.lx} × ${m.ly}`, `t ${m.t} · ${bt(m.sm)}`, this.hasLoad(m) ? `Wu ${R.F.wu.toFixed(1)} kN/m²` : "아직 없음"]; },
+    panels: [
+      (m) => RV.table(["값"], [RV.matRows.fck(m), RV.matRows.fy(m, "철근 fy"), RV.matRows.phiF(m), RV.matRows.phiV(m), RV.matRows.kcr(m)]),
+      (m) => {
+        const rows = [{ label: "이름", cells: [{ k: "name", t: esc(m.name) }] }, { label: "두께 t", sub: "mm", cells: [{ k: "t", t: m.t }] }, { label: "피복", sub: "철근 바깥까지 mm", cells: [{ k: "cc", t: m.cc }] }];
+        if (is1(m)) {
+          rows.push({ label: "순경간 L", sub: "m", cells: [{ k: "L", t: m.L + " m" }] }, { label: "지지 조건", sub: "양 끝", cells: [{ k: "sup", t: SLAB.SUPPORTS[m.sup][0] }] });
+          if (m.sup === "DC" || m.sup === "DCI") rows.push({ label: "경간 수", sub: "첫 내부 받침부 모멘트", cells: [{ k: "spans", t: m.spans === 2 ? "2경간" : "3경간 이상" }] });
+        } else rows.push({ label: "짧은 변 Lx", sub: "순경간 m", cells: [{ k: "lx", t: m.lx + " m" }] }, { label: "긴 변 Ly", sub: "순경간 m", cells: [{ k: "ly", t: m.ly + " m" }] },
+          { label: "지지 형식", sub: "굵은 파란 변 = 연속", cells: [{ k: "cs", t: `${m.cs}. ${SLAB.CASE_DESC[m.cs]}` }] });
+        return `<div class="rv-pics">${[["1way", "1방향"], ["2way", "2방향"]].map(([k, n]) => `<button class="rv-pic${m.kind === k ? " on" : ""}" data-set="kind" data-v="${k}" style="flex-direction:column;align-items:stretch;gap:4px"><span class="t"><b>${n}</b></span>${kindSvg(k === "2way")}</button>`).join("")}</div>`
+          + (is1(m) ? "" : `<div style="display:flex;justify-content:center">${planSvg(m, 240, 170)}</div>`) + RV.table(["값"], rows)
+          + (is1(m) ? "" : `<div class="rv-hint">2방향은 네 변이 보로 지지된 슬래브(계수법)로 검토합니다. Ly / Lx 가 2 를 넘으면 1방향으로 넣어 주세요.</div>`);
+      },
+      (m, R, pk) => {
+        const cell = (k) => ({ k, t: bt(m[k]) });
+        const rows = is1(m) ? [{ label: "주근", sub: "경간 방향", cells: [cell("se"), cell("sm")] }, { label: "배력근", sub: "직각 방향 (수축 · 온도)", cells: [cell("temp"), null] }]
+          : [{ label: "단변 방향", sub: "Lx 방향 철근 (바깥쪽)", cells: [cell("se"), cell("sm")] }, { label: "장변 방향", sub: "Ly 방향 철근 (안쪽)", cells: [cell("le"), cell("lm")] }];
+        return RV.pics(figsOf(m, 200, 100, pk).map((f) => ({ svg: f.svg, title: f.label, lines: f.lines, on: f.on })), false, true)
+          + RV.table(["단부 (상부근)", "중앙 (하부근)"], rows) + `<div class="rv-hint">그림은 폭 1 m 를 자른 모습입니다. 단순 지지 끝에는 상부근 검토가 없습니다.</div>`;
+      },
+      (m, R) => RV.table(["값"], [{ label: "고정하중 Wd", sub: "자중 포함 kN/m²", cells: [{ k: "wd", t: m.wd || "0", dim: !m.wd }] }, { label: "활하중 Wl", sub: "kN/m²", cells: [{ k: "wl", t: m.wl || "0", dim: !m.wl }] }])
+        + `<div class="rv-hint">계수하중 Wu = max(1.4Wd, 1.2Wd + 1.6Wl) = <b style="color:#1C2433">${R.F.wu.toFixed(2)} kN/m²</b> (${R.F.txt})<br>자중 참고: 두께 ${m.t} mm 콘크리트 = ${(24 * m.t / 1000).toFixed(2)} kN/m²<br>`
+        + R.rows.map((r) => `${rowLabel(m, r)}: Mu = ${r.mu.toFixed(2)} kN·m/m &nbsp;(${r.formula})`).join("<br>") + `</div>`,
+    ],
+    act(m, d) { if (d.set === "kind") { m.kind = d.v; return true; } return false; },
+    spec(m, key) {
+      const ms = RV.matSpec(m, key); if (ms) return ms;
+      const rail = (k, title, label, vals, fmt, extra) => ({ title, eds: [Object.assign({ t: "rail", label, vals, fmt, get: () => m[k], set: (v) => { m[k] = v; } }, extra || {})] });
+      switch (key) {
+        case "t": return RV.dimSpec(m, "t", "두께 t (mm)", range(100, 400, 10), "10 mm 씩");
+        case "cc": return RV.dimSpec(m, "cc", "피복 (mm)", [20, 25, 30, 40, 50, 60, 80], "철근 바깥까지");
+        case "L": return RV.dimSpec(m, "L", "순경간 L (m)", range(1.5, 8, 0.1), "0.1 m 씩", "m");
+        case "lx": return RV.dimSpec(m, "lx", "짧은 변 Lx (m)", range(2, 9, 0.1), "0.1 m 씩", "m");
+        case "ly": return RV.dimSpec(m, "ly", "긴 변 Ly (m)", range(2, 12, 0.1), "0.1 m 씩", "m");
+        case "sup": return rail("sup", "지지 조건", "양 끝이 어떻게 받쳐지는지", ["SS", "DC", "DCI", "CC", "CANT"], (v) => SLAB.SUPPORTS[v][0].replace("불연속", "불연속").replace(" – ", "–"), { wide: true, xwide: true });
+        case "spans": return rail("spans", "경간 수", "", [2, 3], (v) => (v === 2 ? "2경간" : "3경간 이상"), { wide: true });
+        case "cs": return rail("cs", "지지 형식 (Case)", "연속인 변", range(1, 9), null, { note: () => SLAB.CASE_DESC[m.cs] });
+        case "se": case "sm": case "le": case "lm": {
+          const nm = { se: "단부 (상부근)", sm: "중앙 (하부근)", le: "장변 단부 (상부근)", lm: "장변 중앙 (하부근)" }[key], pair = key[0] === "s" ? ["se", "sm"] : ["le", "lm"], other = pair[0] === key ? pair[1] : pair[0];
+          return RV.barSpec((is1(m) ? "주근 · " : key[0] === "s" ? "단변 " : "") + nm, m[key], "b", "s", RV.SLAB_BARS, [{ t: key[1] === "e" ? "중앙에도 같게" : "단부에도 같게", fn: () => { m[other] = Object.assign({}, m[key]); STR.toast("같게 넣었습니다"); } }]);
+        }
+        case "temp": return RV.barSpec("배력근 (수축 · 온도)", m.temp, "b", "s", RV.SLAB_BARS);
+        case "wd": return RV.numSpec("고정하중 Wd (자중 포함)", "kN/m²", () => m.wd, (v) => { m.wd = v; });
+        case "wl": return RV.numSpec("활하중 Wl", "kN/m²", () => m.wl, (v) => { m.wl = v; });
+      }
+      return null;
+    },
+    report(m, R, pdf) {
+      const ld = this.hasLoad(m), head = [""].concat(R.rows.map((r) => rowLabel(m, r))), tr = (name, f) => [name].concat(R.rows.map(f));
+      const tables = [
+        { title: "휨 강도 (폭 1 m)", head, rows: [tr("Mu <small>kN·m/m</small>", (r) => r.mu.toFixed(2)), tr("배근", (r) => bt(r.bar)), tr("철근량 As <small>mm²/m</small>", (r) => r.as.toFixed(0)), tr("유효깊이 d <small>mm</small>", (r) => r.d.toFixed(0)),
+          tr("설계강도 φMn <small>kN·m/m</small>", (r) => r.phiMn.toFixed(2)), tr("검토비 Mu / φMn", (r) => RV.ratioCell(r.ratio, r.okStr && r.okEps))] },
+        { title: "전단 강도 (폭 1 m)", head: [""].concat(R.shear.map((s) => s.label)), rows: [["Vu <small>kN/m</small>"].concat(R.shear.map((s) => s.vu.toFixed(2))), ["식"].concat(R.shear.map((s) => s.txt)),
+          ["콘크리트 φVc <small>kN/m</small>"].concat(R.shear.map((s) => s.phiVc.toFixed(2))), ["검토비 Vu / φVc"].concat(R.shear.map((s) => RV.ratioCell(s.vu / s.phiVc, s.ok)))] },
+        { title: "하중 · 모멘트 식", wrap: true, left: 2, head: ["위치", "식", "값"], w: [22, 56, 22],
+          rows: [["계수하중 Wu", R.F.txt, `${R.F.wu.toFixed(2)} kN/m²`]].concat(R.rows.map((r) => [rowLabel(m, r), r.formula, `${r.mu.toFixed(2)} kN·m/m`])) },
+        RV.checksTable(R.checks),
+      ];
+      return { kind: "RC 슬래브", figCol: true, name: m.name, size: this.size(m), loaded: ld, ok: R.ok, maxRatio: R.maxRatio,
+        info: [["기준", "KDS 14 20 : 2022 (KDS 41 20 00)"], ["재료", `fck ${m.fck} · fy ${m.fy} MPa`], ["단면", `두께 ${m.t} mm · 피복 ${m.cc} mm`],
+          is1(m) ? ["형식", `1방향 · 순경간 ${m.L} m · ${SLAB.SUPPORTS[m.sup][0]}`] : ["형식", `2방향 · Lx ${m.lx} × Ly ${m.ly} m · Case ${m.cs} (${SLAB.CASE_DESC[m.cs]})`],
+          ["하중 · 계수", `Wd ${m.wd} · Wl ${m.wl} kN/m² · φf ${f2(m.phiF)} · φv ${f2(m.phiV)} · κcr ${m.kcr}`]],
+        figs: figsOf(m, pdf ? 220 : 200, pdf ? 120 : 100).map((f) => ({ label: f.label, svg: f.svg, lines: f.lines })).concat(is1(m) ? [] : [{ label: "평면 (굵은 변 = 연속)", svg: planSvg(m, 200, pdf ? 160 : 150), lines: [] }]),
+        tables, warns: R.warn,
+        foot: "모멘트 KDS 14 20 10 (1방향 근사해법) · 계수법(2방향), 휨 KDS 14 20 20, 전단 KDS 14 20 22, 처짐 KDS 14 20 30, 최소 철근 KDS 14 20 50" };
+    },
+    quick(m, R) {
+      const head = R.rows.map((r) => (is1(m) ? r.loc : r.dir[0] + r.loc));
+      return { tables: [
+        { title: "검토비 (필요 / 설계강도)", head, rows: [["휨"].concat(R.rows.map((r) => RV.ratioCell(r.ratio, r.ok, 2))), ["배근"].concat(R.rows.map((r) => ({ t: r.ok ? "O.K" : "N.G", st: r.ok ? "ok" : "ng" })))] },
+        { title: "전단", head: R.shear.map((s) => s.label.replace(" 방향 전단", "")), rows: [["Vu / φVc"].concat(R.shear.map((s) => RV.ratioCell(s.vu / s.phiVc, s.ok, 2))), ["φVc"].concat(R.shear.map((s) => ({ t: s.phiVc.toFixed(0), st: "cap" })))], note: "kN/m" },
+        { title: "설계강도 φMn", head, rows: [["φMn"].concat(R.rows.map((r) => ({ t: r.phiMn.toFixed(1), st: "cap" }))), ["Mu"].concat(R.rows.map((r) => ({ t: r.mu.toFixed(1), st: "cap" })))], note: "kN·m/m" },
+      ], detail: R.rows.map((r) => `<b>${rowLabel(m, r)}</b>: d ${r.d.toFixed(0)} mm · As ${r.as.toFixed(0)} / 최소 ${r.asMin.toFixed(0)} mm²/m · εt ${r.epsT.toFixed(4)} · φ ${r.phi.toFixed(3)} · 간격 제한 ${r.sMax.toFixed(0)} mm<br>`).join("")
+        + `최소 두께 ${R.hReq.toFixed(0)} mm (${R.hTxt})` };
+    },
+  });
+})();

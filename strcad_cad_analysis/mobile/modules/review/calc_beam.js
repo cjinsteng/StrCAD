@@ -195,13 +195,54 @@ const BEAM = (function () {
     return { name: R.name, rows };
   }
 
-  // inp = {b,h,cc,fck,fy,fys,phiF,phiV,kcr,checkWidth,frame, sections:[{tn1,tn2,tb,bn1,bn2,bb,vb,vl,vs,mn,mp,vu}]}
+  // ── 기준 검토 목록 (결과 화면 · 검토서의 "기준 검토" 표) ──
+  //   [{sec 단면 이름, name 항목, val 값, lim 기준, st "ok" | "ng" | "chk"(확인 필요 — 판정에는 넣지 않음), ref 기준 번호}]
+  //   span = 순경간 [m] (0 이면 처짐 · 깊은 보 · 횡지지 항목을 건너뜀)
+  const SPAN_N = { 1: [16, "단순 지지"], 2: [21, "양단 연속"], 3: [18.5, "1단 연속"] };      // KDS 14 20 30 표 4.2-1 (보)
+  function codeChecks(inp, out) {
+    const { b, h, cc, fck, fy } = inp, list = [], n = out.length;
+    const add = (sec, name, val, lim, ok, ref, soft) => list.push({ sec, name, val, lim, st: ok ? "ok" : soft ? "chk" : "ng", ref });
+    out.forEach((s, i) => {
+      const sec = inp.sections[i], lb = n > 1 ? s.label : "", ds = BARS[sec.vb][0];
+      for (const [k, nm] of [["neg", "상부"], ["pos", "하부"]]) {
+        const f = s.flex[k]; if (!f || f.mu <= 0) continue;
+        add(lb, `${nm} 인장철근 변형률 εt`, f.epsT.toFixed(4), `${f.epsMin.toFixed(4)} 이상`, f.okEps, "KDS 14 20 20 4.1.2");
+        add(lb, `${nm} 최소 휨강도 φMn`, f.phiMn.toFixed(0), `1.2Mcr ${(1.2 * s.mcr).toFixed(0)} 또는 4/3Mu ${(4 / 3 * f.mu).toFixed(0)} 이상`, f.okMin, "KDS 14 20 20 4.2.2");
+        if (f.s !== null) add(lb, `${nm} 철근 중심 간격 (균열)`, f.s.toFixed(0), `${f.smax.toFixed(0)} mm 이하`, f.okCrack, "KDS 14 20 20 4.2.3");
+      }
+      if (!sec.maxN) {
+        const avail = b - 2 * (cc + ds);
+        for (const [nm, cnt, bar] of [["상부 1단", sec.tn1, sec.tb], ["하부 1단", sec.bn1, sec.bb]]) {
+          const db = BARS[bar][0], clr = cnt >= 2 ? (avail - cnt * db) / (cnt - 1) : null;
+          if (clr !== null) add(lb, `${nm} 철근 순간격`, clr.toFixed(0), `${Math.max(25, db).toFixed(0)} mm 이상`, clr >= Math.max(25, db) - 1e-6, "KDS 14 20 50 4.2.2");
+        }
+      }
+      const sh = s.shear;
+      if (sh.vu > 0) {
+        const sqf = Math.sqrt(fck), lim2 = 2 * sqf * b * sh.d / 3 / 1000;
+        add(lb, "전단철근이 받는 전단 Vs", sh.vsReq.toFixed(0), `${lim2.toFixed(0)} kN 이하`, sh.vsReq <= lim2 + 1e-9, "KDS 14 20 22 4.3.4");
+        if (sh.sReq !== null) add(lb, sh.needAv ? "스터럽 간격 (강도 · 최소 철근 · 최대 간격)" : "스터럽 간격 (최대 간격)", `@${sec.vs}`, `@${sh.sReq} 이하`, sh.sOk, "KDS 14 20 22 4.3.2 · 4.3.3");
+      }
+    });
+    add("", "피복 두께", `${cc}`, `${fck >= 40 ? 30 : 40} mm 이상 (옥내 보)`, cc >= (fck >= 40 ? 30 : 40), "KDS 14 20 50 4.3", true);
+    const L = inp.span || 0;
+    if (L > 0) {
+      const [nn, nm] = SPAN_N[n], kfy = Math.abs(fy - 400) < 1e-6 ? 1 : 0.43 + fy / 700, hmin = L * 1000 / nn * kfy;
+      add("", `처짐: 최소 춤 (${nm} l/${nn})`, `${h}`, `${hmin.toFixed(0)} mm 이상 — 작으면 처짐 계산`, h >= hmin - 1e-9, "KDS 14 20 30 표 4.2-1", true);
+      add("", "깊은 보 여부 ln / h", (L * 1000 / h).toFixed(1), "4 초과 (이하면 깊은 보로 검토)", L * 1000 / h > 4, "KDS 14 20 20 4.2.4", true);
+      add("", "횡지지 간격", `${(L * 1000).toFixed(0)}`, `50b = ${50 * b} mm 이하`, L * 1000 <= 50 * b, "KDS 14 20 20 4.2.1", true);
+    }
+    if (h > 900) add("", "표피철근 (춤 900 mm 초과)", `${h}`, "양 측면에 표피철근 배치", false, "KDS 14 20 20 4.2.3", true);
+    return list;
+  }
+
+  // inp = {b,h,cc,fck,fy,fys,phiF,phiV,kcr,checkWidth,frame,span, sections:[{tn1,tn2,tb,bn1,bn2,bb,vb,vl,vs,mn,mp,vu}]}
   function calc(inp) {
     const labels = LABELS[inp.sections.length];
     const out = inp.sections.map((s, i) => checkSection(s, labels[i], inp));
     const seis = seismicCheck(inp, out);
-    return { seis, sections: out, ok: out.every((s) => s.ok), maxRatio: Math.max(...out.map((s) => Math.max(s.ratioM, s.ratioV))) };
+    return { seis, sections: out, checks: codeChecks(inp, out), ok: out.every((s) => s.ok), maxRatio: Math.max(...out.map((s) => Math.max(s.ratioM, s.ratioV))) };
   }
-  return { BARS, LABELS, SEIS, stressBlock, analyze, layersOf, maxBars, barSpacing, calc };
+  return { BARS, ES, LABELS, SEIS, stressBlock, strainLimits, phiOf, floor10, analyze, layersOf, maxBars, barSpacing, calc };
 })();
 if (typeof module !== "undefined") module.exports = BEAM;

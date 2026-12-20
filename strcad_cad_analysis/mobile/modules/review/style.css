@@ -143,3 +143,17 @@ div.rv-pic { cursor: default; }
 }
 @media (max-width: 719px) { .rv-rp { font-size: 12px; } .rv-rp td, .rv-rp thead th { padding: 5px 4px; } .rv-info { font-size: 13px; } }
 .rv-rp td { white-space: nowrap; }
+
+/* 3차: 레일은 밀기만 하고 눌러서 고름 (멈춘 자리에 붙지 않음) · 여러 부재 공용 검토서 표 */
+.rv-rail { scroll-snap-type: none; } .rv-rail button { scroll-snap-align: none; }
+.rv-rp td.l, .rv-rp th.l { text-align: left; } .rv-rp tbody th { vertical-align: top; }
+.rv-rp td.ok { color: #1D3FB8; font-weight: 800; } .rv-rp td.chk { color: #B45309; font-weight: 800; } .rv-rp td.cap { color: #1C2433; }
+.rv-rp.wrap td, .rv-rp.wrap th { white-space: normal; word-break: keep-all; vertical-align: top; } .rv-rp small { display: block; color: #5F6B80; font-size: 11px; font-weight: 400; }
+.rv-rp:not(.wrap) small { display: inline; margin-left: 4px; }
+.rv-rt td.ok { color: #166534; } .rv-rt td.chk { color: #B45309; }
+.rv-warn li.chk { color: #8A4B00; }
+.rv-wide { display: flex; justify-content: center; overflow-x: auto; } .rv-wide svg { max-width: 100%; height: auto; }
+.rv-pic .t span { white-space: nowrap; }
+@media (max-width: 719px) { .rv-rp.wrap { font-size: 11px; } }
+.rv-rail.xwide { padding: 3px calc(50% - 95px); } .rv-rail.xwide button { flex-basis: 190px; font-size: 15px; } .rv-rail.xwide button[aria-pressed="true"] { font-size: 16px; }
+.rv-pic.col { flex-direction: column; gap: 4px; padding: 8px 4px; } .rv-pic.col svg { max-width: 100%; height: auto; flex-shrink: 1; } .rv-pic.col .t { align-items: center; text-align: center; } .rv-pic.col .t span { white-space: normal; }
