@@ -72,6 +72,7 @@ public class NearbyPlugin extends Plugin {
         client = Nearby.getConnectionsClient(getContext());
     }
 
+    // 실패 이유: "code 8034 STATUS_MISSING_PERMISSION_…" 형태 (JS 가 쉬운 말로 바꿔 보여 줌)
     private static String msg(Exception e) {
         if (e instanceof ApiException) {
             int c = ((ApiException) e).getStatusCode();
@@ -79,6 +80,7 @@ public class NearbyPlugin extends Plugin {
         }
         return String.valueOf(e.getMessage());
     }
+    private static int code(Exception e) { return e instanceof ApiException ? ((ApiException) e).getStatusCode() : -1; }
 
     // ------------------------------------------------------------ 권한 (안드로이드 버전마다 다름)
     private String[] neededAliases() {
@@ -117,6 +119,8 @@ public class NearbyPlugin extends Plugin {
     public void startHost(PluginCall call) {
         String name = call.getString("name", "host");
         AdvertisingOptions opt = new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_STAR).build();
+        client.stopDiscovery();                                  // (v2.89) 전에 참가하기를 하던 중이면 끄고
+        client.stopAdvertising();
         client.startAdvertising(name, SERVICE_ID, connCb, opt)
             .addOnSuccessListener(v -> call.resolve())
             .addOnFailureListener(e -> call.reject(msg(e)));
@@ -132,25 +136,29 @@ public class NearbyPlugin extends Plugin {
     @PluginMethod
     public void startDiscovery(PluginCall call) {
         DiscoveryOptions opt = new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_STAR).build();
-        client.startDiscovery(SERVICE_ID, new EndpointDiscoveryCallback() {
-            @Override
-            public void onEndpointFound(@NonNull String id, @NonNull DiscoveredEndpointInfo info) {
-                JSObject o = new JSObject();
-                o.put("id", id);
-                o.put("name", info.getEndpointName());
-                notifyListeners("found", o);
-            }
-
-            @Override
-            public void onEndpointLost(@NonNull String id) {
-                JSObject o = new JSObject();
-                o.put("id", id);
-                notifyListeners("lost", o);
-            }
-        }, opt)
+        client.stopAdvertising();                                // (v2.89) 방장을 하던 기기면 끄고 (같은 기기에서 둘 다 못 함)
+        client.stopDiscovery();                                  //        이미 찾는 중이면 끄고 다시 (ALREADY_DISCOVERING 방지)
+        client.startDiscovery(SERVICE_ID, discCb, opt)
             .addOnSuccessListener(v -> call.resolve())
             .addOnFailureListener(e -> call.reject(msg(e)));
     }
+
+    private final EndpointDiscoveryCallback discCb = new EndpointDiscoveryCallback() {
+        @Override
+        public void onEndpointFound(@NonNull String id, @NonNull DiscoveredEndpointInfo info) {
+            JSObject o = new JSObject();
+            o.put("id", id);
+            o.put("name", info.getEndpointName());
+            notifyListeners("found", o);
+        }
+
+        @Override
+        public void onEndpointLost(@NonNull String id) {
+            JSObject o = new JSObject();
+            o.put("id", id);
+            notifyListeners("lost", o);
+        }
+    };
 
     @PluginMethod
     public void stopDiscovery(PluginCall call) {
@@ -164,7 +172,11 @@ public class NearbyPlugin extends Plugin {
         String name = call.getString("name", "guest");
         client.requestConnection(name, id, connCb)
             .addOnSuccessListener(v -> call.resolve())
-            .addOnFailureListener(e -> call.reject(msg(e)));
+            .addOnFailureListener(e -> {
+                // (v2.89) 이미 연결돼 있음 = 성공으로 봄
+                if (code(e) == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) call.resolve();
+                else call.reject(msg(e));
+            });
     }
 
     private final ConnectionLifecycleCallback connCb = new ConnectionLifecycleCallback() {
