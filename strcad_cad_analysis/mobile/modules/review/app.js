@@ -13,7 +13,7 @@
 
   // ── 상태 ──────────────────────────────────────────────
   let P = load();                 // {members:[…], cur:id}
-  let view = "home", step = 2, pop = null, detOpen = false;
+  let view = "home", step = 2, pop = null, detOpen = false, homeTab = "rc";
   const undo = [], memo = new Map();
 
   function load() {
@@ -35,7 +35,7 @@
     const k = JSON.stringify(m), c = memo.get(m.id);
     if (c && c.k === k) return c.R;
     let R;
-    try { R = RV.of(m).calc(m); } catch (e) { console.error(e); R = { ok: false, maxRatio: 0, error: true, checks: [], warn: ["계산하지 못했습니다. 넣은 값을 확인해 주세요."] }; }
+    try { R = RV.of(m).calc(m); } catch (e) { if (!e.input) console.error(e); R = { ok: false, maxRatio: 0, error: true, checks: [], warn: [e.input ? e.message : "계산하지 못했습니다. 넣은 값을 확인해 주세요."] }; }
     memo.set(m.id, { k, R });
     return R;
   }
@@ -101,11 +101,14 @@
       const T = RV.of(x), r = calcOf(x), l = T.hasLoad(x);
       return `<button class="rv-mrow" data-open="${x.id}"><b>${esc(x.name)}</b><span>${T.name} · ${T.size(x)}</span><i class="rv-pill ${!l ? "none" : r.ok ? "" : "ng"}" style="font-style:normal">${!l ? "하중 없음" : (r.ok ? "O.K " : "N.G ") + f2(r.maxRatio)}</i></button>`;
     }).join("");
+    const tab = RV.menu.find((t) => t.id === homeTab) || RV.menu[0];
+    const groups = tab.groups.map((g) => `<div class="rv-grp"><b class="rv-gname">${g.name}</b><div class="rv-types">${g.items.filter(([id]) => RV.types[id]).map(([id, n, d]) =>
+      `<button class="rv-type" data-new="${id}"><b>${n}</b><span>${d}</span></button>`).join("")}</div></div>`).join("");
     return `<div class="rv-home">
-      <div class="rv-h2">새로 검토할 부재</div>
-      <div class="rv-types">${RV.order.filter((id) => RV.types[id]).map((id) => { const T = RV.types[id]; return `<button class="rv-type" data-new="${id}"><b>${T.short}</b><span>${T.desc}</span><i class="rv-tag" style="font-style:normal">RC</i></button>`; }).join("")}</div>
+      <div class="rv-tabs" role="tablist" aria-label="구조 종류">${RV.menu.map((t) => `<button role="tab" aria-selected="${t.id === tab.id}" data-tab="${t.id}"><b>${t.name}</b><span>${t.sub}</span></button>`).join("")}</div>
+      ${tab.groups.length ? groups : `<div class="rv-empty"><b>${tab.name} 부재 검토는 준비 중입니다</b><span>다음 업데이트에서 넣을 예정입니다.</span></div>`}
       ${list ? `<div class="rv-h2">이어서 하기</div><div class="rv-mlist">${list}</div>` : ""}
-      <div class="rv-note">넣은 값은 이 기기에 자동으로 저장됩니다. 인터넷이 없어도 됩니다.<br>보 · 슬래브 · 기둥은 PC 프로그램 Basic Design 과 같은 식이고, 벽체 · 기초는 KDS 14 20 을 보고 앱에서 새로 만든 식입니다.</div>
+      <div class="rv-note">넣은 값은 이 기기에 자동으로 저장됩니다. 인터넷이 없어도 됩니다.<br>보 · 깊은보 · 슬래브 · 기둥은 PC 프로그램 Basic Design 과 같은 식이고, 벽체 · 기초는 KDS 14 20 을 보고 앱에서 새로 만든 식입니다.</div>
     </div>`;
   }
 
@@ -312,6 +315,7 @@
     const d = b.dataset;
     if (d.k) return openPop(d.k, b);
     if (d.new) { step = 1; return addMember(d.new, null); }
+    if (d.tab) { homeTab = d.tab; return render(); }
     if (d.open) { P.cur = d.open; save(); view = "work"; return render(); }
     if (d.step) { step = +d.step; closePop(true); $("#panel").scrollTop = 0; return refresh(); }
     if (d.pop) return openPop(d.pop, b);

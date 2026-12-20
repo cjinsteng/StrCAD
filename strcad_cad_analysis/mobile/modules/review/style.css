@@ -157,3 +157,14 @@ div.rv-pic { cursor: default; }
 @media (max-width: 719px) { .rv-rp.wrap { font-size: 11px; } }
 .rv-rail.xwide { padding: 3px calc(50% - 95px); } .rv-rail.xwide button { flex-basis: 190px; font-size: 15px; } .rv-rail.xwide button[aria-pressed="true"] { font-size: 16px; }
 .rv-pic.col { flex-direction: column; gap: 4px; padding: 8px 4px; } .rv-pic.col svg { max-width: 100%; height: auto; flex-shrink: 1; } .rv-pic.col .t { align-items: center; text-align: center; } .rv-pic.col .t span { white-space: normal; }
+
+/* 5차: 홈 탭 (RC · STEEL · SRC) 과 부재 묶음 */
+.rv-tabs { display: flex; gap: 6px; background: #E2E6EE; border-radius: 14px; padding: 4px; }
+.rv-tabs button { flex: 1; min-height: 52px; border: 0; border-radius: 11px; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.rv-tabs button b { font-size: 17px; } .rv-tabs button span { font-size: 11px; color: #5F6B80; }
+.rv-tabs button[aria-selected="true"] { background: #14213D; color: #fff; } .rv-tabs button[aria-selected="true"] span { color: #C9D3E6; }
+.rv-grp { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: stretch; }
+.rv-gname { display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid #DCE1EA; border-radius: 14px; font-size: 16px; }
+.rv-grp .rv-types { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rv-grp .rv-type { min-height: 64px; padding: 10px 14px; justify-content: center; } .rv-grp .rv-type b { font-size: 16px; }
+.rv-empty { background: #fff; border: 1px dashed #C9D0DC; border-radius: 16px; padding: 28px 16px; display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; } .rv-empty span { color: #5F6B80; font-size: 14px; }
+@media (max-width: 719px) { .rv-grp { grid-template-columns: 58px minmax(0, 1fr); gap: 6px; } .rv-gname { font-size: 14px; } .rv-grp .rv-types { gap: 6px; } .rv-grp .rv-type { padding: 8px 10px; } .rv-grp .rv-type span { font-size: 12px; } }

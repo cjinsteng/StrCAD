@@ -14,9 +14,20 @@ const RV = (function () {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const f2 = (v) => (+v).toFixed(2);
   const range = (a, b, s) => { const o = []; for (let v = a; v <= b + 1e-9; v += s || 1) o.push(Math.round(v * 100) / 100); return o; };
-  const types = {}, order = ["slab", "beam", "col", "wall", "found"];
+  const types = {};
+  // 홈 화면 차림: 탭(RC · STEEL · SRC) → 부재 묶음 → 검토 종류 [부재 종류 id, 이름, 설명].  새 종류를 더하면 여기에 한 줄
+  const menu = [
+    { id: "rc", name: "RC", sub: "철근콘크리트", groups: [
+      { name: "슬래브", items: [["slist", "리스트", "두께 · 배근별 강도 일람표"], ["slab", "1 · 2방향 검토", "등분포하중 단일 슬래브"]] },
+      { name: "보", items: [["beam", "보 검토", "휨 · 전단 · 균열"], ["deep", "깊은보", "스트럿-타이 모델"]] },
+      { name: "기둥", items: [["col", "기둥 검토", "P-M · 전단 · 띠철근"]] },
+      { name: "벽체", items: [["wall", "벽체 검토", "면내 휨 · 전단 · 철근비"]] },
+      { name: "기초", items: [["found", "기초 검토", "지내력기초 · 파일기초"]] }] },
+    { id: "steel", name: "STEEL", sub: "철골", groups: [] },
+    { id: "src", name: "SRC", sub: "철골철근콘크리트", groups: [] },
+  ];
   const R = {
-    esc, f2, range, types, order, selKey: null,
+    esc, f2, range, types, menu, selKey: null,
     MAIN_BARS: ["D13", "D16", "D19", "D22", "D25", "D29", "D32"], STIR_BARS: ["D10", "D13", "D16"], SLAB_BARS: ["D10", "D13", "D16", "D19", "D22"],
     SPACINGS: [100, 125, 150, 175, 200, 250, 300, 350, 400, 450],
     FRAMES: { omf: "보통모멘트골조", imf: "중간모멘트골조", smf: "특수모멘트골조" },

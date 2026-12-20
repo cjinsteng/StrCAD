@@ -1,5 +1,16 @@
 # 부재검토 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-20 (5차) 홈 탭(RC · STEEL · SRC) · 슬래브 리스트 · 깊은보 · 파일기초 · 기둥 입력 고침
+
+- **홈 화면**: RC · STEEL · SRC 탭. RC 는 슬래브(리스트 / 1 · 2방향 검토) · 보(보 검토 / 깊은보) · 기둥 · 벽체 · 기초로 묶음. STEEL · SRC 는 "준비 중" — `rv.js` `RV.menu` (목록은 여기서 고침), `app.js` `homeHtml()` · `homeTab`, `style.css` `.rv-tabs` `.rv-grp` `.rv-gname` `.rv-empty`
+- **슬래브 리스트** (새로): 두께(6개까지) × 배근 5줄 × 간격(7개까지) 의 φMn 표, 최소철근 간격, φVc. 필요 Mu 를 넣으면 만족하는 칸이 파란색 — `calc_slist.js` `SLIST.calc()` · `combos()` · `effDepth()` (PC `slab_table.py` 식. 다른 점: fy 하나만 씀), `t_slist.js`
+- **깊은보** (새로): 스트럿-타이 모델. 타이 개수 · 복부 철근 간격은 자동(0) 또는 직접 — `calc_deep.js` `DEEP.calc()` · `nodalLoads()` · `solveTruss()` · `tieLayout()` (PC `beam_stm.py` `calc_deep` 식), `t_deep.js` (입면 그림 `elevSvg`, 단면 그림 `secSvg`)
+  - PC 는 수직 철근 간격이 10 mm 보다 작게 나오면 멈추는데, 앱은 "간격을 정할 수 없습니다" 안내를 띄움
+- **기초 형식**: ② 형식에서 지내력기초 / 파일기초 고르기 (`m.ftype`) — `t_found.js` `panels[1]` · `act()` · `pileRows()` · `planSvg()` (말뚝 그림), `calc_found.js` `calcPile()` (새로: 말뚝 반력, 1방향 · 뚫림 전단, 말뚝 하나의 뚫림, 휨 — **앱에서 새로 만든 식, 값 확인 필요**)
+- **기둥**: 휨 · 축력 강도감소계수 자동 / 직접 — `calc_col.js` `Section(…, phiFix)`, `t_col.js` `phiP`. 전체 주근 개수를 넣고 가로 · 세로 면 개수를 맞춤 — `t_col.js` `setBars()`. "전단에 쓰는 다리" → "내부 띠철근 포함", 배근 표의 작은 설명 글 삭제, 그림 아래 "단부 D10@150 / 중앙부 D10@300" — `t_col.js` `tieLines()`
+- **슬래브 자중**: ④ 하중에서 포함 / 미포함 (24 kN/m³ × 두께를 고정하중에 더함) — `t_slab.js` `swOf()` · `selfW`
+- 시험: 슬래브 리스트 60건 · 깊은보 300건을 PC 계산과 비교해 모두 같음. 보 400 · 기둥 120 · 슬래브 200건 다시 확인. 탭(1280×800) · 휴대폰(412×900) 화면 콘솔 오류 0
+
 ## 2026-12-20 (4차) 입력 방식 · 스터럽 다리 그림 · 기준 검토 표 · 슬래브 / 기둥 / 벽체 / 기초
 
 - **입력창**: 좌우로 밀면 움직이기만 하고, 값을 눌러야 들어감 — `app.js` `drawPop()` (밀다 멈춘 자리를 고르던 scroll 처리 삭제), `style.css` `.rv-rail` (멈춘 자리에 붙는 것 끔)

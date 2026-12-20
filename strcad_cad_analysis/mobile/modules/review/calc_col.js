@@ -63,13 +63,13 @@ const COL = (function () {
     if (Math.abs(a) < 1e-9) return [0, 0, 0];
     return [Math.abs(a), cx / (6 * a), cy / (6 * a)];
   }
-  // poly: 콘크리트 외곽, bars: [[x, y, 면적]], spiral: 나선철근 여부
-  function Section(poly, bars, fck, fy, spiral) {
+  // poly: 콘크리트 외곽, bars: [[x, y, 면적]], spiral: 나선철근 여부, phiFix: 강도감소계수를 직접 정할 때 그 값 (없으면 변형률에 따라 자동)
+  function Section(poly, bars, fck, fy, spiral, phiFix) {
     const [eta, beta1, ecu] = B.stressBlock(fck), lim = B.strainLimits(fy);
     const S = { poly, bars, fck, fy, eta, beta1, ecu, fc: 0.85 * eta * fck, ag: areaCentroid(poly)[0], ast: bars.reduce((s, b) => s + b[2], 0), ey: lim[0], etl: lim[1], spiral: !!spiral };
-    S.phic = spiral ? 0.70 : 0.65; S.kmax = spiral ? 0.85 : 0.80;
+    S.phic = phiFix || (spiral ? 0.70 : 0.65); S.kmax = spiral ? 0.85 : 0.80;
     S.po = S.fc * (S.ag - S.ast) + fy * S.ast; S.pnMax = S.kmax * S.po; S.phiPmax = S.phic * S.pnMax;
-    S.phi = (et) => (et <= S.ey ? S.phic : et >= S.etl ? 0.85 : S.phic + (0.85 - S.phic) * (et - S.ey) / (S.etl - S.ey));
+    S.phi = (et) => (phiFix ? phiFix : et <= S.ey ? S.phic : et >= S.etl ? 0.85 : S.phic + (0.85 - S.phic) * (et - S.ey) / (S.etl - S.ey));
     // 압축 방향 단위벡터 (cos α, sin α), 압축연단에서 깊이 c → [Pn, Mnx(+y 압축), Mny(+x 압축), εt, φ]
     S.state = (alpha, c) => {
       const nx = Math.cos(alpha), ny = Math.sin(alpha);
@@ -121,7 +121,7 @@ const COL = (function () {
   // α 방향 P-M 곡선 [[Pn, Mn, φPn, φMn]]  (N, N·mm)
   function pmCurve(sec, alpha, n) {
     n = n || 90;
-    const t = -sec.fy * sec.ast, out = [[t, 0, 0.85 * t, 0]];
+    const t = -sec.fy * sec.ast, out = [[t, 0, sec.phi(1) * t, 0]];
     for (let k = 0; k <= n; k++) {
       const c = Math.pow(10, 0.3 + 5.7 * k / n), [P, Mx, My, , ph] = sec.state(alpha, c);
       out.push([Math.min(P, sec.pnMax), Math.hypot(Mx, My), Math.min(ph * P, sec.phiPmax), ph * Math.hypot(Mx, My)]);
@@ -161,7 +161,7 @@ const COL = (function () {
 
   // inp = {shape:"rect"|"circ", cx, cy, dia, klu[m], fck, fy, fys, cc, phiV, frame,
   //        bar, nx, ny (사각) | n (원형), tie, tsE(단부 간격), tsM(중앙부 간격), spiral, allLegs,
-  //        m1m2x, m1m2y, betaD, cases:[{pu, mux, muy, vux, vuy}]}
+  //        phiP (휨 · 축력 강도감소계수를 직접 정할 때, 0 = 자동), m1m2x, m1m2y, betaD, cases:[{pu, mux, muy, vux, vuy}]}
   function calc(inp) {
     const circ = inp.shape === "circ", cx = circ ? inp.dia : inp.cx, cy = circ ? inp.dia : inp.cy, { fck, fy, fys, cc } = inp;
     const [dt, at] = BARS[inp.tie], [db, ab] = BARS[inp.bar], spiral = circ && !!inp.spiral, pv = inp.phiV || 0.75;
@@ -171,7 +171,7 @@ const COL = (function () {
     if (circ) { n = inp.n; const rad = cx / 2 - e; pts = circleLayout(n, rad); clear = 2 * rad * Math.sin(Math.PI / n) - db; }
     else { n = 2 * inp.nx + 2 * (inp.ny - 2); const L = barLayout(cx, cy, inp.nx, inp.ny, e); pts = L.pts; xs = L.xs; ys = L.ys; clear = Math.min(xs[1] - xs[0], ys[1] - ys[0]) - db; }
     const bars = pts.map(([x, y]) => [x, y, ab]);
-    const sec = Section(circ ? circlePoly(cx) : [[-cx / 2, -cy / 2], [cx / 2, -cy / 2], [cx / 2, cy / 2], [-cx / 2, cy / 2]], bars, fck, fy, spiral);
+    const sec = Section(circ ? circlePoly(cx) : [[-cx / 2, -cy / 2], [cx / 2, -cy / 2], [cx / 2, cy / 2], [-cx / 2, cy / 2]], bars, fck, fy, spiral, inp.phiP > 0 ? inp.phiP : 0);
     const ec = ecOf(fck), rho = sec.ast / sec.ag;
     const supX = circ ? [] : supportedInterior(xs, db), supY = circ ? [] : supportedInterior(ys, db), all = inp.allLegs !== false;
     const legsY = circ ? 2 : 2 + (all ? supX.length : 0), legsX = circ ? 2 : 2 + (all ? supY.length : 0);

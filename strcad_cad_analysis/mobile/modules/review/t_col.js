@@ -4,9 +4,11 @@
 "use strict";
 (function () {
   const { esc, f2, range } = RV;
-  const DEF = { phiV: 0.75, frame: "omf" };
+  const DEF = { phiV: 0.75, frame: "omf", phiP: 0 };          // phiP: 휨 · 축력 강도감소계수 (0 = 자동)
   const circ = (m) => m.shape === "circ";
-  const nBars = (m) => (circ(m) ? m.n : 2 * m.nx + 2 * (m.ny - 2));
+  const nBars = (m) => (circ(m) ? m.n : m.nr);
+  // 사각 기둥 주근: 전체 개수 nr 을 넣고, 가로 면 개수 nx (또는 세로 면 ny) 를 고르면 나머지 면이 정해짐.  nr = 2·nx + 2·(ny − 2)
+  function setBars(m, nr, nx) { m.nr = nr; m.nx = Math.max(2, Math.min(nx, nr / 2)); m.ny = (nr - 2 * m.nx) / 2 + 2; }
   const LC_ROWS = [["pu", "Pu", "축력(압축 +) kN"], ["mux", "Mux", "x축 휨 kN·m"], ["muy", "Muy", "y축 휨 kN·m"], ["vux", "Vux", "x 방향 전단 kN"], ["vuy", "Vuy", "y 방향 전단 kN"]];
   const used = (lc) => LC_ROWS.some(([k]) => lc[k] !== 0);
 
@@ -46,20 +48,22 @@
     return RV.svg(w, h, o, "P-M 상관도");
   }
   const mainText = (m) => `${nBars(m)}-${m.bar}`;
-  const figLines = (m) => [`주근 ${mainText(m)}`, `${m.spiral && circ(m) ? "나선" : "띠"}철근 ${m.tie}@${m.tsE} / @${m.tsM}`];
+  const tieLines = (m) => [`단부 ${m.tie}@${m.tsE}`, `중앙부 ${m.tie}@${m.tsM}`];
+  const figLines = (m) => [`주근 ${mainText(m)}`].concat(tieLines(m));
 
   RV.reg("col", {
     name: "RC 기둥", short: "기둥", desc: "P-M · 전단 · 띠철근", prefix: "C", listNg: true,
-    create: () => Object.assign({ shape: "rect", fck: 24, fy: 400, fys: 400, cx: 500, cy: 500, dia: 500, cc: 40, klu: 3.5, bar: "D22", nx: 3, ny: 3, n: 8, tie: "D10", tsE: 150, tsM: 300, spiral: false, allLegs: true,
+    create: () => Object.assign({ shape: "rect", fck: 24, fy: 400, fys: 400, cx: 500, cy: 500, dia: 500, cc: 40, klu: 3.5, bar: "D22", nr: 8, nx: 3, ny: 3, n: 8, tie: "D10", tsE: 150, tsM: 300, spiral: false, allLegs: true,
       m1m2x: 1, m1m2y: 1, betaD: 0.75, lcs: [0, 1, 2].map(() => ({ pu: 0, mux: 0, muy: 0, vux: 0, vuy: 0 })) }, DEF),
-    norm(m) { for (const k in DEF) if (m[k] === undefined) m[k] = DEF[k]; },
+    norm(m) { for (const k in DEF) if (m[k] === undefined) m[k] = DEF[k]; if (m.nr === undefined) m.nr = 2 * m.nx + 2 * (m.ny - 2); },
     calc: (m) => COL.calc(Object.assign({}, m, { cases: m.lcs })),
     hasLoad: (m) => m.lcs.some(used),
     size: (m) => (circ(m) ? `D${m.dia}` : `${m.cx} × ${m.cy}`),
     sums(m, R) { const n = m.lcs.filter(used).length; return [`fck ${m.fck} · SD${m.fy}`, `${this.size(m)} · KLu ${m.klu} m`, `${mainText(m)} · ρ ${(R.rho * 100).toFixed(2)}%`, n ? `하중조합 ${n}개` : "아직 없음"]; },
     panels: [
-      (m) => RV.table(["값"], [RV.matRows.fck(m), RV.matRows.fy(m, "주근 fy"), { label: "띠철근 fys", sub: "전단철근", cells: [{ k: "fys", t: `SD${m.fys}` }] }, RV.matRows.frame(m), RV.matRows.phiV(m)])
-        + `<div class="rv-hint">휨 · 축력의 강도감소계수는 변형률에 따라 0.65 (나선 0.70) ~ 0.85 로 자동으로 정합니다.${m.frame === "omf" ? "" : ` ${RV.FRAMES[m.frame]}: 단부 띠철근 간격을 내진 기준으로 더 검토합니다.`}</div>`,
+      (m) => RV.table(["값"], [RV.matRows.fck(m), RV.matRows.fy(m, "주근 fy"), { label: "띠철근 fys", sub: "전단철근", cells: [{ k: "fys", t: `SD${m.fys}` }] }, RV.matRows.frame(m),
+        { label: "휨 · 축력 강도감소계수", sub: "φ (자동 또는 직접)", cells: [{ k: "phiP", t: m.phiP > 0 ? f2(m.phiP) + " (직접)" : "자동", dim: !(m.phiP > 0) }] }, RV.matRows.phiV(m)])
+        + `<div class="rv-hint">자동: 변형률에 따라 0.65 (나선 0.70) ~ 0.85 로 정합니다. 직접: 넣은 값을 모든 경우에 그대로 씁니다.${m.frame === "omf" ? "" : ` ${RV.FRAMES[m.frame]}: 단부 띠철근 간격을 내진 기준으로 더 검토합니다.`}</div>`,
       (m) => {
         const rows = [{ label: "이름", cells: [{ k: "name", t: esc(m.name) }] }];
         if (circ(m)) rows.push({ label: "지름 D", sub: "mm", cells: [{ k: "dia", t: m.dia }] });
@@ -72,11 +76,11 @@
       },
       (m) => {
         const rows = [{ label: "주근 지름", cells: [{ k: "bar", t: m.bar }] }];
-        if (circ(m)) rows.push({ label: "주근 개수", sub: "같은 간격", cells: [{ k: "n", t: m.n }] }, { label: "띠철근 종류", cells: [{ k: "spiral", t: m.spiral ? "나선철근" : "띠철근" }] });
-        else rows.push({ label: "가로 면 개수", sub: "위 · 아래 면, 모서리 포함", cells: [{ k: "nx", t: m.nx }] }, { label: "세로 면 개수", sub: "좌 · 우 면, 모서리 포함", cells: [{ k: "ny", t: m.ny }] },
-          { label: "전단에 쓰는 다리", sub: "보강띠(안쪽 다리) 포함 여부", cells: [{ k: "allLegs", t: m.allLegs !== false ? "보강띠 포함" : "바깥 띠만" }] });
-        return RV.pics([{ svg: secSvg(m, 170, 170), title: `주근 ${mainText(m)}`, lines: [`${m.spiral && circ(m) ? "나선" : "띠"}철근 ${m.tie}`, `단부 @${m.tsE} · 중앙부 @${m.tsM}`] }], false)
-          + RV.table(["값"], rows) + RV.table(["단부", "중앙부"], [{ label: "띠철근", sub: "지름은 같이 바뀜", cells: [{ k: "tieE", t: `${m.tie}@${m.tsE}` }, { k: "tieM", t: `${m.tie}@${m.tsM}` }] }], " ");
+        if (circ(m)) rows.push({ label: "주근 개수", cells: [{ k: "n", t: m.n }] }, { label: "띠철근 종류", cells: [{ k: "spiral", t: m.spiral ? "나선철근" : "띠철근" }] });
+        else rows.push({ label: "전체 주근 개수", cells: [{ k: "nr", t: m.nr }] }, { label: "가로 면 개수", cells: [{ k: "nx", t: m.nx }] }, { label: "세로 면 개수", cells: [{ k: "ny", t: m.ny }] },
+          { label: "내부 띠철근 포함", cells: [{ k: "allLegs", t: m.allLegs !== false ? "포함" : "미포함" }] });
+        return RV.pics([{ svg: secSvg(m, 170, 170), title: `주근 ${mainText(m)}`, lines: tieLines(m) }], false)
+          + RV.table(["값"], rows) + RV.table(["단부", "중앙부"], [{ label: "띠철근", cells: [{ k: "tieE", t: `${m.tie}@${m.tsE}` }, { k: "tieM", t: `${m.tie}@${m.tsM}` }] }], " ");
       },
       (m) => RV.lcTable(m, LC_ROWS) + `<div class="rv-hint">계수하중으로 구한 값을 넣습니다. 모두 0 인 하중조합은 검토하지 않습니다. Mux 는 x축을 도는 휨(세로 Cy 방향으로 휘는 휨), Vuy 는 세로(Cy) 방향 전단입니다.</div>`,
     ],
@@ -93,10 +97,13 @@
         case "m1m2x": case "m1m2y": return rail(k, "M1 / M2 (양 끝 모멘트 비)", "단곡률 + · 복곡률 − (기본 1.0)", range(-1, 1, 0.25), f2);
         case "betaD": return rail("betaD", "βdns (지속 축력 비)", "기본 0.75", range(0, 1, 0.05), f2);
         case "bar": return rail("bar", "주근 지름", "지름", RV.MAIN_BARS);
-        case "nx": case "ny": return rail(k, k === "nx" ? "가로 면 개수 (위 · 아래)" : "세로 면 개수 (좌 · 우)", "모서리 포함", range(2, 10), null, { note: () => `전체 ${nBars(m)}개` });
+        case "phiP": return { title: "휨 · 축력 강도감소계수 φ", eds: [{ t: "rail", label: "자동 = 변형률에 따라 0.65 ~ 0.85", vals: [0, 0.65, 0.7, 0.75, 0.8, 0.85], fmt: (v) => (v ? f2(v) : "자동"), get: () => m.phiP, set: (v) => { m.phiP = v; }, direct: { unit: "", max: 1 } }] };
+        case "nr": return { title: "전체 주근 개수", eds: [{ t: "rail", label: "짝수", vals: range(4, 40, 2), get: () => m.nr, set: (v) => setBars(m, v, Math.round(v / 4) + 1), note: () => `가로 면 ${m.nx} · 세로 면 ${m.ny}` }] };
+        case "nx": return { title: "가로 면 개수 (위 · 아래 면, 모서리 포함)", eds: [{ t: "rail", label: `전체 ${m.nr}개 안에서`, vals: range(2, 20), get: () => m.nx, set: (v) => setBars(m, m.nr, v), lock: (v) => v > m.nr / 2, note: () => `세로 면 ${m.ny}` }] };
+        case "ny": return { title: "세로 면 개수 (좌 · 우 면, 모서리 포함)", eds: [{ t: "rail", label: `전체 ${m.nr}개 안에서`, vals: range(2, 20), get: () => m.ny, set: (v) => setBars(m, m.nr, (m.nr - 2 * (Math.min(v, m.nr / 2) - 2)) / 2), lock: (v) => v > m.nr / 2, note: () => `가로 면 ${m.nx}` }] };
         case "n": return rail("n", "주근 개수", "같은 간격", range(4, 24), null, { lock: (v) => m.spiral && v < 6 });
         case "spiral": return rail("spiral", "띠철근 종류", "", [false, true], (v) => (v ? "나선철근" : "띠철근"), { wide: true });
-        case "allLegs": return rail("allLegs", "전단에 쓰는 다리", "보강띠(크로스타이)를 전단철근으로 볼지", [true, false], (v) => (v ? "보강띠 포함" : "바깥 띠만"), { wide: true });
+        case "allLegs": return rail("allLegs", "내부 띠철근 포함", "안쪽 띠철근(보강띠)을 전단철근으로 볼지", [true, false], (v) => (v ? "포함" : "미포함"), { wide: true });
         case "tieE": case "tieM": return RV.barSpec(k === "tieE" ? "단부 띠철근" : "중앙부 띠철근", m, "tie", k === "tieE" ? "tsE" : "tsM", RV.STIR_BARS);
       }
       const row = LC_ROWS.find((r) => r[0] === k);
@@ -118,7 +125,7 @@
       const tables = [{ title: "축력 + 휨", head, rows: pm }, { title: `전단 (띠철근 ${m.tie}@${R.ts}, 넓은 쪽 간격)`, head, rows: c2 ? shRow("전단", "shy") : shRow("세로(Y)", "shy", "vuy").concat([null], shRow("가로(X)", "shx", "vux")) }, RV.checksTable(R.checks)];
       return { kind: "RC 기둥", name: m.name, size: this.size(m), loaded: this.hasLoad(m), ok: R.ok, maxRatio: R.maxRatio,
         info: [["기준", "KDS 14 20 : 2022 (KDS 41 20 00)"], ["재료", `fck ${m.fck} · fy ${m.fy} · fys ${m.fys} MPa`], ["단면", `${c2 ? "원형 D" + m.dia : "사각 " + m.cx + " × " + m.cy} mm · 피복 ${m.cc} mm · KLu ${m.klu} m`],
-          ["배근", `주근 ${mainText(m)} (ρ ${(R.rho * 100).toFixed(2)}%) · ${figLines(m)[1]}`], ["골조 · 계수", `${RV.FRAMES[m.frame]} · φv ${f2(m.phiV)} · M1/M2 ${f2(m.m1m2x)}${c2 ? "" : " · " + f2(m.m1m2y)} · βdns ${f2(m.betaD)}`]],
+          ["배근", `주근 ${mainText(m)} (ρ ${(R.rho * 100).toFixed(2)}%) · 띠철근 ${tieLines(m).join(" · ")}`], ["골조 · 계수", `${RV.FRAMES[m.frame]} · φ ${m.phiP > 0 ? f2(m.phiP) + " (직접)" : "자동"} · φv ${f2(m.phiV)} · M1/M2 ${f2(m.m1m2x)}${c2 ? "" : " · " + f2(m.m1m2y)} · βdns ${f2(m.betaD)}`]],
         figs: [{ label: "단면", svg: secSvg(m, pdf ? 160 : 150, pdf ? 170 : 160), lines: figLines(m) }], wide: { svg: pmSvg(R, 380, 250), w: 380, h: 250 },
         tables, warns: R.warn, foot: "축력 · 휨 KDS 14 20 20, 전단 KDS 14 20 22, 띠철근 · 간격 KDS 14 20 50" + (m.frame === "omf" ? "" : ", 내진 KDS 14 20 80") };
     },
