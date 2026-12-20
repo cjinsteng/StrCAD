@@ -66,6 +66,8 @@ STR.query(sql, args)  // 그 파일(sql.js)에 SELECT(읽기만) → [{...}] —
 - 모듈 합치기: `git merge origin/mod/<id>` → 시험 → 릴리스
 - 안드로이드 Java 를 바꾸면 먼저 브랜치로 CI 빌드 확인 후 main
 - 비밀값: 라이선스 서명 키 · DB 비밀번호 · keystore 는 저장소 밖 (Supabase Secrets / GitHub Secrets)
+- **정식 출시(Play) 때 버전 번호를 1.0.1 로 리셋** (진 결정, 2026-12-20): 출시 직전에 versionName · `__version__` · sw CACHE 를 1.0.1 로.
+  안드로이드 versionCode 는 숫자가 내려가면 기존 설치 위에 업데이트가 안 되므로, Play 에는 새로 시작(1부터 가능 — Play 설치본은 서명이 달라 개발 APK 와 어차피 따로)하되 개발 APK 를 쓰던 기기는 지우고 설치. 출시 때 진과 한 번 더 확인.
 
 ## 5. 시험하는 법 (모든 계정)
 

@@ -591,3 +591,11 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .hm-foot { text-align: center; color: #a9b4cc; font-size: 12px; margin: 0; }
 #modFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 24; background: #f1f5f9; }
 .hm-top .sp { flex: 1; } .hm-me .acc-badge { font-style: normal; font-size: 11px; font-weight: 800; background: #f59e0b; color: #fff; border-radius: 8px; padding: 1px 6px; }
+/* (v2.87) 소속 고르기 · 로그인 정보 상자 */
+.acc-orgpick { display: flex; flex-direction: column; gap: 6px; }
+.acc-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.acc-seg button { min-height: 44px; border-radius: 10px; border: 1px solid #cbd5e1; background: #fff; font-weight: 700; font-size: 15px; color: #334155; cursor: pointer; }
+.acc-seg button.on { background: #2563eb; border-color: #2563eb; color: #fff; }
+.acc-box { border: 1px solid #bfdbfe; background: #f8fbff; border-radius: 12px; padding: 4px 12px 10px; margin: 6px 0; }
+.acc-box .acc-f { margin: 4px 0; } .acc-boxnote { display: block; color: #64748b; font-size: 12px; margin-top: 4px; }
+.acc-who span + span { flex-basis: 100%; }

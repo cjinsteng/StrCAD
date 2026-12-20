@@ -2697,7 +2697,7 @@ function delCurrent() {
 
 // ======================================================================= pickers
 function sheet(build) {
-  const m = $("#modal"), b = $("#modalBody"); b.innerHTML = ""; delete m.dataset.lock; build(b); m.classList.add("show");
+  const m = $("#modal"), b = $("#modalBody"); b.innerHTML = ""; delete m.dataset.lock; m._back = null; build(b); m.classList.add("show");
   return () => m.classList.remove("show");
 }
 // 바깥을 누르면 닫힘 (dataset.lock = 꼭 입력해야 하는 창 — 예: 가입 정보)
@@ -3753,6 +3753,8 @@ function backStep() {
   const wd = document.querySelector(".wd-ov"); if (wd) { wd.querySelector(".b.gray").click(); return true; }   // 생년월일 바퀴
   const top = [...document.querySelectorAll(".modal.show, .ce-ov")].filter((x) => x.id !== "welcome" && x.id !== "modal").pop();
   if (top) { const c = top.querySelector("[data-close], .b.gray"); if (top.classList.contains("ce-ov") && c) c.click(); else top.remove(); return true; }   // 겹친 창 (철근·추가사항 등)
+  if ($("#modal").classList.contains("show") && $("#modal").dataset.lock) return true;                       // 꼭 입력해야 하는 창 (가입 등)
+  if ($("#modal").classList.contains("show") && $("#modal")._back) { const f = $("#modal")._back; $("#modal")._back = null; f(); return true; }   // (v2.87) 하위 창 → 전 창
   if ($("#modal").classList.contains("show")) { $("#modal").classList.remove("show"); if (S.leadPick) { S.leadPick = null; draw(); } return true; }
   if (window.HOME && HOME.back()) return true;                                       // (v2.86) 부재검토 · 기준확인 · 3D 화면 → 홈
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }

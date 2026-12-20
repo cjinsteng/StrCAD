@@ -293,6 +293,31 @@ const ACC = (() => {
   const fmtPhone = (v) => { const d = String(v || "").replace(/\D/g, "").slice(0, 11);
     return d.length < 4 ? d : d.length < 8 ? d.slice(0, 3) + "-" + d.slice(3) : d.length === 11 ? `${d.slice(0, 3)}-${d.slice(3, 7)}-${d.slice(7)}` : `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`; };
   const birthTxt = (iso) => (iso ? String(iso).slice(0, 10).replace(/-/g, ".") : "");
+  // (v2.87) 소속: 회사 · 개인 · 학생 (+ 회사 / 학교 이름)
+  const ORG_T = { company: "회사", personal: "개인", student: "학생" };
+  const orgTxt = (t, org) => (t === "personal" ? "개인" : t === "student" ? `학생 · ${org || ""}` : t === "company" ? `회사 · ${org || ""}` : org || "");
+  function orgPicker(type0, org0) {
+    let type = type0 || "";
+    const name = el("input", { type: "text", class: "sk-input", value: type0 && type0 !== "personal" ? org0 || "" : "", autocomplete: "organization" });
+    const seg = el("div", { class: "acc-seg" });
+    const paint = () => {
+      seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x.dataset.t === type));
+      name.style.display = type === "company" || type === "student" ? "" : "none";
+      name.placeholder = type === "student" ? "학교 이름 (예: 서울대학교 건축공학과)" : "회사 이름";
+    };
+    Object.entries(ORG_T).forEach(([k, t]) => seg.append(el("button", { type: "button", "data-t": k, onclick: () => { type = k; paint(); if (k !== "personal") name.focus(); } }, t)));
+    paint();
+    const box = el("div", { class: "acc-orgpick" }, seg, name);
+    return {
+      el: box, input: name,
+      get type() { return type; }, get org() { return type === "personal" ? "개인" : name.value.trim(); },
+      check() { if (!type) return "소속(회사 · 개인 · 학생)을 골라 주세요"; if (type !== "personal" && !name.value.trim()) return type === "student" ? "학교 이름을 넣어 주세요" : "회사 이름을 넣어 주세요"; return null; },
+    };
+  }
+  // 하위 창의 '뒤로' (버튼 · 안드로이드 뒤로 버튼 같이 씀)
+  const setBack = (fn) => { $("#modal")._back = fn; };
+  const backBtn = (fn) => el("button", { class: "b gray", onclick: fn }, "← 뒤로");
+
   // (v2.86) 생년월일 고르기 — 년 · 월 · 일 바퀴를 위아래로 끌어서 (다른 앱처럼). 확인 = "YYYY-MM-DD", 취소 = null
   function wheelDate(cur) {
     return new Promise((done) => {
@@ -360,7 +385,7 @@ const ACC = (() => {
       const pw2 = inp({ type: "password", placeholder: "한 번 더", autocomplete: "new-password" });
       const nm = inp({ type: "text", value: st0.name || (sess && sess.user.name) || "", placeholder: "홍길동", autocomplete: "name" });
       const bd = birthField("");
-      const og = inp({ type: "text", value: st0.org || "", placeholder: "회사 이름 (개인이면 개인)", autocomplete: "organization" });
+      const og = orgPicker(st0.org_type || "", st0.org || "");
       const ph = inp({ type: "tel", inputmode: "numeric", value: "", placeholder: "010-1234-5678", autocomplete: "tel" });
       ph.addEventListener("input", () => { ph.value = fmtPhone(ph.value); });
       const ag = el("input", { type: "checkbox" }), mk = el("input", { type: "checkbox" });
@@ -377,15 +402,15 @@ const ACC = (() => {
           if (!/^(19|20)\d{6}$/.test(d8)) return err("생년월일을 골라 주세요 (칸을 누르면 년 · 월 · 일 바퀴)", bd);
           birth = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6)}`;
           if (isNaN(Date.parse(birth))) return err("생년월일을 확인해 주세요", bd);
-          if (!og.value.trim()) return err("회사 이름을 넣어 주세요 (개인이면 개인)", og);
+          const oe = og.check(); if (oe) return err(oe, og.type ? og.input : null);
           if (!/^01[016789]\d{7,8}$/.test(ph.value.replace(/\D/g, ""))) return err("휴대폰 번호를 확인해 주세요", ph);
           if (!ag.checked) return err("개인정보 수집 · 이용에 동의해 주세요 (필수)");
-          if (!confirm(`성함 ${nm.value.trim()} · 생년월일 ${birthTxt(birth)} · 휴대폰 ${ph.value}\n\n이 세 가지는 가입 후 직접 바꿀 수 없습니다 (변경 요청 → 관리자 승인). 맞습니까?`)) return false;
+          if (!confirm(`성함 ${nm.value.trim()}\n생년월일 ${birthTxt(birth)}\n휴대폰 ${ph.value}\n소속 ${orgTxt(og.type, og.org)}\n\n이 네 가지는 가입 후 직접 바꿀 수 없습니다 (변경 요청 → 관리자 승인). 맞습니까?`)) return false;
         }
         try {
           await withBusy("저장 중…", async (bz) => {
             let r = null;
-            if (needInfo) r = await rpc("save_profile", { p_name: nm.value.trim(), p_birth: birth, p_phone: ph.value, p_org: og.value.trim(), p_marketing: mk.checked, p_login: needId ? lg.value : null });
+            if (needInfo) r = await rpc("save_profile", { p_name: nm.value.trim(), p_birth: birth, p_phone: ph.value, p_org: og.org, p_org_type: og.type, p_marketing: mk.checked, p_login: needId ? lg.value : null });
             else if (needId) r = await rpc("set_login_id", { p_login: lg.value });
             if (r && r.error) throw new Error(r.error);
             if (needPw) { bz.set("비밀번호 저장 중…"); await setPassword(pw1.value); }
@@ -401,13 +426,17 @@ const ACC = (() => {
       const row = (t, f, note) => el("label", { class: "acc-f" }, el("span", {}, t), f, note ? el("small", {}, note) : "");
       b.append(el("h3", {}, needInfo ? "📝 회원 가입" : "🔑 아이디 · 비밀번호 만들기"),
         el("p", { class: "small" }, `${(sess && sess.user.email) || ""} — ${needInfo ? "처음 한 번만 넣으면 됩니다." : "다음부터 아이디 · 비밀번호로 로그인합니다."}`));
-      if (needId || needPw) b.append(el("div", { class: "grp" }, "로그인 정보"));
-      if (needId) b.append(row("아이디", lg, "한 번 정하면 바꿀 수 없습니다"));
-      else if (needPw) b.append(row("아이디", inp({ type: "text", value: st0.login_id || "", disabled: "" })));
-      if (needPw) b.append(row("비밀번호", pw1), row("비밀번호 확인", pw2));
+      // 로그인 정보: 아이디 바로 아래 비밀번호 · 확인 (한 상자)
+      if (needId || needPw) {
+        const box = el("div", { class: "acc-box" }, el("div", { class: "grp" }, "로그인 정보"));
+        box.append(needId ? row("아이디", lg) : row("아이디", inp({ type: "text", value: st0.login_id || "", disabled: "" })));
+        if (needPw) box.append(row("비밀번호", pw1), row("비밀번호 확인", pw2));
+        if (needId) box.append(el("small", { class: "acc-boxnote" }, "아이디는 한 번 정하면 바꿀 수 없습니다 · 다음부터 이 아이디와 비밀번호로 로그인"));
+        b.append(box);
+      }
       if (needInfo) b.append(el("div", { class: "grp" }, "가입 정보"),
-        el("div", { class: "acc-warn-box" }, "⚠ 성함 · 생년월일 · 휴대폰은 가입 후 직접 바꿀 수 없습니다 (내 정보 수정 › 변경 요청 → 관리자 승인). 정확히 입력해 주세요."),
-        row("성함", nm, "실명"), row("생년월일", bd, "눌러서 년 · 월 · 일을 위아래로 끌어 고르세요 · 만 14세 이상"), row("휴대폰", ph, "번호 하나에 계정 하나"), row("회사", og, "나중에 내 정보 수정에서 바로 바꿀 수 있음"),
+        el("div", { class: "acc-warn-box" }, "⚠ 성함 · 생년월일 · 휴대폰 · 소속은 가입 후 직접 바꿀 수 없습니다 (내 정보 수정 › 변경 요청 → 관리자 승인). 정확히 입력해 주세요."),
+        row("성함", nm, "실명"), row("생년월일", bd, "눌러서 년 · 월 · 일을 위아래로 끌어 고르세요 · 만 14세 이상"), row("휴대폰", ph, "번호 하나에 계정 하나"), el("div", { class: "acc-f" }, el("span", {}, "소속"), og.el),
         el("label", { class: "acc-ck" }, ag, el("span", {}, el("b", {}, "[필수] "), "개인정보 수집 · 이용 동의 — 아이디 · 성함 · 생년월일 · 회사 · 휴대폰 · 구글 이메일 · 기기 정보를 회원 관리 · 부정 이용 방지에 씁니다 (탈퇴하면 지움). ",
           el("a", { href: CFG.privacy, target: "_blank" }, "자세히"))),
         el("label", { class: "acc-ck" }, mk, el("span", {}, el("b", {}, "[선택] "), "행사 · 이벤트 · 새 기능 안내 받기 (휴대폰 · 이메일). 동의하지 않아도 앱을 쓸 수 있고, 내 정보 수정에서 언제든 끌 수 있습니다.")));
@@ -427,13 +456,14 @@ const ACC = (() => {
       const go = async () => {
         const r = pwRule(p1.value); if (r) { msg.textContent = r; msg.className = "acc-msg err"; return; }
         if (p1.value !== p2.value) { msg.textContent = "비밀번호 확인이 다릅니다"; msg.className = "acc-msg err"; return; }
-        try { await withBusy("비밀번호 저장 중…", () => setPassword(p1.value)); closeModal(); toast("비밀번호를 바꿨습니다", 2600); try { await refreshLicense(); } catch (e) { /* ignore */ } }
+        try { await withBusy("비밀번호 저장 중…", () => setPassword(p1.value)); if (mode === "reset") closeModal(); else editForm(); toast("비밀번호를 바꿨습니다", 2600); try { await refreshLicense(); } catch (e) { /* ignore */ } }
         catch (e) { msg.textContent = e.offline ? "인터넷 연결이 필요합니다" : e.message || String(e); msg.className = "acc-msg err"; }
       };
       b.append(el("h3", {}, mode === "reset" ? "🔑 새 비밀번호 정하기" : "🔑 비밀번호 바꾸기"),
         mode === "reset" ? el("p", { class: "small" }, `구글 계정(${(sess && sess.user.email) || ""})으로 본인 확인했습니다. 아이디는 ${(status && status.login_id) || "-"} 입니다.`) : "",
         el("label", { class: "acc-f" }, el("span", {}, "새 비밀번호"), p1), el("label", { class: "acc-f" }, el("span", {}, "새 비밀번호 확인"), p2), msg,
-        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: closeModal }, mode === "reset" ? "나중에" : "닫기"), el("span", { class: "sp" }), el("button", { class: "b ok", onclick: go }, "저장")));
+        el("div", { class: "btns" }, mode === "reset" ? el("button", { class: "b gray", onclick: closeModal }, "나중에") : backBtn(editForm), el("span", { class: "sp" }), el("button", { class: "b ok", onclick: go }, "저장")));
+      if (mode !== "reset") setBack(editForm);
       setTimeout(() => p1.focus(), 120);
     });
   }
@@ -550,11 +580,13 @@ const ACC = (() => {
       cpIn.addEventListener("keydown", (e) => { if (e.key === "Enter") redeem(); });
       b.append(el("h3", {}, "🎟 쿠폰 등록"), el("p", { class: "small" }, `지금: ${planTxt()}`),
         el("div", { class: "acc-row" }, cpIn, el("button", { class: "b ok", onclick: redeem }, "등록")), msg,
-        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { closeModal(); myInfo(); } }, "← 내 정보"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "닫기")));
+        el("div", { class: "btns" }, backBtn(() => myInfo()), el("span", { class: "sp" })));
+      setBack(() => myInfo());
       setTimeout(() => cpIn.focus(), 80);
     });
   }
-  const chgTxt = (c) => [c.new_name ? `성함 → ${c.new_name}` : "", c.new_birth ? `생년월일 → ${birthTxt(c.new_birth)}` : "", c.new_phone ? `휴대폰 → ${c.new_phone}` : ""].filter(Boolean).join(" · ");
+  const chgTxt = (c) => [c.new_name ? `성함 → ${c.new_name}` : "", c.new_birth ? `생년월일 → ${birthTxt(c.new_birth)}` : "", c.new_phone ? `휴대폰 → ${c.new_phone}` : "",
+    c.new_org_type ? `소속 → ${orgTxt(c.new_org_type, c.new_org)}` : ""].filter(Boolean).join(" · ");
   function chgNote(c) {
     if (!c) return "";
     if (c.status === "pending") return el("div", { class: "acc-chg" }, `⏳ 변경 요청 중 (${d10(c.created_at)}): ${chgTxt(c)}`);
@@ -590,7 +622,8 @@ const ACC = (() => {
       const pro = isPro();
       b.append(el("div", { class: "acc-card" + (pro ? " pro" : "") },
           el("div", { class: "acc-plan" }, pro ? "⭐ 프로" : L && L.plan === "trial" ? "베이직 (무료 체험)" : L ? "뷰어 (입력 잠김)" : "베이직", el("small", {}, planTxt())),
-          el("div", { class: "acc-who" }, el("b", {}, st0.name || sess.user.name || ""), el("span", {}, [st0.login_id ? "아이디 " + st0.login_id : "", sess.user.email].filter(Boolean).join(" · "))),
+          el("div", { class: "acc-who" }, el("b", {}, st0.name || sess.user.name || ""), el("span", {}, [st0.login_id ? "아이디 " + st0.login_id : "", sess.user.email].filter(Boolean).join(" · ")),
+            st0.org_type || st0.org ? el("span", {}, orgTxt(st0.org_type, st0.org)) : ""),
           el("small", {}, L ? `이용권 확인: ${new Date(L.iat * 1000).toLocaleString()} · 오프라인 사용 ~${new Date(L.exp * 1000).toLocaleDateString()}` : "이용권 없음 — 인터넷 연결 후 [다시 확인]"),
           enforced() ? "" : el("small", { class: "acc-note" }, "지금은 잠금이 꺼져 있어 기간과 상관없이 모든 기능을 쓸 수 있습니다")),
         chgNote(st0.change),
@@ -625,7 +658,8 @@ const ACC = (() => {
       b.append(el("h3", {}, "🔒 비밀번호 확인"), el("p", { class: "small" }, `내 정보를 고치려면 비밀번호를 한 번 더 넣어 주세요 (아이디 ${status.login_id || "-"}).`),
         el("div", { class: "acc-row" }, pw, el("button", { class: "b ok", onclick: go }, "확인")), msg,
         el("p", { class: "small" }, "비밀번호를 잊었으면: 로그아웃 › 시작 화면 › '비밀번호를 잊었어요'"),
-        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { closeModal(); myInfo(); } }, "← 내 정보"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "닫기")));
+        el("div", { class: "btns" }, backBtn(() => myInfo()), el("span", { class: "sp" })));
+      setBack(() => myInfo());
       setTimeout(() => pw.focus(), 100);
     });
   }
@@ -638,7 +672,7 @@ const ACC = (() => {
       const bd = birthField(st0.birth ? String(st0.birth).slice(0, 10) : "");
       const ph = inp({ type: "tel", inputmode: "numeric", value: st0.phone || "" }); ph.addEventListener("input", () => { ph.value = fmtPhone(ph.value); });
       const why = inp({ type: "text", placeholder: "바꾸는 이유 (예: 번호 변경, 오타)" });
-      const og = inp({ type: "text", value: st0.org || "" });
+      const og = orgPicker(st0.org_type || (st0.org ? "company" : ""), st0.org || "");
       const mk = el("input", { type: "checkbox" }); mk.checked = !!st0.marketing;
       const m1 = el("div", { class: "acc-msg" }), m2 = el("div", { class: "acc-msg" });
       const say = (m, t, ok) => { m.textContent = t; m.className = "acc-msg " + (ok ? "ok" : "err"); };
@@ -646,15 +680,16 @@ const ACC = (() => {
         const d8 = bd.value.replace(/\D/g, "");
         if (!/^(19|20)\d{6}$/.test(d8)) return say(m1, "생년월일을 골라 주세요");
         const birth = `${d8.slice(0, 4)}-${d8.slice(4, 6)}-${d8.slice(6)}`;
+        const oe = og.check(); if (oe) return say(m1, oe);
         try {
-          const r = await withBusy("요청 중…", () => rpc("request_change", { p_name: nm.value.trim(), p_birth: birth, p_phone: ph.value, p_reason: why.value.trim() || null }));
+          const r = await withBusy("요청 중…", () => rpc("request_change", { p_name: nm.value.trim(), p_birth: birth, p_phone: ph.value, p_reason: why.value.trim() || null, p_org_type: og.type, p_org: og.org }));
           if (r && r.error) return say(m1, r.error);
           status = r; LS.set("acc_status", status); toast("변경 요청을 보냈습니다 — 관리자 승인 후 바뀝니다", 3000); editForm();
         } catch (e) { say(m1, e.offline ? "인터넷 연결이 필요합니다" : e.message || String(e)); }
       };
       const saveNow = async () => {
         try {
-          const r = await withBusy("저장 중…", () => rpc("update_my_info", { p_org: og.value.trim() || null, p_marketing: mk.checked }));
+          const r = await withBusy("저장 중…", () => rpc("update_my_info", { p_marketing: mk.checked }));
           if (r && r.error) return say(m2, r.error);
           status = r; LS.set("acc_status", status); say(m2, "저장했습니다", true);
         } catch (e) { say(m2, e.offline ? "인터넷 연결이 필요합니다" : e.message || String(e)); }
@@ -662,19 +697,19 @@ const ACC = (() => {
       const row = (t, f) => el("label", { class: "acc-f" }, el("span", {}, t), f);
       b.append(el("h3", {}, "✏️ 내 정보 수정"),
         row("아이디", inp({ type: "text", value: st0.login_id || "-", disabled: "" })),
-        el("div", { class: "grp" }, "성함 · 생년월일 · 휴대폰 — 변경 요청"),
+        el("div", { class: "grp" }, "성함 · 생년월일 · 휴대폰 · 소속 — 변경 요청"),
         el("p", { class: "small" }, "직접 바꿀 수 없고, 고쳐서 [변경 요청]을 누르면 관리자가 승인 · 거절합니다."),
         chgNote(c),
         c && c.status === "pending" ? el("button", { class: "b gray", onclick: async () => { try { status = await withBusy("취소 중…", () => rpc("cancel_change")); LS.set("acc_status", status); toast("요청 취소"); editForm(); } catch (e) { alert(e.message || e); } } }, "요청 취소") : "",
-        row("성함", nm), row("생년월일", bd), row("휴대폰", ph), why, m1,
+        row("성함", nm), row("생년월일", bd), row("휴대폰", ph), el("div", { class: "acc-f" }, el("span", {}, "소속"), og.el), why, m1,
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b ok", onclick: reqChange }, c && c.status === "pending" ? "다시 요청 (이전 요청 대신)" : "변경 요청")),
-        el("div", { class: "grp" }, "회사 · 행사 안내 — 바로 저장"),
-        row("회사", og),
+        el("div", { class: "grp" }, "행사 안내 — 바로 저장"),
         el("label", { class: "acc-ck" }, mk, el("span", {}, "행사 · 이벤트 · 새 기능 안내 받기 (선택)")), m2,
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b ok", onclick: saveNow }, "저장")),
         el("div", { class: "grp" }, "비밀번호"),
-        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => pwForm("change") }, "🔑 비밀번호 바꾸기"), el("span", { class: "sp" }),
-          el("button", { class: "b gray", onclick: () => { closeModal(); myInfo(); } }, "← 내 정보"), el("button", { class: "b gray", onclick: closeModal }, "닫기")));
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => pwForm("change") }, "🔑 비밀번호 바꾸기")),
+        el("div", { class: "btns acc-backrow" }, backBtn(() => myInfo()), el("span", { class: "sp" })));
+      setBack(() => myInfo());
     });
   }
   async function delAccount() {
@@ -710,7 +745,7 @@ const ACC = (() => {
     qi.addEventListener("keydown", (e) => { if (e.key === "Enter") admUsers(body, qi.value.trim()).catch((x) => alert(x.message)); });
     const reload = () => admUsers(body, qi.value.trim()).catch((x) => alert(x.message));
     const set = async (u, args, done) => { try { await rpc("admin_set_user", Object.assign({ p_id: u.id }, args)); toast(done); await reload(); } catch (e) { alert(e.message || e); } };
-    const F = { all: ["전체", () => true], mk: ["행사 동의", (u) => u.marketing], stop: ["정지", (u) => u.revoked], dup: ["중복 의심", (u) => +u.dup > 0], noprof: ["가입 정보 없음", (u) => !u.profile_ok] };
+    const F = { all: ["전체", () => true], mk: ["행사 동의", (u) => u.marketing], stop: ["정지", (u) => u.revoked], dup: ["중복 의심", (u) => +u.dup > 0], noprof: ["가입 정보 없음", (u) => !u.profile_ok], stu: ["학생", (u) => u.org_type === "student"] };
     const shown = list.filter(F[admFilter][1]);
     const devBox = (u) => {
       const box = el("div", { class: "adm-devs" }, el("small", {}, "불러오는 중…"));
@@ -737,7 +772,7 @@ const ACC = (() => {
       return el("div", { class: "adm-item adm-user" + (u.revoked ? " off" : "") },
         el("div", { class: "adm-main" },
           el("b", {}, u.name || "(이름 없음)", u.birth ? el("small", {}, " " + birthTxt(u.birth)) : ""),
-          el("span", {}, [u.org, u.phone].filter(Boolean).join(" · ") || "가입 정보 입력 전"),
+          el("span", {}, [u.org_type || u.org ? orgTxt(u.org_type, u.org) : "", u.phone].filter(Boolean).join(" · ") || "가입 정보 입력 전"),
           el("span", {}, [u.login_id ? "아이디 " + u.login_id : "아이디 없음", u.email].join(" · ")),
           u.change && u.change.status === "pending" ? el("small", { class: "acc-warn" }, "⏳ 변경 요청 대기 — [변경 요청] 탭") : "",
           el("small", {}, [u.joined_at ? "가입 " + d10(u.joined_at) : "로그인 " + d10(u.created_at), u.last_seen ? "최근 " + d10(u.last_seen) : "", u.marketing ? "행사 안내 동의 " + d10(u.marketing_at) : ""].filter(Boolean).join(" · ")),
@@ -773,7 +808,7 @@ const ACC = (() => {
     const item = (c) => el("div", { class: "adm-item adm-user" + (c.status === "pending" ? "" : " off") },
       el("div", { class: "adm-main" },
         el("b", {}, c.name || "(이름 없음)", el("small", {}, ` ${c.login_id || ""} · ${c.email || "(탈퇴)"}`)),
-        diff("성함", c.name, c.new_name), diff("생년월일", birthTxt(c.birth), c.new_birth && birthTxt(c.new_birth)), diff("휴대폰", c.phone, c.new_phone),
+        diff("성함", c.name, c.new_name), diff("생년월일", birthTxt(c.birth), c.new_birth && birthTxt(c.new_birth)), diff("휴대폰", c.phone, c.new_phone), diff("소속", orgTxt(c.org_type, c.org), c.new_org_type && orgTxt(c.new_org_type, c.new_org)),
         c.reason ? el("small", {}, "이유: " + c.reason) : "",
         el("small", {}, `요청 ${dt16(c.created_at)}` + (c.status === "pending" ? "" : ` · ${c.status === "approved" ? "승인" : "거절"} ${dt16(c.decided_at)}${c.reject_reason ? " — " + c.reject_reason : ""}`))),
       c.status === "pending" ? el("div", { class: "adm-acts" }, el("button", { class: "b ok", onclick: () => decide(c, true) }, "승인"), el("button", { class: "b danger", onclick: () => decide(c, false) }, "거절"))
@@ -865,14 +900,14 @@ const ACC = (() => {
       const d = new Date(), ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
       if (mkOnly) {
         const m = u.filter((x) => x.marketing && !x.revoked);
-        const lines = ["성함,회사,휴대폰,이메일,동의일"].concat(m.map((x) => [x.name, x.org, x.phone, x.email, d10(x.marketing_at)].map(q).join(",")));
+        const lines = ["성함,소속구분,회사·학교,휴대폰,이메일,동의일"].concat(m.map((x) => [x.name, ORG_T[x.org_type] || "", x.org, x.phone, x.email, d10(x.marketing_at)].map(q).join(",")));
         const bytes = utf8("\ufeff" + lines.join("\r\n")), fn = `StrCAD_행사안내동의_${ymd}.csv`;
         if (NATIVE) await nativeShare(bytes, fn, "행사 안내 동의자 CSV");
         else { const a = el("a", { href: URL.createObjectURL(new Blob([bytes], { type: "text/csv" })), download: fn }); document.body.append(a); a.click(); a.remove(); }
         toast(`${m.length}명`); return;
       }
-      const lines = ["[회원]", "이메일,성함,생년월일,회사,휴대폰,행사안내동의,동의일,등급,출처,프로만료,정지,관리자,기기수,메모,첫로그인,가입정보입력,최근"]
-        .concat(u.map((x) => [x.email, x.name, x.birth, x.org, x.phone, x.marketing, x.marketing_at, x.plan, x.source, x.pro_until, x.revoked, x.is_admin, x.dev_n, x.memo, x.created_at, x.joined_at, x.last_seen].map(q).join(",")))
+      const lines = ["[회원]", "이메일,성함,생년월일,소속구분,회사·학교,휴대폰,행사안내동의,동의일,등급,출처,프로만료,정지,관리자,기기수,메모,첫로그인,가입정보입력,최근"]
+        .concat(u.map((x) => [x.email, x.name, x.birth, ORG_T[x.org_type] || "", x.org, x.phone, x.marketing, x.marketing_at, x.plan, x.source, x.pro_until, x.revoked, x.is_admin, x.dev_n, x.memo, x.created_at, x.joined_at, x.last_seen].map(q).join(",")))
         .concat(["", "[회사 명단]", "이메일,이름,부서,재직,추가,해제"]).concat(r.map((x) => [x.email, x.name, x.dept, x.active, x.added_at, x.removed_at].map(q).join(",")))
         .concat(["", "[쿠폰]", "코드,일수,인원,사용,마감,메모,사용가능,만든날"]).concat(c.map((x) => [x.code, x.days, x.max_uses, x.used, x.expires_at, x.memo, x.active, x.created_at].map(q).join(",")));
       const bytes = utf8("\ufeff" + lines.join("\r\n")), fn = `StrCAD_계정백업_${ymd}.csv`;
