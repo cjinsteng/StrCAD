@@ -287,7 +287,11 @@
     try {
       const bytes = await REPORT.beamPdf({ m, R: calcOf(m), L: labelsOf(m), frame: FRAMES[m.frame], figs: m.secs.map((s) => secSvg(m, s, 150, 170, null, true)), date: new Date().toISOString().slice(0, 10) });
       const name = `부재검토_${m.name}.pdf`;
-      if (typeof STR.saveFile === "function") return void (await STR.saveFile(name, bytes, "application/pdf"));      // 앱: 메인 계정이 넣어 줄 기능 (REQUESTS.md)
+      if (typeof STR.saveFile === "function") {                                                                        // 앱: 공유 창으로 내보내기 (js/home.js STRHOST.saveFile)
+        try { await STR.saveFile(name, bytes, "application/pdf"); }
+        catch (e) { if (!/cancel|abort/i.test(String((e && e.message) || e))) { console.error(e); STR.toast("PDF 를 내보내지 못했습니다"); } }
+        return;
+      }
       const a = document.createElement("a");                                                                           // 브라우저: 내려받기
       a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })); a.download = name;
       document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);

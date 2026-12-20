@@ -2,7 +2,9 @@
 
 <!-- 형식: - [ ] 날짜 · 무엇을 · 왜 -->
 
-- [ ] 2026-12-20 · `STR.saveFile(name, bytes, mime)` 추가 · 부재검토의 [PDF로 저장]이 앱 안(안드로이드 WebView)에서 파일을 저장 · 공유할 방법이 없음. 브라우저에서는 내려받기로 동작하지만 앱에서는 파일이 안 생김.
-  - `js/home.js` 의 `STRHOST` 에: `saveFile: (name, bytes, mime) => (현장조사가 쓰는 "CACHE 에 쓰고 Share.share 로 공유" 함수 — js/app.js 988줄 근처 — 를 그대로 호출)`
-  - `_shared/host.js` 의 `window.STR` 에: `saveFile: A.saveFile ? (name, bytes, mime) => A.saveFile(name, bytes, mime) : undefined,` (브라우저 개발 모드에서는 없음 → 모듈이 내려받기로 처리)
-  - 모듈 쪽은 이미 준비됨: `app.js` `savePdf()` 가 `STR.saveFile` 이 있으면 그것을 쓰고, 없으면 내려받기.
+- [x] 2026-12-20 · `STR.saveFile(name, bytes, mime)` 추가 · 부재검토의 [PDF로 저장]이 앱 안에서 파일을 내보낼 방법이 없었음.
+  - **CJ 님 승인을 받고 부재검토 계정이 `mod/review` 에서 직접 넣음** (메인 계정은 합칠 때 아래 두 곳만 확인해 주세요).
+  - `js/home.js` `STRHOST.saveFile(name, bytes, mime)`: 앱이면 `nativeShare()`(CACHE 에 쓰고 공유 창), 브라우저면 내려받기.
+  - `modules/_shared/host.js` `STR.saveFile`: `A.saveFile` 이 있을 때만 생김 (옛 앱 · 개발 모드에서는 `undefined` → 모듈이 직접 내려받기).
+- [ ] 2026-12-20 · `modules/README.md` 의 STR API 설명에 `STR.saveFile` 한 줄 추가 · 다른 모듈(기준확인 · 3D View)도 쓸 수 있게.
+- [ ] 2026-12-20 · `sw.js` 의 `CACHE` 이름(지금 `strcad-survey-v86`) 올리기 · 캐시를 먼저 쓰는 방식이라, 이름이 그대로면 앱을 업데이트해도 예전 `js/home.js` · `modules/review/*.js` 가 나올 수 있음. 버전 숫자는 메인 계정 것이라 손대지 않음.
