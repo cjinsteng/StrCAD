@@ -29,7 +29,7 @@ window.CDB = (function () {
   const all = (store) => tx(store, "readonly", (s) => s.getAll());
 
   // 자주 쓰는 kv 는 메모리에 같이 들고 있기
-  const KV = { fav: [], recent: [], memo: {}, permit: "", kcscKey: "", apiList: null, marks: [] };
+  const KV = { fav: [], recent: [], memo: {}, permit: "", kcscKey: "", apiList: null, marks: [], fontScale: 1 };
   async function load() {
     try { for (const k of Object.keys(KV)) { const v = await get("kv", k); if (v !== undefined) KV[k] = v; } }
     catch (e) { console.warn("IndexedDB 못 엶", e); }
