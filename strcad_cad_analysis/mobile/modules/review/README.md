@@ -30,9 +30,9 @@
 
 ## 파일
 - `index.html` — 화면 뼈대 (맨 위 [← 홈] 유지), 스크립트 순서
-- `calc_span.js`(한 경간 끝 조건 · 처짐) `calc_plate.js`(2방향 판 해석) `calc_beam.js` `calc_deep.js`(깊은보) `calc_slab.js` `calc_slist.js`(슬래브 리스트) `calc_col.js` `calc_wall.js` `calc_found.js`(지내력기초 `calc` · 파일기초 `calcPile`) — 계산 (화면과 무관). 식을 고칠 때는 여기만
+- `calc_span.js`(한 경간 끝 조건 · 처짐) `calc_plate.js`(2방향 판 해석) `calc_beam.js` `calc_deep.js`(깊은보) `calc_slab.js` `calc_slist.js`(슬래브 리스트) `calc_col.js` `calc_wall.js` `calc_bstr.js`(보 보강) `steel_data.js`(형강 단면표) `calc_steel.js`(철골보 / 기둥) `calc_found.js`(지내력기초 `calc` · 파일기초 `calcPile`) — 계산 (화면과 무관). 식을 고칠 때는 여기만
 - `rv.js` — 공용 도구 `RV` (입력 표 `RV.table`, 입력창 틀 `RV.matSpec` · `dimSpec` · `barSpec` · `numSpec`, 기준 검토 표 `RV.checksTable`)
-- `t_beam.js` `t_deep.js` `t_slab.js` `t_slist.js` `t_col.js` `t_wall.js` `t_found.js` — 부재 종류별 화면: 기본값 `create`, 단계 화면 `panels`, 입력창 `spec`, 검토서 `report`, 짧은 결과 `quick`, 그림
+- `t_beam.js` `t_deep.js` `t_slab.js` `t_slist.js` `t_col.js` `t_wall.js` `t_found.js` `t_bstr.js`(보 보강) `t_steel.js`(철골 LIST · 철골보 / 기둥) — 부재 종류별 화면: 단계 이름 `steps`(없으면 재료 · 형식 · 배근 · 하중), 판정 없는 종류 `none`, 기본값 `create`, 단계 화면 `panels`, 입력창 `spec`, 검토서 `report`, 짧은 결과 `quick`, 그림
 - `app.js` — 화면 틀과 동작 (그리기 `render` · `refresh`, 결과 `reportHtml` · `resHtml`, 입력창 `openPop` · `drawPop`, PDF `savePdf`)
 - `report.js` — 검토서 PDF (`REPORT.pagesSvg` 배치 · `REPORT.pdf`)
 - `style.css` — 이 모듈 모양 (이름이 모두 `rv-` 로 시작, 공용: `../_shared/base.css`)

@@ -51,7 +51,11 @@ const SLAB = (function () {
   }
   const rhoMin = (fy) => (fy <= 400 ? 0.0020 : Math.max(0.0020 * 400 / fy, 0.0014));     // 수축 · 온도 철근비 (전체 단면적 기준)
   const phiVc = (d, fck, pv, b) => pv * Math.sqrt(fck) * (b || 1000) * d / 6 / 1000;
-  function factored(wd, wl) { const u1 = 1.4 * wd, u2 = 1.2 * wd + 1.6 * wl; return u1 > u2 ? { wu: u1, wdu: u1, wlu: 0, txt: "1.4Wd" } : { wu: u2, wdu: 1.2 * wd, wlu: 1.6 * wl, txt: "1.2Wd + 1.6Wl" }; }
+  // 계수하중. k = {d1, d2, l} 하중조합 계수 (없으면 1.4D, 1.2D + 1.6L)
+  function factored(wd, wl, k) {
+    const d1 = k ? k.d1 : 1.4, d2 = k ? k.d2 : 1.2, kl = k ? k.l : 1.6, u1 = d1 * wd, u2 = d2 * wd + kl * wl;
+    return u1 > u2 ? { wu: u1, wdu: u1, wlu: 0, txt: `${d1}Wd` } : { wu: u2, wdu: d2 * wd, wlu: kl * wl, txt: `${d2}Wd + ${kl}Wl` };
+  }
 
   // 1방향 모멘트 · 전단 (PC calc_one_way 와 같음) → {mom:[{key,loc,n,note,mu}], vu, vTxt}
   function oneWayForces(wu, L, sup, spans) {
@@ -78,6 +82,20 @@ const SLAB = (function () {
     return r;
   }
 
+  // 2방향 처짐 (근사): 판의 탄성 처짐(균열 전) × Ig/Ie.  Ie 는 가로 · 세로 방향 띠의 평균 (방향마다 0.70·하부 + 0.30·상부, 상부 모멘트가 없으면 하부만)
+  //   p = 판 해석 결과 (하중 qRef 일 때),  rows = [가로 상부, 가로 하부, 세로 상부, 세로 하부] 배근 검토 줄 (As, d 를 씀)
+  function plateDefl(inp, p, qRef, dOf, rows) {
+    const { t, fck } = inp, o = inp.defl, ec = SP.ecOf(fck), nr = SP.ES / ec, ig = 1000 * t ** 3 / 12, mcr = 0.63 * Math.sqrt(fck) * ig / (t / 2) / 1e6, Dp = ec * t ** 3 / (12 * (1 - PL.NU ** 2)) / 1e6;
+    const unit = [p.xTopPure, p.xBotPure, p.yTopPure, p.yBotPure].map((v) => v / qRef), icr = rows.map((r) => SP.iCracked(1000, r.as, r.d, nr));
+    const one = (w) => {
+      const ie = unit.map((u, i) => SP.iEff(mcr, u * w, ig, icr[i])), dir = (a, b) => (unit[a] * w > 1e-9 ? 0.7 * ie[b] + 0.3 * ie[a] : ie[b]), avg = (dir(0, 1) + dir(2, 3)) / 2;
+      return { ie: avg, d: p.wMax / qRef * w / Dp * 1000 * ig / avg };
+    };
+    const sus = 0.5, xi = SP.xiOf(o.months || 60), D = one(inp.wd), DL = one(inp.wd + inp.wl), S = one(inp.wd + sus * inp.wl), live = DL.d - D.d, long = xi * S.d + live;
+    const Ld = (o.L > 0 ? o.L : Math.min(inp.lx, inp.ly)) * 1000;
+    return { plate: true, ec, n: nr, ig, mcr, xi, lam: xi, sus, D, DL, S, dD: D.d, dDL: DL.d, dS: S.d, live, long, L: Ld, limLive: o.live || 360, limLong: o.long || 480, aLive: Ld / (o.live || 360), aLong: Ld / (o.long || 480) };
+  }
+
   // inp = {kind:"1way"|"2way", t, cc, fck, fy, phiF, phiV, kcr, wd, wl, wuDirect(계수하중 직접 — 없으면 안 씀),
   //        1방향 sup "USER" 일 때 e1 · e2 = {k, r} (양 끝 조건),  2방향 edges = {t, b, l, r} 가 있으면 판 해석
   //        1방향: L, sup, spans, main:{e:{b,s}, m:{b,s}}, temp:{b,s}
@@ -85,7 +103,7 @@ const SLAB = (function () {
   function calc(inp) {
     const { t, cc, fck, fy } = inp, pf = inp.phiF, pv = inp.phiV, kcr = inp.kcr, c = { fck, fy, phiF: pf };
     // wuDirect > 0 이면 계수하중을 직접 넣은 것 (2방향 계수법에서는 더 불리한 활하중 계수로 계산)
-    const F = inp.wuDirect > 0 ? { wu: inp.wuDirect, wdu: 0, wlu: inp.wuDirect, txt: "직접 입력" } : inp.wuDirect === 0 ? { wu: 0, wdu: 0, wlu: 0, txt: "직접 입력" } : factored(inp.wd, inp.wl), warn = [], checks = [], rows = [], shear = [];
+    const F = inp.wuDirect > 0 ? { wu: inp.wuDirect, wdu: 0, wlu: inp.wuDirect, txt: "직접 입력" } : inp.wuDirect === 0 ? { wu: 0, wdu: 0, wlu: 0, txt: "직접 입력" } : factored(inp.wd, inp.wl, inp.combo), warn = [], checks = [], rows = [], shear = [];
     const add = (sec, name, val, lim, ok, ref, soft) => checks.push({ sec, name, val, lim, st: ok ? "ok" : soft ? "chk" : "ng", ref });
     const loaded = F.wu > 0, direct = inp.wuDirect !== undefined && inp.wuDirect !== null;
     const fs = 2 / 3 * fy, sCrack = Math.min(375 * kcr / fs - 2.5 * cc, 300 * kcr / fs), sTemp = Math.min(5 * t, 450);
@@ -118,6 +136,16 @@ const SLAB = (function () {
       hReq = L * 1000 / n * kfy; hTxt = `${user ? nmUser : SUPPORTS[inp.sup][2]} l/${n}`;
       if (!user && !direct && inp.sup !== "SS" && inp.sup !== "CANT" && inp.wl > 3 * inp.wd) warn.push("활하중이 고정하중의 3배를 넘어 근사해법(모멘트 계수)을 쓸 수 없습니다.");
       res = { forces: f, sMain };
+      if (inp.defl && !direct && inp.wd + inp.wl > 0) {      // 처짐 계산 (사용하중, 폭 1 m). 계수법은 같은 모멘트 계수에 사용하중을 넣음 (PC 와 같은 방식)
+        const nr = SP.ES / SP.ecOf(fck), asE = BARS[inp.main.e.b][1] / inp.main.e.s * 1000, asM = BARS[inp.main.m.b][1] / inp.main.m.s * 1000, Ld = inp.defl.L > 0 ? inp.defl.L : L;
+        const icE = SP.iCracked(1000, asE, dOf(inp.main.e), nr), icM = SP.iCracked(1000, asM, dOf(inp.main.m), nr);
+        const mom = user ? null : (w) => {
+          const g = oneWayForces(w, Ld, inp.sup, inp.spans), v = (k) => { const x = g.mom.find((q) => q.key === k); return x ? x.mu : 0; };
+          if (inp.sup === "CANT") return { cant: true, fixedEnd: 1, M1: v("Cont"), M2: 0, Mmid: 0, Mpos: 0 };
+          return { cant: false, M1: inp.sup === "CC" ? v("Cont") : v("DisC"), M2: inp.sup === "SS" ? 0 : v("Cont"), Mmid: v("Pos"), Mpos: v("Pos") };
+        };
+        res.defl = SP.deflect({ b: 1000, h: t, fck, L: Ld, e1: inp.e1, e2: inp.e2, wd: inp.wd, wl: inp.wl, icr: { mid: icM, e1: icE, e2: icE }, rhoC: 0, months: inp.defl.months, mom, limLive: inp.defl.live, limLong: inp.defl.long });
+      }
     } else if (inp.edges) {      // 2방향: 네 변을 직접 설정 → 판 해석 (calc_plate.js). 단변 = 가로(X, Lx) 방향 철근, 장변 = 세로(Y, Ly) 방향 철근
       const { lx, ly } = inp, sFlex = Math.min(2 * t, 300), p = PL.solve({ lx, ly, q: F.wu, edges: inp.edges }), E = inp.edges, tx = (a, b) => `${SP.endText(a)} · ${SP.endText(b)}`;
       const c = (v, span) => (F.wu > 0 ? (v / (F.wu * span * span)).toFixed(4) : "0");
@@ -133,7 +161,8 @@ const SLAB = (function () {
       hReq = Math.max(Math.max(lx, ly) * 1000 * (800 + fy / 1.4) / (36000 + 9000 * beta), 90); hTxt = "ln(800 + fy/1.4)/(36000 + 9000β), 네 변이 보로 지지될 때";
       if (defl > 0) add("", "탄성 처짐 (균열 전 단면, 사용하중 Wd + Wl)", `${defl.toFixed(1)} mm`, "참고 값 — 균열 · 장기 처짐은 이보다 큼", true, "", true);
       if (freeN) warn.push("자유인 변이 있습니다. 자유 변 둘레의 보강 철근과 처짐은 따로 확인해 주세요.");
-      res = { plate: p, edges: E, sFlex, defl };
+      res = { plate: p, edges: E, sFlex, elastic: defl };
+      if (inp.defl && !direct && wSvc > 0) res.defl = plateDefl(inp, p, F.wu, dOf, rows);
     } else {
       const { lx, ly } = inp, m = lx / ly, cs = inp.cs, e = CASE_EDGES[cs], k = coefficients(m, cs), sFlex = Math.min(2 * t, 300);
       if (lx > ly + 1e-9) warn.push("Lx 는 짧은 변, Ly 는 긴 변입니다. Lx ≤ Ly 로 넣어 주세요.");
@@ -153,6 +182,10 @@ const SLAB = (function () {
       const beta = Math.max(lx, ly) / Math.min(lx, ly);
       hReq = Math.max(Math.max(lx, ly) * 1000 * (800 + fy / 1.4) / (36000 + 9000 * beta), 90); hTxt = "ln(800 + fy/1.4)/(36000 + 9000β), 보로 지지 (αfm ≥ 2.0)";
       res = { coef: k, m, edges: e, sFlex };
+      if (inp.defl && !direct && inp.wd + inp.wl > 0) {      // 처짐: 연속 변 = 고정, 불연속 변 = 핀으로 판을 해석
+        const ek = (on) => ({ k: on ? "fix" : "pin" });
+        res.defl = plateDefl(inp, PL.solve({ lx, ly, q: 1, edges: { t: ek(e[0]), b: ek(e[1]), l: ek(e[2]), r: ek(e[3]) } }), 1, dOf, rows);
+      }
     }
     for (const r of rows) {
       const sec = `${r.dir} ${r.loc}`;
@@ -160,6 +193,13 @@ const SLAB = (function () {
       add(sec, "철근량 (최소 철근)", r.as.toFixed(0), `${r.asMin.toFixed(0)} mm²/m 이상`, r.okMin, "KDS 14 20 50 4.6.2");
       add(sec, "간격", `@${r.bar.s}`, `${r.sMax.toFixed(0)} mm 이하`, r.okSp, inp.kind === "1way" ? "KDS 14 20 20 4.2.3 · 14 20 50" : "KDS 14 20 70 (2t, 300)");
       if (!r.okStr && loaded) warn.push(`${sec}: 휨강도 부족 (Mu ${r.mu.toFixed(1)} > φMn ${r.phiMn.toFixed(1)} kN·m/m)`);
+    }
+    if (res.defl) {
+      const D = res.defl, mm = (v) => v.toFixed(1) + " mm"; D.okLive = D.live <= D.aLive + 1e-9; D.okLong = D.long <= D.aLong + 1e-9;
+      add("", "처짐: 활하중 순간처짐", mm(D.live), `L/${D.limLive} = ${mm(D.aLive)} 이하`, D.okLive, "KDS 14 20 30 표 4.2-2");
+      add("", `처짐: 장기처짐 + 활하중 순간처짐 (ξ ${D.xi.toFixed(1)})`, mm(D.long), `L/${D.limLong} = ${mm(D.aLong)} 이하`, D.okLong, "KDS 14 20 30 표 4.2-2");
+      if (!D.okLive) warn.push(`처짐: 활하중 순간처짐 ${mm(D.live)} > L/${D.limLive} = ${mm(D.aLive)}`);
+      if (!D.okLong) warn.push(`처짐: 장기처짐 ${mm(D.long)} > L/${D.limLong} = ${mm(D.aLong)}`);
     }
     const hOk = t + 1e-9 >= hReq;
     add("", `처짐: 최소 두께 (${hTxt})`, `${t}`, `${hReq.toFixed(0)} mm 이상 — 얇으면 처짐 계산`, hOk, inp.kind === "1way" ? "KDS 14 20 30 표 4.2-1" : "KDS 14 20 30 4.2.2", true);

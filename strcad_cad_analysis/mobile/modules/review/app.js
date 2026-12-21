@@ -9,11 +9,13 @@
   const { esc, f2 } = RV;
   const KEY = "review.project.v1";
   const STEPS = ["① 재료", "② 형식", "③ 배근", "④ 하중", "결과"];
+  // 부재 종류가 T.steps (단계 이름 목록)를 주면 그 단계를 씀 (예: 철골 = 재료 · 단면 · 길이 · 하중, 철골부재 LIST = 종류 · 단면). 마지막은 늘 "결과"
+  const stepsOf = (T) => (T && T.steps ? T.steps.concat(["결과"]) : STEPS), lastOf = (T) => stepsOf(T).length - 1;
   const NAME_RE = /^(.*?)(\d+)$/;
 
   // ── 상태 ──────────────────────────────────────────────
   let P = load();                 // {members:[…], cur:id}
-  let view = "home", step = 2, pop = null, detOpen = false, homeTab = "rc";
+  let view = "home", step = 0, pop = null, detOpen = false, homeTab = "rc";
   const undo = [], memo = new Map();
 
   function load() {
@@ -84,22 +86,23 @@
       const p = pill(x, calcOf(x));
       return `<button class="rv-li${x.id === m.id ? " on" : ""}" data-open="${x.id}"><b>${esc(x.name)}</b><i style="color:${p.c}">${p.t}</i></button>`;
     }).join("") + `</div><button class="rv-add" data-act="add">＋ 추가</button>`;
-    const sum = R.error ? ["", "", "", ""] : T.sums(m, R); sum.push(ld ? `${R.ok ? "O.K" : "N.G"} ${f2(R.maxRatio)}` : "하중 없음");
-    $(".rv-steps").innerHTML = STEPS.map((l, i) => `<button class="rv-step${i === step ? " on" : ""}" role="tab" aria-selected="${i === step}" data-step="${i}"><span class="l">${l}</span><span class="v">${sum[i]}</span></button>`).join("");
+    const SN = stepsOf(T), last = SN.length - 1; if (step > last) step = last;
+    const sum = R.error ? SN.slice(0, last).map(() => "") : T.sums(m, R).slice(0, last); sum.push(ld ? `${R.ok ? "O.K" : "N.G"} ${f2(R.maxRatio)}` : T.none ? T.none[0] : "하중 없음");
+    $(".rv-steps").innerHTML = SN.map((l, i) => `<button class="rv-step${i === step ? " on" : ""}" role="tab" aria-selected="${i === step}" data-step="${i}"><span class="l">${l}</span><span class="v">${sum[i]}</span></button>`).join("");
     const pn = $("#panel"), st = pn.scrollTop, D = R.error ? null : T.report(m, R);
     if (D) D.warns = D.warns.concat(ngOf(m, R));
     RV.selKey = pop ? pop.key : null;
-    pn.innerHTML = step === 4 ? (D ? reportHtml(D, R) : `<ul class="rv-warn"><li>${R.warn[0]}</li></ul>`) : T.panels[step](m, R, pop ? pop.key : null);
+    pn.innerHTML = step === last ? (D ? reportHtml(D, R) : `<ul class="rv-warn"><li>${R.warn[0]}</li></ul>`) : T.panels[step](m, R, pop ? pop.key : null);
     pn.scrollTop = st;
-    $(".rv-nav").innerHTML = (step > 0 ? `<button class="rv-btn" data-step="${step - 1}">← ${STEPS[step - 1]}</button>` : "")
-      + (step < 3 ? `<button class="rv-btn pri" data-step="${step + 1}">${STEPS[step + 1]} →</button>` : step === 3 ? `<button class="rv-btn pri" data-step="4">결과 보기 →</button>` : `<button class="rv-btn pri" data-act="pdf">PDF로 저장</button>`);
+    $(".rv-nav").innerHTML = (step > 0 ? `<button class="rv-btn" data-step="${step - 1}">← ${SN[step - 1]}</button>` : "")
+      + (step < last - 1 ? `<button class="rv-btn pri" data-step="${step + 1}">${SN[step + 1]} →</button>` : step === last - 1 ? `<button class="rv-btn pri" data-step="${last}">결과 보기 →</button>` : `<button class="rv-btn pri" data-act="pdf">PDF로 저장</button>`);
     $("#res").innerHTML = D ? resHtml(m, R, D) : "";
   }
 
   function homeHtml() {
     const list = P.members.map((x) => {
       const T = RV.of(x), r = calcOf(x), l = T.hasLoad(x);
-      return `<button class="rv-mrow" data-open="${x.id}"><b>${esc(x.name)}</b><span>${T.name} · ${T.size(x)}</span><i class="rv-pill ${!l ? "none" : r.ok ? "" : "ng"}" style="font-style:normal">${!l ? "하중 없음" : (r.ok ? "O.K " : "N.G ") + f2(r.maxRatio)}</i></button>`;
+      return `<button class="rv-mrow" data-open="${x.id}"><b>${esc(x.name)}</b><span>${T.name} · ${T.size(x)}</span><i class="rv-pill ${!l ? "none" : r.ok ? "" : "ng"}" style="font-style:normal">${!l ? (T.none ? T.none[0] : "하중 없음") : (r.ok ? "O.K " : "N.G ") + f2(r.maxRatio)}</i></button>`;
     }).join("");
     const tab = RV.menu.find((t) => t.id === homeTab) || RV.menu[0];
     const groups = tab.groups.map((g) => `<div class="rv-grp"><b class="rv-gname">${g.name}</b><div class="rv-types">${g.items.map(([id, n, d]) => (RV.types[id] ? `<button class="rv-type" data-new="${id}"><b>${n}</b><span>${d}</span></button>`
@@ -108,7 +111,7 @@
       <div class="rv-tabs" role="tablist" aria-label="구조 종류">${RV.menu.map((t) => `<button role="tab" aria-selected="${t.id === tab.id}" data-tab="${t.id}"><b>${t.name}</b><span>${t.sub}</span></button>`).join("")}</div>
       ${tab.groups.length ? groups : `<div class="rv-empty"><b>${tab.name} 부재 검토는 준비 중입니다</b><span>다음 업데이트에서 넣을 예정입니다.</span></div>`}
       ${list ? `<div class="rv-h2">이어서 하기</div><div class="rv-mlist">${list}</div>` : ""}
-      <div class="rv-note">넣은 값은 이 기기에 자동으로 저장됩니다. 인터넷이 없어도 됩니다.<br>보 · 깊은보 · 슬래브 · 기둥은 PC 프로그램 Basic Design 과 같은 식이고, 벽체 · 기초는 KDS 14 20 을 보고 앱에서 새로 만든 식입니다.</div>
+      <div class="rv-note">넣은 값은 이 기기에 자동으로 저장됩니다. 인터넷이 없어도 됩니다.<br>보 · 깊은보 · 슬래브 · 기둥 · 철골보 / 기둥은 PC 프로그램 Basic Design 과 같은 식이고, 벽체 · 기초 · 보 보강 · 처짐은 기준을 보고 앱에서 새로 만든 식입니다.</div>
     </div>`;
   }
 
@@ -128,7 +131,7 @@
         + tb.rows.map((r) => (r ? `<tr>${r.map((c, i) => cellHtml(c, i === 0 ? "th" : "td", i < left ? "l" : "")).join("")}</tr>` : `<tr class="gap"><td></td></tr>`)).join("") + `</tbody></table>`;
     }).join("");
     return `<div class="rv-rpt">
-      <div class="rv-ban${!D.loaded ? " none" : D.ok ? "" : " ng"}"><b class="k">${!D.loaded ? "–" : D.ok ? "✓ O.K" : "✕ N.G"}</b><span class="d"><b>${esc(D.name)} · ${D.kind} ${D.size}</b><span>${D.loaded ? `가장 큰 비 ${f2(D.maxRatio)}` : "하중을 넣으면 판정합니다"}</span></span></div>
+      <div class="rv-ban${!D.loaded ? " none" : D.ok ? "" : " ng"}"><b class="k">${!D.loaded ? "–" : D.ok ? "✓ O.K" : "✕ N.G"}</b><span class="d"><b>${esc(D.name)} · ${D.kind} ${D.size}</b><span>${D.loaded ? `가장 큰 비 ${f2(D.maxRatio)}` : (D.none ? D.none[1] : "하중을 넣으면 판정합니다")}</span></span></div>
       <h3>1. 설계 정보</h3>
       <div class="rv-info">${D.info.map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join("")}</div>
       ${RV.pics(D.figs.map((f) => ({ svg: f.svg, title: f.label, lines: f.lines })), false, D.figCol)}
@@ -141,8 +144,8 @@
   // 오른쪽(탭 가로) · 위쪽 띠(좁은 화면)의 짧은 결과
   function resHtml(m, R, D) {
     const Q = RV.of(m).quick(m, R), notes = notesOf(R);
-    const ban = !D.loaded ? `<button class="rv-ban none" data-step="4"><b class="k">–</b><span class="d"><b>하중을 넣으면 판정합니다</b><span>지금은 설계강도만 보여 줍니다</span></span><span class="tg">›</span></button>`
-      : `<button class="rv-ban${D.ok ? "" : " ng"}" data-step="4"><b class="k">${D.ok ? "✓ O.K" : "✕ N.G"}</b><span class="d"><b>${D.ok ? "모두 만족" : "만족하지 못함"}</b><span>가장 큰 비 ${f2(D.maxRatio)}</span></span><span class="tg">›</span></button>`;
+    const ban = !D.loaded ? `<button class="rv-ban none" data-step="res"><b class="k">–</b><span class="d"><b>${D.none ? D.none[1] : "하중을 넣으면 판정합니다"}</b><span>${D.none ? D.none[2] : "지금은 설계강도만 보여 줍니다"}</span></span><span class="tg">›</span></button>`
+      : `<button class="rv-ban${D.ok ? "" : " ng"}" data-step="res"><b class="k">${D.ok ? "✓ O.K" : "✕ N.G"}</b><span class="d"><b>${D.ok ? "모두 만족" : "만족하지 못함"}</b><span>가장 큰 비 ${f2(D.maxRatio)}</span></span><span class="tg">›</span></button>`;
     const boxes = Q.tables.map((tb) => {
       const k = tb.head.length, cw = k === 1 ? 42 : Math.min(22, 62 / k);
       return `<div class="rv-box"><h3>${tb.title}</h3><table class="rv-rt"><thead><tr><th scope="col" style="width:${100 - cw * k}%"></th>${tb.head.map((h) => `<th scope="col" style="width:${cw}%">${h}</th>`).join("")}</tr></thead><tbody>`
@@ -232,8 +235,8 @@
         h += `<div class="rv-ed"><div class="lb"><span>${e.label} <em data-note="${i}"></em></span>${e.direct ? `<button class="rv-mini" data-direct="${i}">직접 입력</button>` : ""}</div>`
           + `<div class="rv-rail${e.wide ? " wide" : ""}${e.xwide ? " xwide" : ""}" data-rail="${i}">${e.vals.map((v, j) => `<button data-j="${j}">${e.fmt ? e.fmt(v) : v}</button>`).join("")}</div></div>`;
       } else if (e.t === "num") {
-        h += `<div class="rv-ed">${e.label ? `<div class="lb"><span>${e.label}</span></div>` : ""}<div class="rv-num" data-num="${i}"><input class="rv-numin" type="text" inputmode="decimal" autocomplete="off" maxlength="9" aria-label="${esc(sp.title)} 값 (눌러서 직접 입력)"><small>${e.unit || ""}</small></div><div class="rv-numhint">값 칸을 누르면 자판으로 직접 넣을 수 있습니다</div>`
-          + `<div class="rv-keys" data-keys="${i}">${["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "⌫"].map((c) => `<button data-c="${c}"${c === "⌫" ? ' aria-label="지우기"' : ""}>${c}</button>`).join("")}</div></div>`;
+        h += `<div class="rv-ed">${e.label ? `<div class="lb"><span>${e.label}</span></div>` : ""}<div class="rv-num" data-num="${i}"><input class="rv-numin" type="text" inputmode="${e.neg ? "text" : "decimal"}" autocomplete="off" maxlength="9" aria-label="${esc(sp.title)} 값 (눌러서 직접 입력)"><small>${e.unit || ""}</small></div><div class="rv-numhint">값 칸을 누르면 자판으로 직접 넣을 수 있습니다</div>`
+          + `<div class="rv-keys" data-keys="${i}">${["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "⌫"].concat(e.neg ? ["±"] : []).map((c) => `<button data-c="${c}"${c === "⌫" ? ' aria-label="지우기"' : ""}>${c}</button>`).join("")}</div></div>`;
       } else if (e.t === "text") {
         h += `<div class="rv-ed"><input class="rv-text" data-text="${i}" maxlength="12" value="${esc(e.get())}" aria-label="${esc(sp.title)}"></div>`;
       }
@@ -270,9 +273,11 @@
       // 직접 입력: 값 칸을 눌러 기기 자판(또는 키보드)으로 넣음. 숫자와 점만 받음
       inp.addEventListener("focus", () => inp.select());
       inp.addEventListener("input", () => {
+        const ng = e.neg && inp.value.trim()[0] === "-";
         let v = inp.value.replace(/[^0-9.]/g, ""); const k = v.indexOf("."); if (k >= 0) v = v.slice(0, k + 1) + v.slice(k + 1).replace(/\./g, "");
+        if (ng) v = "-" + v;
         if (v !== inp.value) inp.value = v;
-        e.str = v || "0"; e.fresh = false; e.set(parseFloat(v) || 0); save(); refresh();
+        e.str = v && v !== "-" ? v : "0"; e.fresh = false; e.set(parseFloat(v) || 0); save(); refresh();
       });
       inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { inp.blur(); closePop(); } });
     });
@@ -308,6 +313,7 @@
       const sp = pop.spec, key = t.closest("[data-c]"), done = t.closest("[data-done]"), pb = t.closest("[data-pbtn]"), mb = t.closest("[data-menu]"), dr = t.closest("[data-direct]");
       if (key) {
         const e = sp.eds[+key.parentElement.dataset.keys], c = key.dataset.c;
+        if (c === "±") { e.str = e.str[0] === "-" ? e.str.slice(1) : "-" + e.str; e.set(parseFloat(e.str) || 0); e.fresh = false; return commit(); }      // 부호 바꾸기 (e.neg 인 칸만)
         if (c === "⌫") e.str = e.fresh ? "0" : e.str.slice(0, -1) || "0";
         else if (c === ".") e.str = e.fresh ? "0." : e.str.includes(".") ? e.str : e.str + ".";
         else e.str = e.fresh || e.str === "0" ? c : (e.str.replace(".", "").length < 6 ? e.str + c : e.str);
@@ -324,11 +330,11 @@
     const b = t.closest("button"); if (!b) return;
     const d = b.dataset;
     if (d.k) return openPop(d.k, b);
-    if (d.new) { step = 1; return addMember(d.new, null); }
+    if (d.new) { step = 0; return addMember(d.new, null); }
     if (d.tab) { homeTab = d.tab; return render(); }
     if (d.soon) return STR.toast(`${d.soon} 은(는) 준비 중입니다`);
-    if (d.open) { P.cur = d.open; save(); view = "work"; return render(); }
-    if (d.step) { step = +d.step; closePop(true); $("#panel").scrollTop = 0; return refresh(); }
+    if (d.open) { P.cur = d.open; save(); view = "work"; step = 0; return render(); }
+    if (d.step) { step = d.step === "res" ? lastOf(RV.of(cur())) : +d.step; closePop(true); $("#panel").scrollTop = 0; return refresh(); }
     if (d.pop) return openPop(d.pop, b);
     if (d.act === "add") return askAdd();
     if (d.act === "pdf") return savePdf();
@@ -348,7 +354,7 @@
   // 안드로이드 뒤로 버튼: 입력창 닫기 → 결과에서 하중으로 → 부재 목록 → 홈
   STR.onBack(() => {
     if (closePop()) return true;
-    if (view === "work" && step === 4) { step = 3; refresh(); return true; }
+    if (view === "work" && cur() && step === lastOf(RV.of(cur()))) { step -= 1; refresh(); return true; }
     if (view === "work") { view = "home"; render(); return true; }
     return false;
   });
@@ -358,6 +364,6 @@
   const u = STR.user();
   $("#who").textContent = u ? `${u.name} · ${STR.planText()}` : "";
   if (STR.standalone) document.body.insertAdjacentHTML("beforeend", '<div class="m-dev">개발 모드 (브라우저)</div>');
-  if (cur()) view = "work";
+  // 부재검토를 열면 늘 홈(부재 종류 · 이어서 하기 목록)부터 보여 줌
   render();
 })();

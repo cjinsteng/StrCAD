@@ -38,19 +38,20 @@ const SPAN = (function () {
   }
   const iEff = (mcr, ma, ig, icr) => (ma <= mcr || ma <= 0 ? ig : Math.min((mcr / ma) ** 3 * ig + (1 - (mcr / ma) ** 3) * icr, ig));
 
-  // 처짐 검토.  o = {b, h, fck, L(m), e1, e2, wd, wl (사용하중 kN/m), icr:{mid, e1, e2} mm⁴, rhoC 압축철근비, months, susLive}
+  // 처짐 검토.  o = {b, h, fck, L(m), e1, e2, wd, wl (사용하중 kN/m), icr:{mid, e1, e2} mm⁴, rhoC 압축철근비, months, susLive,
+  //   mom: (w) → {cant, fixedEnd, M1, M2, Mmid, Mpos} 를 주면 끝 조건 대신 그 모멘트를 씀 (슬래브 계수법),  limLive · limLong: 허용 처짐 L/값 (기본 360 · 240)}
   function deflect(o) {
     const L = o.L * 1000, ec = ecOf(o.fck), n = ES / ec, ig = o.b * o.h ** 3 / 12, fr = 0.63 * Math.sqrt(o.fck), mcr = fr * ig / (o.h / 2) / 1e6;
     const sus = o.susLive === undefined ? 0.5 : o.susLive, xi = xiOf(o.months || 60), lam = xi / (1 + 50 * (o.rhoC || 0));
     const one = (w) => {
-      const f = forces(w, o.L, o.e1, o.e2);
+      const f = o.mom ? o.mom(w) : forces(w, o.L, o.e1, o.e2);
       if (f.cant) { const M = Math.max(f.M1, f.M2), ie = iEff(mcr, M, ig, f.fixedEnd === 1 ? o.icr.e1 : o.icr.e2); return { f, ie, d: M * 1e6 * L * L / (4 * ec * ie) }; }
       const im = iEff(mcr, Math.max(f.Mmid, f.Mpos), ig, o.icr.mid), i1 = iEff(mcr, f.M1, ig, o.icr.e1), i2 = iEff(mcr, f.M2, ig, o.icr.e2), c1 = f.M1 > 1e-9, c2 = f.M2 > 1e-9;
       const ie = c1 && c2 ? 0.7 * im + 0.15 * (i1 + i2) : c1 ? 0.85 * im + 0.15 * i1 : c2 ? 0.85 * im + 0.15 * i2 : im;
       return { f, ie, d: 5 * L * L / (48 * ec * ie) * Math.max(f.Mmid - 0.1 * (f.M1 + f.M2), 0) * 1e6 };
     };
     const D = one(o.wd), DL = one(o.wd + o.wl), S = one(o.wd + sus * o.wl), live = DL.d - D.d, long = lam * S.d + live;
-    return { ec, n, ig, fr, mcr, xi, lam, sus, D, DL, S, dD: D.d, dDL: DL.d, dS: S.d, live, long, L, aLive: L / 360, aLong: L / 240, aLong2: L / 480 };
+    return { ec, n, ig, fr, mcr, xi, lam, sus, D, DL, S, dD: D.d, dDL: DL.d, dS: S.d, live, long, L, limLive: o.limLive || 360, limLong: o.limLong || 240, aLive: L / (o.limLive || 360), aLong: L / (o.limLong || 240), aLong2: L / 480 };
   }
   return { ES, KINDS, gam, endText, forces, xiOf, ecOf, iCracked, iEff, deflect };
 })();

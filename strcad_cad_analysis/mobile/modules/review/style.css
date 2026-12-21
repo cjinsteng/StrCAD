@@ -175,3 +175,8 @@ div.rv-pic { cursor: default; }
 .rv-numhint { font-size: 12px; color: #5F6B80; margin: 4px 2px 6px; }
 .rv-type.soon { opacity: .55; }
 .rv-type.soon i { font-style: normal; font-size: 11px; font-weight: 700; color: #B45309; margin-left: 6px; }
+
+/* 7차: 슬래브 지지 형식 그림 고르기 (3칸 × 3줄) */
+.rv-cases { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0 4px; }
+.rv-cases .rv-pic { flex-direction: column; align-items: stretch; gap: 0; padding: 6px 4px; min-height: 84px; }
+.rv-cases .rv-pic .t { text-align: center; }
