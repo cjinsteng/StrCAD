@@ -20,6 +20,21 @@ public class MainActivity extends BridgeActivity {
         fitSystemBars();
     }
 
+    // (v2.93) 가끔 시스템바 여백이 안 들어가 윗줄(메뉴 단추)이 상태바 밑으로 들어가는 경우 대비:
+    //  앱으로 돌아올 때마다 · 화면이 붙은 뒤 한 번 더 여백을 다시 계산
+    @Override
+    public void onResume() {
+        super.onResume();
+        reapplyInsets();
+    }
+
+    private void reapplyInsets() {
+        try {
+            View host = (View) getBridge().getWebView().getParent();
+            host.post(() -> ViewCompat.requestApplyInsets(host));
+        } catch (Exception ignored) { /* 무시 */ }
+    }
+
     // (v2.83) Android 15+ (target API 35/36) 는 화면이 상태바 · 내비게이션바 밑까지 그려짐(edge-to-edge 강제)
     //  → 웹뷰를 감싼 뷰에 시스템바 · 노치 · 키보드 높이만큼 여백을 줘서 예전처럼 가려지지 않게 함.
     //    여백 부분 색 = 앱 윗줄 색(#14213D), 상태바 글자는 흰색.
@@ -37,6 +52,13 @@ public class MainActivity extends BridgeActivity {
                 return WindowInsetsCompat.CONSUMED;
             });
             ViewCompat.requestApplyInsets(host);
+            host.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) { ViewCompat.requestApplyInsets(v); }
+                @Override public void onViewDetachedFromWindow(View v) { }
+            });
+            web.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (t != ot || b != ob) ViewCompat.requestApplyInsets(host);
+            });
         } catch (Exception ignored) { /* 화면 여백 처리 실패해도 앱은 계속 */ }
     }
 }
