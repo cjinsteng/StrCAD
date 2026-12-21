@@ -57,6 +57,9 @@ const FX = (() => {
     const s = qOn(db, "SELECT name FROM sheets WHERE id=?", [sid])[0];
     return `base:${sid}:${s ? s.name : ""}`;
   }
+  // (v2.94) 도면 모양(축척 · 원점 · 크기 · 그림 위치)을 마지막으로 바꾼 때 — 받은 쪽이 더 새것이면 덮어씀
+  function sheetT(db, sid) { try { const r = qOn(db, "SELECT t FROM fx_log WHERE kind='sheet' AND uid=?", [String(sid)])[0]; return r ? r.t : ""; } catch (e) { return ""; } }
+  const GEOM_COLS = ["origin", "extents", "members", "background", "grid"];
   function sheetRow(db, sid) { const r = qOn(db, "SELECT * FROM sheets WHERE id=?", [sid])[0]; return r || null; }
   function extRow(db, sid) { try { return qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect, image IS NOT NULL AS has_img FROM sheet_ext WHERE sheet_id=?", [sid])[0] || null; } catch (e) { return null; } }
 
@@ -107,7 +110,7 @@ const FX = (() => {
       const row = sheetRow(S.db, sid); if (!row) continue;
       const d = { key: sheetKey(S.db, sid), id: sid, name: row.name, seq: row.seq };
       if (c.shChanged.has(sid)) {
-        d.row = row; const ex = extRow(S.db, sid);
+        d.row = row; d.t = sheetT(S.db, sid); const ex = extRow(S.db, sid);
         if (ex) { d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect };
           if (ex.has_img) { const im = q("SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (im && im.image) { blob("sx:" + sid, im.image); d.ext.img = "sx:" + sid; } } }
         try { const pr = q("SELECT page, fid, data FROM sheet_pdf WHERE sheet_id=?", [sid])[0];        // PDF 도면 원본 (확대하면 선명하게)
@@ -193,7 +196,7 @@ const FX = (() => {
       const keyOf = new Map();
       for (const s of qOn(db, "SELECT * FROM sheets")) {
         const key = sheetKey(db, s.id); keyOf.set(s.id, key);
-        const d = { key, id: s.id, name: s.name, seq: s.seq, row: s };
+        const d = { key, id: s.id, name: s.name, seq: s.seq, row: s, t: sheetT(db, s.id) };
         let ex = null; try { ex = qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect FROM sheet_ext WHERE sheet_id=?", [s.id])[0]; } catch (e) { ex = null; }
         if (ex) { const sid = s.id; d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect, image: () => { const r = qOn(db, "SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; return r ? r.image : null; } }; }
         pkg.sheets.push(d);
@@ -378,8 +381,24 @@ const FX = (() => {
           run("INSERT OR REPLACE INTO sheet_pdf (sheet_id, page, data, fid) VALUES (?,?,?,?)", [sid, s.pdf.page || 0, s.pdf.data ? s.pdf.data() : null, s.pdf.fid || null]);
         } catch (e) { console.warn("PDF 원본 받기 실패", e); } }
         rep.sheetsNew++; sheetsChanged = true; mine.set(s.key, sid);
-      } else if (sid != null && s.ext && s.ext.image) {        // 내 도면에 그림이 없으면 채움
-        try { const h = q("SELECT image IS NOT NULL AS h FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (h && !h.h) { const img = s.ext.image(); if (img) run("UPDATE sheet_ext SET image=? WHERE sheet_id=?", [img, sid]); } } catch (e) { /* ignore */ }
+      } else if (sid != null) {
+        if (s.ext && s.ext.image) {        // 내 도면에 그림이 없으면 채움
+          try { const h = q("SELECT image IS NOT NULL AS h FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (h && !h.h) { const img = s.ext.image(); if (img) run("UPDATE sheet_ext SET image=? WHERE sheet_id=?", [img, sid]); } } catch (e) { /* ignore */ }
+        }
+        // (v2.94) 이미 있는 도면의 모양이 바뀜 (축척 맞추기 · 축 조정 · 원점) → 더 새것이면 그대로 받음
+        //   전에는 새 도면만 받고 바뀐 도면은 무시 → 기록 · 스케치 좌표만 바뀌어 팀원 화면에서 도면이 줄어든 것처럼 보였음
+        if (s.row && s.t) {
+          const loc = sheetRow(S.db, sid), lt = sheetT(S.db, sid);
+          const diff = loc ? GEOM_COLS.filter((c) => c in s.row && cols.includes(c) && String(s.row[c] ?? "") !== String(loc[c] ?? "")) : [];
+          const exL = extRow(S.db, sid);
+          const exDiff = !!(s.ext && exL && (String(s.ext.rect ?? "") !== String(exL.rect ?? "") || s.ext.iw !== exL.iw || s.ext.ih !== exL.ih));
+          if ((diff.length || exDiff) && (!lt || s.t > lt)) {
+            if (diff.length) run(`UPDATE sheets SET ${diff.map((c) => c + "=?").join(", ")} WHERE id=?`, [...diff.map((c) => s.row[c]), sid]);
+            if (exDiff) run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [s.ext.rect, s.ext.iw, s.ext.ih, sid]);
+            run("UPDATE fx_log SET t=?, recv=1 WHERE kind='sheet' AND uid=?", [s.t, String(sid)]);   // 바꾼 때 = 보낸 쪽 시각 (다음 비교용)
+            rep.sheetsUpd = (rep.sheetsUpd || 0) + 1; sheetsChanged = true;
+          }
+        }
       }
       if (sid != null) smap.set(s.key, sid);
     }
@@ -455,6 +474,13 @@ const FX = (() => {
   function refreshUI(sheetsChanged) {
     if (sheetsChanged) { S.sheets = sheetList(); const pl = $("#pgLbl"); if (pl && S.sheet) pl.textContent = `${S.sheetIdx + 1}/${S.sheets.length}`; }
     if (!S.sheet) return;
+    if (sheetsChanged) {                             // (v2.94) 지금 보는 도면의 모양이 바뀌었으면 다시 읽음 (축척 · 원점 · 그림 위치)
+      try { const row = q("SELECT * FROM sheets WHERE id=?", [S.sheet.id])[0];
+        if (row) {
+          Object.assign(S.sheet, { origin: JSON.parse(row.origin), ext: JSON.parse(row.extents), members: JSON.parse(row.members), bg: JSON.parse(row.background), grid: JSON.parse(row.grid) });
+          S.sheet.byId = new Map(S.sheet.members.map((m) => [m.i, m])); loadSheetImage(S.sheet);
+        } } catch (e) { console.warn("도면 다시 읽기", e); }
+    }
     const selU = S.sel && S.sel.uid;                 // 화면 · 열린 창은 그대로, 기록 · 스케치만 다시 읽음
     loadRecs(); if (window.SK && !SK.busy) SK.load();
     if (selU) S.sel = S.recs.find((r) => r.uid === selU) || null;
@@ -592,8 +618,23 @@ window.FX = FX;
 
 // ======================================================================= 📷 촬영 모드 (휴대폰)
 //  탭에서 기록 → 휴대폰은 목록에서 골라 촬영 (사진 유무 · 추가촬영 요청 표시) → [보내기] 로 탭에 합침
+//  (v2.93) 휴대폰 '현장 촬영용' 화면: 조사를 열면 촬영 목록이 첫 화면(main) — 촬영 목록 · 📍 위치(도면 보기만)만
+//          메뉴 › 현장 촬영용 화면 으로 켜고 끔 (localStorage shootMode, 휴대폰 기본 켬)
+//          사진 창(📷)을 연 동안 연속으로 찍고 [완료]를 누르면 그때 한 번에 실시간 협업으로 보냄 (LV.holding)
 const SH = (() => {
-  let root = null, filt = "none", sheetF = "", back = null;
+  let root = null, filt = "none", sheetF = "", back = null, main = false;
+  const modeOn = () => { try { const v = localStorage.getItem("shootMode"); return v == null ? FX.isPhone() : v === "1"; } catch (e) { return false; } };
+  function setMode(on) {
+    try { localStorage.setItem("shootMode", on ? "1" : "0"); } catch (e) { /* ignore */ }
+    paintMenu();
+    if (on && S.db) { open(true); toast("📷 현장 촬영용 화면 — 촬영 목록 · 위치만", 2400); }
+    else { main = false; leaveView(); close(); toast("전체 기능 화면", 1800); }
+  }
+  function paintMenu() { const mi = $("#miShootMode"); if (mi) { const sm = mi.querySelector("small"); if (sm) sm.textContent = modeOn() ? "켜짐 — 촬영 목록 · 위치만 (끄면 전체 기능)" : "꺼짐 — 켜면 촬영 목록 · 위치만"; mi.classList.toggle("on", modeOn()); } }
+  // 도면 보기(위치) 동안: 입력 막기 (뷰어) · 편집 · 펜 단추 숨김
+  function enterView() { if (!document.body.classList.contains("shootview")) { S._vo = S.viewOnly; S.viewOnly = true; document.body.classList.add("shootview"); if (typeof syncInputBtns === "function") syncInputBtns(); } }
+  function leaveView() { if (document.body.classList.contains("shootview")) { document.body.classList.remove("shootview"); S.viewOnly = !!S._vo; if (typeof syncInputBtns === "function") syncInputBtns(); draw(); } if (back) { back.remove(); back = null; } }
+  function autoShoot() { if (S.db && modeOn()) open(true); }
   const isOpen = () => !!(root && root.isConnected);
   function items() {
     const out = [], order = new Map((S.sheets || []).map((s, i) => [s.id, i]));
@@ -618,14 +659,17 @@ const SH = (() => {
     out.sort((a, b) => a.so - b.so || a.k1 - b.k1 || String(a.k2).localeCompare(String(b.k2)) || a.k3 - b.k3);
     return out;
   }
-  function open() {
+  function open(asMain) {
     if (!S.db) { alert("먼저 조사 파일을 여세요."); return; }
     $("#menu").classList.remove("show");
-    if (back) { back.remove(); back = null; }
+    if (asMain === true) main = true; else if (asMain === false) main = false;
+    leaveView();
     if (!root) { root = el("div", { id: "shoot", class: "shoot" }); }
+    root.classList.toggle("main", main); document.body.classList.toggle("shooting", main);
     document.body.append(root); render();
   }
-  function close() { if (root) root.remove(); }
+  function close() { if (root) root.remove(); document.body.classList.remove("shooting"); }
+  function toProjects() { leaveView(); close(); main = false; if (typeof persistNow === "function" && S.cur) persistNow(); if (window.HOME) HOME.show(); }
   function render() {
     if (!root) return;
     const all = items(), nNone = all.filter((i) => !i.n).length, nReq = all.filter((i) => i.req).length;
@@ -634,19 +678,25 @@ const SH = (() => {
     sel.onchange = () => { sheetF = sel.value; render(); };
     const F = (k, t, n) => el("button", { class: filt === k ? "on" : "", onclick: () => { filt = k; render(); } }, t, el("b", {}, String(n)));
     root.replaceChildren(
-      el("div", { class: "sh-top" }, el("b", {}, "📷 촬영 목록"), el("small", {}, S.meta.project || ""), el("span", { class: "sp" }),
+      main ? el("div", { class: "sh-top" }, el("button", { class: "sh-ic", "aria-label": "메뉴", onclick: () => $("#btnMenu").click() }, ic("menu", 22)),
+          el("div", { class: "sh-tt" }, el("b", {}, "📷 현장 촬영"), el("small", {}, (window.PJ && PJ.curInfo() ? `${PJ.curInfo().pname} · ${PJ.curInfo().bname}` : S.meta.project) || "")), el("span", { class: "sp" }),
+          window.LV && LV.active() ? el("button", { class: "sh-live", onclick: () => LV.panel() }, "⚡") : "",
+          window.HOME ? el("button", { class: "b gray", onclick: toProjects }, "프로젝트") : "")
+        : el("div", { class: "sh-top" }, el("b", {}, "📷 촬영 목록"), el("small", {}, S.meta.project || ""), el("span", { class: "sp" }),
         el("button", { class: "b gray", onclick: close }, "닫기")),
       el("div", { class: "sh-filt" }, F("none", "사진 없음", nNone), F("req", "📌 요청", nReq), F("all", "전체", all.length)),
       sel,
       el("div", { class: "sh-list" }, list.length ? list.map(rowEl) : el("p", { class: "sh-empty" }, filt === "none" ? "사진 없는 검측점이 없습니다 ✓" : filt === "req" ? "추가촬영 요청이 없습니다" : "기록이 없습니다")),
-      el("div", { class: "sh-bot" }, el("button", { class: "b ok", onclick: () => FX.hub() }, "📤 보내기 · 📥 받기")));
+      el("div", { class: "sh-bot" }, main ? el("button", { class: "b gray", onclick: () => gotoSheet() }, "📍 도면 보기") : "",
+        el("button", { class: "b ok", onclick: () => FX.hub() }, window.LV && LV.active() ? "📤 파일로 보내기 · 받기" : "📤 보내기 · 📥 받기")));
   }
   function rowEl(it) {
-    return el("button", { class: "sh-row" + (it.n ? "" : " zero") + (it.req ? " req" : ""), onclick: () => act(it) },
+    return el("div", { class: "sh-rowwrap" }, el("button", { class: "sh-row" + (it.n ? "" : " zero") + (it.req ? " req" : ""), onclick: () => act(it) },
       el("span", { class: "sh-lab", style: `background:${it.color}` }, it.lab),
       el("span", { class: "sh-main" }, el("b", {}, it.title), el("small", {}, [it.sname, it.sub].filter(Boolean).join(" · ")),
         it.req ? el("em", {}, "📌 " + (it.req.note || "추가 촬영")) : ""),
-      el("span", { class: "sh-n" + (it.n ? " ok" : "") }, it.n ? `📷 ${it.n}` : "📷 0"));
+      el("span", { class: "sh-n" + (it.n ? " ok" : "") }, it.n ? `📷 ${it.n}` : "📷 0")),
+      el("button", { class: "sh-pin", "aria-label": "위치", title: "도면에서 위치 보기", onclick: () => goto(it) }, "📍"));
   }
   function fresh(it) { const x = q("SELECT rec FROM surveys WHERE uid=?", [it.r.uid])[0]; return x ? JSON.parse(x.rec) : it.r; }
   function saveRow(r, sid) {
@@ -668,33 +718,53 @@ const SH = (() => {
     overlay((b, closeO) => {
       const r = fresh(it);
       const ids = it.eqc ? ((((r.fields || {}).eq || {})[it.eqc] || {}).ph || []) : (r.photos || []);
-      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
+      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
       const gal = el("input", { type: "file", accept: "image/*", multiple: "", style: "display:none" });
-      const onF = async (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; if (!fs.length) return; const n = await addTo(it, fs); closeO(); render();
-        toast(`${it.lab} 사진 ${n}장 저장`, 1800);
-        const r2 = fresh(it); if (r2.req && (!r2.req.code || r2.req.code === it.eqc) && confirm(`📌 요청 "${r2.req.note || "추가 촬영"}" 을 완료로 할까요?`)) { delete r2.req; saveRow(r2, it.sid); render(); } };
+      let shot = 0;
+      // (v2.93) 찍을 때마다 창을 닫지 않음 → 연속 촬영. 실시간 협업은 이 창을 닫을 때(완료) 한 번에 보냄
+      const onF = async (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; if (!fs.length) return; const n = await addTo(it, fs); shot += n; paintGal(); render();
+        toast(`${it.lab} 사진 ${n}장 저장 — 계속 찍거나 [완료]`, 1800); };
+      const finish = () => { closeO(); render();
+        if (shot && window.LV && LV.active()) setTimeout(() => LV.tick(), 50);
+        const r2 = fresh(it); if (shot && r2.req && (!r2.req.code || r2.req.code === it.eqc) && confirm(`📌 요청 "${r2.req.note || "추가 촬영"}" 을 완료로 할까요?`)) { delete r2.req; saveRow(r2, it.sid); render(); } };
       cam.onchange = onF; gal.onchange = onF;
-      const g = el("div", { class: "sh-gal" }, ...ids.map((id) => { const u = photoURL(id); return el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?"); }));
+      const g = el("div", { class: "sh-gal" }), none = el("p", { class: "small" }, "아직 사진이 없습니다");
+      const paintGal = () => { const r3 = fresh(it); const L = it.eqc ? ((((r3.fields || {}).eq || {})[it.eqc] || {}).ph || []) : (r3.photos || []);
+        g.replaceChildren(...L.map((id) => { const u = photoURL(id); return el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?"); }));
+        g.classList.toggle("hidden", !L.length); none.classList.toggle("hidden", !!L.length);
+        done.textContent = shot ? `완료 (${shot}장${window.LV && LV.active() ? " · 팀원에게 보내기" : ""})` : "닫기"; };
+      const done = el("button", { class: "b ok" }, "닫기"); done.onclick = finish;
       b.append(el("h3", {}, el("span", { class: "sh-lab", style: `background:${it.color}` }, it.lab), " ", it.title),
         el("p", { class: "small" }, [it.sname, it.sub].filter(Boolean).join(" · ")),
         it.req ? el("div", { class: "sh-reqbox" }, "📌 ", it.req.note || "추가 촬영", it.req.by ? el("small", {}, ` — ${it.req.by}`) : "",
           el("button", { class: "b gray", onclick: () => { const r2 = fresh(it); delete r2.req; saveRow(r2, it.sid); closeO(); render(); } }, "✓ 완료")) : "",
         el("div", { class: "sh-btns" }, el("button", { class: "b ok", onclick: () => cam.click() }, "📷 촬영"), el("button", { class: "b gray", onclick: () => gal.click() }, "🖼 앨범")), cam, gal,
-        ids.length ? g : el("p", { class: "small" }, "아직 사진이 없습니다"),
-        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { closeO(); goto(it); } }, "📍 도면에서 보기"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeO }, "닫기")));
+        g, none,
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { finish(); goto(it); } }, "📍 도면에서 보기"), el("span", { class: "sp" }), done));
+      paintGal(); void ids;
     });
   }
   function goto(it) {
     const i = (S.sheets || []).findIndex((s) => s.id === it.sid); if (i < 0) return;
-    close(); if (!S.sheet || S.sheet.id !== it.sid) loadSheet(i);
+    close(); if (main) enterView();
+    if (!S.sheet || S.sheet.id !== it.sid) loadSheet(i);
     showRec(it.r.uid, true); draw();
     if (back) back.remove();
     back = el("button", { class: "sh-back", onclick: () => open() }, "‹ 촬영 목록"); document.body.append(back);
   }
-  return { open, close, render, isOpen, items };
+  function gotoSheet() {                           // 📍 도면 보기 (현장 촬영용: 보기만)
+    const i = sheetF ? (S.sheets || []).findIndex((s) => String(s.id) === sheetF) : -1;
+    close(); enterView(); if (i >= 0 && S.sheetIdx !== i) loadSheet(i); draw();
+    if (back) back.remove();
+    back = el("button", { class: "sh-back", onclick: () => open() }, "‹ 촬영 목록"); document.body.append(back);
+  }
+  function backKey() { if (back && main) { open(); return true; } if (isOpen() && main) { toProjects(); return true; } if (isOpen()) { close(); return true; } return false; }
+  paintMenu();
+  return { open, close, render, isOpen, items, autoShoot, exit: () => { leaveView(); close(); }, setMode, modeOn, backKey, get main() { return main; } };
 })();
 window.SH = SH;
 
 $("#miFx").onclick = () => { $("#menu").classList.remove("show"); FX.hub(); };
 $("#miShoot").onclick = () => { $("#menu").classList.remove("show"); SH.open(); };
+{ const mi = $("#miShootMode"); if (mi) mi.onclick = () => { $("#menu").classList.remove("show"); SH.setMode(!SH.modeOn()); }; }
 if (S.db) FX.onOpen();

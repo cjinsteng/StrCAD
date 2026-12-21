@@ -531,7 +531,7 @@ const PICK_DEFAULT = {
   crack_w: ["0.1","0.2","0.3","0.4","0.5","0.7","1.0","2.0"],
   crack_l: ["0.2","0.5","1.0","1.5","2.0","3.0","5.0"],
 };
-const FIELD_LABEL = { carb_cover: "탄산화 — 피복 두께", carb_depth: "탄산화 — 중성화 깊이", mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검토자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
+const FIELD_LABEL = { carb_cover: "탄산화 — 피복 두께", carb_depth: "탄산화 — 중성화 깊이", mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검측자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
 const FIELD_UNIT = { size_b: "mm", size_h: "mm", length: "m", carb_cover: "mm", carb_depth: "mm" };
 // 고르기 창 첫 화면에 '어떤 조사인가요?' 큰 버튼으로 나오는 용도 (나머지는 '다음 ›')
 const MAIN_PURPOSES = ["전경사진", "균열검토", "장비조사"];       // (v2.78) 부재검측은 장비조사 › 부재검측(DS) · 철근탐사(RC) 로 들어감
@@ -585,10 +585,40 @@ const IDB = {
     const r = tx.objectStore("files").get(key); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
 };
 function persistSoon() {
+  if (!S.opening) S.changed = true;                    // (v2.93) 저장(내보내기) 뒤 바뀐 것 있음 → 새 조사 열 때 '저장할까요?'
   clearTimeout(S.dirtyPersist);
   S.dirtyPersist = setTimeout(async () => {
-    try { await IDB.put("current", { bytes: S.db.export(), name: S.fileName, saved: nowIso() }); } catch (e) { console.warn(e); }
+    if (!S.db) return;
+    try {
+      const v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
+      await IDB.put("current", v);
+      if (S.cur && S.cur.bid) { await IDB.put("b:" + S.cur.bid, v); if (window.PJ) PJ.summarySoon(); }   // (v2.93) 프로젝트 · 건물마다 따로 보관
+    } catch (e) { console.warn(e); }
   }, 600);
+}
+// (v2.93) 지금 조사를 바로 보관 (다른 건물로 바꾸기 전)
+async function persistNow() {
+  clearTimeout(S.dirtyPersist);
+  if (!S.db) return;
+  const v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
+  try { await IDB.put("current", v); if (S.cur && S.cur.bid) await IDB.put("b:" + S.cur.bid, v); } catch (e) { console.warn(e); }
+}
+// (v2.93) 새 조사를 열기 전에: 저장(내보내기) 안 한 내용이 있으면 [저장하고 열기] [저장 안 하고 열기] [취소] → true = 계속
+function askSaveBefore(what) {
+  if (!S.db || !S.changed) return Promise.resolve(true);
+  return new Promise((done) => {
+    let fin = false; const end = (v) => { if (!fin) { fin = true; done(v); } };
+    const close = overlay((b, cl) => {
+      const go = (v) => { cl(); end(v); };
+      b.append(el("h3", {}, "💾 저장하시겠습니까?"),
+        el("p", {}, `지금 열린 조사(${S.meta.project || S.fileName || ""})에 저장(내보내기) 안 한 내용이 있습니다.`),
+        el("p", { class: "small" }, `${what || "새 조사"}를 열기 전에 파일로 저장할 수 있습니다.${S.cur ? " (프로젝트에 넣은 조사는 앱 안에도 그대로 남아 있습니다)" : ""}`),
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => go(false) }, "취소"), el("span", { class: "sp" }),
+          el("button", { class: "b gray", onclick: () => { S.changed = false; go(true); } }, "저장 안 함"),
+          el("button", { class: "b ok", onclick: async () => { cl(); await saveFile(); S.changed = false; end(true); } }, "저장")));
+    });
+    void close;
+  });
 }
 
 // ======================================================================= package (sqlite)
@@ -599,8 +629,9 @@ async function loadSQL() {
   if (!S.SQL) S.SQL = await initSqlJs({ locateFile: (f) => "vendor/" + f });
 }
 
-async function openBytes(bytes, name) {
+async function openBytes(bytes, name, bind) {
   await loadSQL();
+  S.opening = true;
   const db = new S.SQL.Database(new Uint8Array(bytes));
   let meta;
   try { meta = Object.fromEntries(db.exec("SELECT key, value FROM meta")[0].values); } catch (e) { meta = {}; }
@@ -634,7 +665,12 @@ async function openBytes(bytes, name) {
   if (!S.purposes[S.purpose]) S.purpose = Object.keys(S.purposes)[0];
   buildPurposeSeg(); buildFilters();
   loadSheet(0); setMode(S.mode === "sketch" ? "sketch" : "point");
+  // (v2.93) 프로젝트 · 건물에 묶기 (부른 쪽이 정한 건물 → 파일 안의 표시 → 없음)
+  S.cur = null;
+  const bt = bind || (S.bindTo && Date.now() - (S.bindTo.at || 0) < 15 * 60e3 ? S.bindTo : null); S.bindTo = null;   // 고른 지 15분 안의 건물만
+  if (window.PJ) { try { PJ.onOpen(bt); } catch (e) { console.warn("프로젝트 묶기", e); } }
   persistSoon();
+  S.opening = false; S.changed = false;
   toast(`${meta.project || ""} — 도면 ${S.sheets.length}장`);
   if (window.CO) CO.onOpen();
   if (window.FX) FX.onOpen();                         // (v2.80) 현장 공유: 바뀐 것 기록(트리거)
@@ -893,16 +929,10 @@ async function addPhotoFiles(files, rec, eqc) {
     const pb = eqc ? null : photoBase(rec, f);
     const nm = eqc ? eqPhotoName(rec, eqc) : pb && pb.exact ? exactPhotoName(pb.exact) : nextPhotoName(pb);     // 프로젝트_도면_날짜_번호_용도_순번 / 장비조사_SH-01 / NO.1_CR_날짜
     // 원본은 휴대폰 저장소에 그대로, DB에는 화면 표시용 축소본 (원본은 PC로 보낼 때 따로 전송)
+    // (v2.93) 빨리: 축소본(긴 변 1280px · 탭에서 보기 충분)을 먼저 넣고, 원본 저장은 뒤에서 차례로 (사진 찍는 동안 안 기다림)
     let origOk = false;
-    if (NATIVE) {
-      try {
-        const rel = `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}${nm}.${ext}`;      // 검측 용도별 폴더 (장비조사 = 시험별)
-        const r = await saveToDevice(rel, new Uint8Array(await f.arrayBuffer()));
-        run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [id, r.rel || rel, r.dir, f.size]);
-        origOk = true;
-      } catch (e) { toast("원본 저장 실패 — 축소본만 저장: " + (e.message || e), 4000); }
-    }
-    const blob = await shrinkImage(f, 1600, 0.82);
+    if (NATIVE) { origQueue({ id, rel: `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}${nm}.${ext}`, f, db: S.db }); origOk = true; }
+    const blob = await shrinkImage(f, 1280, 0.72);
     const data = new Uint8Array(await blob.arrayBuffer());
     run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [id, rec.uid, `${nm}.jpg`, "image/jpeg", data, nowIso()]);
     if (window.CO) CO.mark("ph", id);
@@ -915,6 +945,22 @@ async function addPhotoFiles(files, rec, eqc) {
   });
 }
 
+// (v2.93) 원본 사진 저장 줄 — 사진을 찍는 흐름을 막지 않고 뒤에서 하나씩 (휴대폰 저장소 › StrCAD › 사진)
+const ORIGQ = { q: [], busy: false };
+function origQueue(job) { ORIGQ.q.push(job); origPump(); }
+async function origPump() {
+  if (ORIGQ.busy) return; ORIGQ.busy = true;
+  try {
+    while (ORIGQ.q.length) {
+      const j = ORIGQ.q.shift();
+      try {
+        const r = await saveToDevice(j.rel, new Uint8Array(await j.f.arrayBuffer()));
+        if (S.db === j.db) { run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [j.id, r.rel || j.rel, r.dir, j.f.size]); persistSoon(); }
+        else { try { j.db.run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [j.id, r.rel || j.rel, r.dir, j.f.size]); } catch (e) { /* 이미 닫힌 조사 */ } }
+      } catch (e) { toast("원본 사진 저장 실패 — 축소본은 있음: " + (e.message || e), 4000); }
+    }
+  } finally { ORIGQ.busy = false; }
+}
 function shrinkImage(file, maxSide, quality) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -999,6 +1045,7 @@ async function saveFile(opt) {
   if (NATIVE) {
     try {
       const r = await withBusy("저장하는 중…", () => saveToDevice(`StrCAD/${fname}`, bytes), fname);
+      if (!opt || !opt.keys) S.changed = false;
       const no = q("SELECT COUNT(*) AS n FROM orig")[0].n;
       savedSheet(r, fname, no ? `원본 사진 ${no}장: ${r.where.split(" › StrCAD")[0]} › StrCAD › 사진 › ${safeName(S.meta.project)} — PC로 옮길 때 이 '사진' 폴더도 함께 옮기면 PC가 원본으로 바꿉니다. (Wi-Fi 'PC로 보내기'는 원본을 자동 전송)` : "");
     } catch (e) { alert("저장 실패: " + (e.message || e)); }
@@ -1011,6 +1058,7 @@ async function saveFile(opt) {
   }
   const a = el("a", { href: URL.createObjectURL(file), download: fname });
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  if (!opt || !opt.keys) S.changed = false;
   toast(`저장: ${fname}`);
 }
 
@@ -1817,7 +1865,7 @@ function crackAdd(at, opt) {
       const ph = el("div", { class: "photos" });
       for (const id of rec.photos) { const u = photoURL(id); ph.append(el("div", { class: "ph" }, u ? el("img", { src: u }) : "?",
         el("button", { class: "del", onclick: () => { rec.photos = rec.photos.filter((x) => x !== id); run("DELETE FROM photos WHERE uid=?", [id]); render(); } }, "✕"))); }
-      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
       const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
       const onFiles = async (ev) => { const ids = await addPhotoFiles([...ev.target.files], rec); rec.photos.push(...ids); ev.target.value = ""; render(); };
       cam.onchange = onFiles; gal.onchange = onFiles;
@@ -2113,7 +2161,25 @@ window.onSkMembers = (list) => {
   }
   if (n) { renderList(); draw(); }
 };
-function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.inspector) S.edit.inspector = inspector(); saveRec(S.edit); syncCrackSiblings(S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
+// (v2.94) 편집 창에서 ✕ 로 뺀 사진은 저장할 때 조사 파일에서도 지움 → '지운 사진' 표시(fx_phdel)가 생겨 실시간 협업 · 공유로 팀원 기기에서도 지워짐
+//   (전에는 기록의 사진 목록에서만 빠지고 사진은 남아, 합칠 때 다시 살아났음)
+const recPhotoIds = (r) => { const s = new Set(r && r.photos || []); for (const c of Object.values(((r && r.fields) || {}).eq || {})) for (const x of (c && c.ph) || []) s.add(x); return s; };
+function dropRemovedPhotos(oldRec, newRec) {
+  if (!oldRec) return 0;
+  const keep = recPhotoIds(newRec); let n = 0;
+  for (const id of recPhotoIds(oldRec)) {
+    if (keep.has(id)) continue;
+    if (q("SELECT 1 FROM surveys WHERE deleted=0 AND uid<>? AND rec LIKE ? LIMIT 1", [newRec.uid, `%${id}%`]).length) continue;   // 다른 기록이 같이 쓰는 사진은 남김
+    run("DELETE FROM photos WHERE uid=?", [id]); n++;
+    try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
+    const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
+  }
+  return n;
+}
+function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.inspector) S.edit.inspector = inspector();
+  if (inspector() && S.edit.inspector !== inspector()) S.edit.editor = inspector();      // (v2.94) 고친 사람
+  let old = null; try { const r0 = q("SELECT rec FROM surveys WHERE uid=?", [S.edit.uid])[0]; old = r0 ? JSON.parse(r0.rec) : null; } catch (e) { old = null; }
+  saveRec(S.edit); syncCrackSiblings(S.edit); dropRemovedPhotos(old, S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
 function cancelEdit() { S.edit = null; renderForm(); draw(); }
 
 function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) — 줄을 누르면 전체 입력 내용
@@ -2302,7 +2368,7 @@ function renderForm() {
     ph.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
       el("button", { class: "del", onclick: () => { if (!beginEdit()) return; S.edit.photos = S.edit.photos.filter((x) => x !== id); renderForm(); } }, "✕")));
   }
-  const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+  const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
   const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
   const onFiles = async (ev) => { if (!beginEdit()) return; const ids = await addPhotoFiles([...ev.target.files], S.edit);
     S.edit.photos.push(...ids); ev.target.value = ""; renderForm(); toast(`사진 ${ids.length}장 — 저장을 누르세요`); };
@@ -2318,6 +2384,9 @@ function renderForm() {
   if (!isPrev && window.FX) f.append(FX.reqRow(rec, editing && !ro));      // (v2.80) 📌 추가촬영 요청 → 휴대폰 촬영 목록
   f.append(notesBox(rec, !ro, () => { if (!beginEdit()) return null; return S.edit; }, () => renderForm()));
   f.append(el("div", { class: "row", style: "margin-top:10px" }, el("div", { class: "lab" }, "조사일"), vbtn("date", { choices: [today()] })));
+  // (v2.94) 검측자 = 이 위치를 조사(처음 기록)한 사람. 다른 사람이 고치면 '고친 사람'도 같이 표시
+  f.append(el("div", { class: "row" }, el("div", { class: "lab" }, "검측자"), vbtn("inspector", { choices: [...new Set([inspector(), rec.inspector].filter(Boolean))] })),
+    rec.editor && rec.editor !== rec.inspector ? el("div", { class: "row" }, el("div", { class: "lab" }, "고친 사람"), el("div", { class: "val dim" }, `${rec.editor}${rec.updated ? " · " + String(rec.updated).slice(0, 16).replace("T", " ") : ""}`)) : "");
   const cres = (rec.calc || {}).result;
   if (P.size) f.append(el("button", { class: "val wide input-btn" + (cres ? (cres.ok ? " ok" : " ng") : ""), onclick: () => openDetail() },
     el("b", {}, "INPUT"), el("small", {}, cres ? `${cres.ok ? "✔" : "✘"} ${cres.summary}` : "상세 입력 · 휨/전단 검토")));
@@ -3381,7 +3450,7 @@ function addPurpose(onAdded) {
 
 function exportCsv() {
   const cols = [["sheet", "층/도면"], ["no", "번호"], ["purpose", "용도"], ["name", "부재명"], ["size", "치수"], ["length", "길이(m)"], ["rebar", "철근"],
-    ["exist", "부재유무"], ["summary", "내용"], ["ph", "사진"], ["memo", "추가사항"], ["inspector", "검토자"], ["date", "조사일"]];
+    ["exist", "부재유무"], ["summary", "내용"], ["ph", "사진"], ["memo", "추가사항"], ["inspector", "검측자"], ["date", "조사일"]];
   const rows = [cols.map((c) => c[1])];
   for (const sh of S.sheets) for (const r of q("SELECT rec FROM surveys WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => JSON.parse(x.rec)).sort((a, b) => a.no - b.no))
     rows.push(cols.map(([k]) => (k === "sheet" ? sh.name : k === "memo" ? r.memo || "" : k === "date" ? r.date || "" : listValue(r, k))));
@@ -3589,8 +3658,9 @@ $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;
   if (S.db && window.FX && await FX.isDeltaFile(f)) { FX.receiveFiles([f]); return; }      // (v2.80) 현장 공유 파일(.strsx) = 지금 조사에 합치기
-  if (S.db && !confirm("지금 열린 조사를 닫고 새 파일을 열까요?\n(저장 안 한 내용은 '저장/공유'로 먼저 내보내세요)")) return;
-  try { await withBusy("파일 여는 중…", async () => openBytes(await f.arrayBuffer(), f.name), f.name); } catch (err) { alert(err.message); }
+  if (!(await askSaveBefore("새 조사 파일"))) { S.bindTo = null; return; }          // (v2.93) 저장하시겠습니까?
+  if (S.cur) await persistNow();
+  try { await withBusy("파일 여는 중…", async () => openBytes(await f.arrayBuffer(), f.name), f.name); } catch (err) { S.bindTo = null; alert(err.message); }
 };
 $("#btnResume").onclick = async () => {
   if (S.db && S.sheet) { $("#welcome").classList.remove("show"); toast("이어서 하기"); return; }     // 열려 있던 작업 — 화면 시점 그대로
@@ -3631,6 +3701,8 @@ async function pcGet() {
     const pj = await (await fetch(pcBase() + "api/projects")).json();
     const project = pj.length === 1 ? pj[0] : prompt("PC의 프로젝트 이름:\n" + pj.join("\n"), pj[0] || "");
     if (project == null) return;
+    if (!(await askSaveBefore("PC 조사"))) return;
+    if (S.cur) await persistNow();
     await withBusy("PC에서 받는 중…", async (b) => {
       const r = await fetch(pcBase() + "api/package?project=" + encodeURIComponent(project));
       if (!r.ok) throw new Error(await r.text());
@@ -3751,17 +3823,20 @@ window.addEventListener("beforeunload", (e) => { if (S.edit) { e.preventDefault(
 // ======================================================================= 휴대폰 뒤로가기: 열린 창을 하나씩 닫고, 마지막엔 두 번 눌러 종료
 function backStep() {
   const wd = document.querySelector(".wd-ov"); if (wd) { wd.querySelector(".b.gray").click(); return true; }   // 생년월일 바퀴
+  { const pp = document.querySelector(".pp-ov, .cam-ov"); if (pp && pp._back) { pp._back(); return true; } }        // (v2.94) PDF 쪽 고르기 · 연속 촬영
   const top = [...document.querySelectorAll(".modal.show, .ce-ov")].filter((x) => x.id !== "welcome" && x.id !== "modal").pop();
   if (top) { const c = top.querySelector("[data-close], .b.gray"); if (top.classList.contains("ce-ov") && c) c.click(); else top.remove(); return true; }   // 겹친 창 (철근·추가사항 등)
   if ($("#modal").classList.contains("show") && $("#modal").dataset.lock) return true;                       // 꼭 입력해야 하는 창 (가입 등)
   if ($("#modal").classList.contains("show") && $("#modal")._back) { const f = $("#modal")._back; $("#modal")._back = null; f(); return true; }   // (v2.87) 하위 창 → 전 창
   if ($("#modal").classList.contains("show")) { $("#modal").classList.remove("show"); if (S.leadPick) { S.leadPick = null; draw(); } return true; }
+  if (window.SH && SH.backKey && SH.backKey()) return true;                           // (v2.93) 촬영 목록 · 현장 촬영용 화면
   if (window.HOME && HOME.back()) return true;                                       // (v2.86) 부재검토 · 기준확인 · 3D 화면 → 홈
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
-  if (window.HOME && HOME.isShown()) return false;                                   // 홈에서는 두 번 눌러 종료
+  if (window.HOME && HOME.isShown()) return HOME.backInside();                        // (v2.94) 프로젝트 화면 → 메인, 메인에서는 두 번 눌러 종료
   if (S.leadAct || (S.areaPending && (S.mode !== "load" || S.polyDraft)) || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = S.mode === "load" ? { purpose: loadPurpose() } : null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }
+  if (S.db && S.cur && window.HOME && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; persistNow(); HOME.show(); return true; }   // (v2.93) 프로젝트 조사 → 프로젝트 화면
   if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; $("#welcome").classList.add("show"); return true; }   // 작업 화면 → 시작 화면
   if (window.HOME && $("#login").classList.contains("hidden")) { HOME.show(); return true; }   // 현장조사 시작 화면 → 홈
   return false;

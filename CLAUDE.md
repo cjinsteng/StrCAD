@@ -9,6 +9,7 @@
 |---|---|---|
 | `strcad_cad_analysis/mobile/` | 안드로이드 앱(웹앱) — 홈 + **현장조사** | 메인 계정 |
 | `strcad_cad_analysis/mobile/js/home.js` | 홈(앱 고르기) · 모듈이 쓰는 `STRHOST` | 메인 계정 |
+| `strcad_cad_analysis/mobile/js/projects.js` | **현장조사 메인** (프로젝트 → 건물 → 현장조사, v2.93) | 메인 계정 |
 | `strcad_cad_analysis/mobile/modules/review/` | **부재검토** 모듈 | 모듈 계정 (부재검토) |
 | `strcad_cad_analysis/mobile/modules/code/` | **기준확인** 모듈 | 모듈 계정 (기준확인) |
 | `strcad_cad_analysis/mobile/modules/view3d/` | **3D View** 모듈 | 모듈 계정 (3D View) |
@@ -20,7 +21,7 @@
 | `docs/` | GitHub Pages (개인정보처리방침 등) | 메인 계정 |
 | `.github/workflows/` | CI (설치파일 · APK) | 메인 계정 |
 
-앱 구조: 로그인 → **홈**(카드 4개) → 현장조사는 `index.html` 그대로, 나머지 3개는 `modules/<id>/index.html` 을 전체 화면 iframe 으로 엽니다. 같은 출처라 로그인 · 등급이 공유되고, 모듈은 `STR` API(아래 3)로 앱 기능을 씁니다.
+앱 구조: 로그인 → **메인**(카드 4개) → [현장조사] = 현장조사 메인(프로젝트 → 건물 → 현장조사, v2.94) / 현장조사는 `index.html` 그대로, 나머지 3개는 `modules/<id>/index.html` 을 전체 화면 iframe 으로 엽니다. 같은 출처라 로그인 · 등급이 공유되고, 모듈은 `STR` API(아래 3)로 앱 기능을 씁니다.
 
 ## 2. 모듈 계정 규칙 (부재검토 · 기준확인 · 3D View)
 
