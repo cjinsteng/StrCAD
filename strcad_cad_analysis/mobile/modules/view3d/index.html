@@ -5,17 +5,103 @@
 <link rel="stylesheet" href="../_shared/base.css">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="v3">
 <!-- StrCAD 모듈: 3D View (view3d) — 이 폴더(modules/view3d/) 안만 고치기. 규칙: ../README.md · ../../../../CLAUDE.md -->
 <header class="m-top">
   <button class="m-back" data-str-close>← 홈</button>
   <h1>3D View</h1>
+  <span id="fileName" class="v3-file"></span>
   <span class="sp"></span>
-  <span id="who" class="m-muted" style="color:#a9b4cc"></span>
+  <span id="who" class="m-muted v3-who" style="color:#a9b4cc"></span>
+  <button id="btnOpen" class="m-back">파일 열기</button>
+  <input id="fileInput" type="file" hidden>
 </header>
-<main class="m-main" id="app">
-  <div class="m-card m-soon"><b>3D View — 준비 중</b>도면 · 부재를 3D로 보기<br><span class="m-muted">곧 업데이트됩니다.</span></div>
-</main>
+
+<!-- 위 도구 줄 -->
+<nav id="bar" class="v3-bar hidden">
+  <button id="btnPanel" class="v3-chip v3-phone">층 · 부재</button>
+  <div class="v3-seg" id="segMode">
+    <button data-mode="all" class="on">3D 전체</button>
+    <button data-mode="one">이 층만</button>
+    <button data-mode="plan">층 평면</button>
+    <button data-mode="explode">층 띄우기</button>
+  </div>
+  <div id="vOpt" class="v3-vopt hidden" title="층을 띄울 때 바닥과 같이 띄울 기둥 · 벽">
+    <span>같이 띄울 수직재</span>
+    <button id="btnVdn" class="v3-chip">아래 수직재</button>
+    <button id="btnVup" class="v3-chip">위 수직재</button>
+  </div>
+  <label class="v3-sel">색 기준
+    <select id="selColor">
+      <option value="kind">부재 종류</option>
+      <option value="sec">단면</option>
+      <option value="mat">재료 · 강도</option>
+      <option value="thk">두께 (벽 · 슬래브)</option>
+      <option value="rebar">배근</option>
+      <option value="change">층별 바뀐 곳</option>
+    </select>
+  </label>
+  <div class="v3-seg" id="segDraw">
+    <button data-draw="line">선</button>
+    <button data-draw="solid">입체</button>
+  </div>
+  <button id="btnLabel" class="v3-chip">이름 표시</button>
+  <div class="v3-seg" id="segView">
+    <button data-view="iso">처음</button>
+    <button data-view="top">위</button>
+    <button data-view="front">앞</button>
+    <button data-view="side">옆</button>
+  </div>
+  <form id="findForm" class="v3-find">
+    <input id="findInput" class="m-input" placeholder="번호 · 단면 찾기 (724 725 10to20)" enterkeyhint="search">
+    <button class="v3-chip" type="submit">찾기</button>
+  </form>
+</nav>
+
+<div id="wrap" class="v3-wrap">
+  <!-- 처음 화면 (모델 없음) -->
+  <section id="empty" class="v3-empty">
+    <div class="m-card">
+      <b class="v3-big">MIDAS Gen 모델 보기</b>
+      <p>MIDAS Gen 에서 <b>File › Export › MIDAS/Gen MGT File</b> 로 내보낸 <b>.mgt</b> 파일을 여세요.<br>
+      층 · 부재 · 단면 · 재료 · 배근을 3D 로 봅니다. <span class="m-muted">(부재력 · 해석 결과는 보지 않음)</span></p>
+      <button id="btnOpen2" class="m-btn ok">MGT 파일 열기</button>
+      <p class="m-muted">파일은 이 기기 안에만 저장됩니다 (서버로 보내지 않음).</p>
+    </div>
+    <div class="m-card" id="recentCard" hidden>
+      <b>최근 파일</b>
+      <div id="recent"></div>
+    </div>
+  </section>
+
+  <!-- 왼쪽: 층 · 부재 -->
+  <aside id="left" class="v3-left hidden">
+    <div class="v3-h">층 <span class="sp"></span><button class="v3-mini" id="stAll">모두</button><button class="v3-mini" id="stNone">끄기</button></div>
+    <div id="stories" class="v3-stories"></div>
+    <div class="v3-h">부재</div>
+    <div id="kinds" class="v3-kinds"></div>
+    <div class="v3-h">모델</div>
+    <div id="modelInfo" class="m-muted v3-minfo"></div>
+  </aside>
+
+  <!-- 가운데: 3D -->
+  <div id="stage" class="v3-stage hidden">
+    <canvas id="cv"></canvas>
+    <canvas id="lbl" class="v3-lbl"></canvas>
+    <button id="tglLeft" class="v3-tgl v3-tgl-l"></button>
+    <button id="tglRight" class="v3-tgl v3-tgl-r"></button>
+    <div id="storyBar" class="v3-storybar v3-phone"></div>
+    <div id="legend" class="v3-legend"></div>
+    <div id="hint" class="v3-hint">한 손가락 돌리기 · 두 손가락 확대/이동 · 두 번 눌러 맞춤 · 눌러서 부재 고르기</div>
+  </div>
+
+  <!-- 오른쪽: 선택 부재 · 층 요약 -->
+  <aside id="right" class="v3-right hidden">
+    <div id="info"></div>
+  </aside>
+</div>
+<div id="busy" class="v3-busy" hidden><div>읽는 중…</div></div>
+
 <script src="../_shared/host.js"></script>
-<script src="app.js"></script>
+<script type="module" src="app.js"></script>
 </body></html>
