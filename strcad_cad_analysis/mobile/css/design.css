@@ -620,3 +620,6 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .adm-canon .acc-ck { align-items: center; } .adm-canon .acc-ck span { flex: 1; } .adm-canon .chip { flex: none; }
 .acc-sug { border: 1px solid #c7d2fe; background: #eef2ff; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .acc-sug > div { display: flex; gap: 10px; align-items: baseline; } .acc-sug span { color: #64748b; font-size: 13px; min-width: 64px; } .acc-sug s { color: #94a3b8; } .acc-sug b { font-size: 16px; color: #1e3a8a; }
+/* (v2.92) 실시간 협업: 연결 끊기 · 옛 버전 */
+.lv-who { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .lv-who .sp { flex: 1; }
+.lv-kick { min-height: 34px; padding: 0 10px; font-size: 13px; } .lv-old { color: #b45309; font-weight: 700; }

@@ -24,7 +24,17 @@ const LV = (() => {
       async sendBytes(ids, bytes) { const uri = await writeBytesNative(`live/o_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.strsx`, bytes, "CACHE"); return P.sendFile({ ids, uri }); },
       async readFile(ev) { const r = await fetch(window.Capacitor.convertFileSrc("file://" + ev.path)); return r.arrayBuffer(); },
       stop: () => P.stop(), keepAwake: (on) => P.keepAwake({ on }),
+      // (v2.92) 앱을 닫거나 전화가 와도 연결 유지 (앞쪽 서비스 · 알림줄), idleMin 분 동안 주고받은 것이 없으면 자동 종료
+      service: (on, text, idleMin) => (P.service ? P.service({ on, text, idleMin }) : Promise.resolve()),
+      ensureNotif: () => (P.ensureNotif ? P.ensureNotif().catch(() => null) : Promise.resolve()),
     };
+  }
+  const IDLE_MIN = 15, MAX_RECOMMEND = 7;                 // (v2.92) 자동 종료(분) · 권장 최대 참가자 수
+  const myVer = () => window.APP_VERSION || "";
+  const verLt = (a, b) => { const x = String(a || "0").split(".").map(Number), y = String(b || "0").split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+  async function keepAlive(text) {
+    try { T.keepAwake(true); } catch (e) { /* ignore */ }
+    try { if (T.ensureNotif) await T.ensureNotif(); if (T.service) await T.service(true, text, IDLE_MIN); } catch (e) { console.warn("연결 유지 서비스 실패", e); }
   }
   function tr() { if (!T) T = nativeT(); if (T && !bound) bind(); return T; }
   function useTransport(t) { T = t; bound = false; bind(); }       // 시험용
@@ -75,7 +85,7 @@ const LV = (() => {
       const f = st.found.get(e.id);
       if (!st.peers.has(e.id)) st.peers.set(e.id, { who: f ? f.who : "", ok: false });
       if (st.role === "guest") { st.hostId = e.id; st.pendingHost = ""; st.reconnect = null; try { T.stopDiscovery(); } catch (x) { /* ignore */ } }
-      T.sendText([e.id], JSON.stringify({ t: "hello", me: FX.me(), who: FX.who(), project: S.meta.project || "", role: st.role, room: st.room }));
+      T.sendText([e.id], JSON.stringify({ t: "hello", me: FX.me(), who: FX.who(), project: S.meta.project || "", role: st.role, room: st.room, ver: myVer() }));
       paint();
     });
     T.on("disconnected", (e) => {
@@ -86,6 +96,8 @@ const LV = (() => {
       paint();
     });
     T.on("msg", (e) => onMsg(e.id, e.text));
+    // (v2.92) 오래 주고받은 것이 없어 앱(서비스)이 방을 닫음
+    T.on("idle", (e) => { const min = (e && e.min) || IDLE_MIN; stop(true); alert(`${min}분 동안 주고받은 것이 없어 실시간 협업을 끝냈습니다.\n다시 하려면 [방 만들기] / [참가하기].`); });
     T.on("file", async (e) => {
       st.prog = "";
       try {
@@ -123,7 +135,11 @@ const LV = (() => {
         T.sendText([id], JSON.stringify({ t: "bye", why: `다른 프로젝트입니다 (${S.meta.project})` })); setTimeout(() => T.disconnect(id), 500);
         say(`${m.who} — 다른 프로젝트(${m.project})라 연결하지 않습니다`, 4000); return;
       }
-      Object.assign(p, { who: m.who, me: m.me });
+      Object.assign(p, { who: m.who, me: m.me, ver: m.ver || "" });
+      // (v2.92) 앱 버전이 다르면 알림 — 옛 버전은 받은 묶음이 깨지는 문제(v2.91 에서 고침)가 남아 있음
+      if (m.ver && myVer() && verLt(m.ver, myVer())) say(`⚠ ${m.who} 기기 앱이 옛 버전(${m.ver})입니다 — 같은 버전(${myVer()})으로 업데이트해야 제대로 주고받습니다`, 6000);
+      else if (!m.ver && myVer()) say(`⚠ ${m.who} 기기 앱이 옛 버전입니다 — 업데이트해야 제대로 주고받습니다`, 6000);
+      else if (m.ver && myVer() && verLt(myVer(), m.ver)) say(`⚠ 내 앱이 옛 버전(${myVer()})입니다 — ${m.ver} 로 업데이트해 주세요`, 6000);
       T.sendText([id], JSON.stringify({ t: "rx", rx: FX.getK("live_rx:" + m.me) || "" }));     // 내가 그 기기에서 마지막으로 받은 때 → 그 뒤 것만 보내 달라고
       paint();
     } else if (m.t === "rx") {
@@ -132,7 +148,10 @@ const LV = (() => {
       if (m.again) { tick(true); return; }                 // (v2.90) 다시 보내 달라는 요청
       if (st.role === "host") { const ok = new Set((FX.getK("live_ok") || "").split(",").filter(Boolean)); ok.add(p.me); FX.setK("live_ok", [...ok].join(",")); sendRoster(); }
       say(`${m.who} 연결됨`); paint(); tick(true);
-    } else if (m.t === "bye") { say(m.why || "연결 종료", 4000); if (m.end && st.role === "guest") stop(true); }
+    } else if (m.t === "bye") {
+      if (m.end && st.role === "guest") { stop(true); if (m.kick || m.idle) alert(m.why || "연결이 끊겼습니다"); else say(m.why || "연결 종료", 4000); }
+      else say(m.why || "연결 종료", 4000);
+    }
     else if (m.t === "roster") { st.roster = m.list || []; paint(); }
   }
   function sendRoster() {
@@ -211,7 +230,7 @@ const LV = (() => {
     st.room = String(Math.floor(1000 + Math.random() * 9000)); st.role = "host"; st.peers.clear(); st.started = Date.now();
     FX.setK("live_ok", "");
     try { await T.startHost(hostName()); } catch (e) { st.role = ""; alert("방을 만들지 못했습니다\n" + why(e)); return; }
-    try { T.keepAwake(true); } catch (e) { /* ignore */ }
+    await keepAlive(`방 ${st.room} · 방장`);
     startTimer(); sendRoster(); panel();
   }
   async function search() {
@@ -225,7 +244,7 @@ const LV = (() => {
       try { await T.stop(); await T.startDiscovery(); }
       catch (e2) { st.role = ""; alert("방 찾기를 시작하지 못했습니다\n" + why(e2)); return; }
     }
-    try { T.keepAwake(true); } catch (e) { /* ignore */ }
+    await keepAlive("참가 · 방 찾는 중");
     startTimer(); panel();
   }
   async function join(id, auto) {
@@ -252,9 +271,20 @@ const LV = (() => {
     st.role = ""; st.room = ""; st.peers.clear(); st.found.clear(); st.hostId = ""; st.reconnect = null; st.roster = []; st.prog = "";
     paint(); if (!quiet) say("실시간 협업을 끝냈습니다");
   }
+  // (v2.92) 방장: 팀원 연결 끊기 — 끊긴 사람은 다시 들어오려면 방장 허락을 다시 받아야 함
+  async function kick(id) {
+    const p = st.peers.get(id); if (!p) return;
+    if (!confirm(`${p.who || "이 기기"} 의 연결을 끊을까요?\n다시 들어오려면 방장이 다시 허락해야 합니다.`)) return;
+    try { await T.sendText([id], JSON.stringify({ t: "bye", end: true, kick: true, why: "방장이 연결을 끊었습니다" })); } catch (e) { /* ignore */ }
+    if (p.me) { const ok = new Set((FX.getK("live_ok") || "").split(",").filter(Boolean)); ok.delete(p.me); FX.setK("live_ok", [...ok].join(",")); }
+    setTimeout(() => { try { T.disconnect(id); } catch (e) { /* ignore */ } st.peers.delete(id); sendRoster(); paint(); }, 400);
+    say(`${p.who || "기기"} 연결을 끊었습니다`);
+  }
   function approve(id, info, digits) {
     overlay((b, close) => {
+      const n = okPeers().length;
       b.append(el("h3", {}, "⚡ 참가 요청"), el("p", {}, el("b", {}, info.who || "기기"), " 님이 방에 들어오려고 합니다."),
+        n >= MAX_RECOMMEND ? el("p", { class: "small", style: "color:#b45309" }, `⚠ 이미 ${n}명이 연결돼 있습니다. 한 방에 ${MAX_RECOMMEND}명이 넘으면 느려지거나 끊길 수 있습니다.`) : "",
         digits ? el("p", { class: "small" }, `확인 숫자 ${digits} (상대 화면과 같으면 허락)`) : "",
         el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { T.reject(id); close(); } }, "거절"), el("span", { class: "sp" }),
           el("button", { class: "b ok", onclick: () => { T.accept(id).catch((x) => say("허락 실패: " + why(x), 5000)); st.peers.set(id, { who: info.who, me: info.me, ok: false }); close(); paint(); } }, "허락")));
@@ -290,12 +320,19 @@ const LV = (() => {
         el("div", { class: "lv-two" },
           el("button", { class: "lv-big host", onclick: () => host() }, el("b", {}, "⚡ 방 만들기"), el("small", {}, "방장 — 보통 팀장 탭")),
           el("button", { class: "lv-big", onclick: () => search() }, el("b", {}, "🔍 참가하기"), el("small", {}, "근처 방 찾기"))),
-        el("p", { class: "small" }, "처음 한 번 '근처 기기' 권한을 묻습니다. 방장 기기는 연결 중 화면이 꺼지지 않습니다."));
+        el("p", { class: "small" }, `처음 한 번 '근처 기기' · '알림' 권한을 묻습니다. 연결 중에는 앱을 닫거나 전화가 와도 연결이 유지되고(알림줄에 표시), ${IDLE_MIN}분 동안 주고받은 것이 없으면 자동으로 끝납니다.`));
     } else if (st.role === "host") {
       box.append(el("div", { class: "lv-room" }, el("small", {}, "방 번호"), el("b", {}, st.room), el("small", {}, "팀원은 [참가하기]에서 이 번호의 방을 고르세요")));
       const L = el("div", { class: "lv-list" }, el("div", { class: "lv-who me" }, "👑 ", FX.who(), el("small", {}, " 방장 (나)")));
-      for (const [, p] of st.peers) L.append(el("div", { class: "lv-who" + (p.ok ? "" : " wait") }, p.ok ? "🟢 " : "⏳ ", p.who || "기기", el("small", {}, p.ok ? (p.catchup ? " 맞추는 중…" : " 연결됨") : " 연결 중…")));
-      box.append(L);
+      for (const [pid, p] of st.peers) {
+        const old = p.ok && myVer() && (!p.ver || verLt(p.ver, myVer()));
+        L.append(el("div", { class: "lv-who" + (p.ok ? "" : " wait") }, p.ok ? "🟢 " : "⏳ ", p.who || "기기",
+          el("small", {}, p.ok ? (p.catchup ? " 맞추는 중…" : " 연결됨") : " 연결 중…"),
+          old ? el("small", { class: "lv-old" }, ` ⚠ 옛 버전${p.ver ? " " + p.ver : ""} — 업데이트`) : "",
+          el("span", { class: "sp" }),
+          el("button", { class: "b gray lv-kick", onclick: () => kick(pid) }, "연결 끊기")));
+      }
+      box.append(L, el("p", { class: "small" }, `연결 ${okPeers().length}명 · 한 방에 ${MAX_RECOMMEND}명까지 권장`));
     } else {
       if (st.hostId && okPeers().length) {
         const h = st.peers.get(st.hostId) || {};
@@ -324,6 +361,6 @@ const LV = (() => {
   (() => { const sh = $("#btnShare"); if (sh && !$("#btnLive")) { const b = el("button", { class: "pill live hidden", id: "btnLive" }); sh.before(b); } const b = $("#btnLive"); if (b) b.onclick = () => panel(); })();
   const mi = $("#miLive"); if (mi) mi.onclick = () => panel();
 
-  return { panel, host, search, join, stop, tick, pump, useTransport, active, why, get st() { return st; } };
+  return { panel, host, search, join, stop, kick, tick, pump, useTransport, active, why, get st() { return st; } };
 })();
 window.LV = LV;
