@@ -4,10 +4,18 @@
 //  · 주고받는 내용 = 현장 공유(.strsx)와 같은 '바뀐 것 묶음' → 같은 합치기 규칙 (사진 합침 · 번호 겹치면 나중 쪽 다음 번호)
 //  · 방장은 참가자에게 받은 묶음을 다른 참가자에게 그대로 전달
 //  · 끊기면 참가자는 같은 방을 다시 찾아 자동으로 다시 연결, 끊긴 동안 바뀐 것은 다시 연결되면 주고받음
+//  · (v2.93) 방장 프로젝트로 자동 접속: 방장이 연 프로젝트 · 건물(pj)을 hello 에 실어 보냄 → 참가자는
+//      같은 건물 조사가 열려 있으면 그대로 / 이 기기에 그 건물 조사가 있으면 그것으로 바꿔 열고 / 없으면 {t:"need"} → 방장이 조사 통째(full)를 보냄
+//      확인되기 전(st.pjOk=false)에는 참가자가 아무것도 보내지 않음 (다른 프로젝트 내용이 섞이지 않게)
+//      연결 중에 방장 · 참가자가 다른 건물 조사로 바꾸면 주고받기를 멈춤 (sameBld)
 "use strict";
 
 const LV = (() => {
-  const st = { role: "", room: "", peers: new Map(), found: new Map(), hostId: "", busy: false, sending: false, timer: null, inbox: [], prog: "", lastErr: "", roster: [], reconnect: null, started: 0 };
+  const st = { role: "", room: "", peers: new Map(), found: new Map(), hostId: "", busy: false, sending: false, timer: null, inbox: [], prog: "", lastErr: "", roster: [], reconnect: null, started: 0,
+    pj: null, pjOk: false, expectFull: null, hold: false };
+  const curPj = () => (window.PJ ? PJ.curInfo() : null);
+  // 지금 열린 조사가 이번 방의 건물인가 (pj 를 모르는 옛 버전 방이면 그냥 통과)
+  const sameBld = () => { if (!st.pj) return true; const c = curPj(); return !!(c && c.bid === st.pj.bid); };
   let T = null, bound = false;
 
   // ------------------------------------------------------------------ 연결 수단 (앱 = Nearby 플러그인)
@@ -41,7 +49,7 @@ const LV = (() => {
 
   // 이름: 방장 = S1|방번호|사람·기기|프로젝트, 참가자 = G1|사람·기기|기기id
   const cut = (s, n) => String(s || "").replace(/\|/g, "/").slice(0, n);
-  const hostName = () => `S1|${st.room}|${cut(FX.who(), 16)}|${cut(S.meta.project, 14)}`;
+  const hostName = () => `S1|${st.room}|${cut(FX.who(), 16)}|${cut(st.pj ? `${st.pj.pname} ${st.pj.bname}` : S.meta.project, 24)}`;
   const guestName = () => `G1|${cut(FX.who(), 16)}|${FX.me()}`;
   function parseName(n) { const a = String(n || "").split("|"); return a[0] === "S1" ? { host: true, room: a[1], who: a[2], project: a[3] } : a[0] === "G1" ? { host: false, who: a[1], me: a[2] } : { who: n }; }
 
@@ -85,7 +93,8 @@ const LV = (() => {
       const f = st.found.get(e.id);
       if (!st.peers.has(e.id)) st.peers.set(e.id, { who: f ? f.who : "", ok: false });
       if (st.role === "guest") { st.hostId = e.id; st.pendingHost = ""; st.reconnect = null; try { T.stopDiscovery(); } catch (x) { /* ignore */ } }
-      T.sendText([e.id], JSON.stringify({ t: "hello", me: FX.me(), who: FX.who(), project: S.meta.project || "", role: st.role, room: st.room, ver: myVer() }));
+      if (st.role === "guest") { st.pjOk = false; st.expectFull = null; }
+      T.sendText([e.id], JSON.stringify({ t: "hello", me: FX.me(), who: FX.who(), project: (S.meta && S.meta.project) || "", role: st.role, room: st.room, ver: myVer(), pj: st.role === "host" ? st.pj : curPj() }));
       paint();
     });
     T.on("disconnected", (e) => {
@@ -104,6 +113,7 @@ const LV = (() => {
         // (v2.91) 앱이 보내는 e.bytes 는 '받은 바이트 수(숫자)'라 내용이 아님 → 내용은 항상 파일(path)에서 읽음
         const isBuf = (x) => x instanceof ArrayBuffer || ArrayBuffer.isView(x);
         const bytes = isBuf(e.data) ? e.data : await T.readFile(e);
+        if (st.role === "guest" && st.expectFull && e.id === st.hostId && isDb(bytes) && !(await isDelta(bytes))) { await gotFull(e.id, bytes); paint(); return; }   // (v2.93) 방장 조사 통째
         if (!isDb(bytes)) { askResend(e.id, `받은 묶음이 깨짐 (${bytes && bytes.byteLength != null ? bytes.byteLength : "?"}B / ${e.size || "?"}B)`); paint(); return; }   // (v2.90)
         st.inbox.push({ from: e.id, bytes }); if (st.role === "host") forward(e.id, bytes); pump();
       }
@@ -125,13 +135,15 @@ const LV = (() => {
     say("받은 묶음이 깨져 다시 받는 중…", 2000);
     T.sendText([id], JSON.stringify({ t: "rx", again: true, rx: FX.getK("live_rx:" + p.me) || "" })).catch(() => {});
   }
+  const isDelta = (b) => FX.isDeltaFile({ name: "", arrayBuffer: async () => b });
   function resetSince(id) { const p = st.peers.get(id); if (p && p.sentPrev != null) { p.since = p.sentPrev; } }
 
   async function onMsg(id, text) {
     let m; try { m = JSON.parse(text); } catch (x) { return; }
     const p = st.peers.get(id) || {}; st.peers.set(id, p);
+    if (m.t === "hello" && st.role === "guest" && m.role === "host") { onHostHello(id, p, m); return; }        // (v2.93)
     if (m.t === "hello") {
-      if (m.project && S.meta.project && m.project !== S.meta.project) {
+      if (!("pj" in m) && m.project && S.meta.project && m.project !== S.meta.project) {           // 옛 버전 참가자: 프로젝트 이름으로만 확인
         T.sendText([id], JSON.stringify({ t: "bye", why: `다른 프로젝트입니다 (${S.meta.project})` })); setTimeout(() => T.disconnect(id), 500);
         say(`${m.who} — 다른 프로젝트(${m.project})라 연결하지 않습니다`, 4000); return;
       }
@@ -143,7 +155,7 @@ const LV = (() => {
       T.sendText([id], JSON.stringify({ t: "rx", rx: FX.getK("live_rx:" + m.me) || "" }));     // 내가 그 기기에서 마지막으로 받은 때 → 그 뒤 것만 보내 달라고
       paint();
     } else if (m.t === "rx") {
-      p.since = m.rx || null;                           // 상대가 나한테서 마지막으로 받은 때 (없으면 = 새 기기 → 전부)
+      p.since = m.rx || (st.role === "guest" && FX.getK("live_base")) || null;   // 상대가 나한테서 마지막으로 받은 때 (없으면 = 새 기기 → 전부 · (v2.93) 방장 조사를 통째로 받은 기기는 받은 때부터)
       p.catchup = true; p.ok = true;
       if (m.again) { tick(true); return; }                 // (v2.90) 다시 보내 달라는 요청
       if (st.role === "host") { const ok = new Set((FX.getK("live_ok") || "").split(",").filter(Boolean)); ok.add(p.me); FX.setK("live_ok", [...ok].join(",")); sendRoster(); }
@@ -153,6 +165,57 @@ const LV = (() => {
       else say(m.why || "연결 종료", 4000);
     }
     else if (m.t === "roster") { st.roster = m.list || []; paint(); }
+    else if (m.t === "need" && st.role === "host") sendFull(id, p);                 // (v2.93) 참가자에게 이 건물 조사가 없음 → 통째로
+    else if (m.t === "full" && st.role === "guest") { st.expectFull = { wm: m.wm || "", hostMe: p.me || m.me || "", pj: m.pj || st.pj }; say(`방장 조사 받는 중… (${(m.pj && m.pj.bname) || ""})`, 4000); }
+  }
+
+  // ------------------------------------------------------------------ (v2.93) 방장 프로젝트로 맞추기
+  async function onHostHello(id, p, m) {
+    Object.assign(p, { who: m.who, me: m.me, ver: m.ver || "" });
+    if (m.ver && myVer() && verLt(myVer(), m.ver)) say(`⚠ 내 앱이 옛 버전(${myVer()})입니다 — ${m.ver} 로 업데이트해 주세요`, 6000);
+    st.pj = m.pj || null;
+    if (!st.pj) {                                      // 옛 버전 방장 — 예전처럼 지금 열린 조사로
+      if (!S.db) { say("방장 앱이 옛 버전이라 조사를 받을 수 없습니다 — 방장 앱을 업데이트하거나 같은 조사 파일을 먼저 여세요", 6000); return; }
+      st.pjOk = true; sendRx(id, m.me); paint(); return;
+    }
+    const c = curPj();
+    if (c && c.bid === st.pj.bid) { st.pjOk = true; sendRx(id, m.me); paint(); return; }
+    if (S.db && !c && m.project && S.meta.project === m.project) {        // 예전 방식: 같은 조사 파일을 열고 참가 → 그 파일을 방장 프로젝트로 묶고 바뀐 것만 주고받음
+      PJ.adopt(st.pj); st.pjOk = true; sendRx(id, m.me); paint(); return;
+    }
+    await waitIdle();
+    if (await PJ.hasLocal(st.pj.bid)) {
+      try { await PJ.openLocal(st.pj.pid, st.pj.bid); } catch (x) { say("조사를 열지 못했습니다: " + (x.message || x), 5000); return; }
+      say(`방장 프로젝트로 바꿈 — ${st.pj.pname} · ${st.pj.bname}`, 3500);
+      st.pjOk = true; sendRx(id, m.me); paint(); return;
+    }
+    say(`방장 조사(${st.pj.pname} · ${st.pj.bname})를 받는 중…`, 4000);
+    T.sendText([id], JSON.stringify({ t: "need" })).catch(() => {});
+    st.expectFull = { wm: "", hostMe: m.me, pj: st.pj };
+    paint();
+  }
+  function sendRx(id, hostMe) { T.sendText([id], JSON.stringify({ t: "rx", rx: FX.getK("live_rx:" + hostMe) || "" })).catch(() => {}); }
+  async function waitIdle() { for (let i = 0; i < 600 && (S.edit || (window.SK && SK.busy)); i++) await new Promise((r) => setTimeout(r, 500)); }
+  async function sendFull(id, p) {
+    if (!S.db || !sameBld()) { T.sendText([id], JSON.stringify({ t: "bye", why: "방장이 조사를 열고 있지 않습니다" })).catch(() => {}); return; }
+    try {
+      st.prog = "조사 보내는 중"; paintPill();
+      const wm = FX.nowT(), bytes = S.db.export();                     // 같은 순간: 이 때(wm) 까지 = 통째 파일 안, 그 뒤 = 보통 묶음으로
+      await T.sendText([id], JSON.stringify({ t: "full", wm, me: FX.me(), pj: st.pj }));
+      await T.sendBytes([id], bytes);
+      say(`${p.who || "팀원"} 에게 조사 통째로 보냄 (${Math.round(bytes.byteLength / 1024)}KB)`, 3000);
+    } catch (x) { say("조사 보내기 실패: " + why(x), 5000); }
+    finally { st.prog = ""; paintPill(); }
+  }
+  async function gotFull(id, bytes) {
+    const x = st.expectFull; st.expectFull = null;
+    await waitIdle();
+    try { await PJ.receiveFull(bytes, x.hostMe, x.wm); }
+    catch (e) { say("받은 조사를 열지 못했습니다: " + (e.message || e), 5000); return; }
+    const c = curPj(); if (c && x.pj && c.bid !== x.pj.bid) console.warn("받은 조사의 건물이 다름", c, x.pj);
+    const hp = st.peers.get(id); if (hp && !hp.since) hp.since = FX.getK("live_base") || null;     // 받은 통째 내용을 방장에게 되돌려 보내지 않음
+    st.pjOk = true; say(`방장 프로젝트로 접속 — ${(x.pj && x.pj.pname) || ""} · ${(x.pj && x.pj.bname) || ""}`, 3500);
+    sendRx(id, x.hostMe);
   }
   function sendRoster() {
     if (st.role !== "host") return;
@@ -170,7 +233,7 @@ const LV = (() => {
     st.busy = true;
     try {
       while (st.inbox.length) {
-        if (S.edit || (window.SK && SK.busy)) { paintPill(); setTimeout(() => { st.busy = false; pump(); }, 1500); return; }
+        if (S.edit || (window.SK && SK.busy) || !sameBld() || (st.role === "guest" && !st.pjOk)) { paintPill(); setTimeout(() => { st.busy = false; pump(); }, 1500); return; }
         const it = st.inbox.shift(); const p = st.peers.get(it.from) || {};
         try {
           const rep = await FX.mergeBytes(it.bytes, "live.strsx");
@@ -193,6 +256,9 @@ const LV = (() => {
   }
   async function tick(force) {
     if (!active() || st.sending || !S.db) return;
+    if (st.role === "guest" && !st.pjOk) return;                // (v2.93) 방장 프로젝트로 맞추기 전에는 보내지 않음
+    if (!sameBld()) return;                                     // 연결 중 다른 건물 조사로 바꿈 → 멈춤
+    if (!force && holding()) return;                            // (v2.93) 입력 · 연속 촬영 중 → 저장(닫기)하면 한 번에
     const ids = okPeers(); if (!ids.length) return;
     st.sending = true;
     try {
@@ -210,15 +276,17 @@ const LV = (() => {
     } catch (x) { st.lastErr = String(x.message || x); console.warn("실시간 보내기 실패", x); }
     finally { st.sending = false; paintPill(); }
   }
+  // (v2.93) 입력창이 열려 있거나 촬영 목록의 사진 창(📷 연속 촬영)이 열려 있으면 보내기를 미룸
+  const holding = () => !!(S.edit || document.querySelector(".ov2 .sh-btns"));
   function startTimer() { stopTimer(); st.timer = setInterval(() => { tick(); if (st.inbox.length) pump(); }, 1500); }
   function stopTimer() { if (st.timer) clearInterval(st.timer); st.timer = null; }
 
   // ------------------------------------------------------------------ 방장 · 참가
-  async function ready() {
-    if (!S.db) { alert("먼저 조사 파일을 여세요 — 팀원 모두 같은 조사 파일(.strsv)로 시작합니다."); return false; }
+  async function ready(guest) {
+    if (!S.db && !guest) { alert("먼저 프로젝트의 건물 조사를 여세요 — 팀원은 [참가하기]만 누르면 방장 조사로 자동 접속합니다."); return false; }
     if (!tr()) { alert("실시간 협업은 안드로이드 앱(StrCAD 현장조사 APK)에서만 됩니다.\n브라우저에서는 [현장 공유] 파일 주고받기를 쓰세요."); return false; }
     if (!inspector()) { askInspector(); if (!inspector()) return false; }
-    FX.ensure();
+    if (S.db) FX.ensure();
     let ok = false; try { ok = await T.ensurePerms(); } catch (e) { ok = false; }
     if (!ok) { alert("근처 기기 연결 권한이 필요합니다.\n설정 › 애플리케이션 › StrCAD 현장조사 › 권한 에서 '근처 기기'(와 '위치')를 허용하세요."); return false; }
     return true;
@@ -227,6 +295,8 @@ const LV = (() => {
     if (active()) { panel(); return; }
     if (window.ACC && !ACC.need("실시간 협업")) return;          // (v2.82) 프로 기능
     if (!(await ready())) return;
+    if (window.PJ) { try { PJ.ensureBound(); } catch (e) { console.warn(e); } }      // (v2.93) 파일로 연 조사도 프로젝트로 → 팀원이 같은 프로젝트로 접속
+    st.pj = curPj();
     st.room = String(Math.floor(1000 + Math.random() * 9000)); st.role = "host"; st.peers.clear(); st.started = Date.now();
     FX.setK("live_ok", "");
     try { await T.startHost(hostName()); } catch (e) { st.role = ""; alert("방을 만들지 못했습니다\n" + why(e)); return; }
@@ -236,8 +306,8 @@ const LV = (() => {
   async function search() {
     if (active() && st.role === "host") { panel(); return; }
     if (window.ACC && !ACC.need("실시간 협업")) return;
-    if (!(await ready())) return;
-    st.role = "guest"; st.found.clear(); st.room = ""; st.hostId = "";
+    if (!(await ready(true))) return;
+    st.role = "guest"; st.found.clear(); st.room = ""; st.hostId = ""; st.pj = null; st.pjOk = false; st.expectFull = null;
     try { await T.startDiscovery(); }
     catch (e) {
       // (v2.89) 이전 것이 남아 있으면 한 번 정리하고 다시
@@ -249,7 +319,7 @@ const LV = (() => {
   }
   async function join(id, auto) {
     const f = st.found.get(id); if (!f || st.pendingHost || st.hostId) return;
-    if (f.project && S.meta.project && f.project !== cut(S.meta.project, 14) && !auto && !confirm(`다른 프로젝트 방 같습니다 (${f.project}). 그래도 연결할까요?`)) return;
+    // (v2.93) 다른 프로젝트 방이어도 됨 — 연결되면 방장 프로젝트로 바꿔 엶 (지금 조사는 이 기기에 저장됨)
     st.room = f.room; st.pendingHost = id; st.peers.set(id, { who: f.who, ok: false });
     try { await T.connect(id, guestName()); if (!auto) say(`방 ${f.room} — 방장의 허락을 기다리는 중…`, 3000); }
     catch (e) { st.peers.delete(id); st.pendingHost = ""; if (!auto) alert("참가 요청을 보내지 못했습니다\n" + why(e)); else scheduleRetry(); }
@@ -268,7 +338,7 @@ const LV = (() => {
     stopTimer();
     if (st.role === "host" && T) { const ids = okPeers(); if (ids.length) { try { await T.sendText(ids, JSON.stringify({ t: "bye", end: true, why: "방장이 실시간 협업을 끝냈습니다" })); } catch (e) { /* ignore */ } await new Promise((r) => setTimeout(r, 400)); } }
     try { if (T) await T.stop(); } catch (e) { /* ignore */ }
-    st.role = ""; st.room = ""; st.peers.clear(); st.found.clear(); st.hostId = ""; st.reconnect = null; st.roster = []; st.prog = "";
+    st.role = ""; st.room = ""; st.peers.clear(); st.found.clear(); st.hostId = ""; st.reconnect = null; st.roster = []; st.prog = ""; st.pj = null; st.pjOk = false; st.expectFull = null;
     paint(); if (!quiet) say("실시간 협업을 끝냈습니다");
   }
   // (v2.92) 방장: 팀원 연결 끊기 — 끊긴 사람은 다시 들어오려면 방장 허락을 다시 받아야 함
@@ -302,6 +372,7 @@ const LV = (() => {
     if (st.prog) t = `⚡ ${st.prog}`;
     else if (st.role === "host") t = `⚡ 방 ${st.room} · ${n}명`;
     else if (st.hostId && n) t = `⚡ ${st.room} 연결`;
+    else if (st.hostId && !st.pjOk) t = `⚡ 방장 조사 받는 중`;
     else if (st.room) t = `⚡ 끊김 · 찾는 중`;
     else t = "⚡ 방 찾는 중";
     b.className = "pill live" + ((st.role === "host" || (st.hostId && n)) ? " ok" : " off") + (st.sending || st.busy || st.prog ? " busy" : "");
@@ -316,13 +387,14 @@ const LV = (() => {
     const box = el("div", { class: "lv-panel" });
     box.append(el("h3", {}, "⚡ 실시간 협업 (근처 기기)"));
     if (!active()) {
-      box.append(el("p", { class: "small" }, "인터넷 · 공유기 없이 근처 팀원 기기와 바로 연결해 검측 · 사진 · 스케치를 실시간으로 주고받습니다. 모두 같은 조사 파일(.strsv)로 시작하세요."),
+      box.append(el("p", { class: "small" }, "인터넷 · 공유기 없이 근처 팀원 기기와 바로 연결해 검측 · 사진 · 스케치를 실시간으로 주고받습니다. 방장이 연 프로젝트 · 건물로 팀원이 자동 접속합니다 (조사 파일을 따로 주고받지 않아도 됨)."),
         el("div", { class: "lv-two" },
           el("button", { class: "lv-big host", onclick: () => host() }, el("b", {}, "⚡ 방 만들기"), el("small", {}, "방장 — 보통 팀장 탭")),
           el("button", { class: "lv-big", onclick: () => search() }, el("b", {}, "🔍 참가하기"), el("small", {}, "근처 방 찾기"))),
         el("p", { class: "small" }, `처음 한 번 '근처 기기' · '알림' 권한을 묻습니다. 연결 중에는 앱을 닫거나 전화가 와도 연결이 유지되고(알림줄에 표시), ${IDLE_MIN}분 동안 주고받은 것이 없으면 자동으로 끝납니다.`));
     } else if (st.role === "host") {
-      box.append(el("div", { class: "lv-room" }, el("small", {}, "방 번호"), el("b", {}, st.room), el("small", {}, "팀원은 [참가하기]에서 이 번호의 방을 고르세요")));
+      box.append(el("div", { class: "lv-room" }, el("small", {}, "방 번호"), el("b", {}, st.room), el("small", {}, "팀원은 [참가하기]에서 이 번호의 방을 고르세요")),
+        st.pj ? el("p", { class: "small" }, `프로젝트: ${st.pj.pname} · ${st.pj.bname}`, sameBld() ? "" : el("b", { style: "color:#b91c1c" }, " — 지금 다른 조사가 열려 있어 멈춤")) : "");
       const L = el("div", { class: "lv-list" }, el("div", { class: "lv-who me" }, "👑 ", FX.who(), el("small", {}, " 방장 (나)")));
       for (const [pid, p] of st.peers) {
         const old = p.ok && myVer() && (!p.ver || verLt(p.ver, myVer()));
@@ -336,7 +408,8 @@ const LV = (() => {
     } else {
       if (st.hostId && okPeers().length) {
         const h = st.peers.get(st.hostId) || {};
-        box.append(el("div", { class: "lv-room" }, el("small", {}, "연결된 방"), el("b", {}, st.room), el("small", {}, `방장 ${h.who || ""}`)));
+        box.append(el("div", { class: "lv-room" }, el("small", {}, "연결된 방"), el("b", {}, st.room), el("small", {}, `방장 ${h.who || ""}`)),
+          st.pj ? el("p", { class: "small" }, `프로젝트: ${st.pj.pname} · ${st.pj.bname}`, !st.pjOk ? " — 방장 조사 받는 중…" : sameBld() ? "" : el("b", { style: "color:#b91c1c" }, " — 지금 다른 조사가 열려 있어 멈춤")) : "");
         if (st.roster.length) box.append(el("div", { class: "lv-list" }, ...st.roster.map((w) => el("div", { class: "lv-who" }, "🟢 ", w))));
       } else {
         box.append(el("p", { class: "small" }, st.room ? `방 ${st.room} 과 연결이 끊겨 다시 찾는 중… (가까이 가면 자동으로 다시 연결)` : "근처 방을 찾는 중… 방장이 [방 만들기]를 눌렀는지 확인하세요."));
@@ -361,6 +434,6 @@ const LV = (() => {
   (() => { const sh = $("#btnShare"); if (sh && !$("#btnLive")) { const b = el("button", { class: "pill live hidden", id: "btnLive" }); sh.before(b); } const b = $("#btnLive"); if (b) b.onclick = () => panel(); })();
   const mi = $("#miLive"); if (mi) mi.onclick = () => panel();
 
-  return { panel, host, search, join, stop, kick, tick, pump, useTransport, active, why, get st() { return st; } };
+  return { panel, host, search, join, stop, kick, tick, pump, useTransport, active, why, holding, get st() { return st; } };
 })();
 window.LV = LV;

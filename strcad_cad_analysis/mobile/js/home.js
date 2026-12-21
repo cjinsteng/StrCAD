@@ -1,4 +1,5 @@
 // StrCAD — 홈 (v2.86): 로그인 후 앱 고르기 — 현장조사 · 부재검토 · 기준확인 · 3D View
+//  · (v2.93) 홈 화면 = 프로젝트 메인 (js/projects.js 의 PJ.render). 모듈(부재검토 · 기준확인 · 3D)은 건물 화면의 [다른 도구]에서
 //  · 현장조사 = 지금 앱 (이 index.html 그대로)
 //  · 나머지 3개 = modules/<id>/index.html 을 전체 화면 iframe 으로 띄움 (같은 출처라 로그인 · 등급 공유)
 //  · 모듈은 window.parent.STRHOST 로 앱 기능을 씀 → modules/_shared/host.js 가 감싸서 STR 로 제공
@@ -22,6 +23,7 @@ const HOME = (() => {
   function svgIc(path) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.innerHTML = path; return s; }
   function paint() {
     const h = $h(); if (!h) return;
+    if (window.PJ) { PJ.render(); return; }           // (v2.93) 프로젝트 메인
     const st = (window.ACC && ACC.status) || {};
     const who = (window.ACC && ACC.loggedIn && ACC.loggedIn()) ? (st.name || "") : "";
     h.replaceChildren(
@@ -35,7 +37,7 @@ const HOME = (() => {
         el("span", { class: "hm-ic" }, svgIc(a.svg)), el("b", {}, a.name), el("small", {}, a.sub)))),
       el("p", { class: "hm-foot" }, `© 2026 StrCAD${window.APP_VERSION ? " · v" + window.APP_VERSION : ""}`));
   }
-  function show() { const h = $h(); if (!h) return; paint(); h.classList.remove("hidden"); cur = null; }
+  function show() { const h = $h(); if (!h) return; if (window.SH && SH.exit) SH.exit(); if (window.PJ && typeof S !== "undefined" && S.cur) { PJ.focus(S.cur); PJ.summarize(); } paint(); h.classList.remove("hidden"); cur = null; }
   function hide() { const h = $h(); if (h) h.classList.add("hidden"); }
   const isShown = () => { const h = $h(); return !!h && !h.classList.contains("hidden"); };
 
@@ -56,7 +58,7 @@ const HOME = (() => {
   // 안드로이드 뒤로 버튼: 모듈 안 뒤로(모듈이 setBack 으로 등록) → 모듈 닫기 → 홈. true = 처리함
   function back() {
     if (frame) { try { if (modBack && modBack() === true) return true; } catch (e) { console.error(e); } closeModule(); return true; }
-    return false;
+    return false;                                        // (프로젝트 화면 안 뒤로 = app.js backStep 이 PJ.back())
   }
 
   const hasDb = () => typeof S !== "undefined" && !!S.db;      // S = app.js 의 상태 (const 라 window.S 아님)
@@ -88,7 +90,7 @@ const HOME = (() => {
   try { const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App; if (A && A.getInfo) A.getInfo().then((i) => { window.APP_VERSION = i.version; paint(); }).catch(() => {}); } catch (e) { /* ignore */ }
   // 메뉴에 '홈' 항목
   const mh = document.getElementById("miHome");
-  if (mh) mh.onclick = () => { document.getElementById("menu").classList.remove("show"); show(); };
+  if (mh) mh.onclick = () => { document.getElementById("menu").classList.remove("show"); if (typeof persistNow === "function" && S.cur) persistNow(); show(); };
   paint();
   return { show, hide, open, back, closeModule, isShown, paint, get current() { return cur; }, APPS };
 })();

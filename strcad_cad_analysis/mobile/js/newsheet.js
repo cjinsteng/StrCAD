@@ -283,11 +283,12 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   }
 
   // ---------------------------------------------------------------- dialog
-  function dialog(newProject) {
+  async function dialog(newProject, presetName) {
+    if (newProject && S.db) { if (!(await askSaveBefore("새 조사"))) { S.bindTo = null; return; } if (S.cur) await persistNow(); }   // (v2.93) 저장하시겠습니까?
     const lab = (t) => el("div", { class: "ns-lab" }, t);
     let kind = "blank", file = null;
     const inp = (ph, val, type = "text") => el("input", { type, class: "ns-in", placeholder: ph, value: val });
-    const proj = inp("프로젝트(건물) 이름", newProject ? "" : (S.meta.project || ""));
+    const proj = inp("프로젝트(건물) 이름", newProject ? (presetName || "") : (S.meta.project || ""));
     const name = inp("도면(층) 이름 예: 1F", newProject ? "1F" : `${S.sheets.length + 1}F`);
     const bw = inp("가로 (m)", "30", "number"), bh = inp("세로 (m)", "20", "number");
     const pw = inp("사진 가로 실제 길이 (m) — 모르면 그대로", "40", "number");
