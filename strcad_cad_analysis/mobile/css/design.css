@@ -624,7 +624,7 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .lv-who { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; } .lv-who .sp { flex: 1; }
 .lv-kick { min-height: 34px; padding: 0 10px; font-size: 13px; } .lv-old { color: #b45309; font-weight: 700; }
 /* ===================== (v2.93) 프로젝트 메인 (js/projects.js) ===================== */
-#home { background: #eef2f7; color: #0f172a; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+#home:not(.hm-apps) { background: #eef2f7; color: #0f172a; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 #home .sp { flex: 1; }
 .pj-top { background: #14213d; color: #fff; padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 10px; display: flex; align-items: center; gap: 10px; flex: none; }
 .pj-top.wide { padding: 10px 16px; gap: 14px; } .pj-top.wide .pj-sbox { width: min(420px, 40vw); }
@@ -768,3 +768,54 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 #menu .mi#miShootMode.on > svg.ic { background: #16a34a; color: #fff; }
 /* 메뉴 단추: 누르는 곳 넓게 · 다른 것에 덮이지 않게 */
 #btnMenu { position: relative; z-index: 2; flex: none; min-width: 48px; height: 48px; touch-action: manipulation; }
+/* (v2.94) 현장조사 메인 목록 · 메인 단추 */
+.pj-plist, .pj-llist, .pj-dlist { display: flex; flex-direction: column; gap: 12px; flex-shrink: 0; } .pj-llist, .pj-dlist { gap: 4px; }
+.pj-mainbtn { display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 12px 0 6px; border: 0; border-radius: 10px; background: rgba(255,255,255,.12); color: #fff; font-weight: 800; font-size: 14px; flex: none; }
+/* (v2.94) 스케치 왼쪽 도구창 숨기기 · 영역선택 메뉴 */
+#skOps.folded { background: rgba(255,255,255,.92); border-radius: 0 12px 12px 0; }
+#skOps.folded button { min-width: 36px; padding: 4px 2px; }
+.sk-presets.col { display: flex; flex-direction: column; gap: 8px; } .sk-presets.col button { min-height: 50px; font-size: 16px; text-align: left; padding: 0 14px; }
+.sk-presets.col button.danger { color: #dc2626; }
+/* (v2.94) PDF 쪽 고르기 — js/newsheet.js pagePicker */
+.pp-ov { position: fixed; inset: 0; z-index: 45; background: rgba(15,23,42,.6); display: flex; align-items: stretch; justify-content: center; padding: calc(8px + env(safe-area-inset-top, 0px)) 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
+.pp-box { background: #fff; border-radius: 16px; width: min(1240px, 100%); display: flex; flex-direction: column; overflow: hidden; }
+.pp-head { display: flex; align-items: center; gap: 6px; padding: 12px 16px; border-bottom: 1px solid #e2e8f0; } .pp-head > b:first-child { font-size: 18px; } .pp-head small { color: #64748b; } .pp-head .sp { flex: 1; }
+.pp-tools { display: flex; align-items: center; gap: 8px; padding: 8px 16px; flex-wrap: wrap; } .pp-tools small { color: #64748b; }
+.pp-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 38%) 1fr; }
+.pp-grid { overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; padding: 10px 12px; align-content: start; background: #f8fafc; border-right: 1px solid #e2e8f0; }
+.pp-card { position: relative; border: 2px solid #e2e8f0; border-radius: 10px; background: #fff; padding: 6px; display: flex; flex-direction: column; gap: 4px; text-align: left; min-height: 44px; }
+.pp-card small { font-size: 12px; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pp-card.on { border-color: #2563eb; background: #eff6ff; } .pp-card.focus { box-shadow: 0 0 0 3px #fbbf24; }
+.pp-th { aspect-ratio: 1.414; display: flex; align-items: center; justify-content: center; background: #f1f5f9; border-radius: 6px; overflow: hidden; }
+.pp-th canvas { max-width: 100%; max-height: 100%; } .pp-load { color: #94a3b8; font-size: 13px; }
+.pp-chk { position: absolute; top: 4px; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 2px solid #cbd5e1; color: transparent; font-style: normal; font-weight: 900; display: flex; align-items: center; justify-content: center; }
+.pp-card.on .pp-chk { background: #2563eb; border-color: #2563eb; color: #fff; }
+.pp-right { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; min-height: 0; } .pp-biglab { font-weight: 700; color: #334155; }
+.pp-big { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #e2e8f0; border-radius: 10px; overflow: hidden; }
+.pp-big canvas { max-width: 100%; max-height: 100%; object-fit: contain; box-shadow: 0 2px 10px rgba(0,0,0,.15); }
+.pp-foot { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-top: 1px solid #e2e8f0; } .pp-foot .sp { flex: 1; }
+.pp-foot .b.ok { min-height: 48px; padding: 0 20px; font-size: 16px; } .pp-foot .b.ok:disabled { opacity: .5; }
+@media (max-width: 699px) {
+  .pp-main { grid-template-columns: 1fr; grid-template-rows: 36vh 1fr; } .pp-right { order: -1; padding: 8px; } .pp-grid { border-right: 0; border-top: 1px solid #e2e8f0; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+}
+.ns-all.b { width: 100%; margin-bottom: 8px; }
+/* (v2.94) 앱 안 연속 촬영 카메라 — js/camera.js */
+.cam-ov { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; display: flex; flex-direction: column; }
+.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; } .cam-flash.on { animation: camfl .18s ease-out; }
+@keyframes camfl { from { opacity: .7; } to { opacity: 0; } }
+.cam-top { position: relative; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; background: linear-gradient(rgba(0,0,0,.65), transparent); }
+.cam-title { display: flex; flex-direction: column; } .cam-title b { font-size: 16px; } .cam-cnt { font-size: 13px; color: #fbbf24; }
+.cam-top .sp { flex: 1; } .cam-tools { display: flex; gap: 6px; }
+.cam-tool { min-width: 44px; min-height: 44px; border: 0; border-radius: 22px; background: rgba(255,255,255,.16); color: #fff; font-size: 18px; padding: 0 10px; font-weight: 700; }
+.cam-tool.txt { font-size: 14px; } .cam-tool.on { background: #fbbf24; color: #111; }
+.cam-bot { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px 12px calc(14px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(transparent, rgba(0,0,0,.7)); display: flex; flex-direction: column; gap: 10px; }
+.cam-strip { display: flex; gap: 8px; overflow-x: auto; min-height: 0; scrollbar-width: none; } .cam-strip:empty { display: none; }
+.cam-th { position: relative; flex: none; width: 64px; height: 64px; border-radius: 8px; overflow: hidden; border: 2px solid rgba(255,255,255,.7); }
+.cam-th img { width: 100%; height: 100%; object-fit: cover; } .cam-x { position: absolute; top: 0; right: 0; width: 26px; height: 26px; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 13px; }
+.cam-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.cam-hint { font-size: 12.5px; color: #e2e8f0; }
+.cam-shutter { width: 78px; height: 78px; border-radius: 50%; border: 4px solid #fff; background: transparent; padding: 5px; } .cam-shutter i { display: block; width: 100%; height: 100%; border-radius: 50%; background: #fff; }
+.cam-shutter:active i { background: #fbbf24; }
+.cam-ok { justify-self: end; min-height: 50px; padding: 0 18px; border: 0; border-radius: 25px; background: #2563eb; color: #fff; font-weight: 900; font-size: 16px; } .cam-ok:disabled { opacity: .45; }
+.pp-head > b { white-space: nowrap; } @media (max-width: 699px) { .pp-head > small { display: none; } .pp-tools small { display: none; } }

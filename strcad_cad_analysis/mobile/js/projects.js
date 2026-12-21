@@ -208,9 +208,17 @@ const PJ = (() => {
   }
   function searchBox() {
     const i = el("input", { type: "search", class: "pj-search", placeholder: "과업명 · 건물 · 작업자 검색", value: V.q });
-    i.addEventListener("input", () => { V.q = i.value; const keep = i.selectionStart; render(); const j = host().querySelector(".pj-search"); if (j) { j.focus(); try { j.setSelectionRange(keep, keep); } catch (e) { /* ignore */ } } });
+    // (v2.94) 입력칸은 그대로 두고 목록만 다시 그림 — 화면 전체를 다시 그리면 한글 조합이 끊겨 자음 · 모음이 갈라지고 자판이 닫혔다 열림
+    i.addEventListener("input", () => { V.q = i.value; refreshLists(); });
     return el("label", { class: "pj-sbox" }, ic("search", 17), i);
   }
+  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? "해당하는 프로젝트가 없습니다" : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
+  function refreshLists() {
+    const pl = host().querySelector(".pj-plist"); if (pl) { const L = filtered(V.tab); pl.replaceChildren(...(L.length ? L.map((p) => card(p)) : [emptyMsg()])); }
+    const ll = host().querySelector(".pj-llist"); if (ll) ll.replaceChildren(...filtered("doing").map(leftItem));
+    const dl = host().querySelector(".pj-dlist"); if (dl) dl.replaceChildren(...(V.showDone ? filtered("done").map(leftItem) : []));
+  }
+  const mainBtn = () => el("button", { class: "pj-mainbtn", "aria-label": "메인 화면", title: "메인 화면 (현장조사 · 부재검토 · 기준확인 · 3D View)", onclick: () => HOME.show("apps") }, ic("chevl", 18), el("span", {}, "메인"));
   function card(p, sel) {
     const r = period(p), n = pRec(p), tg = pTarget(p), a = lastAct(p);
     const incomplete = p.buildings.filter((b) => ovPct(b) < 100).length, allDone = p.buildings.length && p.buildings.every((b) => b.done);
@@ -228,15 +236,15 @@ const PJ = (() => {
     const sort = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t)));
     sort.onchange = () => { V.sort = sort.value; keepV(); render(); };
     return [
-      el("div", { class: "pj-top" }, el("div", { class: "pj-brand" }, el("span", { class: "pj-logo" }, "S"), el("div", {}, el("b", {}, "StrCAD"), el("small", {}, "프로젝트"))), el("span", { class: "sp" }), userChip()),
+      el("div", { class: "pj-top" }, mainBtn(), el("div", { class: "pj-brand" }, el("div", {}, el("b", {}, "현장조사"), el("small", {}, "프로젝트"))), el("span", { class: "sp" }), userChip()),
       el("div", { class: "pj-topsearch" }, searchBox()),
       el("div", { class: "pj-body" },
         el("div", { class: "pj-tabs" }, el("button", { class: V.tab === "doing" ? "on" : "", onclick: () => { V.tab = "doing"; render(); } }, `진행 중 ${nDo}`),
           el("button", { class: V.tab === "done" ? "on" : "", onclick: () => { V.tab = "done"; render(); } }, `완료 ${nDone}`), el("span", { class: "sp" }), sort),
         el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가 — 방장의 프로젝트로 함께 조사"),
-        ...(L.length ? L.map((p) => card(p)) : [el("div", { class: "pj-empty" }, D.projects.length ? "해당하는 프로젝트가 없습니다" : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.")]),
+        el("div", { class: "pj-plist" }, ...(L.length ? L.map((p) => card(p)) : [emptyMsg()])),
         el("button", { class: "pj-legacy", onclick: legacy }, "📂 프로젝트 없이 조사 파일로 열기 (예전 방식)")),
-      el("div", { class: "pj-nav" }, el("button", { class: "on" }, ic("folder", 20), el("span", {}, "프로젝트")),
+      el("div", { class: "pj-nav" }, el("button", { onclick: () => HOME.show("apps") }, ic("menu", 20), el("span", {}, "메인")),
         el("button", { class: "pj-fab", onclick: () => wizard(null) }, ic("plus", 26)),
         el("button", { onclick: () => window.ACC && ACC.myInfo() }, ic("user", 20), el("span", {}, "내 정보"))),
     ];
@@ -255,7 +263,7 @@ const PJ = (() => {
           r.total ? el("span", { class: "pj-ddbox-r" }, `${r.gone} / ${r.total}일`) : ""), r.total ? el("div", { class: "pj-bar amber" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` })) : "") : "",
         el("div", { class: "pj-btabs" }, ...p.buildings.map((x) => el("button", { class: x.id === V.bid ? "on" : "", onclick: () => { V.bid = x.id; keepV(); render(); } }, x.name || "(이름 없음)")),
           el("button", { class: "add", onclick: () => addBuilding(p) }, "+ 건물"))),
-      el("div", { class: "pj-body" }, b ? [overviewCard(p, b, false), logCard(p, b), toolsCard(b)] : el("div", { class: "pj-empty" }, "건물이 없습니다. [+ 건물]로 추가하세요.")),
+      el("div", { class: "pj-body" }, b ? [overviewCard(p, b, false), logCard(p, b)] : el("div", { class: "pj-empty" }, "건물이 없습니다. [+ 건물]로 추가하세요.")),
       b ? el("div", { class: "pj-cta" }, el("button", { class: "pj-start-btn", onclick: () => startSurvey(p.id, b.id) }, "📋 ", `${b.name} 현장조사 ${b.hasSurvey ? "이어서" : "시작"}`),
         el("small", {}, `${me()} 님 이름으로 기록됩니다`)) : "",
     ];
@@ -297,11 +305,7 @@ const PJ = (() => {
   }
   const logRow = (g) => el("div", { class: "pj-logrow" }, av(g.who), el("div", {}, el("b", {}, g.who), el("small", {}, " · " + rel(g.at)), el("div", { class: "pj-logt" }, g.text)));
   function allLog(b) { sheet((b0) => { const x = el("div", { class: "pj-start" }); b0.append(x); x.append(el("h3", {}, `${b.name} — 작업 기록`), el("div", { class: "pj-log" }, ...((b.sum && b.sum.log) || []).map(logRow)), el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "닫기"))); }); }
-  function toolsCard(b) {
-    const t = (id, name, sub) => el("button", { class: "pj-tool", onclick: () => HOME.open(id) }, el("b", {}, name), el("small", {}, sub));
-    return el("div", { class: "pj-cardbox" }, el("div", { class: "pj-cardh" }, el("b", {}, "다른 도구"), el("small", {}, " 이 건물 조사를 열어 두면 함께 씀")),
-      el("div", { class: "pj-tools" }, t("review", "부재검토", "강도 · N.G"), t("code", "기준확인", "KDS · KBC"), t("view3d", "3D View", "3D로 보기")));
-  }
+
   // ---------------- 탭: 3단
   function tabletView() {
     const L = filtered("doing"), done = filtered("done");
@@ -313,9 +317,9 @@ const PJ = (() => {
       el("button", { class: "pj-newbtn", onclick: () => wizard(null) }, "+ 새 프로젝트"),
       el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가"),
       el("div", { class: "pj-colh" }, el("b", {}, `진행 중 · ${L.length}`), el("span", { class: "sp" }), (() => { const s0 = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t))); s0.onchange = () => { V.sort = s0.value; keepV(); render(); }; return s0; })()),
-      ...L.map(leftItem),
+      el("div", { class: "pj-llist" }, ...L.map(leftItem)),
       el("button", { class: "pj-donebtn", onclick: () => { V.showDone = !V.showDone; keepV(); render(); } }, `완료 · ${done.length} ${V.showDone ? "접기 ▴" : "펼쳐 보기 ▾"}`),
-      ...(V.showDone ? done.map(leftItem) : []),
+      el("div", { class: "pj-dlist" }, ...(V.showDone ? done.map(leftItem) : [])),
       el("button", { class: "pj-legacy", onclick: legacy }, "📂 프로젝트 없이 파일로 열기"));
     const mid = el("div", { class: "pj-col pj-mid" },
       p ? [el("div", { class: "pj-colh" }, el("b", {}, "건물"), el("span", { class: "sp" }), el("button", { class: "pj-dash", onclick: () => addBuilding(p) }, "+ 건물 추가")),
@@ -337,12 +341,11 @@ const PJ = (() => {
         el("div", { class: "pj-row2" }, logCard(p, b, 5),
           el("div", { class: "pj-survey" }, el("div", { class: "pj-survey-h" }, el("span", { class: "pj-survey-ic" }, "📋"), el("div", {}, el("b", {}, "현장조사"), el("small", {}, "검측점 · 사진 · 스케치 · 하중조사 · 전개도"))),
             el("div", { class: "pj-stats" }, ...[["검측점", n], ["사진", (b.sum && b.sum.nPhoto) || 0], ["균열", (b.sum && b.sum.nCrack) || 0]].map(([k, v]) => el("div", {}, el("b", {}, String(v)), el("small", {}, k)))),
-            el("div", { class: "pj-tools dark" }, ...[["review", "부재검토"], ["code", "기준확인"], ["view3d", "3D View"]].map(([id, t]) => el("button", { onclick: () => HOME.open(id) }, t))),
             el("span", { class: "sp" }),
             el("button", { class: "pj-start-btn orange", onclick: () => startSurvey(p.id, b.id) }, `${b.name} 현장조사 ${b.hasSurvey ? "이어서" : "시작"} →`),
             el("small", { class: "pj-who" }, `${me()} 님 이름으로 기록됩니다`))));
     } else right.append(el("div", { class: "pj-empty" }, D.projects.length ? "건물을 고르세요" : "[+ 새 프로젝트]로 시작하세요"));
-    return [el("div", { class: "pj-top wide" }, el("div", { class: "pj-brand" }, el("span", { class: "pj-logo" }, "S"), el("b", {}, "StrCAD"), el("small", {}, "프로젝트")), searchBox(), el("span", { class: "sp" }), userChip()),
+    return [el("div", { class: "pj-top wide" }, mainBtn(), el("div", { class: "pj-brand" }, el("b", {}, "현장조사"), el("small", {}, "프로젝트")), searchBox(), el("span", { class: "sp" }), userChip()),
       el("div", { class: "pj-cols" }, left, mid, right)];
   }
   function leftItem(p) {

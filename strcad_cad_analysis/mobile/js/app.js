@@ -531,7 +531,7 @@ const PICK_DEFAULT = {
   crack_w: ["0.1","0.2","0.3","0.4","0.5","0.7","1.0","2.0"],
   crack_l: ["0.2","0.5","1.0","1.5","2.0","3.0","5.0"],
 };
-const FIELD_LABEL = { carb_cover: "탄산화 — 피복 두께", carb_depth: "탄산화 — 중성화 깊이", mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검토자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
+const FIELD_LABEL = { carb_cover: "탄산화 — 피복 두께", carb_depth: "탄산화 — 중성화 깊이", mkind: "부재 종류", mcode: "부재 기호", mnum: "부재 번호", mname: "부재 이름", inspector: "검측자", no: "번호", name: "부재명", purpose: "용도", size_b: "치수 b(폭)", size_h: "치수 h(춤)", length: "길이", exist: "부재유무", date: "조사일" };
 const FIELD_UNIT = { size_b: "mm", size_h: "mm", length: "m", carb_cover: "mm", carb_depth: "mm" };
 // 고르기 창 첫 화면에 '어떤 조사인가요?' 큰 버튼으로 나오는 용도 (나머지는 '다음 ›')
 const MAIN_PURPOSES = ["전경사진", "균열검토", "장비조사"];       // (v2.78) 부재검측은 장비조사 › 부재검측(DS) · 철근탐사(RC) 로 들어감
@@ -1865,7 +1865,7 @@ function crackAdd(at, opt) {
       const ph = el("div", { class: "photos" });
       for (const id of rec.photos) { const u = photoURL(id); ph.append(el("div", { class: "ph" }, u ? el("img", { src: u }) : "?",
         el("button", { class: "del", onclick: () => { rec.photos = rec.photos.filter((x) => x !== id); run("DELETE FROM photos WHERE uid=?", [id]); render(); } }, "✕"))); }
-      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
       const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
       const onFiles = async (ev) => { const ids = await addPhotoFiles([...ev.target.files], rec); rec.photos.push(...ids); ev.target.value = ""; render(); };
       cam.onchange = onFiles; gal.onchange = onFiles;
@@ -2161,7 +2161,25 @@ window.onSkMembers = (list) => {
   }
   if (n) { renderList(); draw(); }
 };
-function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.inspector) S.edit.inspector = inspector(); saveRec(S.edit); syncCrackSiblings(S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
+// (v2.94) 편집 창에서 ✕ 로 뺀 사진은 저장할 때 조사 파일에서도 지움 → '지운 사진' 표시(fx_phdel)가 생겨 실시간 협업 · 공유로 팀원 기기에서도 지워짐
+//   (전에는 기록의 사진 목록에서만 빠지고 사진은 남아, 합칠 때 다시 살아났음)
+const recPhotoIds = (r) => { const s = new Set(r && r.photos || []); for (const c of Object.values(((r && r.fields) || {}).eq || {})) for (const x of (c && c.ph) || []) s.add(x); return s; };
+function dropRemovedPhotos(oldRec, newRec) {
+  if (!oldRec) return 0;
+  const keep = recPhotoIds(newRec); let n = 0;
+  for (const id of recPhotoIds(oldRec)) {
+    if (keep.has(id)) continue;
+    if (q("SELECT 1 FROM surveys WHERE deleted=0 AND uid<>? AND rec LIKE ? LIMIT 1", [newRec.uid, `%${id}%`]).length) continue;   // 다른 기록이 같이 쓰는 사진은 남김
+    run("DELETE FROM photos WHERE uid=?", [id]); n++;
+    try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
+    const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
+  }
+  return n;
+}
+function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.inspector) S.edit.inspector = inspector();
+  if (inspector() && S.edit.inspector !== inspector()) S.edit.editor = inspector();      // (v2.94) 고친 사람
+  let old = null; try { const r0 = q("SELECT rec FROM surveys WHERE uid=?", [S.edit.uid])[0]; old = r0 ? JSON.parse(r0.rec) : null; } catch (e) { old = null; }
+  saveRec(S.edit); syncCrackSiblings(S.edit); dropRemovedPhotos(old, S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
 function cancelEdit() { S.edit = null; renderForm(); draw(); }
 
 function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) — 줄을 누르면 전체 입력 내용
@@ -2350,7 +2368,7 @@ function renderForm() {
     ph.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
       el("button", { class: "del", onclick: () => { if (!beginEdit()) return; S.edit.photos = S.edit.photos.filter((x) => x !== id); renderForm(); } }, "✕")));
   }
-  const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+  const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
   const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
   const onFiles = async (ev) => { if (!beginEdit()) return; const ids = await addPhotoFiles([...ev.target.files], S.edit);
     S.edit.photos.push(...ids); ev.target.value = ""; renderForm(); toast(`사진 ${ids.length}장 — 저장을 누르세요`); };
@@ -2366,6 +2384,9 @@ function renderForm() {
   if (!isPrev && window.FX) f.append(FX.reqRow(rec, editing && !ro));      // (v2.80) 📌 추가촬영 요청 → 휴대폰 촬영 목록
   f.append(notesBox(rec, !ro, () => { if (!beginEdit()) return null; return S.edit; }, () => renderForm()));
   f.append(el("div", { class: "row", style: "margin-top:10px" }, el("div", { class: "lab" }, "조사일"), vbtn("date", { choices: [today()] })));
+  // (v2.94) 검측자 = 이 위치를 조사(처음 기록)한 사람. 다른 사람이 고치면 '고친 사람'도 같이 표시
+  f.append(el("div", { class: "row" }, el("div", { class: "lab" }, "검측자"), vbtn("inspector", { choices: [...new Set([inspector(), rec.inspector].filter(Boolean))] })),
+    rec.editor && rec.editor !== rec.inspector ? el("div", { class: "row" }, el("div", { class: "lab" }, "고친 사람"), el("div", { class: "val dim" }, `${rec.editor}${rec.updated ? " · " + String(rec.updated).slice(0, 16).replace("T", " ") : ""}`)) : "");
   const cres = (rec.calc || {}).result;
   if (P.size) f.append(el("button", { class: "val wide input-btn" + (cres ? (cres.ok ? " ok" : " ng") : ""), onclick: () => openDetail() },
     el("b", {}, "INPUT"), el("small", {}, cres ? `${cres.ok ? "✔" : "✘"} ${cres.summary}` : "상세 입력 · 휨/전단 검토")));
@@ -3429,7 +3450,7 @@ function addPurpose(onAdded) {
 
 function exportCsv() {
   const cols = [["sheet", "층/도면"], ["no", "번호"], ["purpose", "용도"], ["name", "부재명"], ["size", "치수"], ["length", "길이(m)"], ["rebar", "철근"],
-    ["exist", "부재유무"], ["summary", "내용"], ["ph", "사진"], ["memo", "추가사항"], ["inspector", "검토자"], ["date", "조사일"]];
+    ["exist", "부재유무"], ["summary", "내용"], ["ph", "사진"], ["memo", "추가사항"], ["inspector", "검측자"], ["date", "조사일"]];
   const rows = [cols.map((c) => c[1])];
   for (const sh of S.sheets) for (const r of q("SELECT rec FROM surveys WHERE sheet_id=? AND deleted=0", [sh.id]).map((x) => JSON.parse(x.rec)).sort((a, b) => a.no - b.no))
     rows.push(cols.map(([k]) => (k === "sheet" ? sh.name : k === "memo" ? r.memo || "" : k === "date" ? r.date || "" : listValue(r, k))));
@@ -3802,6 +3823,7 @@ window.addEventListener("beforeunload", (e) => { if (S.edit) { e.preventDefault(
 // ======================================================================= 휴대폰 뒤로가기: 열린 창을 하나씩 닫고, 마지막엔 두 번 눌러 종료
 function backStep() {
   const wd = document.querySelector(".wd-ov"); if (wd) { wd.querySelector(".b.gray").click(); return true; }   // 생년월일 바퀴
+  { const pp = document.querySelector(".pp-ov, .cam-ov"); if (pp && pp._back) { pp._back(); return true; } }        // (v2.94) PDF 쪽 고르기 · 연속 촬영
   const top = [...document.querySelectorAll(".modal.show, .ce-ov")].filter((x) => x.id !== "welcome" && x.id !== "modal").pop();
   if (top) { const c = top.querySelector("[data-close], .b.gray"); if (top.classList.contains("ce-ov") && c) c.click(); else top.remove(); return true; }   // 겹친 창 (철근·추가사항 등)
   if ($("#modal").classList.contains("show") && $("#modal").dataset.lock) return true;                       // 꼭 입력해야 하는 창 (가입 등)
@@ -3810,7 +3832,7 @@ function backStep() {
   if (window.SH && SH.backKey && SH.backKey()) return true;                           // (v2.93) 촬영 목록 · 현장 촬영용 화면
   if (window.HOME && HOME.back()) return true;                                       // (v2.86) 부재검토 · 기준확인 · 3D 화면 → 홈
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
-  if (window.HOME && HOME.isShown()) return !!(window.PJ && PJ.back());               // 프로젝트 화면 안에서 뒤로, 목록에서는 두 번 눌러 종료
+  if (window.HOME && HOME.isShown()) return HOME.backInside();                        // (v2.94) 프로젝트 화면 → 메인, 메인에서는 두 번 눌러 종료
   if (S.leadAct || (S.areaPending && (S.mode !== "load" || S.polyDraft)) || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = S.mode === "load" ? { purpose: loadPurpose() } : null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }

@@ -184,6 +184,77 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     return new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.9));
   }
 
+  // ---------------------------------------------------------------- (v2.94) PDF 쪽 고르기: 왼쪽 작은 그림(여러 개 선택) · 오른쪽 크게 미리보기
+  //   pagePicker(pdfs, picked) → [{ i: PDF 번호, n: 쪽 }] (고른 순서 = 파일 · 쪽 순) 또는 null(취소)
+  async function pdfCanvas(doc, n, longPx) {
+    const pg = await doc.getPage(n), v1 = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: longPx / Math.max(v1.width, v1.height) });
+    const c = document.createElement("canvas"); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    await pg.render({ canvasContext: g, viewport: vp }).promise;
+    return c;
+  }
+  function pagePicker(pdfs, picked) {
+    return new Promise((resolve) => {
+      const all = []; pdfs.forEach((p, i) => { for (let n = 1; n <= p.n; n++) all.push({ i, n, key: `${i}:${n}` }); });
+      const sel = new Set((picked && picked.length ? picked : all).map((x) => `${x.i}:${x.n}`));
+      let focus = all[0], prevTok = 0, closed = false;
+      const ov = el("div", { class: "pp-ov" });
+      const cnt = el("b", {}), okBtn = el("button", { class: "b ok" }, "");
+      const grid = el("div", { class: "pp-grid" }), big = el("div", { class: "pp-big" }), bigLab = el("div", { class: "pp-biglab" });
+      const bigTog = el("button", { class: "b gray" }, "");
+      const nameOf = (x) => `${pdfs[x.i].f.name.replace(/\.pdf$/i, "")}${pdfs[x.i].n > 1 ? ` · ${x.n}쪽` : ""}`;
+      const paintCount = () => { cnt.textContent = `${sel.size} / ${all.length}쪽 선택`; okBtn.textContent = sel.size ? `${sel.size}쪽 도면으로 불러오기` : "쪽을 고르세요"; okBtn.disabled = !sel.size;
+        bigTog.textContent = sel.has(focus.key) ? "✓ 고름 (누르면 빼기)" : "+ 이 쪽 고르기"; bigTog.className = "b " + (sel.has(focus.key) ? "ok" : "gray"); };
+      const cards = new Map();
+      for (const x of all) {
+        const th = el("div", { class: "pp-th" }, el("span", { class: "pp-load" }, "…"));
+        const card = el("button", { class: "pp-card" }, th, el("i", { class: "pp-chk" }, "✓"), el("small", {}, nameOf(x)));
+        card.onclick = () => { if (focus === x || !wide()) { sel.has(x.key) ? sel.delete(x.key) : sel.add(x.key); } setFocus(x); paintCards(); };
+        cards.set(x.key, card); grid.append(card);
+      }
+      const paintCards = () => { for (const x of all) { const c = cards.get(x.key); c.classList.toggle("on", sel.has(x.key)); c.classList.toggle("focus", focus === x); } paintCount(); };
+      const wide = () => window.innerWidth >= 700;
+      async function setFocus(x) {
+        focus = x; paintCount(); const tok = ++prevTok;
+        bigLab.textContent = nameOf(x);
+        big.replaceChildren(el("span", { class: "pp-load" }, "미리보기 그리는 중…"));
+        try {
+          const longPx = Math.min(1800, Math.round(Math.max(big.clientWidth, big.clientHeight, 600) * (window.devicePixelRatio || 1)));
+          const c = await pdfCanvas(pdfs[x.i].doc, x.n, longPx);
+          if (tok !== prevTok || closed) return;
+          const inf = await pdfPageInfo(pdfs[x.i].doc, x.n);
+          bigLab.textContent = `${nameOf(x)} · 용지 ${paperName(inf.wmm, inf.hmm)}`;
+          big.replaceChildren(c);
+        } catch (e) { if (tok === prevTok) big.replaceChildren(el("span", { class: "pp-load" }, "미리보기 실패")); }
+      }
+      bigTog.onclick = () => { sel.has(focus.key) ? sel.delete(focus.key) : sel.add(focus.key); paintCards(); };
+      const done = (v) => { closed = true; ov.remove(); resolve(v); };
+      okBtn.onclick = () => done(all.filter((x) => sel.has(x.key)).map(({ i, n }) => ({ i, n })));
+      ov.append(el("div", { class: "pp-box" },
+        el("div", { class: "pp-head" }, el("b", {}, "📄 PDF 쪽 고르기"), el("small", {}, " 도면으로 넣을 쪽을 여러 개 고르세요"), el("span", { class: "sp" }), cnt),
+        el("div", { class: "pp-tools" }, el("button", { class: "b gray", onclick: () => { all.forEach((x) => sel.add(x.key)); paintCards(); } }, "모두 고르기"),
+          el("button", { class: "b gray", onclick: () => { sel.clear(); paintCards(); } }, "모두 빼기"),
+          el("small", {}, "작은 그림을 누르면 고르기/빼기 · 오른쪽에 크게")),
+        el("div", { class: "pp-main" }, grid, el("div", { class: "pp-right" }, bigLab, big, bigTog)),
+        el("div", { class: "pp-foot" }, el("button", { class: "b gray", onclick: () => done(null) }, "취소"), el("span", { class: "sp" }), okBtn)));
+      document.body.append(ov);
+      paintCards(); setFocus(focus);
+      ov._back = () => done(null);
+      // 작은 그림: 보이는 것부터 차례로 그림 (휴대폰 메모리 · 시간)
+      (async () => {
+        const io = new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) { e.target._want = true; io.unobserve(e.target); } }, { root: grid, rootMargin: "300px" });
+        for (const c of cards.values()) io.observe(c);
+        const todo = [...all];
+        while (todo.length && !closed) {
+          let k = todo.findIndex((x) => cards.get(x.key)._want); if (k < 0) { await new Promise((r) => setTimeout(r, 150)); if (!todo.some((x) => cards.get(x.key)._want) && todo.length) k = 0; else continue; }
+          const x = todo.splice(k, 1)[0];
+          try { const c = await pdfCanvas(pdfs[x.i].doc, x.n, 260); if (closed) break; cards.get(x.key).firstChild.replaceChildren(c); } catch (e) { cards.get(x.key).firstChild.textContent = "?"; }
+        }
+        io.disconnect();
+      })();
+    });
+  }
   // ---------------------------------------------------------------- PDF 축 인식 (글자 위치로)
   // 축 이름 글자(1, 2, 3 … / A, B, C … / X1, Y1 …)가 한 줄(가로) 또는 한 열(세로)로 3개 이상 늘어선 것을 찾아
   // 가로로 늘어선 것 = 세로 축의 x 위치, 세로로 늘어선 것 = 가로 축의 y 위치.  → {v: [[이름, x비율]], h: [[이름, y비율(아래 0)]]}
@@ -297,27 +368,32 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     const pdfIn = el("input", { type: "file", accept: "application/pdf,.pdf", multiple: "", hidden: "" });
     let pdf = null;                    // { doc, n, wmm, hmm }
     let pdfs = [];                     // 여러 PDF / 여러 쪽: [{ f, doc, n }]
-    const allPg = el("input", { type: "checkbox", checked: "" });
+    let picked = [];                   // (v2.94) 고른 쪽 [{ i, n }] — 2쪽 이상이면 쪽마다 도면
     const pageTotal = () => pdfs.reduce((a, p) => a + p.n, 0);
-    const multiMode = () => pageTotal() > 1 && allPg.checked;
+    const multiMode = () => picked.length > 1;
     const pgIn = inp("쪽", "1", "number"), scIn = el("select", { class: "ns-in" }, ["50", "100", "150", "200", "300", "500"].map((v) => el("option", { value: v }, "1/" + v)));
     scIn.value = "100";
     const pdfInfo = el("p", { class: "small" }, "");
     const pgRow = el("div", { class: "ns-row" }, lab("PDF 쪽"), pgIn);
-    const allRow = el("label", { class: "ns-all hidden" }, allPg, el("span", {}, ""));
+    const allRow = el("button", { class: "b edit ns-all hidden", onclick: async () => { const r = await pagePicker(pdfs, picked); if (r && r.length) await applyPicked(r); } }, "");
     const pdfBox = el("div", { class: "ns-box hidden" }, allRow, el("div", { class: "ns-row" }, pgRow, lab("축척"), scIn), pdfInfo);
     const pdfWidth = () => { if (!pdf) return; pw.value = (pdf.wmm * (+scIn.value || 100) / 1000).toFixed(2);
-      if (multiMode()) { pdfInfo.textContent = `PDF ${pdfs.length}개 · 총 ${pageTotal()}쪽 → 도면 ${pageTotal()}장 (분류 '미정'). 가로 길이는 쪽마다 용지 × 축척 1/${scIn.value}. 이름은 '파일명-쪽' — 나중에 도면LIST에서 이름·분류를 바꾸세요.`; return; }
+      if (multiMode()) { pdfInfo.textContent = `고른 ${picked.length}쪽 → 도면 ${picked.length}장 (분류 '미정'). 가로 길이는 쪽마다 용지 × 축척 1/${scIn.value}. 이름은 '파일명-쪽' — 나중에 도면LIST에서 이름·분류를 바꾸세요.`; return; }
       pdfInfo.textContent = `${pdf.n}쪽 중 ${pgIn.value}쪽 · 용지 ${paperName(pdf.wmm, pdf.hmm)} (PDF에서 자동) → 가로 ${pw.value} m`; };
     const syncMulti = () => {
       const m = multiMode();
       allRow.classList.toggle("hidden", pageTotal() <= 1);
-      allRow.lastChild.textContent = `PDF ${pdfs.length}개 · ${pageTotal()}쪽 모두 도면으로 추가`;
+      allRow.textContent = `📄 쪽 고르기 — ${picked.length} / ${pageTotal()}쪽 선택`;
       pgRow.classList.toggle("hidden", m); name.disabled = m;
       pw.classList.toggle("hidden", m); if (pw.previousSibling) pw.previousSibling.classList.toggle("hidden", m);
       pdfWidth();
     };
-    allPg.onchange = syncMulti;
+    // 고른 쪽 적용: 1쪽 = 그 쪽을 미리보기 (이름 · 가로 길이 직접), 2쪽 이상 = 쪽마다 도면
+    const applyPicked = async (r) => {
+      picked = r; const f0 = r[0]; pdf = { doc: pdfs[f0.i].doc, n: pdfs[f0.i].n }; pgIn.value = f0.n;
+      if (r.length === 1) { const nm0 = pdfs[f0.i].f.name.replace(/\.pdf$/i, "").slice(0, 30); name.value = pdfs[f0.i].n > 1 ? `${nm0}-${f0.n}` : nm0; }
+      await pdfShow(); syncMulti();
+    };
     const pdfShow = async () => {
       const n = Math.min(Math.max(parseInt(pgIn.value) || 1, 1), pdf.n); pgIn.value = n;
       await withBusy("PDF 올리는 중…", async () => {
@@ -325,7 +401,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         file = await pdfRender(pdf.doc, n); showPrev(file); warpBtn.classList.add("hidden");
       }, `${n}쪽 그리는 중`);
     };
-    pgIn.onchange = () => pdf && pdfShow().catch((e) => toast("PDF: " + (e.message || e)));
+    pgIn.onchange = () => { if (!pdf) return; picked = [{ i: Math.max(0, pdfs.findIndex((p) => p.doc === pdf.doc)), n: Math.min(Math.max(parseInt(pgIn.value) || 1, 1), pdf.n) }]; syncMulti(); pdfShow().catch((e) => toast("PDF: " + (e.message || e))); };
     scIn.onchange = pdfWidth;
     pdfIn.onchange = async (e) => {
       const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
@@ -337,6 +413,13 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         }, fs[0].name);
         pdf = { doc: pdfs[0].doc, n: pdfs[0].n }; pgIn.value = 1; pdfBox.classList.remove("hidden");
         if (name.value === "1F" || !name.value.trim() || /^\d+F$/.test(name.value)) name.value = fs[0].name.replace(/\.pdf$/i, "").slice(0, 30);
+        picked = [{ i: 0, n: 1 }];
+        if (pageTotal() > 1) {                        // (v2.94) 여러 쪽 → 미리보기 보며 고르기
+          const r = await pagePicker(pdfs, null);
+          if (r && r.length) { await applyPicked(r); return; }
+          picked = [];
+          for (let i = 0; i < pdfs.length; i++) for (let n = 1; n <= pdfs[i].n; n++) picked.push({ i, n });   // 취소 = 예전처럼 모든 쪽 (쪽 고르기 단추로 다시)
+        }
         await pdfShow(); syncMulti();
       } catch (er) { pdf = null; pdfs = []; pdfBox.classList.add("hidden"); prev.textContent = "PDF를 열 수 없습니다"; toast("PDF: " + (er.message || er), 4000); }
     };
@@ -371,7 +454,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           if (kind === "photo" && multiMode()) {          // PDF 여러 장 → 도면 여러 장 (분류 '미정')
             if (newProject && !pj) { toast("프로젝트 이름을 입력하세요"); return; }
             $("#modal").classList.remove("show");
-            await addPdfPages(newProject ? pj : null, pdfs, +scIn.value || 100);
+            await addPdfPages(newProject ? pj : null, pdfs, +scIn.value || 100, picked);
             return;
           }
           if (!nm) { toast("도면 이름을 입력하세요"); return; }
@@ -393,13 +476,15 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   }
 
   // PDF 여러 개·여러 쪽 → 쪽마다 도면 한 장 (분류 '미정' — 도면LIST에서 지정)
-  async function addPdfPages(newProj, pdfs, scale) {
-    const total = pdfs.reduce((a, p) => a + p.n, 0);
+  async function addPdfPages(newProj, pdfs, scale, picked) {
+    const want = picked && picked.length ? new Set(picked.map((x) => `${x.i}:${x.n}`)) : null;   // (v2.94) 고른 쪽만
+    const total = want ? want.size : pdfs.reduce((a, p) => a + p.n, 0);
     const run1 = async (db, b) => {
       let k = 0, first = null;
-      for (const p of pdfs) {
+      for (const [pi, p] of pdfs.entries()) {
         const base = p.f.name.replace(/\.pdf$/i, "").slice(0, 30);
         for (let n = 1; n <= p.n; n++) {
+          if (want && !want.has(`${pi}:${n}`)) continue;
           k++; b.set("PDF 도면 올리는 중…", `${base} ${n}쪽 (${k}/${total})`, (k - 1) / total); await paint();
           const inf = await pdfPageInfo(p.doc, n);
           const blob = await pdfRender(p.doc, n);

@@ -416,7 +416,7 @@
     for (const id of rec.photos || []) { const u = photoURL(id);
       cur.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => zoomPhoto(u) }) : "?",
         can ? el("button", { class: "del", onclick: () => onDel(id) }, "✕") : "")); }
-    const cam = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
+    const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
     const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
     cam.onchange = gal.onchange = (ev) => onFiles([...ev.target.files], ev.target);
     if (!(rec.photos || []).length) cur.append(el("div", { class: "pv-none" }, "아직 없음"));

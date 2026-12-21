@@ -57,6 +57,9 @@ const FX = (() => {
     const s = qOn(db, "SELECT name FROM sheets WHERE id=?", [sid])[0];
     return `base:${sid}:${s ? s.name : ""}`;
   }
+  // (v2.94) 도면 모양(축척 · 원점 · 크기 · 그림 위치)을 마지막으로 바꾼 때 — 받은 쪽이 더 새것이면 덮어씀
+  function sheetT(db, sid) { try { const r = qOn(db, "SELECT t FROM fx_log WHERE kind='sheet' AND uid=?", [String(sid)])[0]; return r ? r.t : ""; } catch (e) { return ""; } }
+  const GEOM_COLS = ["origin", "extents", "members", "background", "grid"];
   function sheetRow(db, sid) { const r = qOn(db, "SELECT * FROM sheets WHERE id=?", [sid])[0]; return r || null; }
   function extRow(db, sid) { try { return qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect, image IS NOT NULL AS has_img FROM sheet_ext WHERE sheet_id=?", [sid])[0] || null; } catch (e) { return null; } }
 
@@ -107,7 +110,7 @@ const FX = (() => {
       const row = sheetRow(S.db, sid); if (!row) continue;
       const d = { key: sheetKey(S.db, sid), id: sid, name: row.name, seq: row.seq };
       if (c.shChanged.has(sid)) {
-        d.row = row; const ex = extRow(S.db, sid);
+        d.row = row; d.t = sheetT(S.db, sid); const ex = extRow(S.db, sid);
         if (ex) { d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect };
           if (ex.has_img) { const im = q("SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (im && im.image) { blob("sx:" + sid, im.image); d.ext.img = "sx:" + sid; } } }
         try { const pr = q("SELECT page, fid, data FROM sheet_pdf WHERE sheet_id=?", [sid])[0];        // PDF 도면 원본 (확대하면 선명하게)
@@ -193,7 +196,7 @@ const FX = (() => {
       const keyOf = new Map();
       for (const s of qOn(db, "SELECT * FROM sheets")) {
         const key = sheetKey(db, s.id); keyOf.set(s.id, key);
-        const d = { key, id: s.id, name: s.name, seq: s.seq, row: s };
+        const d = { key, id: s.id, name: s.name, seq: s.seq, row: s, t: sheetT(db, s.id) };
         let ex = null; try { ex = qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect FROM sheet_ext WHERE sheet_id=?", [s.id])[0]; } catch (e) { ex = null; }
         if (ex) { const sid = s.id; d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect, image: () => { const r = qOn(db, "SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; return r ? r.image : null; } }; }
         pkg.sheets.push(d);
@@ -378,8 +381,24 @@ const FX = (() => {
           run("INSERT OR REPLACE INTO sheet_pdf (sheet_id, page, data, fid) VALUES (?,?,?,?)", [sid, s.pdf.page || 0, s.pdf.data ? s.pdf.data() : null, s.pdf.fid || null]);
         } catch (e) { console.warn("PDF 원본 받기 실패", e); } }
         rep.sheetsNew++; sheetsChanged = true; mine.set(s.key, sid);
-      } else if (sid != null && s.ext && s.ext.image) {        // 내 도면에 그림이 없으면 채움
-        try { const h = q("SELECT image IS NOT NULL AS h FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (h && !h.h) { const img = s.ext.image(); if (img) run("UPDATE sheet_ext SET image=? WHERE sheet_id=?", [img, sid]); } } catch (e) { /* ignore */ }
+      } else if (sid != null) {
+        if (s.ext && s.ext.image) {        // 내 도면에 그림이 없으면 채움
+          try { const h = q("SELECT image IS NOT NULL AS h FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (h && !h.h) { const img = s.ext.image(); if (img) run("UPDATE sheet_ext SET image=? WHERE sheet_id=?", [img, sid]); } } catch (e) { /* ignore */ }
+        }
+        // (v2.94) 이미 있는 도면의 모양이 바뀜 (축척 맞추기 · 축 조정 · 원점) → 더 새것이면 그대로 받음
+        //   전에는 새 도면만 받고 바뀐 도면은 무시 → 기록 · 스케치 좌표만 바뀌어 팀원 화면에서 도면이 줄어든 것처럼 보였음
+        if (s.row && s.t) {
+          const loc = sheetRow(S.db, sid), lt = sheetT(S.db, sid);
+          const diff = loc ? GEOM_COLS.filter((c) => c in s.row && cols.includes(c) && String(s.row[c] ?? "") !== String(loc[c] ?? "")) : [];
+          const exL = extRow(S.db, sid);
+          const exDiff = !!(s.ext && exL && (String(s.ext.rect ?? "") !== String(exL.rect ?? "") || s.ext.iw !== exL.iw || s.ext.ih !== exL.ih));
+          if ((diff.length || exDiff) && (!lt || s.t > lt)) {
+            if (diff.length) run(`UPDATE sheets SET ${diff.map((c) => c + "=?").join(", ")} WHERE id=?`, [...diff.map((c) => s.row[c]), sid]);
+            if (exDiff) run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [s.ext.rect, s.ext.iw, s.ext.ih, sid]);
+            run("UPDATE fx_log SET t=?, recv=1 WHERE kind='sheet' AND uid=?", [s.t, String(sid)]);   // 바꾼 때 = 보낸 쪽 시각 (다음 비교용)
+            rep.sheetsUpd = (rep.sheetsUpd || 0) + 1; sheetsChanged = true;
+          }
+        }
       }
       if (sid != null) smap.set(s.key, sid);
     }
@@ -455,6 +474,13 @@ const FX = (() => {
   function refreshUI(sheetsChanged) {
     if (sheetsChanged) { S.sheets = sheetList(); const pl = $("#pgLbl"); if (pl && S.sheet) pl.textContent = `${S.sheetIdx + 1}/${S.sheets.length}`; }
     if (!S.sheet) return;
+    if (sheetsChanged) {                             // (v2.94) 지금 보는 도면의 모양이 바뀌었으면 다시 읽음 (축척 · 원점 · 그림 위치)
+      try { const row = q("SELECT * FROM sheets WHERE id=?", [S.sheet.id])[0];
+        if (row) {
+          Object.assign(S.sheet, { origin: JSON.parse(row.origin), ext: JSON.parse(row.extents), members: JSON.parse(row.members), bg: JSON.parse(row.background), grid: JSON.parse(row.grid) });
+          S.sheet.byId = new Map(S.sheet.members.map((m) => [m.i, m])); loadSheetImage(S.sheet);
+        } } catch (e) { console.warn("도면 다시 읽기", e); }
+    }
     const selU = S.sel && S.sel.uid;                 // 화면 · 열린 창은 그대로, 기록 · 스케치만 다시 읽음
     loadRecs(); if (window.SK && !SK.busy) SK.load();
     if (selU) S.sel = S.recs.find((r) => r.uid === selU) || null;
@@ -692,7 +718,7 @@ const SH = (() => {
     overlay((b, closeO) => {
       const r = fresh(it);
       const ids = it.eqc ? ((((r.fields || {}).eq || {})[it.eqc] || {}).ph || []) : (r.photos || []);
-      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", style: "display:none" });
+      const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
       const gal = el("input", { type: "file", accept: "image/*", multiple: "", style: "display:none" });
       let shot = 0;
       // (v2.93) 찍을 때마다 창을 닫지 않음 → 연속 촬영. 실시간 협업은 이 창을 닫을 때(완료) 한 번에 보냄
