@@ -16,7 +16,7 @@
   const u = STR.user();
   $("#who").textContent = u ? `${u.name} · ${STR.planText()}` : "";
   if (STR.standalone) document.body.insertAdjacentHTML("beforeend", '<div class="m-dev">개발 모드 (브라우저)</div>');
-  const NAV = [["home", "", "찾기", "허가일 · 검색"], ...CD.CATS.map((c) => ["cat", c.key, c.name, c.sub]), ["tables", "", "자주 쓰는 표", "피복 · φ · 하중조합 · 정착길이"], ["marks", "", "책갈피 · 메모", "형광펜 · 메모 모아 보기"], ["favs", "", "즐겨찾기 · 최근", ""], ["lib", "", "내 기기 기준", "받기 · PDF 가져오기"]];
+  const NAV = [["home", "", "찾기", "허가일 · 검색"], ...CD.CATS.map((c) => ["cat", c.key, c.name, c.sub]), ["tables", "", "자주 쓰는 표", "피복 · φ · 하중조합 · 정착길이"], ["marks", "", "책갈피 · 메모", "형광펜 · 메모 모아 보기"], ["favs", "", "자주 보는 기준", "★ 표시 · 최근 본 기준"], ["lib", "", "내 기기 기준", "받기 · PDF 가져오기"]];
   $("#side").innerHTML = NAV.map(([v, a, n, s]) => `<button class="c-nav" data-go="${v}${a ? ":" + a : ""}" data-k="${a || v}"><i class="c-dot c-${a || "etc"}"></i><span><b>${n}</b>${s ? `<small>${s}</small>` : ""}</span></button>`).join("");
   const TABS = [["home", "", "찾기"], ["cat", "kds", "설계기준"], ["cat", "kcs", "시방서"], ["cat", "law", "법령"], ["cat", "eval", "내진평가"], ["tables", "", "표 · 계산"]];
   $("#tabs").innerHTML = TABS.map(([v, a, n]) => `<button class="c-tab" data-go="${v}${a ? ":" + a : ""}" data-k="${a || v}"><i class="c-dot c-${a || "etc"}"></i>${n}</button>`).join("");
@@ -55,10 +55,10 @@
 
   // ── 공통 조각 ──────────────────────────────
   const isFav = (id) => KV.fav.includes(id);
-  function star(id) { return `<button class="c-star${isFav(id) ? " on" : ""}" data-fav="${esc(id)}" aria-label="즐겨찾기">${isFav(id) ? "★" : "☆"}</button>`; }
+  function star(id) { return `<button class="c-star${isFav(id) ? " on" : ""}" data-fav="${esc(id)}" aria-label="자주 보는 기준">${isFav(id) ? "★" : "☆"}</button>`; }
   function codeRow(r, extra = "") {
     const has = S.docs.some((d) => d.code === r.id);
-    return `<button class="c-item" data-go="code:${esc(r.id)}"><i class="c-bar c-${CD.catOf(r.id)}"></i><span class="c-id">${esc(r.id)}</span><span class="c-nm">${esc(r.n)}${extra}</span>${has ? '<span class="c-badge ok">받음</span>' : ""}<span class="c-v">${esc(r.v)}</span></button>`;
+    return `<button class="c-item" data-go="code:${esc(r.id)}"><i class="c-bar c-${CD.catOf(r.id)}"></i><span class="c-id">${esc(r.id)}</span><span class="c-nm">${esc(r.n)}${extra}</span>${has ? '<span class="c-badge ok">받음</span>' : ""}<span class="c-v">${esc(r.v)}</span><span class="c-rstar${isFav(r.id) ? " on" : ""}" data-fav="${esc(r.id)}" role="button" aria-label="자주 보는 기준">${isFav(r.id) ? "★" : "☆"}</span></button>`;
   }
   function recent(id) { KV.recent = [id, ...KV.recent.filter((x) => x !== id)].slice(0, 20); CDB.save("recent"); }
   document.addEventListener("click", (e) => {
@@ -67,7 +67,8 @@
     const id = b.dataset.fav;
     KV.fav = isFav(id) ? KV.fav.filter((x) => x !== id) : [id, ...KV.fav]; CDB.save("fav");
     b.classList.toggle("on", isFav(id)); b.textContent = isFav(id) ? "★" : "☆";
-    STR.toast(isFav(id) ? "즐겨찾기에 넣었습니다" : "즐겨찾기에서 뺐습니다");
+    STR.toast(isFav(id) ? "자주 보는 기준에 넣었습니다" : "자주 보는 기준에서 뺐습니다");
+    view.querySelectorAll(`[data-fav="${CSS.escape(id)}"]`).forEach((x) => { x.classList.toggle("on", isFav(id)); x.textContent = isFav(id) ? "★" : "☆"; });
   }, true);
   function setTitle(t) { $("#title").textContent = t; }
   function openSheet(html) { sheet.innerHTML = `<div class="c-sheet-in">${html}</div>`; sheet.hidden = false; }
@@ -120,7 +121,7 @@
       <div class="c-home-grid c-small">
         <button class="c-catcard" data-go="tables"><b>자주 쓰는 표</b><small>피복 · φ · 하중조합 · 정착길이 계산</small></button>
         <button class="c-catcard" data-go="marks"><b>책갈피 · 메모 ${CMARK.list().length || ""}</b><small>🔖 책갈피 · 형광펜 · 메모 모아 보기</small></button>
-        <button class="c-catcard" data-go="favs"><b>즐겨찾기 ${KV.fav.length || ""}</b><small>★ 표시한 기준 · 최근 본 기준</small></button>
+        <button class="c-catcard" data-go="favs"><b>자주 보는 기준 ${KV.fav.length || ""}</b><small>★ 표시한 기준 · 최근 본 기준</small></button>
         <button class="c-catcard" data-go="lib"><b>내 기기 기준 ${S.docs.length || ""}</b><small>기준 받기 · 받아 둔 PDF 가져오기</small></button>
       </div>
       ${CMARK.list().length ? `<section class="m-card"><div class="c-h3row"><h3 class="c-h3">최근 책갈피 · 메모</h3><span class="sp"></span><button class="c-chip" data-go="marks">모두 보기</button></div>${CMARK.list().slice(0, 4).map((m) => `<button class="c-item" data-go="doc:${esc(m.doc)}" data-extra="${m.at}"><i class="c-mkk ${m.kind} ${m.color || "y"}">${m.kind === "bm" ? "🔖" : m.kind === "memo" ? "✎" : ""}</i><span class="c-nm"><b>${esc(m.title)} · ${esc(m.label)}</b>${m.note ? `<small class="c-mn">${esc(m.note.slice(0, 80))}</small>` : m.quote ? `<small class="c-mq">“${esc(m.quote.slice(0, 80))}”</small>` : ""}</span></button>`).join("")}</section>` : ""}
@@ -138,8 +139,10 @@
     // 묶음: 분류 경로 첫 단계 (KDS: 구조 설계기준 · 건축 구조기준 … / 시방서: 건축공사 · 구조재료공사 …)
     const groups = new Map();
     for (const r of items) { const g = r.old ? "옛 번호 (지금 목록에 없음)" : (r.g[0] || "기타"); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
-    const FIRST = key === "kds" ? ["건축 구조기준", "구조 설계기준", "내진 설계기준", "지반 설계기준"] : ["건축공사", "구조재료공사", "공통공사"];
-    const gs = [...groups].sort((x, y) => { const a = FIRST.indexOf(x[0]), b = FIRST.indexOf(y[0]); return (a < 0 ? 99 : a) - (b < 0 ? 99 : b) || x[0].localeCompare(y[0], "ko"); });
+    // 묶음 이름: "KDS 14 00 00 (구조 설계기준)" — 그 묶음 기준 번호 앞 두 자리(가장 많은 것)
+    const pre = (rs) => { const c = {}; for (const r of rs) { const p = (r.id.split(" ")[1] || ""); c[p] = (c[p] || 0) + 1; } return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]; };
+    const gs = [...groups].map(([g, rs]) => [g, rs, pre(rs)]).sort((x, y) => (x[0].startsWith("옛 번호") ? 1 : 0) - (y[0].startsWith("옛 번호") ? 1 : 0) || x[2].localeCompare(y[2]) || x[0].localeCompare(y[0], "ko"));
+    const favs = KV.fav.map((x) => CD.D.byId[x]).filter((r) => r && r.t === t);
     const legKind = key === "kcs" ? "표준시방서" : "설계기준";
     const leg = t === "KCS" || t === "KDS" ? CD.D.legacy.filter((l) => l.k === legKind).sort((a, b) => a.n.localeCompare(b.n, "ko") || a.y - b.y) : [];
     const T = CD.TYPES.find((x) => x.t === t);
@@ -147,7 +150,8 @@
     view.innerHTML = `<div class="c-cat-h c-${key}"><b>${key === "kcs" ? esc(T ? T.org : t) : "설계기준 (KDS)"}</b><span>${items.length}개 · ${esc(CD.CATS.find((c) => c.key === key).sub)}</span></div>
       ${key === "kcs" ? `<div class="c-chips c-types">${CD.TYPES.map((x) => `<button class="c-chip${x.t === t ? " on" : ""}" data-go="cat:kcs" data-extra="${x.t}">${esc(x.name)} <small>${CD.D.cat.filter((r) => r.t === x.t && !r.old).length}</small></button>`).join("")}</div>` : ""}
       <div class="c-filter"><input class="m-input" id="flt" placeholder="이 분류에서 거르기 (예: 정착, 20 52, 콘크리트)"></div>
-      <div id="list">${gs.map(([g, rs], i) => `<details class="m-card c-grp"${i < 2 ? " open" : ""}><summary class="c-h3">${esc(g)} <small>${rs.length}</small></summary>${sub2(g, rs)}</details>`).join("")}
+      <div id="list"><details class="m-card c-grp c-favgrp" open><summary class="c-h3">★ 자주 보는 기준 <small>${favs.length}</small></summary>${favs.map((r) => codeRow(r)).join("") || '<p class="m-muted">아래 목록의 ☆ 를 누르면 여기에 모입니다.</p>'}</details>
+      ${gs.map(([g, rs, pp]) => `<details class="m-card c-grp"><summary class="c-h3">${g.startsWith("옛 번호") ? esc(g) : `<span class="c-gid">${esc(t)} ${esc(pp)} 00 00</span> ${esc(g)}`} <small>${rs.length}</small></summary>${sub2(g, rs)}</details>`).join("")}
       ${leg.length ? `<details class="m-card c-grp"><summary class="c-h3">코드화 이전 과거 기준 <small>${leg.length} · 목차만</small></summary>
       ${leg.map((l) => `<button class="c-item" data-go="legacy:${esc(l.id)}"><i class="c-bar c-${key}"></i><span class="c-id">${l.y}</span><span class="c-nm">${esc(l.n)}</span>${l.toc ? "" : '<span class="c-badge">목차 없음</span>'}</button>`).join("")}</details>` : ""}</div>`;
     $("#flt").addEventListener("input", (e) => {
@@ -189,6 +193,7 @@
           <div class="c-ed-body">${esc(sel[3]).replace(/\n/g, "<br>") || "주요 내용 없음"}</div>
           <div class="c-btns">${origFor(sel).map((d) => `<button class="m-btn ok" data-go="doc:${esc(d.id)}">${esc(verOf(sel))}년판 원문 보기${d.kind === "api" ? "" : " (PDF)"}</button>`).join("")
             || (S.sel === last && !api ? `<button class="m-btn ok" data-api="${esc(id)}">이 판 원문 받기</button>` : `<button class="m-btn" data-import="${esc(id)}" data-ver="${esc(verOf(sel))}">${esc(verOf(sel))}년판 원문 PDF 넣기</button>`)}
+          ${codified(sel) ? `<button class="m-btn" data-site="${esc(siteFor(id, sel))}">사이트에서 이 판 보기 ↗</button>` : ""}
           ${leg ? `<button class="m-btn" data-go="legacy:${esc(leg.id)}">그때 기준 목차 보기 — ${esc(leg.n)}</button>` : ""}</div></div>` : ""}
       </section>
       ${cmpHtml}
@@ -196,7 +201,7 @@
         ${vers.slice(1).map((v) => `<button class="c-item" data-go="doc:${esc(v.id)}"><i class="c-bar c-${CD.catOf(id)}"></i><span class="c-nm">예전 판 원문 — ${esc(v.ver)}년판 <small class="m-muted">${esc(v.fetched)} 받음</small></span></button>`).join("")}
         ${api ? `<button class="c-item c-apibtn" data-go="doc:${esc(api.id)}"><i class="c-bar c-${CD.catOf(id)}"></i><span class="c-nm"><b>원문 보기 — ${esc(api.name)}</b><small class="m-muted">${esc(api.ver)}년판 · 조항 ${api.n}개 · ${esc(api.fetched)} 받음 (기기에 저장, 인터넷 없이 열림)</small></span>${newer ? '<span class="c-badge warn">새 개정판 있음</span>' : '<span class="c-badge ok">받음</span>'}</button>`
           : `<div class="c-getorig"><button class="m-btn ok" data-api="${esc(id)}">원문 받기 (국가건설기준센터)</button><span class="m-muted">조항별 본문을 받아 기기에 저장합니다. 한 번 받으면 인터넷 없이 봅니다.</span></div>`}
-        ${api ? `<div class="c-btns"><button class="m-btn" data-api="${esc(id)}">원문 다시 받기</button></div>` : ""}
+        <div class="c-btns">${api ? `<button class="m-btn" data-api="${esc(id)}">원문 다시 받기</button>` : ""}<button class="m-btn" data-site="${esc(siteFor(id))}">사이트에서 원문 보기 ↗</button></div>
         ${docs.length ? '<h3 class="c-h3" style="margin-top:12px">가져온 PDF</h3>' : ""}
         ${docs.map((d) => `<button class="c-item" data-go="doc:${d.id}"><i class="c-bar c-${CD.catOf(id)}"></i><span class="c-nm">${esc(d.name)} <small class="m-muted">${d.ver ? d.ver + "년판 · " : ""}${d.n}쪽 · 조항 ${d.clauses.length}개</small></span>${r.v && d.ver && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : ""}</button>`).join("")}
         <div class="c-btns"><button class="m-btn" data-import="${esc(id)}">PDF 가져오기 (쪽 그림으로 보기)</button></div></section>
@@ -254,10 +259,10 @@
   };
 
   V.favs = function () {
-    setTitle("즐겨찾기 · 최근");
+    setTitle("자주 보는 기준 · 최근");
     const f = KV.fav.map((id) => CD.D.byId[id]).filter(Boolean), r = KV.recent.map((id) => CD.D.byId[id]).filter(Boolean);
     const memos = Object.keys(KV.memo).map((id) => CD.D.byId[id]).filter(Boolean);
-    view.innerHTML = `<section class="m-card"><h3 class="c-h3">★ 즐겨찾기</h3>${f.map((x) => codeRow(x)).join("") || '<p class="m-muted">기준 화면의 ☆ 를 누르면 여기에 모입니다.</p>'}</section>
+    view.innerHTML = `<section class="m-card"><h3 class="c-h3">★ 자주 보는 기준</h3>${f.map((x) => codeRow(x)).join("") || '<p class="m-muted">기준 화면의 ☆ 를 누르면 여기에 모입니다.</p>'}</section>
       <section class="m-card"><h3 class="c-h3">메모 있는 기준</h3>${memos.map((x) => codeRow(x, `<small class="m-muted c-memo1">${esc(KV.memo[x.id].slice(0, 60))}</small>`)).join("") || '<p class="m-muted">없음</p>'}</section>
       <section class="m-card"><h3 class="c-h3">최근 본 기준</h3>${r.map((x) => codeRow(x)).join("") || '<p class="m-muted">없음</p>'}</section>`;
   };
@@ -306,6 +311,12 @@
       V.lib();
     };
   };
+
+  // 사이트에서 원문 보기 (국가건설기준센터 화면). 코드화 뒤 판만 (날짜 = 제·개정일)
+  const codified = (row) => /^[A-Z]{3,5}\s\d/.test(row[1] || "");
+  function siteFor(id, row) { if (!row) { const e = CD.eds(id).filter(codified); row = e[e.length - 1]; } return CKCSC.siteUrl(id, row && codified(row) ? row[0] : ""); }
+  function openUrl(u) { if (typeof STR.openUrl === "function") return STR.openUrl(u); const w = window.open(u, "_blank", "noopener"); if (!w) location.href = u; }
+  document.addEventListener("click", (e) => { const b = e.target.closest("[data-site]"); if (!b) return; e.preventDefault(); e.stopPropagation(); openUrl(b.dataset.site); }, true);
 
   // 원문 받기 (API) → 기기 저장. 판(연도)이 다르면 예전 판은 그대로 두고 새 판을 더함 → 연혁 · 과거 이력에서 씀
   const apiDocs = (code) => S.docs.filter((d) => d.kind === "api" && d.code === code).sort((a, b) => String(b.ver).localeCompare(String(a.ver)));
@@ -392,12 +403,12 @@
     const src = d.kind === "builtin" ? S.docs.find((x) => x.link === d.id) : d;
     const P = { no: Math.max(1, Math.min(d.n, +page || 1)), zoom: 1 };
     view.innerHTML = `<div class="c-doc">
-      <div class="c-doctool"><span id="pno" class="c-pno"></span><button class="c-tb" id="zo">−</button><button class="c-tb" id="zi">+</button>
+      <div class="c-doctool"><span id="pno" class="c-pno"></span><button class="c-tb" id="zo" aria-label="작게">−</button><button class="c-tb" id="zi" aria-label="크게">+</button>
         <button class="c-tb c-bmb" id="bmb" title="이 쪽 책갈피">🔖</button><span class="sp"></span>
         <input class="m-input c-dq" id="dq" placeholder="이 원문에서 찾기"><button class="c-tb c-tocbtn" id="tocb">목차</button></div>
       ${d.kind === "builtin" && !src ? `<div class="c-linkpdf m-muted">글만 보는 중입니다. <button class="c-chip" data-import="" data-link="${esc(d.id)}">원본 PDF 가져오기 → 쪽 그림으로 보기</button></div>` : ""}
       <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${(d.clauses || []).map((c) => `<button class="c-cl" data-p="${c.p}" style="padding-left:${8 + Math.max(0, c.no.split(".").length - 2) * 10}px"><b>${esc(c.no)}</b> ${esc(c.t)}</button>`).join("") || '<p class="m-muted">목차를 못 찾았습니다.</p>'}</aside>
-      <div class="c-pages" id="pg"></div></div></div>`;
+      <div class="c-pages" id="pg" style="--fs:${KV.fontScale || 1}"></div></div></div>`;
     const pg = $("#pg");
     let pdf = null;
     try { if (src) { const buf = await CDB.get("blobs", src.id); if (buf) { if (S.pdf && S.pdfId === src.id) pdf = S.pdf; else { if (S.pdf) S.pdf.destroy(); pdf = S.pdf = await CPDF.openDoc(buf); S.pdfId = src.id; } } } }
@@ -420,8 +431,10 @@
     S.obs = [io, io2].filter(Boolean);
     const jump = (no) => { const el = $("#pw-" + no); if (!el) return; $("#dtoc").classList.remove("open"); el.scrollIntoView({ block: "start" }); window.scrollBy(0, -112); };
     const rezoom = () => { drawn.clear(); pg.querySelectorAll(".c-pc").forEach((b) => { b.innerHTML = ""; b.style.height = Math.round(W() * ratio) + "px"; }); if (io) pg.querySelectorAll(".c-pw").forEach((el) => { io.unobserve(el); io.observe(el); }); jump(P.no); };
-    $("#zi").onclick = () => { if (!pdf) return; P.zoom = Math.min(3, P.zoom + 0.25); rezoom(); };
-    $("#zo").onclick = () => { if (!pdf) return; P.zoom = Math.max(0.5, P.zoom - 0.25); rezoom(); };
+    // 확대 · 축소: 쪽 그림이면 그림 크기, 글이면 글자 크기
+    const fz = (k) => { KV.fontScale = Math.max(0.8, Math.min(1.8, Math.round(((KV.fontScale || 1) + 0.1 * k) * 10) / 10)); CDB.save("fontScale"); pg.style.setProperty("--fs", KV.fontScale); };
+    $("#zi").onclick = () => { if (!pdf) return fz(1); P.zoom = Math.min(3, P.zoom + 0.25); rezoom(); };
+    $("#zo").onclick = () => { if (!pdf) return fz(-1); P.zoom = Math.max(0.5, P.zoom - 0.25); rezoom(); };
     const title = d.code ? `${d.code} ${d.name}` : d.name;
     const markBm = () => $("#bmb").classList.toggle("on", CMARK.hasBm(d.id, P.no));
     $("#bmb").onclick = () => { CMARK.toggleBm(d.id, title, P.no, `${P.no}쪽`); markBm(); };
@@ -452,10 +465,12 @@
     view.innerHTML = `<div class="c-doc">
       <div class="c-doctool"><b class="c-apit">${esc(d.code)} ${esc(d.name)}</b>
         ${vers.length > 1 ? `<select class="m-input c-versel" id="vsel">${vers.map((v) => `<option value="${esc(v.id)}"${v.id === d.id ? " selected" : ""}>${esc(v.ver)}년판</option>`).join("")}</select>` : `<span class="m-muted">${esc(d.ver)}년판</span>`}
-        ${r.v && d.ver && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : ""}<span class="sp"></span>
+        ${r.v && d.ver && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : ""}
+        <button class="c-tb c-fz" data-fz="-1" aria-label="글자 작게">가−</button><button class="c-tb c-fz" data-fz="1" aria-label="글자 크게">가+</button>
+        <button class="c-tb c-fz" data-site="${esc(siteFor(d.code, (CD.eds(d.code).filter(codified).filter((e) => verOf(e) === String(d.ver)).pop())))}">사이트 ↗</button><span class="sp"></span>
         <input class="m-input c-dq" id="dq" placeholder="이 원문에서 찾기"><button class="c-tb c-tocbtn" id="tocb">목차</button></div>
-      <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${d.items.map((it, i) => it.t ? `<button class="c-cl" data-i="${i}" style="padding-left:${8 + (it.lv - 1) * 12}px">${it.lv <= 2 ? `<b>${esc(it.t)}</b>` : esc(it.t)}</button>` : "").join("")}</aside>
-      <article class="c-art" id="art">${d.items.map((it, i) => `<section id="it-${i}" class="c-it lv${Math.min(it.lv, 4)}" data-i="${i}">
+      <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${tocOf(d)}</aside>
+      <article class="c-art" id="art" style="--fs:${KV.fontScale || 1}">${d.items.map((it, i) => `<section id="it-${i}" class="c-it lv${Math.min(it.lv, 4)}" data-i="${i}">
           ${it.t ? `<div class="c-ith"><span>${esc(it.t)}</span><button class="c-ib c-bmi${CMARK.hasBm(d.id, i + 1) ? " on" : ""}" data-bm="${i}" title="책갈피">🔖</button><button class="c-ib" data-hist="${i}">과거 이력</button></div>` : ""}
           <div class="c-ibody">${it.h}</div></section>`).join("")}
       <p class="m-muted c-foot">출처: 국가건설기준센터 (kcsc.re.kr) ${esc(d.code)} : ${esc(d.ver)} · ${esc(d.fetched)} 받음 · 글을 길게 눌러 고르면 형광펜 · 메모 · 책갈피</p></article></div></div>`;
@@ -483,6 +498,23 @@
     });
     if (at) setTimeout(() => jump(+at - 1), 50);
   };
+
+  // 목차: 같은 제목은 한 번만, 단계는 번호 점 개수로 (API 의 level 이 들쭉날쭉해도)
+  function tocOf(d) {
+    const seen = new Set();
+    return d.items.map((it, i) => {
+      if (!it.t) return ""; const k = sq(it.t); if (seen.has(k)) return ""; seen.add(k);
+      const m = it.t.match(/^(\d+(?:\.\d+)*)\.?\s/); const lv = m ? m[1].split(".").length : it.lv;
+      return `<button class="c-cl" data-i="${i}" style="padding-left:${8 + (lv - 1) * 12}px">${lv <= 2 ? `<b>${esc(it.t)}</b>` : esc(it.t)}</button>`;
+    }).join("");
+  }
+  // 글자 크기 (원문 · 글 보기): KV.fontScale 0.8 ~ 1.8
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fz]"); if (!b) return;
+    KV.fontScale = Math.max(0.8, Math.min(1.8, Math.round(((KV.fontScale || 1) + 0.1 * +b.dataset.fz) * 10) / 10)); CDB.save("fontScale");
+    view.querySelectorAll(".c-art, .c-pages").forEach((el) => el.style.setProperty("--fs", KV.fontScale));
+    STR.toast(`글자 ${Math.round(KV.fontScale * 100)}%`);
+  });
 
   // ── 조항 과거 이력: 같은 조항을 기기에 있는 다른 판(API 원문 · PDF)에서 찾기 ──
   const sq = CKCSC.sq;

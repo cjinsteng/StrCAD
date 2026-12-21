@@ -39,9 +39,17 @@
     //   받는 쪽: 글은 location.hash, 값은 STR.inbox() → {from, data} 또는 null (한 번 꺼내면 사라짐)
     openModule: A.openModule ? (id, data) => A.openModule(id, data) : undefined,
     inbox: () => (A.inbox ? A.inbox() : null),
+    // 바깥 링크(http/https)를 앱 밖 브라우저로 (v2.95). 개발 모드 = 새 탭
+    openUrl: (url) => (A.openUrl ? A.openUrl(url) : (window.open(url, "_blank", "noopener"), true)),
     survey: () => A.survey(),               // 현장조사에서 열어 둔 조사 파일 {name, sheets} 또는 null
     query: (sql, params) => A.query(sql, params),   // 그 파일에 SELECT (읽기만) → [{…}] 또는 null
   };
   // [← 홈] 버튼 (data-str-close) 자동 연결
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-str-close]"); if (b) { e.preventDefault(); STR.close(); } });
+  // target=_blank 바깥 링크 → STR.openUrl (모듈 iframe 안에서 사이트가 열려 갇히지 않게)
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest('a[target="_blank"][href]'); if (!a || e.defaultPrevented) return;
+    if (!/^https?:/i.test(a.href) || new URL(a.href).origin === location.origin) return;
+    e.preventDefault(); STR.openUrl(a.href);
+  });
 })();

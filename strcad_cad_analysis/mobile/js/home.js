@@ -97,6 +97,11 @@ const HOME = (() => {
       setTimeout(() => open(id, hash), 0);              // 부른 모듈(iframe) 안에서 바로 지우지 않도록 다음 차례에
       return true;
     },
+    // (v2.95) 바깥 링크 → 앱 밖 브라우저 (앱: 큰 창에서 열면 Capacitor 가 기본 브라우저로 넘김 — projects.js 지도와 같은 길)
+    openUrl(url) {
+      const u = String(url || ""); if (!/^https?:\/\//i.test(u)) return false;
+      window.open(u, "_blank", "noopener"); return true;
+    },
     inbox() { const v = cur && inbox[cur]; if (cur) delete inbox[cur]; return v || null; },   // {from, data} 또는 null
     // 모듈이 만든 파일(PDF 등) 내보내기 — 앱: 공유 창(저장 · 카카오톡 · 메일), 브라우저: 내려받기. bytes = Uint8Array
     async saveFile(name, bytes, mime) {

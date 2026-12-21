@@ -35,11 +35,12 @@ window.CKCSC = (function () {
   }
   // 중복 정리: API 는 한 조항을 여러 줄(문단마다 같은 제목)로 주고, 본문 맨 앞에 제목 문단이 또 들어 있음
   //   → 같은 번호 · 제목이 이어지면 한 조항으로 묶고, 본문 안 제목 문단은 빼기. 이미 저장된 원문도 열 때 이 함수를 거침.
+  const NORM = 2;   // 정리 규칙 판 — 규칙을 바꾸면 올리기 (받아 둔 원문도 다시 정리됨)
   const sq = (s) => (s || "").replace(/\s+/g, "");
   function normalize(items) {
     const out = [];
     for (const it of items || []) {
-      const key = sq(it.lb) + "|" + sq(it.t);
+      const key = sq(it.t) || sq(it.lb);   // v2: 번호(label)가 (1) · (2) 처럼 달라도 제목이 같으면 한 조항
       const doc = new DOMParser().parseFromString(`<div>${it.h || ""}</div>`, "text/html").body.firstChild;
       // 제목과 글이 같은 문단(또는 '1.1 적용범위' 만 있는 줄)은 빼기
       [...doc.children].forEach((n) => { const t = sq(n.textContent); if (t && (t === sq(it.t) || t === sq(it.lb + it.t) || t === sq(it.lb + " " + it.t))) n.remove(); });
@@ -47,7 +48,7 @@ window.CKCSC = (function () {
       const h = doc.innerHTML.trim();
       const last = out[out.length - 1];
       if (last && last.key === key) { if (h) last.h += h; continue; }
-      out.push({ key, lv: it.lv, lb: it.lb, t: it.t, h });
+      out.push({ key, lv: it.lv, lb: (it.t.match(/^[\d.]+/) || [it.lb])[0], t: it.t, h });
     }
     return out.map(({ key, ...r }) => r);
   }
@@ -59,11 +60,11 @@ window.CKCSC = (function () {
     const list = (x.list || []).slice().sort((a, b) => a.sort - b.sort);
     const raw = list.map((it) => ({ lv: it.level || 1, lb: it.label || "", t: it.title || "", h: clean(it.contents) }));
     return finish({ id: `api:${id}@${x.version || ""}`, kind: "api", code: id, name: x.name || id, ver: x.version || "", upd: (x.updateDate || "").slice(0, 10),
-      fetched: new Date().toISOString().slice(0, 10), items: normalize(raw), norm: 1 });
+      fetched: new Date().toISOString().slice(0, 10), items: normalize(raw), norm: NORM });
   }
   function finish(d) { d.pages = d.items.map((i) => `${i.t}\n${text(i.h)}`); d.n = d.items.length; d.size = JSON.stringify(d.items).length; return d; }
   // 예전에 저장한 원문(중복 정리 전)도 열 때 정리
-  function upgrade(d) { if (d.kind !== "api" || d.norm) return false; d.items = normalize(d.items); d.norm = 1; if (!d.id.includes("@")) d.newId = `api:${d.code}@${d.ver}`; finish(d); return true; }
+  function upgrade(d) { if (d.kind !== "api" || d.norm === NORM) return false; d.items = normalize(d.items); d.norm = NORM; if (!d.id.includes("@")) d.newId = `api:${d.code}@${d.ver}`; finish(d); return true; }
   async function fetchCode(id) {
     const t = id.split(" ")[0];
     const res = await call(`CodeViewer/${t}/${num(id)}`);
@@ -80,5 +81,7 @@ window.CKCSC = (function () {
     return out;
   }
 
-  return { fetchCode, fetchList, clean, text, num, normalize, upgrade, sq };
+  // 사이트에서 보기: https://www.kcsc.re.kr/standardCode/viewer/KDS%2014%2020%2010:2022-01-10 (날짜 = 그 판 제·개정일)
+  const siteUrl = (code, date) => `https://www.kcsc.re.kr/standardCode/viewer/${encodeURIComponent(code)}${date ? ":" + date : ""}`;
+  return { siteUrl, fetchCode, fetchList, clean, text, num, normalize, upgrade, sq };
 })();
