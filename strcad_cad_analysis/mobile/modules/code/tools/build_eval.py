@@ -26,6 +26,7 @@ def clauses(pages):
 
 def main(did, pdf, name, org, year, note=""):
     txt = subprocess.run(["pdftotext", pdf, "-"], capture_output=True, text=True).stdout
+    txt = txt.translate(str.maketrans({"Ÿ": "·", "\uf09f": "·", "\uf0a7": "·", "\uf06c": "●", "\uf0fc": "✓"}))   # 기호 글꼴(Wingdings) 글자 바로잡기
     pages = [re.sub(r"[ \t]+\n", "\n", re.sub(r"\n{3,}", "\n\n", p)).strip() for p in txt.split("\f")]
     if pages and not pages[-1]: pages.pop()
     doc = {"id": did, "name": name, "org": org, "year": year, "note": note, "n": len(pages), "pages": pages, "clauses": clauses(pages)}
