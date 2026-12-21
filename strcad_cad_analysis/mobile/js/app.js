@@ -720,7 +720,8 @@ function pdfLib() {
   });
   return pdfLibP;
 }
-// pdfo = { page(1부터), data(Uint8Array) } — 문서는 한 번만 열어 pdfo.doc 에 둠
+// pdfo = { page(1부터), data(Uint8Array), rot(넣을 때 돌린 각도, v2.96) } — 문서는 한 번만 열어 pdfo.doc 에 둠
+const pdfRotOf = (pg, pdfo) => (((pg.rotate || 0) + (+pdfo.rot || 0)) % 360 + 360) % 360;
 async function pdfDocOf(pdfo) {
   if (!pdfo.doc) { const lib = await pdfLib(); pdfo.doc = await lib.getDocument({ data: pdfo.data.slice(), cMapUrl: new URL("vendor/pdfjs/cmaps/", location.href).href, cMapPacked: true,
     standardFontDataUrl: new URL("vendor/pdfjs/standard_fonts/", location.href).href }).promise; }
@@ -728,11 +729,11 @@ async function pdfDocOf(pdfo) {
 }
 // 그림 전체가 화면의 a(왼쪽 위)~b(오른쪽 아래)에 놓일 때, 화면 vis=[x0,y0,x1,y1] 부분만 PDF 에서 그림 → canvas (dpr 배)
 async function pdfRegion(pdfo, a, b, vis, dpr) {
-  const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), v1 = pg.getViewport({ scale: 1 });
+  const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), rotation = pdfRotOf(pg, pdfo), v1 = pg.getViewport({ scale: 1, rotation });
   const [vx0, vy0, vx1, vy1] = vis, k = (b[0] - a[0]) / v1.width * dpr;
   const W = Math.round((vx1 - vx0) * dpr), H = Math.round((vy1 - vy0) * dpr);
   if (W < 2 || H < 2 || W * H > 16e6) return null;
-  const vp = pg.getViewport({ scale: k, offsetX: -(vx0 - a[0]) * dpr, offsetY: -(vy0 - a[1]) * dpr });
+  const vp = pg.getViewport({ scale: k, rotation, offsetX: -(vx0 - a[0]) * dpr, offsetY: -(vy0 - a[1]) * dpr });
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
   await pg.render({ canvasContext: g, viewport: vp }).promise;
@@ -741,12 +742,13 @@ async function pdfRegion(pdfo, a, b, vis, dpr) {
 // PDF 글자 → 그림 범위 rect(도면 좌표 [x0,y0,x1,y1], 위가 y1) 기준 [[글자, x, y, 높이, 각도]] — 한 덩어리 'G1   G2' 는 칸마다 나눔
 async function pdfTexts(pdfo, rect) {
   if (pdfo.texts) return pdfo.texts;
-  const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), vp = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
+  const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), vp = pg.getViewport({ scale: 1, rotation: pdfRotOf(pg, pdfo) }), tc = await pg.getTextContent();
   const [x0, y0, x1, y1] = rect, kx = (x1 - x0) / vp.width, ky = (y1 - y0) / vp.height, out = [];
   for (const it of tc.items) {
     const str = it.str || ""; if (!str.trim()) continue;
     const [a1, b1, c1, d1, e1, f1] = it.transform, h = Math.hypot(c1, d1) || Math.hypot(a1, b1);
-    const ang = Math.round(Math.atan2(b1, a1) * 180 / Math.PI);
+    let ang = Math.round(Math.atan2(b1, a1) * 180 / Math.PI - (+pdfo.rot || 0));      // (v2.96) 돌려 넣은 도면은 글자 각도도 같이
+    ang = ((ang + 180) % 360 + 360) % 360 - 180;
     const [px, py] = vp.convertToViewportPoint(e1, f1), w = it.width || str.length * h * 0.6;
     const ca = Math.cos(ang * Math.PI / 180), sa = Math.sin(ang * Math.PI / 180);
     const parts = str.split(/(\s{2,})/); let idx = 0;
@@ -778,7 +780,8 @@ function sheetPdf(sheetId) {
     const pr = q("SELECT * FROM sheet_pdf WHERE sheet_id=?", [sheetId])[0]; if (!pr) return null;
     let data = pr.data;
     if (!data && pr.fid) { const r = q("SELECT data FROM pdf_src WHERE fid=?", [pr.fid])[0]; data = r && r.data; }
-    return data ? { page: (+pr.page || 0) + 1, data } : null;
+    let rot = 0; try { rot = +(JSON.parse(q("SELECT origin FROM sheets WHERE id=?", [sheetId])[0].origin || "{}").pdfRot) || 0; } catch (e) { rot = 0; }   // (v2.96) 넣을 때 돌린 각도
+    return data ? { page: (+pr.page || 0) + 1, data, rot } : null;
   } catch (e) { return null; }
 }
 // 다른 도면의 바탕 그림 · PDF (일람표 확인 창에서 그 일람표 도면을 띄울 때) → { img(Image), rect(도면 좌표), pdf } 또는 null

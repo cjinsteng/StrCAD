@@ -354,16 +354,28 @@ const PJ = (() => {
       el("div", { class: "pj-litem-t" }, el("b", {}, p.name), ddBadge(p)),
       el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, `건물 ${p.buildings.length}${a ? " · " + rel(a.at) : ""}`)));
   }
+  let rT = null, lastW = window.innerWidth;
   function render() {
     const h = host(); if (!h) return;
     if (!loaded) { load().then(render); return; }
     h.classList.toggle("pj-wide", wide());
     const p = P(V.pid);
     const wz = h.querySelector(".pj-wiz");                 // 입력 중인 새 프로젝트 창은 그대로 둠
+    // (v2.96) 검색칸에 글을 쓰는 중이면 다시 그린 뒤에도 그 칸에 커서를 돌려 둠 (자판이 닫히지 않게)
+    const ae = document.activeElement, typing = ae && ae.classList && ae.classList.contains("pj-search") && h.contains(ae);
+    const sel = typing ? [ae.selectionStart, ae.selectionEnd] : null;
     h.replaceChildren(...(wide() ? tabletView() : p ? phoneDetail(p) : phoneList()).flat().filter(Boolean));
     if (wz) h.append(wz);
+    if (typing) { const ni = h.querySelector(".pj-search"); if (ni) { ni.focus({ preventScroll: true }); try { ni.setSelectionRange(sel[0], sel[1]); } catch (e) { /* ignore */ } } }
+    lastW = window.innerWidth;
   }
-  let rT = null; window.addEventListener("resize", () => { clearTimeout(rT); rT = setTimeout(() => { if (window.HOME && HOME.isShown() && !document.querySelector(".pj-wiz")) render(); }, 200); });
+  // (v2.96) 과업명 검색칸을 누르면 자판이 올라오며 화면 높이만 바뀜(resize) → 예전엔 이때 화면 전체를 다시 그려
+  //   검색칸이 새로 만들어지면서 커서를 잃고 자판이 바로 닫혔음 → 가로 폭이 바뀔 때(회전 · 창 크기)만 다시 그림
+  window.addEventListener("resize", () => { clearTimeout(rT); rT = setTimeout(() => {
+    if (window.innerWidth === lastW) return;               // 높이만 바뀜 = 자판 열림/닫힘
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && host() && host().contains(ae) && !ae.classList.contains("pj-search")) return;   // 다른 칸 입력 중
+    if (window.HOME && HOME.isShown() && !document.querySelector(".pj-wiz")) render(); }, 200); });
 
   // ------------------------------------------------------------------ 프로젝트 메뉴 (수정 · 완료 · 지우기)
   function projMenu(p) {

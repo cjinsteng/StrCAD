@@ -1,4 +1,4 @@
-// StrCAD — 앱 안 연속 촬영 카메라 (v2.94)
+// StrCAD — 앱 안 연속 촬영 카메라 (v2.94 · v2.96 정사각 1:1 · 플래시 · 확대/축소 · 찍은 사진 크게 보기)
 //  · 기본 카메라 앱은 한 장 찍을 때마다 앱으로 돌아와 사진을 처리해야 해서 빠르게 연속으로 찍기 어려움
 //    → 앱 안에서 카메라 화면을 띄워 셔터만 계속 누르고, [완료] 때 한꺼번에 저장 (찍는 동안 처리 없음)
 //  · 동작: 앱의 모든 '촬영' 단추(input type=file capture)를 누르면 이 화면이 대신 열림 (HTMLInputElement.click 을 감쌈)
@@ -29,8 +29,11 @@ const CAM = (() => {
       const multi = opts.multi !== false;
       const shots = [];                                   // { p: Promise<Blob>, url }
       const track = stream.getVideoTracks()[0];
-      const caps = (track && track.getCapabilities && track.getCapabilities()) || {};
-      let torch = false, zoom = caps.zoom ? Math.max(caps.zoom.min || 1, 1) : 1, done = false;
+      let caps = (track && track.getCapabilities && track.getCapabilities()) || {};
+      let torch = false, done = false;
+      // (v2.96) 확대 · 축소: 카메라가 광학/기기 확대(zoom)를 지원하면 그것으로, 아니면 화면 확대(가운데를 잘라 씀 · 최대 8×)
+      let zoom = 1;
+      const zr = () => caps.zoom && caps.zoom.max > (caps.zoom.min || 1) ? { min: Math.max(caps.zoom.min || 1, 1), max: caps.zoom.max, hw: true } : { min: 1, max: 8, hw: false };
       const v = el("video", { class: "cam-video", autoplay: "", playsinline: "", muted: "" }); v.muted = true; v.srcObject = stream;
       const flash = el("div", { class: "cam-flash" });
       const strip = el("div", { class: "cam-strip" });
@@ -38,52 +41,112 @@ const CAM = (() => {
       const okBtn = el("button", { class: "cam-ok" }, "완료");
       const shutter = el("button", { class: "cam-shutter", "aria-label": "찍기" }, el("i"));
       const ov = el("div", { class: "cam-ov" });
+      // (v2.96) 1:1 정사각 화면 — 보이는 정사각 그대로 저장 (가운데 기준)
+      const sq = el("div", { class: "cam-sq" }, v, flash, el("i", { class: "cam-grid" }));
+      const zLab = el("b", { class: "cam-zlab" }, "1.0×");
+      const zIn = el("input", { type: "range", class: "cam-zr", min: "1", max: "8", step: "0.1", value: "1", "aria-label": "확대" });
       const paint = () => { cnt.textContent = multi ? (shots.length ? `${shots.length}장` : "연속 촬영") : "사진 찍기"; okBtn.textContent = shots.length ? `완료 (${shots.length}장)` : "완료"; okBtn.disabled = !shots.length; };
       const stop = () => { try { stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ } };
+      let zT = null;
+      function setZoom(z) {
+        const r = zr(); zoom = Math.min(r.max, Math.max(r.min, Math.round(z * 10) / 10));
+        zLab.textContent = `${zoom.toFixed(1)}×`; zIn.min = String(r.min); zIn.max = String(r.max); zIn.value = String(zoom);
+        zBtns.querySelectorAll("button[data-z]").forEach((b) => b.classList.toggle("on", Math.abs(+b.dataset.z - zoom) < 0.05));
+        if (r.hw) { v.style.transform = ""; clearTimeout(zT); zT = setTimeout(() => { track.applyConstraints({ advanced: [{ zoom }] }).catch(() => {}); }, 30); }
+        else v.style.transform = zoom > 1 ? `scale(${zoom})` : "";
+      }
       async function finish(keep) {
         if (done) return; done = true;
         const blobs = keep ? await Promise.all(shots.map((s) => s.p)) : [];
-        stop(); ov.remove(); shots.forEach((s) => URL.revokeObjectURL(s.url));
+        stop(); ov.remove(); viewer && viewer.remove(); shots.forEach((s) => URL.revokeObjectURL(s.url));
         const st = stamp();
         resolve(blobs.filter(Boolean).map((b, i) => new File([b], `IMG_${st}_${String(i + 1).padStart(2, "0")}.jpg`, { type: "image/jpeg", lastModified: Date.now() })));
       }
       function cancel() {
+        if (viewer) { viewer.remove(); viewer = null; return; }
         if (shots.length && !confirm(`찍은 사진 ${shots.length}장을 버릴까요?`)) return;
         finish(false);
       }
       function snap() {
         if (done || !v.videoWidth) return;
-        const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
-        c.getContext("2d").drawImage(v, 0, 0);
+        // 정사각 잘라내기: 영상의 짧은 변 기준 가운데 (화면 확대 중이면 그만큼 더 작게 잘라 확대한 모습 그대로)
+        const W = v.videoWidth, H = v.videoHeight, dz = zr().hw ? 1 : zoom;
+        const side = Math.round(Math.min(W, H) / dz), sx = Math.round((W - side) / 2), sy = Math.round((H - side) / 2);
+        const c = document.createElement("canvas"); c.width = side; c.height = side;
+        c.getContext("2d").drawImage(v, sx, sy, side, side, 0, 0, side, side);
         flash.classList.remove("on"); void flash.offsetWidth; flash.classList.add("on");
         try { navigator.vibrate && navigator.vibrate(20); } catch (e) { /* ignore */ }
         const p = new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.92));
-        const shot = { p, url: "" };
-        // 작은 그림은 따로 (화면 표시용, 빠름)
-        const t = document.createElement("canvas"), k = 160 / Math.max(c.width, c.height); t.width = Math.round(c.width * k); t.height = Math.round(c.height * k);
+        const shot = { p, url: "", big: "" };
+        // 작은 그림은 따로 (화면 표시용, 빠름) · 크게 보기용 중간 크기
+        const t = document.createElement("canvas"), k = 160 / side; t.width = t.height = Math.round(side * k);
         t.getContext("2d").drawImage(c, 0, 0, t.width, t.height); shot.url = t.toDataURL("image/jpeg", 0.7);
+        p.then((b) => { if (b) shot.big = URL.createObjectURL(b); });
         shots.push(shot);
-        const th = el("div", { class: "cam-th" }, el("img", { src: shot.url }),
-          el("button", { class: "cam-x", "aria-label": "빼기", onclick: (e) => { e.stopPropagation(); const i = shots.indexOf(shot); if (i >= 0) shots.splice(i, 1); th.remove(); paint(); } }, "✕"));
+        const th = el("div", { class: "cam-th", onclick: () => showShot(shots.indexOf(shot)) }, el("img", { src: shot.url }),
+          el("button", { class: "cam-x", "aria-label": "빼기", onclick: (e) => { e.stopPropagation(); removeShot(shot); } }, "✕"));
+        shot.th = th;
         strip.append(th); strip.scrollLeft = strip.scrollWidth; paint();
         if (!multi) setTimeout(() => finish(true), 120);
+      }
+      function removeShot(shot) { const i = shots.indexOf(shot); if (i >= 0) shots.splice(i, 1); if (shot.th) shot.th.remove(); if (shot.big) URL.revokeObjectURL(shot.big); paint(); }
+      // (v2.96) 찍은 사진 크게 보기 — 작은 그림을 누르면 열림, ‹ › 로 넘기기 · 빼기
+      let viewer = null;
+      function showShot(i) {
+        if (i < 0 || i >= shots.length) return;
+        if (viewer) viewer.remove();
+        const s0 = shots[i], img = el("img", { class: "cam-vimg", src: s0.big || s0.url });
+        if (!s0.big) s0.p.then(() => { if (s0.big && img.isConnected) img.src = s0.big; });
+        viewer = el("div", { class: "cam-view" },
+          el("div", { class: "cam-vtop" }, el("button", { class: "cam-tool txt", onclick: () => { viewer.remove(); viewer = null; } }, "‹ 카메라로"),
+            el("b", {}, `${i + 1} / ${shots.length}`), el("span", { class: "sp" }),
+            el("button", { class: "cam-tool txt", onclick: () => { removeShot(s0); if (!shots.length) { viewer.remove(); viewer = null; } else showShot(Math.min(i, shots.length - 1)); } }, "🗑 빼기")),
+          el("div", { class: "cam-vbox" }, img,
+            i > 0 ? el("button", { class: "cam-nav l", "aria-label": "앞 사진", onclick: () => showShot(i - 1) }, "‹") : "",
+            i < shots.length - 1 ? el("button", { class: "cam-nav r", "aria-label": "다음 사진", onclick: () => showShot(i + 1) }, "›") : ""));
+        let x0 = null;
+        viewer.addEventListener("pointerdown", (e) => { x0 = e.clientX; });
+        viewer.addEventListener("pointerup", (e) => { if (x0 == null) return; const dx = e.clientX - x0; x0 = null; if (Math.abs(dx) > 60) showShot(i + (dx < 0 ? 1 : -1)); });
+        ov.append(viewer);
       }
       shutter.onclick = snap;
       okBtn.onclick = () => finish(true);
       const tools = el("div", { class: "cam-tools" });
-      if (caps.torch) tools.append(el("button", { class: "cam-tool", onclick: async (e) => { torch = !torch; try { await track.applyConstraints({ advanced: [{ torch }] }); } catch (x) { torch = false; } e.currentTarget.classList.toggle("on", torch); } }, "🔦"));
-      if (caps.zoom && caps.zoom.max > 1.5) {
-        const zs = [1, 2, Math.min(4, caps.zoom.max)].filter((z, i, a) => z >= (caps.zoom.min || 1) && z <= caps.zoom.max && a.indexOf(z) === i);
-        for (const z of zs) tools.append(el("button", { class: "cam-tool z" + (z === zoom ? " on" : ""), onclick: async (e) => { zoom = z; try { await track.applyConstraints({ advanced: [{ zoom: z }] }); } catch (x) { /* ignore */ }
-          tools.querySelectorAll(".z").forEach((b) => b.classList.toggle("on", b === e.currentTarget)); } }, `${z}×`));
-      }
-      tools.append(el("button", { class: "cam-tool txt", onclick: () => { finish(false); if (opts.onSys) opts.onSys(); } }, "기본 카메라"));
-      ov.append(v, flash,
+      // (v2.96) 플래시(손전등) — 늘 보이게. 기기가 앱 안 카메라에서 플래시를 지원하지 않으면 안내
+      const torchBtn = el("button", { class: "cam-tool", "aria-label": "플래시", title: "플래시", onclick: async () => {
+        caps = (track.getCapabilities && track.getCapabilities()) || caps;
+        if (!caps.torch) { toast("이 기기는 앱 안 카메라에서 플래시를 켤 수 없습니다 — [기본 카메라] 를 쓰세요", 3000); return; }
+        torch = !torch; try { await track.applyConstraints({ advanced: [{ torch }] }); } catch (x) { torch = false; toast("플래시를 켜지 못했습니다", 2000); }
+        torchBtn.classList.toggle("on", torch); torchBtn.textContent = torch ? "⚡ 켬" : "⚡ 끔"; } }, "⚡ 끔");
+      tools.append(torchBtn,
+        el("button", { class: "cam-tool txt", onclick: () => { finish(false); if (opts.onSys) opts.onSys(); } }, "기본 카메라"));
+      // 확대 · 축소 단추 줄: [−] 1× 2× 4× [+] · 밀대
+      const zBtns = el("div", { class: "cam-zbtns" });
+      const paintZBtns = () => {
+        const r = zr(), pre = [1, 2, 4].filter((z) => z >= r.min && z <= r.max);
+        zBtns.replaceChildren(el("button", { class: "cam-tool", "aria-label": "축소", onclick: () => setZoom(zoom / 1.25) }, "−"),
+          ...pre.map((z) => el("button", { class: "cam-tool z", "data-z": String(z), onclick: () => setZoom(z) }, `${z}×`)),
+          el("button", { class: "cam-tool", "aria-label": "확대", onclick: () => setZoom(zoom * 1.25) }, "+"));
+      };
+      paintZBtns();
+      zIn.addEventListener("input", () => setZoom(+zIn.value));
+      // 두 손가락 벌리기/모으기 = 확대/축소
+      const pts = new Map(); let pinch = null;
+      sq.addEventListener("pointerdown", (e) => { pts.set(e.pointerId, [e.clientX, e.clientY]); try { sq.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
+        if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, z: zoom }; } });
+      sq.addEventListener("pointermove", (e) => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]);
+        if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; setZoom(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d); } });
+      const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+      sq.addEventListener("pointerup", up); sq.addEventListener("pointercancel", up);
+      ov.append(el("div", { class: "cam-stage" }, sq),
         el("div", { class: "cam-top" }, el("button", { class: "cam-tool txt", onclick: cancel }, "✕ 취소"), el("div", { class: "cam-title" }, el("b", {}, opts.title || "📷 촬영"), cnt), el("span", { class: "sp" }), tools),
-        el("div", { class: "cam-bot" }, strip, el("div", { class: "cam-row" }, el("span", { class: "cam-hint" }, multi ? "셔터를 계속 누르세요 — 저장은 [완료] 때 한 번에" : ""), shutter, okBtn)));
+        el("div", { class: "cam-bot" }, el("div", { class: "cam-zoom" }, zBtns, zIn, zLab), strip,
+          el("div", { class: "cam-row" }, el("span", { class: "cam-hint" }, multi ? "셔터를 계속 누르세요 — 작은 사진을 누르면 크게 보기" : ""), shutter, okBtn)));
       ov._back = cancel;
-      document.body.append(ov); paint();
+      document.body.append(ov); paint(); setZoom(zr().min);
       v.play().catch(() => {});
+      // 카메라가 켜진 뒤에야 확대 · 플래시 지원 여부가 나오는 기기가 있어 한 번 더 확인
+      v.addEventListener("loadedmetadata", () => { const c2 = (track.getCapabilities && track.getCapabilities()) || {}; if (!!c2.zoom !== !!caps.zoom) { caps = c2; paintZBtns(); setZoom(zr().min); } else caps = c2; }, { once: true });
     });
   }
 

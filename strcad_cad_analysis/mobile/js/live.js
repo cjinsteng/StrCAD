@@ -239,6 +239,7 @@ const LV = (() => {
           const rep = await FX.mergeBytes(it.bytes, "live.strsx");
           if (rep.fromId && rep.until) { const k = "live_rx:" + rep.fromId; if (String(rep.until) > String(FX.getK(k) || "")) FX.setK(k, rep.until); }
           if (rep.renum.length) say(`번호 겹침 → ${rep.renum.map((x) => x.t).join(", ")}`, 4000);
+          else if (rep.sheetsNew) say(`${p.who || rep.from}: 새 도면 ${rep.sheetsNew}장 받음${rep.recNew || rep.ph ? " · " + FX.repTxt(rep) : ""} — 도면LIST 에서 보세요`, 3500);   // (v2.96)
           else if (rep.recNew || rep.ph || rep.recDel) say(`${p.who || rep.from}: ${FX.repTxt(rep)}`, 1800);
         } catch (x) {
           console.warn("합치기 실패", x);

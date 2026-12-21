@@ -688,6 +688,9 @@ const SH = (() => {
       sel,
       el("div", { class: "sh-list" }, list.length ? list.map(rowEl) : el("p", { class: "sh-empty" }, filt === "none" ? "사진 없는 검측점이 없습니다 ✓" : filt === "req" ? "추가촬영 요청이 없습니다" : "기록이 없습니다")),
       el("div", { class: "sh-bot" }, main ? el("button", { class: "b gray", onclick: () => gotoSheet() }, "📍 도면 보기") : "",
+        // (v2.96) 현장 촬영용 화면(휴대폰 · 팀원 기본)에도 도면 추가 — 전에는 이 화면에 도면 추가 단추가 없어 팀원이 도면을 넣을 수 없었음
+        //   넣은 도면은 실시간 협업(⚡) · 파일 보내기 · 협업 서버로 다른 팀원에게도 같이 들어감 (fieldshare collect 의 shChanged)
+        main && window.NS ? el("button", { class: "b gray", onclick: addSheet }, "＋ 도면 추가") : "",
         el("button", { class: "b ok", onclick: () => FX.hub() }, window.LV && LV.active() ? "📤 파일로 보내기 · 받기" : "📤 보내기 · 📥 받기")));
   }
   function rowEl(it) {
@@ -751,6 +754,10 @@ const SH = (() => {
     showRec(it.r.uid, true); draw();
     if (back) back.remove();
     back = el("button", { class: "sh-back", onclick: () => open() }, "‹ 촬영 목록"); document.body.append(back);
+  }
+  function addSheet() {                            // (v2.96) ＋ 도면 추가 (현장 촬영용 화면에서)
+    if (window.ACC && ACC.canWork && !ACC.canWork()) { if (ACC.lockedPrompt) ACC.lockedPrompt(); return; }
+    NS.dialog(false);
   }
   function gotoSheet() {                           // 📍 도면 보기 (현장 촬영용: 보기만)
     const i = sheetF ? (S.sheets || []).findIndex((s) => String(s.id) === sheetF) : -1;

@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       img = new Uint8Array(await blob.arrayBuffer());
     }
     db.run("INSERT INTO sheets (id, analysis_id, seq, name, origin, extents, members, background, grid) VALUES (?,?,?,?,?,?,?,?,?)",
-      [id, null, seq, opts.name, JSON.stringify(Object.assign({ ox: 0, oy: 0 }, opts.cat ? { cat: opts.cat } : {}, opts.pdfAx ? { pdfAxes: opts.pdfAx } : {})), JSON.stringify({ w, h }), "[]", JSON.stringify(bg), "[]"]);
+      [id, null, seq, opts.name, JSON.stringify(Object.assign({ ox: 0, oy: 0 }, opts.cat ? { cat: opts.cat } : {}, opts.pdfAx ? { pdfAxes: opts.pdfAx } : {}, opts.pdf && opts.pdfRot ? { pdfRot: opts.pdfRot } : {})), JSON.stringify({ w, h }), "[]", JSON.stringify(bg), "[]"]);
     db.run("INSERT INTO sheet_ext (sheet_id, suid, kind, image, mime, iw, ih, rect) VALUES (?,?,?,?,?,?,?,?)",
       [id, suid, opts.kind, img, img ? "image/jpeg" : null, iw, ih, JSON.stringify([0, 0, w, h])]);
     if (opts.pdfBytes && opts.pdfFid) {               // (v2.74) PDF 원본도 같이 — 확대하면 PDF 에서 선명하게 (파일 하나는 한 번만)
@@ -91,6 +91,14 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     return solve8(A, b);
   }
   function loadImg(blob) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(blob); }); }
+  // (v2.96) 사진 도면 돌리기 (시계 방향 90 · 180 · 270) → JPEG blob. 긴 변 2400px 로 줄인 뒤 돌림 (도면 넣을 때와 같은 크기)
+  async function rotateImage(file, deg) {
+    const im = await loadImg(await shrinkImage(file, 2400, 0.92)), w = im.naturalWidth, h = im.naturalHeight, side = deg % 180 !== 0;
+    const c = document.createElement("canvas"); c.width = side ? h : w; c.height = side ? w : h;
+    const g = c.getContext("2d"); g.translate(c.width / 2, c.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(im, -w / 2, -h / 2);
+    URL.revokeObjectURL(im.src);
+    return new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.9));
+  }
   async function cornerEditor(file) {
     const small = await shrinkImage(file, 2400, 0.92);
     const im = await loadImg(small), iw = im.naturalWidth, ih = im.naturalHeight;
@@ -174,10 +182,12 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       if (Math.abs(a - x) < 8 && Math.abs(b - y) < 8) return n;
     return `${Math.round(w)}×${Math.round(h)}mm`;
   }
-  async function pdfPageInfo(doc, n) { const pg = await doc.getPage(n); const v = pg.getViewport({ scale: 1 }); return { pg, wmm: v.width * PT_MM, hmm: v.height * PT_MM, v }; }
-  async function pdfRender(doc, n, longPx = 4000) {      // → JPEG blob (휴대폰 메모리 고려해 긴 변 4000px)
-    const { pg, v } = await pdfPageInfo(doc, n);
-    const k = longPx / Math.max(v.width, v.height), vp = pg.getViewport({ scale: k });
+  // (v2.96) rot = 도면 돌리기 (0 · 90 · 180 · 270, 시계 방향) — 세로로 놓인 도면 · 뒤집힌 도면을 바로 세움. PDF 자체 회전값에 더함
+  const rotOf = (pg, rot) => (((pg.rotate || 0) + (+rot || 0)) % 360 + 360) % 360;
+  async function pdfPageInfo(doc, n, rot) { const pg = await doc.getPage(n); const v = pg.getViewport({ scale: 1, rotation: rotOf(pg, rot) }); return { pg, wmm: v.width * PT_MM, hmm: v.height * PT_MM, v }; }
+  async function pdfRender(doc, n, longPx = 4000, rot = 0) {      // → JPEG blob (휴대폰 메모리 고려해 긴 변 4000px)
+    const { pg, v } = await pdfPageInfo(doc, n, rot);
+    const k = longPx / Math.max(v.width, v.height), vp = pg.getViewport({ scale: k, rotation: rotOf(pg, rot) });
     const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
     const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
     await pg.render({ canvasContext: g, viewport: vp }).promise;
@@ -186,9 +196,9 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
 
   // ---------------------------------------------------------------- (v2.94) PDF 쪽 고르기: 왼쪽 작은 그림(여러 개 선택) · 오른쪽 크게 미리보기
   //   pagePicker(pdfs, picked) → [{ i: PDF 번호, n: 쪽 }] (고른 순서 = 파일 · 쪽 순) 또는 null(취소)
-  async function pdfCanvas(doc, n, longPx) {
+  async function pdfCanvas(doc, n, longPx, rot = 0) {
     const pg = await doc.getPage(n), v1 = pg.getViewport({ scale: 1 });
-    const vp = pg.getViewport({ scale: longPx / Math.max(v1.width, v1.height) });
+    const vp = pg.getViewport({ scale: longPx / Math.max(v1.width, v1.height), rotation: rotOf(pg, rot) });
     const c = document.createElement("canvas"); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
     const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
     await pg.render({ canvasContext: g, viewport: vp }).promise;
@@ -198,6 +208,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     return new Promise((resolve) => {
       const all = []; pdfs.forEach((p, i) => { for (let n = 1; n <= p.n; n++) all.push({ i, n, key: `${i}:${n}` }); });
       const sel = new Set((picked && picked.length ? picked : all).map((x) => `${x.i}:${x.n}`));
+      const rots = new Map((picked || []).filter((x) => x.rot).map((x) => [`${x.i}:${x.n}`, x.rot]));   // (v2.96) 쪽마다 돌리기
+      const rotK = (x) => rots.get(x.key) || 0;
       let focus = all[0], prevTok = 0, closed = false;
       const ov = el("div", { class: "pp-ov" });
       const cnt = el("b", {}), okBtn = el("button", { class: "b ok" }, "");
@@ -221,22 +233,34 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         big.replaceChildren(el("span", { class: "pp-load" }, "미리보기 그리는 중…"));
         try {
           const longPx = Math.min(1800, Math.round(Math.max(big.clientWidth, big.clientHeight, 600) * (window.devicePixelRatio || 1)));
-          const c = await pdfCanvas(pdfs[x.i].doc, x.n, longPx);
+          const c = await pdfCanvas(pdfs[x.i].doc, x.n, longPx, rotK(x));
           if (tok !== prevTok || closed) return;
-          const inf = await pdfPageInfo(pdfs[x.i].doc, x.n);
-          bigLab.textContent = `${nameOf(x)} · 용지 ${paperName(inf.wmm, inf.hmm)}`;
+          const inf = await pdfPageInfo(pdfs[x.i].doc, x.n, rotK(x));
+          bigLab.textContent = `${nameOf(x)} · 용지 ${paperName(inf.wmm, inf.hmm)}${rotK(x) ? ` · ${rotK(x)}° 돌림` : ""}`;
           big.replaceChildren(c);
         } catch (e) { if (tok === prevTok) big.replaceChildren(el("span", { class: "pp-load" }, "미리보기 실패")); }
       }
       bigTog.onclick = () => { sel.has(focus.key) ? sel.delete(focus.key) : sel.add(focus.key); paintCards(); };
+      // (v2.96) 보고 있는 쪽 돌리기 (90° 씩) — 작은 그림도 다시 그림
+      const turn = async (d, all1) => {
+        const xs = all1 ? all.filter((x) => sel.has(x.key)) : [focus];
+        for (const x of xs) { const r = ((rotK(x) + d) % 360 + 360) % 360; r ? rots.set(x.key, r) : rots.delete(x.key); }
+        setFocus(focus);
+        for (const x of xs) { try { const c = await pdfCanvas(pdfs[x.i].doc, x.n, 260, rotK(x)); if (!closed) cards.get(x.key).firstChild.replaceChildren(c); } catch (e) { /* ignore */ } }
+      };
+      const rotBar = el("div", { class: "pp-rot" },
+        el("button", { class: "b gray", title: "왼쪽으로 90° (반시계)", onclick: () => turn(-90) }, "⟲ 90°"),
+        el("button", { class: "b gray", title: "오른쪽으로 90° (시계)", onclick: () => turn(90) }, "⟳ 90°"),
+        el("button", { class: "b gray", title: "거꾸로 (180°)", onclick: () => turn(180) }, "↕ 180°"),
+        el("button", { class: "b gray", title: "고른 쪽 모두 오른쪽으로 90°", onclick: () => turn(90, true) }, "고른 쪽 모두 ⟳"));
       const done = (v) => { closed = true; ov.remove(); resolve(v); };
-      okBtn.onclick = () => done(all.filter((x) => sel.has(x.key)).map(({ i, n }) => ({ i, n })));
+      okBtn.onclick = () => done(all.filter((x) => sel.has(x.key)).map((x) => ({ i: x.i, n: x.n, rot: rotK(x) })));
       ov.append(el("div", { class: "pp-box" },
         el("div", { class: "pp-head" }, el("b", {}, "📄 PDF 쪽 고르기"), el("small", {}, " 도면으로 넣을 쪽을 여러 개 고르세요"), el("span", { class: "sp" }), cnt),
         el("div", { class: "pp-tools" }, el("button", { class: "b gray", onclick: () => { all.forEach((x) => sel.add(x.key)); paintCards(); } }, "모두 고르기"),
           el("button", { class: "b gray", onclick: () => { sel.clear(); paintCards(); } }, "모두 빼기"),
           el("small", {}, "작은 그림을 누르면 고르기/빼기 · 오른쪽에 크게")),
-        el("div", { class: "pp-main" }, grid, el("div", { class: "pp-right" }, bigLab, big, bigTog)),
+        el("div", { class: "pp-main" }, grid, el("div", { class: "pp-right" }, bigLab, big, rotBar, bigTog)),
         el("div", { class: "pp-foot" }, el("button", { class: "b gray", onclick: () => done(null) }, "취소"), el("span", { class: "sp" }), okBtn)));
       document.body.append(ov);
       paintCards(); setFocus(focus);
@@ -249,7 +273,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         while (todo.length && !closed) {
           let k = todo.findIndex((x) => cards.get(x.key)._want); if (k < 0) { await new Promise((r) => setTimeout(r, 150)); if (!todo.some((x) => cards.get(x.key)._want) && todo.length) k = 0; else continue; }
           const x = todo.splice(k, 1)[0];
-          try { const c = await pdfCanvas(pdfs[x.i].doc, x.n, 260); if (closed) break; cards.get(x.key).firstChild.replaceChildren(c); } catch (e) { cards.get(x.key).firstChild.textContent = "?"; }
+          try { const c = await pdfCanvas(pdfs[x.i].doc, x.n, 260, rotK(x)); if (closed) break; cards.get(x.key).firstChild.replaceChildren(c); } catch (e) { cards.get(x.key).firstChild.textContent = "?"; }
         }
         io.disconnect();
       })();
@@ -258,8 +282,8 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   // ---------------------------------------------------------------- PDF 축 인식 (글자 위치로)
   // 축 이름 글자(1, 2, 3 … / A, B, C … / X1, Y1 …)가 한 줄(가로) 또는 한 열(세로)로 3개 이상 늘어선 것을 찾아
   // 가로로 늘어선 것 = 세로 축의 x 위치, 세로로 늘어선 것 = 가로 축의 y 위치.  → {v: [[이름, x비율]], h: [[이름, y비율(아래 0)]]}
-  async function pdfAxes(doc, n) {
-    const pg = await doc.getPage(n), v = pg.getViewport({ scale: 1 }), tc = await pg.getTextContent();
+  async function pdfAxes(doc, n, rot = 0) {
+    const pg = await doc.getPage(n), v = pg.getViewport({ scale: 1, rotation: rotOf(pg, rot) }), tc = await pg.getTextContent();
     const it = [];
     for (const t of tc.items) {
       const str = String(t.str || "").trim(); if (!AX_RE.test(str)) continue;
@@ -371,6 +395,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     let picked = [];                   // (v2.94) 고른 쪽 [{ i, n }] — 2쪽 이상이면 쪽마다 도면
     const pageTotal = () => pdfs.reduce((a, p) => a + p.n, 0);
     const multiMode = () => picked.length > 1;
+    let rot = 0, rawFile = null;       // (v2.96) 도면 돌리기 (시계 방향 0 · 90 · 180 · 270) · 사진은 돌리기 전 원본
     const pgIn = inp("쪽", "1", "number"), scIn = el("select", { class: "ns-in" }, ["50", "100", "150", "200", "300", "500"].map((v) => el("option", { value: v }, "1/" + v)));
     scIn.value = "100";
     const pdfInfo = el("p", { class: "small" }, "");
@@ -379,29 +404,29 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     const pdfBox = el("div", { class: "ns-box hidden" }, allRow, el("div", { class: "ns-row" }, pgRow, lab("축척"), scIn), pdfInfo);
     const pdfWidth = () => { if (!pdf) return; pw.value = (pdf.wmm * (+scIn.value || 100) / 1000).toFixed(2);
       if (multiMode()) { pdfInfo.textContent = `고른 ${picked.length}쪽 → 도면 ${picked.length}장 (분류 '미정'). 가로 길이는 쪽마다 용지 × 축척 1/${scIn.value}. 이름은 '파일명-쪽' — 나중에 도면LIST에서 이름·분류를 바꾸세요.`; return; }
-      pdfInfo.textContent = `${pdf.n}쪽 중 ${pgIn.value}쪽 · 용지 ${paperName(pdf.wmm, pdf.hmm)} (PDF에서 자동) → 가로 ${pw.value} m`; };
+      pdfInfo.textContent = `${pdf.n}쪽 중 ${pgIn.value}쪽 · 용지 ${paperName(pdf.wmm, pdf.hmm)} (PDF에서 자동)${rot ? ` · ${rot}° 돌림` : ""} → 가로 ${pw.value} m`; };
     const syncMulti = () => {
       const m = multiMode();
       allRow.classList.toggle("hidden", pageTotal() <= 1);
       allRow.textContent = `📄 쪽 고르기 — ${picked.length} / ${pageTotal()}쪽 선택`;
-      pgRow.classList.toggle("hidden", m); name.disabled = m;
+      pgRow.classList.toggle("hidden", m); name.disabled = m; rotRow.classList.toggle("hidden", m || !file);
       pw.classList.toggle("hidden", m); if (pw.previousSibling) pw.previousSibling.classList.toggle("hidden", m);
       pdfWidth();
     };
     // 고른 쪽 적용: 1쪽 = 그 쪽을 미리보기 (이름 · 가로 길이 직접), 2쪽 이상 = 쪽마다 도면
     const applyPicked = async (r) => {
-      picked = r; const f0 = r[0]; pdf = { doc: pdfs[f0.i].doc, n: pdfs[f0.i].n }; pgIn.value = f0.n;
+      picked = r; const f0 = r[0]; pdf = { doc: pdfs[f0.i].doc, n: pdfs[f0.i].n }; pgIn.value = f0.n; rot = f0.rot || 0;
       if (r.length === 1) { const nm0 = pdfs[f0.i].f.name.replace(/\.pdf$/i, "").slice(0, 30); name.value = pdfs[f0.i].n > 1 ? `${nm0}-${f0.n}` : nm0; }
       await pdfShow(); syncMulti();
     };
     const pdfShow = async () => {
       const n = Math.min(Math.max(parseInt(pgIn.value) || 1, 1), pdf.n); pgIn.value = n;
       await withBusy("PDF 올리는 중…", async () => {
-        const inf = await pdfPageInfo(pdf.doc, n); pdf.wmm = inf.wmm; pdf.hmm = inf.hmm; pdfWidth();
-        file = await pdfRender(pdf.doc, n); showPrev(file); warpBtn.classList.add("hidden");
+        const inf = await pdfPageInfo(pdf.doc, n, rot); pdf.wmm = inf.wmm; pdf.hmm = inf.hmm; pdfWidth();
+        file = await pdfRender(pdf.doc, n, 4000, rot); showPrev(file); warpBtn.classList.add("hidden"); rotRow.classList.toggle("hidden", multiMode());
       }, `${n}쪽 그리는 중`);
     };
-    pgIn.onchange = () => { if (!pdf) return; picked = [{ i: Math.max(0, pdfs.findIndex((p) => p.doc === pdf.doc)), n: Math.min(Math.max(parseInt(pgIn.value) || 1, 1), pdf.n) }]; syncMulti(); pdfShow().catch((e) => toast("PDF: " + (e.message || e))); };
+    pgIn.onchange = () => { if (!pdf) return; picked = [{ i: Math.max(0, pdfs.findIndex((p) => p.doc === pdf.doc)), n: Math.min(Math.max(parseInt(pgIn.value) || 1, 1), pdf.n), rot }]; syncMulti(); pdfShow().catch((e) => toast("PDF: " + (e.message || e))); };
     scIn.onchange = pdfWidth;
     pdfIn.onchange = async (e) => {
       const fs = [...e.target.files]; e.target.value = ""; if (!fs.length) return;
@@ -411,7 +436,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           for (const [i, f] of fs.entries()) { b.set("PDF 올리는 중…", `${f.name} (${i + 1}/${fs.length})`, i / fs.length); await paint();
             const doc = await pdfOpen(f); pdfs.push({ f, doc, n: doc.numPages }); }
         }, fs[0].name);
-        pdf = { doc: pdfs[0].doc, n: pdfs[0].n }; pgIn.value = 1; pdfBox.classList.remove("hidden");
+        pdf = { doc: pdfs[0].doc, n: pdfs[0].n }; pgIn.value = 1; rot = 0; pdfBox.classList.remove("hidden");
         if (name.value === "1F" || !name.value.trim() || /^\d+F$/.test(name.value)) name.value = fs[0].name.replace(/\.pdf$/i, "").slice(0, 30);
         picked = [{ i: 0, n: 1 }];
         if (pageTotal() > 1) {                        // (v2.94) 여러 쪽 → 미리보기 보며 고르기
@@ -425,18 +450,32 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     };
     const camIn = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: "" });
     const showPrev = (blob) => { prev.innerHTML = ""; prev.append(el("img", { src: URL.createObjectURL(blob) })); };
-    const onFile = async (e) => { const f = e.target.files[0]; if (!f) return; file = f; pdf = null; pdfs = []; pdfBox.classList.add("hidden"); name.disabled = false; pw.classList.remove("hidden"); if (pw.previousSibling) pw.previousSibling.classList.remove("hidden");
+    const onFile = async (e) => { const f = e.target.files[0]; if (!f) return; file = f; rawFile = f; rot = 0; pdf = null; picked = []; pdfs = []; pdfBox.classList.add("hidden"); name.disabled = false; pw.classList.remove("hidden"); if (pw.previousSibling) pw.previousSibling.classList.remove("hidden");
       await withBusy("사진 올리는 중…", async () => { showPrev(f); const im = prev.querySelector("img"); if (im) await new Promise((r) => { im.onload = im.onerror = r; }); }, f.name || "");
-      warpBtn.classList.remove("hidden"); };
+      warpBtn.classList.remove("hidden"); rotRow.classList.remove("hidden"); };
     const warpBtn = el("button", { class: "b gray hidden", onclick: async () => {
-      const out = await cornerEditor(file); if (out) { file = out; showPrev(out); toast("반듯하게 폈습니다"); } } }, "📐 모서리 맞춰 펴기");
+      const out = await cornerEditor(file); if (out) { file = out; rawFile = out; rot = 0; showPrev(out); toast("반듯하게 폈습니다"); } } }, "📐 모서리 맞춰 펴기");
+    // (v2.96) 도면 돌리기 — 세로로 놓인 도면 · 뒤집힌 도면. PDF = 그 각도로 다시 그림(확대해도 선명) · 사진 = 그림을 돌림
+    const turn = async (d) => {
+      if (!file) return;
+      rot = ((rot + d) % 360 + 360) % 360;
+      try {
+        if (pdf) { if (picked.length === 1) picked[0].rot = rot; await pdfShow(); return; }
+        await withBusy("도면 돌리는 중…", async () => { file = rot ? await rotateImage(rawFile || file, rot) : (rawFile || file); showPrev(file); });
+      } catch (er) { toast("돌리지 못했습니다: " + (er.message || er), 3000); }
+    };
+    const rotLab = el("small", {}, "도면 돌리기");
+    const rotRow = el("div", { class: "ns-row ns-rot hidden" }, rotLab,
+      el("button", { class: "b gray", title: "왼쪽으로 90° (반시계)", onclick: () => turn(-90) }, "⟲ 90°"),
+      el("button", { class: "b gray", title: "오른쪽으로 90° (시계)", onclick: () => turn(90) }, "⟳ 90°"),
+      el("button", { class: "b gray", title: "거꾸로 (180°)", onclick: () => turn(180) }, "↕ 180°"));
     fileIn.onchange = onFile; camIn.onchange = onFile;
     const blankBox = el("div", { class: "ns-box" }, lab("크기 (가로 × 세로)"), el("div", { class: "ns-row" }, bw, el("span", {}, "×"), bh, el("span", {}, "m")),
       el("p", { class: "small" }, "격자(1 m) 위에 검측위치·스케치를 기록합니다."));
     const photoBox = el("div", { class: "ns-box hidden" },
       el("div", { class: "ns-row" }, el("button", { class: "b edit", onclick: () => camIn.click() }, "📷 촬영"),
         el("button", { class: "b gray", onclick: () => fileIn.click() }, "🖼 사진 선택"),
-        el("button", { class: "b gray", onclick: () => pdfIn.click() }, "📄 PDF")), prev, warpBtn, pdfBox, lab("도면 가로 실제 길이 (m)"), pw,
+        el("button", { class: "b gray", onclick: () => pdfIn.click() }, "📄 PDF")), prev, rotRow, warpBtn, pdfBox, lab("도면 가로 실제 길이 (m)"), pw,
       el("p", { class: "small" }, "도면 사진·스캔·캡처·PDF를 배경으로 깝니다. PDF는 축척만 고르면 실제 치수가 맞습니다. 사진은 나중에 메뉴 › 📏 축척 맞추기로 아는 길이 두 점을 찍어 맞출 수 있습니다."),
       fileIn, camIn, pdfIn);
     const seg = el("div", { class: "dt-seg" },
@@ -462,13 +501,13 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
           const o = { name: nm, kind };
           if (kind === "blank") { o.w = +bw.value || 30; o.h = +bh.value || 20; }
           else { if (!file) { toast("사진·PDF를 고르세요"); return; } o.file = file; o.widthM = +pw.value || 40;
-            if (pdf) { o.pdf = true; try { o.pdfAx = await pdfAxes(pdf.doc, parseInt(pgIn.value) || 1); } catch (er) { o.pdfAx = null; }
+            if (pdf) { o.pdf = true; o.pdfRot = rot; try { o.pdfAx = await pdfAxes(pdf.doc, parseInt(pgIn.value) || 1, rot); } catch (er) { o.pdfAx = null; }
               Object.assign(o, { pdfBytes: pdf.doc._bytes, pdfFid: pdf.doc._fid, pdfName: pdf.doc._name, pdfPage: parseInt(pgIn.value) || 1 }); } }
           $("#modal").classList.remove("show");
           try {
             await withBusy(kind === "blank" ? "도면 만드는 중…" : "도면 올리는 중…", async () => {
               if (newProject) await createProject(pj, o);
-              else { const nid = await addSheet(S.db, o); if (window.CO) CO.mark("sheet", nid); S.sheets = sheetList(); loadSheet(S.sheets.length - 1); persistSoon(); }
+              else { const nid = await addSheet(S.db, o); if (window.CO) CO.mark("sheet", nid); S.sheets = sheetList(); loadSheet(S.sheets.length - 1); persistSoon(); if (window.SH && SH.isOpen()) SH.render(); }
             }, nm);
             toast(`'${nm}' 도면을 만들었습니다 — 검측점을 찍으세요`);
           } catch (e) { toast("만들지 못했습니다: " + (e.message || e), 4000); }
@@ -478,6 +517,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
   // PDF 여러 개·여러 쪽 → 쪽마다 도면 한 장 (분류 '미정' — 도면LIST에서 지정)
   async function addPdfPages(newProj, pdfs, scale, picked) {
     const want = picked && picked.length ? new Set(picked.map((x) => `${x.i}:${x.n}`)) : null;   // (v2.94) 고른 쪽만
+    const rotOfPage = new Map((picked || []).map((x) => [`${x.i}:${x.n}`, x.rot || 0]));           // (v2.96) 쪽마다 돌린 각도
     const total = want ? want.size : pdfs.reduce((a, p) => a + p.n, 0);
     const run1 = async (db, b) => {
       let k = 0, first = null;
@@ -486,10 +526,11 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         for (let n = 1; n <= p.n; n++) {
           if (want && !want.has(`${pi}:${n}`)) continue;
           k++; b.set("PDF 도면 올리는 중…", `${base} ${n}쪽 (${k}/${total})`, (k - 1) / total); await paint();
-          const inf = await pdfPageInfo(p.doc, n);
-          const blob = await pdfRender(p.doc, n);
-          let ax = null; try { ax = await pdfAxes(p.doc, n); } catch (er) { ax = null; }
-          const id = await addSheet(db, { name: p.n > 1 ? `${base}-${n}` : base, kind: "photo", file: blob, widthM: inf.wmm * scale / 1000, pdf: true, cat: "미정", pdfAx: ax,
+          const rt = rotOfPage.get(`${pi}:${n}`) || 0;
+          const inf = await pdfPageInfo(p.doc, n, rt);
+          const blob = await pdfRender(p.doc, n, 4000, rt);
+          let ax = null; try { ax = await pdfAxes(p.doc, n, rt); } catch (er) { ax = null; }
+          const id = await addSheet(db, { name: p.n > 1 ? `${base}-${n}` : base, kind: "photo", file: blob, widthM: inf.wmm * scale / 1000, pdf: true, pdfRot: rt, cat: "미정", pdfAx: ax,
             pdfBytes: p.doc._bytes, pdfFid: p.doc._fid, pdfName: p.doc._name, pdfPage: n });
           if (first == null) first = id;
           if (!newProj && window.CO) CO.mark("sheet", id);
@@ -502,7 +543,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         if (newProj) { await createProject(newProj, (db) => run1(db, b)); return; }
         const before = S.sheets.length;
         await run1(S.db, b);
-        S.sheets = sheetList(); loadSheet(before); persistSoon();
+        S.sheets = sheetList(); loadSheet(before); persistSoon(); if (window.SH && SH.isOpen()) SH.render();
       });
       toast(`PDF ${total}쪽 → 도면 ${total}장 추가 (분류 '미정') — 도면LIST에서 이름·분류를 정하세요`, 4000);
     } catch (e) { toast("PDF 도면을 만들지 못했습니다: " + (e.message || e), 4000); }

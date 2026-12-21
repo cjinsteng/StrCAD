@@ -801,7 +801,24 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .ns-all.b { width: 100%; margin-bottom: 8px; }
 /* (v2.94) 앱 안 연속 촬영 카메라 — js/camera.js */
 .cam-ov { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; display: flex; flex-direction: column; }
-.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; transform-origin: 50% 50%; }
+/* (v2.96) 정사각 1:1 화면 — 위 · 아래 단추 사이 가운데. 보이는 정사각 그대로 저장 */
+.cam-stage { position: absolute; left: 0; right: 0; top: calc(64px + env(safe-area-inset-top, 0px)); bottom: calc(224px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; justify-content: center; }
+.cam-stage { container-type: size; }
+.cam-sq { position: relative; flex: none; width: min(100vw, calc(100vh - 290px)); height: min(100vw, calc(100vh - 290px)); overflow: hidden; background: #111; touch-action: none; }
+@supports (width: 1cqh) { .cam-sq { width: min(100cqw, 100cqh); height: min(100cqw, 100cqh); } }
+.cam-grid { position: absolute; inset: 0; pointer-events: none; background:
+  linear-gradient(to right, transparent calc(33.33% - .5px), rgba(255,255,255,.28) calc(33.33% - .5px), rgba(255,255,255,.28) calc(33.33% + .5px), transparent calc(33.33% + .5px), transparent calc(66.66% - .5px), rgba(255,255,255,.28) calc(66.66% - .5px), rgba(255,255,255,.28) calc(66.66% + .5px), transparent calc(66.66% + .5px)),
+  linear-gradient(to bottom, transparent calc(33.33% - .5px), rgba(255,255,255,.28) calc(33.33% - .5px), rgba(255,255,255,.28) calc(33.33% + .5px), transparent calc(33.33% + .5px), transparent calc(66.66% - .5px), rgba(255,255,255,.28) calc(66.66% - .5px), rgba(255,255,255,.28) calc(66.66% + .5px), transparent calc(66.66% + .5px)); }
+.cam-zoom { display: flex; align-items: center; gap: 8px; } .cam-zbtns { display: flex; gap: 6px; } .cam-zbtns .cam-tool { font-size: 16px; }
+.cam-zr { flex: 1; min-width: 60px; height: 44px; accent-color: #fbbf24; } .cam-zlab { min-width: 44px; text-align: right; color: #fbbf24; font-size: 15px; }
+.cam-th { cursor: pointer; }
+.cam-view { position: absolute; inset: 0; z-index: 3; background: #000; display: flex; flex-direction: column; }
+.cam-vtop { display: flex; align-items: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; } .cam-vtop .sp { flex: 1; }
+.cam-vbox { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.cam-vimg { max-width: 100%; max-height: 100%; object-fit: contain; }
+.cam-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 52px; height: 72px; border: 0; border-radius: 12px; background: rgba(255,255,255,.18); color: #fff; font-size: 34px; }
+.cam-nav.l { left: 8px; } .cam-nav.r { right: 8px; }
 .cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; } .cam-flash.on { animation: camfl .18s ease-out; }
 @keyframes camfl { from { opacity: .7; } to { opacity: 0; } }
 .cam-top { position: relative; display: flex; align-items: center; gap: 8px; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px; background: linear-gradient(rgba(0,0,0,.65), transparent); }
@@ -819,3 +836,6 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .cam-shutter:active i { background: #fbbf24; }
 .cam-ok { justify-self: end; min-height: 50px; padding: 0 18px; border: 0; border-radius: 25px; background: #2563eb; color: #fff; font-weight: 900; font-size: 16px; } .cam-ok:disabled { opacity: .45; }
 .pp-head > b { white-space: nowrap; } @media (max-width: 699px) { .pp-head > small { display: none; } .pp-tools small { display: none; } }
+/* (v2.96) 도면 돌리기 단추 — js/newsheet.js (도면 추가 창 · PDF 쪽 고르기) */
+.pp-rot, .ns-rot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .ns-rot { margin: 6px 0; } .ns-rot small { color: #64748b; margin-right: 4px; }
+.pp-rot .b, .ns-rot .b { min-height: 44px; }
