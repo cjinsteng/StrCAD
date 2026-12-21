@@ -9,13 +9,26 @@
 <!-- StrCAD 모듈: 기준확인 (code) — 이 폴더(modules/code/) 안만 고치기. 규칙: ../README.md · ../../../../CLAUDE.md -->
 <header class="m-top">
   <button class="m-back" data-str-close>← 홈</button>
-  <h1>기준확인</h1>
+  <button class="c-up" id="up" hidden aria-label="뒤로">‹</button>
+  <h1 id="title">기준확인</h1>
   <span class="sp"></span>
-  <span id="who" class="m-muted" style="color:#a9b4cc"></span>
+  <button class="c-topbtn" data-go="search" aria-label="찾기">찾기</button>
+  <span id="who" class="m-muted c-who"></span>
 </header>
-<main class="m-main" id="app">
-  <div class="m-card m-soon"><b>기준확인 — 준비 중</b>KDS · KBC 조항 찾기 · 확인<br><span class="m-muted">곧 업데이트됩니다.</span></div>
-</main>
+<div class="c-shell">
+  <nav class="c-side" id="side"></nav>
+  <main class="c-view" id="view"><div class="m-card m-soon"><b>불러오는 중…</b></div></main>
+</div>
+<nav class="c-tabs" id="tabs"></nav>
+<div class="c-sheet" id="sheet" hidden></div>
+<input type="file" id="pick" accept="application/pdf,.pdf" hidden>
 <script src="../_shared/host.js"></script>
+<script src="js/db.js"></script>
+<script src="js/data.js"></script>
+<script src="js/pdf.js"></script>
+<script src="js/kcsc.js"></script>
+<script src="js/diff.js"></script>
+<script src="js/marks.js"></script>
+<script src="js/tables.js"></script>
 <script src="app.js"></script>
 </body></html>
