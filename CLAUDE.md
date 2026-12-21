@@ -60,6 +60,7 @@ STR.query(sql, args)  // 그 파일(sql.js)에 SELECT(읽기만) → [{...}] —
 STR.saveFile(name, bytes, mime)  // 파일 내보내기 (앱 = 공유 창, 브라우저 = 내려받기)
 STR.openModule(id, data)  // 다른 모듈 열기: 글 = 주소 뒤 "#…", 값 = 받는 쪽 STR.inbox() 로   (v2.95)
 STR.inbox()           // 다른 모듈이 보낸 {from, data} 또는 null (한 번 꺼내면 사라짐)
+STR.openUrl(url)      // 바깥 링크를 앱 밖 브라우저로 (target=_blank 링크는 자동)
 ```
 새 기능이 필요하면 `REQUESTS.md` 에 적기 (메인이 `js/home.js` 의 `STRHOST` 와 `_shared/host.js` 에 추가).
 

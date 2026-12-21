@@ -15,3 +15,4 @@
 - `STR.saveFile(name, bytes, mime)` — 만든 파일(PDF 등) 내보내기. 앱 = 공유 창, 브라우저 = 내려받기. 옛 앱 · 개발 모드는 `undefined`.
 - `STR.openModule(id, data)` — 다른 모듈 열기. `data` 가 글이면 주소 뒤 `#…` (예: `STR.openModule("code", "#code=KDS 14 20 52")`), 값(객체)이면 받는 모듈이 `STR.inbox()` 로 꺼냄.
 - `STR.inbox()` — 다른 모듈이 보낸 값 `{from, data}` 또는 `null`. 한 번 꺼내면 사라짐. 모듈이 열릴 때 한 번 불러 보기.
+- `STR.openUrl(url)` — 바깥 링크(http/https)를 앱 밖 브라우저로. 모듈 안 `<a target="_blank">` 바깥 링크는 host.js 가 자동으로 이걸로 엶.
