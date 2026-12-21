@@ -120,7 +120,7 @@ body { padding-bottom: 72px; }
 .c-page canvas { background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 .c-ptext { white-space: pre-wrap; text-align: left; background: #fff; padding: 12px; margin: 0; font-size: 14px; }
 @media (max-width: 999px) {
-  .c-doctoc { display: none; position: fixed; left: 8px; right: 8px; top: 120px; bottom: 76px; width: auto; max-height: none; z-index: 15; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+  .c-doctoc { display: none; position: fixed; left: 8px; right: 8px; top: 184px; bottom: 76px; width: auto; max-height: none; z-index: 15; box-shadow: 0 8px 30px rgba(0,0,0,.25); }
   .c-doctoc.open { display: block; }
 }
 @media (min-width: 1000px) { .c-tocbtn { display: none; } }
@@ -154,3 +154,21 @@ body { padding-bottom: 72px; }
 .c-topbtn { white-space: nowrap; }
 @media (max-width: 600px) { .c-who { display: none; } .c-searchbar small { display: none; } .m-back { white-space: nowrap; } }
 .c-chip, .c-badge { white-space: nowrap; flex: none; }
+
+/* 2차: 시방서 종류 · 묶음 접기 · API 원문 · 인증키 */
+.c-types { margin-bottom: 10px; } .c-types small { margin-left: 4px; opacity: .7; font-weight: 400; }
+details.c-grp > summary { list-style: none; min-height: 44px; display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0; }
+details.c-grp > summary::before { content: "▸"; color: #64748b; } details.c-grp[open] > summary::before { content: "▾"; }
+details.c-grp[open] > summary { margin-bottom: 6px; }
+.c-sub { font-size: 13px; font-weight: 800; color: #475569; padding: 10px 4px 4px; border-bottom: 1px solid #e2e8f0; }
+.c-getorig { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.c-apibtn { background: #eef2ff; border-radius: 12px; }
+.c-chip.warn { border-color: #f59e0b; color: #92400e; background: #fffbeb; }
+.c-keyrow { display: flex; gap: 6px; } .c-keyrow .m-input { flex: 1; }
+.c-apit { font-size: 15px; padding: 0 6px; }
+.c-art { flex: 1; min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px; line-height: 1.75; font-size: 15px; overflow-x: auto; }
+.c-art table { border-collapse: collapse; margin: 8px 0; max-width: 100%; } .c-art td, .c-art th { border: 1px solid #cbd5e1; padding: 4px 6px; font-size: 14px; }
+.c-art img { max-width: 100%; height: auto; }
+.c-it { scroll-margin-top: 130px; border-radius: 8px; transition: background .4s; } .c-it.lv1 > p:first-child, .c-it.lv1 > .c-ith { font-size: 17px; font-weight: 800; margin-top: 18px; } .c-it.lv2 > .c-ith, .c-it.lv3 > .c-ith { font-weight: 700; margin-top: 12px; } .c-noimg { color: #94a3b8; font-size: 13px; }
+.c-flash { background: #fef3c7; }
+@media (max-width: 600px) { .c-art { padding: 12px; font-size: 15px; } }

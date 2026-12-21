@@ -1,16 +1,16 @@
 // 기준확인 — 데이터 (data/*.json 읽기 · 분류 · 허가일로 판 찾기 · 검색)
 //   catalog.json : 현행 기준 목록   {items:[{id:"KDS 14 20 52", t, n:이름, v:판 연도, u:수정일, g:[분류 경로]}]}
-//   history.json : 제·개정 연혁     {codes:{"KDS 14 20 52":[[날짜, 판 이름, 제정|개정|폐지, 주요내용, 관련단체], …]}}
+//   history-<종류>.json : 제·개정 연혁 (KDS · KCS 는 처음에, 전문시방서는 필요할 때 읽음) {codes:{"KDS 14 20 52":[[날짜, 판 이름, 제정|개정|폐지, 주요내용, 관련단체], …]}}
 //   legacy.json  : 코드화 이전 기준 {items:[{id, n:제목, k:설계기준|표준시방서, y:연도, org, toc:목차}]}
 //   만드는 법: tools/build_data.py
 "use strict";
 window.CD = (function () {
-  const D = { cat: [], byId: {}, hist: {}, legacy: [], ready: null };
+  const D = { cat: [], byId: {}, hist: {}, legacy: [], evalIdx: [], ready: null, histLoaded: {} };
 
   // 4분류 (색은 style.css 의 --c-<key>)
   const CATS = [
-    { key: "kds", name: "구조기준", sub: "KDS 41 · 14 · 17 + 과거 기준" },
-    { key: "kcs", name: "시방서", sub: "KCS 14 · 41 + 과거 표준시방서" },
+    { key: "kds", name: "설계기준", sub: "KDS 전체 + 코드화 이전 과거 기준" },
+    { key: "kcs", name: "시방서", sub: "표준시방서 KCS · 전문시방서" },
     { key: "law", name: "건축법령", sub: "건축법 · 시행령 · 구조기준 규칙" },
     { key: "eval", name: "내진성능평가", sub: "기존 건축물 평가 기준 · 요령" },
   ];
@@ -24,14 +24,23 @@ window.CD = (function () {
     { re: /^KCS 14 3/, name: "강구조공사 (KCS 14 31)", cat: "kcs" },
     { re: /^KCS 41 30/, name: "건축 콘크리트공사 (KCS 41 30)", cat: "kcs" },
     { re: /^KCS 41 31/, name: "건축 강구조공사 (KCS 41 31)", cat: "kcs" },
-    { re: /^KCS/, name: "기타 시방서", cat: "kcs" },
+  ];
+  // 시방서 종류 (codeType) — 표준시방서 + 기관별 전문시방서
+  const TYPES = [
+    { t: "KCS", name: "표준시방서", org: "국토교통부 (KCS)" },
+    { t: "SMCS", name: "서울특별시", org: "서울특별시 전문시방서" },
+    { t: "LHCS", name: "LH", org: "한국토지주택공사 전문시방서" },
+    { t: "EXCS", name: "도로공사", org: "한국도로공사 전문시방서" },
+    { t: "KWCS", name: "수자원공사", org: "한국수자원공사 전문시방서" },
+    { t: "KRCCS", name: "KRCCS", org: "전문시방서 (KRCCS)" },
+    { t: "KRACS", name: "KRACS", org: "전문시방서 (KRACS · 철도건설)" },
+    { t: "NHCS", name: "NHCS", org: "전문시방서 (NHCS)" },
   ];
   // 내진성능평가 분류에 보이는 기준 (현행 목록에 있는 것) + 아직 자료가 없는 것
   const EVAL_CODES = ["KDS 14 20 90", "KDS 17 10 00", "KDS 41 17 00", "KDS 14 20 80", "KDS 14 31 60"];
+  // 앱 안에 넣은 자료(data/eval/index.json — tools/build_eval.py) 말고 아직 없는 것
   const EVAL_DOCS = [
-    { n: "기존 건축물 내진성능 평가요령", org: "국토교통부 · 국토안전관리원", note: "PDF 를 가져오면 여기서 바로 봅니다." },
-    { n: "기존 시설물(건축물) 내진성능 평가요령", org: "국토안전관리원", note: "PDF 를 가져오면 여기서 바로 봅니다." },
-    { n: "학교시설 내진성능 평가 및 보강 매뉴얼", org: "교육부", note: "용도별 지침 — PDF 가져오기" },
+    { n: "기존 건축물 내진성능 평가요령 (본문)", org: "국토교통부 · 국토안전관리원", note: "PDF 를 가져오면 여기서 바로 봅니다." },
   ];
   // 건축법령 — 법령 본문 · 연혁은 국가법령정보 공동활용 자료를 받으면 넣음 (지금은 목록 · 안내만)
   const LAWS = [
@@ -43,13 +52,16 @@ window.CD = (function () {
     { n: "시설물의 안전 및 유지관리에 관한 특별법", what: "정밀안전진단 · 성능평가 (내진성능평가 포함)", q: "시설물의안전및유지관리에관한특별법" },
   ];
 
-  const catOf = (id) => (id.startsWith("KCS") ? "kcs" : "kds");
+  const catOf = (id) => (id.startsWith("KDS") ? "kds" : "kcs");
+  const typeOf = (id) => id.split(" ")[0];
   const famOf = (id) => FAMILY.find((f) => f.re.test(id)) || { name: "기타", cat: catOf(id) };
 
   function load() {
-    if (!D.ready) D.ready = Promise.all(["catalog", "history", "legacy"].map((n) => fetch(`data/${n}.json`).then((r) => r.json())))
-      .then(([c, h, l]) => {
-        D.cat = c.items; D.hist = h.codes; D.legacy = l.items; D.meta = c.meta;
+    const J = (n) => fetch(`data/${n}.json`).then((r) => r.json());
+    if (!D.ready) D.ready = Promise.all([J("catalog"), J("history-KDS"), J("history-KCS"), J("legacy"), J("eval/index").catch(() => [])])
+      .then(([c, h1, h2, l, ev]) => {
+        D.cat = c.items; D.hist = Object.assign({}, h1.codes, h2.codes); D.legacy = l.items; D.meta = c.meta; D.evalIdx = ev;
+        D.histLoaded = { KDS: true, KCS: true };
         for (const r of D.cat) D.byId[r.id] = r;
         // 연혁에는 있지만 지금 목록에 없는 옛 번호도 보이게
         for (const id of Object.keys(D.hist)) if (!D.byId[id]) { const r = { id, t: id.slice(0, 3), n: "(지금 목록에 없음 — 번호 변경 또는 폐지)", v: "", u: "", g: ["옛 번호"], old: true }; D.cat.push(r); D.byId[id] = r; }
@@ -57,6 +69,20 @@ window.CD = (function () {
       });
     return D.ready;
   }
+  // 전문시방서 연혁은 그 종류를 열 때 읽기
+  async function loadHist(t) {
+    if (D.histLoaded[t]) return;
+    D.histLoaded[t] = true;
+    try {
+      const h = await fetch(`data/history-${t}.json`).then((r) => r.json());
+      Object.assign(D.hist, h.codes);
+      for (const id of Object.keys(h.codes)) if (!D.byId[id]) { const r = { id, t, n: "(지금 목록에 없음 — 번호 변경 또는 폐지)", v: "", u: "", g: ["옛 번호"], old: true }; D.cat.push(r); D.byId[id] = r; }
+    } catch (e) { console.warn(e); }
+  }
+  // 앱 안 내진평가 자료 (글 · 조항) — 열 때 읽기
+  const evalCache = {};
+  function loadEval(id) { if (!evalCache[id]) evalCache[id] = fetch(`data/eval/${id}.json`).then((r) => r.json()).then((d) => Object.assign(d, { id: "ev:" + id, kind: "builtin", cat: "eval", code: "" })); return evalCache[id]; }
+  const loadAllEval = () => Promise.all(D.evalIdx.map((x) => loadEval(x.id)));
 
   // 판 이름 보기 좋게: "KDS 14 20 52 : 2022" 그대로, 옛 기준은 "콘크리트구조설계기준 (2007.10)"
   function edName(row) {
@@ -78,7 +104,8 @@ window.CD = (function () {
     const out = new Map();
     for (const r of D.cat) {
       if (!D.hist[r.id]) continue;
-      const f = famOf(r.id), a = editionAt(r.id, date);
+      const f = famOf(r.id); if (!f.re) continue;           // 허가일 찾기는 건축 구조 관련 무리만
+      const a = editionAt(r.id, date);
       if (!out.has(f.name)) out.set(f.name, { fam: f, groups: new Map(), none: [] });
       const F = out.get(f.name);
       if (!a.row) { F.none.push(r.id); continue; }
@@ -123,10 +150,12 @@ window.CD = (function () {
       if (!hit(p)) return;
       const k = norm(p).indexOf(qs[0]); // 대략 위치로 앞뒤 글 자르기
       const raw = p.replace(/\s+/g, " "); const at = Math.max(0, Math.round(k * raw.length / Math.max(1, norm(p).length)) - 30);
-      res.push({ type: "doc", id: d.id, page: i + 1, title: `${d.code || d.name} · ${i + 1}쪽`, sub: raw.slice(at, at + 110), cat: catOf(d.code || "KDS") });
+      res.push({ type: "doc", id: d.id, page: i + 1, title: `${d.code || d.name} · ${d.kind === "api" ? (d.items[i].lb + " " + d.items[i].t).trim() : (i + 1) + "쪽"}`, sub: raw.slice(at, at + 110), cat: d.cat || catOf(d.code || "KDS") });
     });
-    return res;
+    // 목차 쪽(점선이 많은 쪽)은 뒤로
+    const toc = (r) => (r.type === "doc" && /[·…]{8,}/.test(r.sub) ? 1 : 0);
+    return res.map((r, i) => [r, i]).sort((a, b) => toc(a[0]) - toc(b[0]) || a[1] - b[1]).map((x) => x[0]);
   }
 
-  return { D, CATS, FAMILY, EVAL_CODES, EVAL_DOCS, LAWS, load, eds, edName, editionAt, lookup, legacyFor, search, catOf, famOf };
+  return { D, CATS, FAMILY, TYPES, EVAL_CODES, EVAL_DOCS, LAWS, load, loadHist, loadEval, loadAllEval, typeOf, eds, edName, editionAt, lookup, legacyFor, search, catOf, famOf };
 })();

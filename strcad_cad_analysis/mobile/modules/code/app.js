@@ -18,7 +18,7 @@
   if (STR.standalone) document.body.insertAdjacentHTML("beforeend", '<div class="m-dev">개발 모드 (브라우저)</div>');
   const NAV = [["home", "", "찾기", "허가일 · 검색"], ...CD.CATS.map((c) => ["cat", c.key, c.name, c.sub]), ["tables", "", "자주 쓰는 표", "피복 · φ · 하중조합 · 정착길이"], ["favs", "", "즐겨찾기 · 최근", ""], ["lib", "", "내 기기 기준", "받기 · PDF 가져오기"]];
   $("#side").innerHTML = NAV.map(([v, a, n, s]) => `<button class="c-nav" data-go="${v}${a ? ":" + a : ""}" data-k="${a || v}"><i class="c-dot c-${a || "etc"}"></i><span><b>${n}</b>${s ? `<small>${s}</small>` : ""}</span></button>`).join("");
-  const TABS = [["home", "", "찾기"], ["cat", "kds", "구조기준"], ["cat", "kcs", "시방서"], ["cat", "law", "법령"], ["cat", "eval", "내진평가"], ["tables", "", "표 · 계산"]];
+  const TABS = [["home", "", "찾기"], ["cat", "kds", "설계기준"], ["cat", "kcs", "시방서"], ["cat", "law", "법령"], ["cat", "eval", "내진평가"], ["tables", "", "표 · 계산"]];
   $("#tabs").innerHTML = TABS.map(([v, a, n]) => `<button class="c-tab" data-go="${v}${a ? ":" + a : ""}" data-k="${a || v}"><i class="c-dot c-${a || "etc"}"></i>${n}</button>`).join("");
 
   // ── 이동 ───────────────────────────────────
@@ -125,35 +125,44 @@
       <p class="m-muted c-foot">목록 · 연혁: 공공데이터포털 국가건설기준센터 자료 (${esc(CD.D.meta ? CD.D.meta.built : "")} 정리). 원문은 각자 받아 기기에 저장합니다.</p>`;
   };
 
-  V.cat = function (key) {
+  V.cat = async function (key, sub) {
     setTitle(catName(key));
     if (key === "law") return V.law();
     if (key === "eval") return V.eval();
-    const t = key === "kcs" ? "KCS" : "KDS";
+    const t = key === "kcs" ? (sub || S.kcsType || "KCS") : "KDS";
+    if (key === "kcs") { S.kcsType = t; S.cur.extra = t; await CD.loadHist(t); }
     const items = CD.D.cat.filter((r) => r.t === t);
+    // 묶음: 분류 경로 첫 단계 (KDS: 구조 설계기준 · 건축 구조기준 … / 시방서: 건축공사 · 구조재료공사 …)
     const groups = new Map();
-    for (const r of items) { const g = r.old ? "옛 번호 (지금 목록에 없음)" : (r.g.filter(Boolean).slice(-1)[0] || r.g[0] || "기타"); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+    for (const r of items) { const g = r.old ? "옛 번호 (지금 목록에 없음)" : (r.g[0] || "기타"); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+    const FIRST = key === "kds" ? ["건축 구조기준", "구조 설계기준", "내진 설계기준", "지반 설계기준"] : ["건축공사", "구조재료공사", "공통공사"];
+    const gs = [...groups].sort((x, y) => { const a = FIRST.indexOf(x[0]), b = FIRST.indexOf(y[0]); return (a < 0 ? 99 : a) - (b < 0 ? 99 : b) || x[0].localeCompare(y[0], "ko"); });
     const legKind = key === "kcs" ? "표준시방서" : "설계기준";
-    const leg = CD.D.legacy.filter((l) => l.k === legKind).sort((a, b) => a.n.localeCompare(b.n, "ko") || a.y - b.y);
-    view.innerHTML = `<div class="c-cat-h c-${key}"><b>${catName(key)}</b><span>${esc(CD.CATS.find((c) => c.key === key).sub)}</span></div>
-      <div class="c-filter"><input class="m-input" id="flt" placeholder="이 분류에서 거르기 (예: 정착, 20 52)"></div>
-      <div id="list">${[...groups].map(([g, rs]) => `<section class="m-card c-grp"><h3 class="c-h3">${esc(g)} <small>${rs.length}</small></h3>${rs.map((r) => codeRow(r)).join("")}</section>`).join("")}
-      <section class="m-card c-grp"><h3 class="c-h3">코드화 이전 과거 기준 <small>${leg.length} · 목차만</small></h3>
-      ${leg.map((l) => `<button class="c-item" data-go="legacy:${esc(l.id)}"><i class="c-bar c-${key}"></i><span class="c-id">${l.y}</span><span class="c-nm">${esc(l.n)}</span>${l.toc ? "" : '<span class="c-badge">목차 없음</span>'}</button>`).join("")}</section></div>`;
+    const leg = t === "KCS" || t === "KDS" ? CD.D.legacy.filter((l) => l.k === legKind).sort((a, b) => a.n.localeCompare(b.n, "ko") || a.y - b.y) : [];
+    const T = CD.TYPES.find((x) => x.t === t);
+    const sub2 = (g, rs) => { const m = new Map(); for (const r of rs) { const k = r.g[1] || ""; if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return m.size > 1 ? [...m].map(([k, xs]) => `${k ? `<div class="c-sub">${esc(k)}</div>` : ""}${xs.map((r) => codeRow(r)).join("")}`).join("") : rs.map((r) => codeRow(r)).join(""); };
+    view.innerHTML = `<div class="c-cat-h c-${key}"><b>${key === "kcs" ? esc(T ? T.org : t) : "설계기준 (KDS)"}</b><span>${items.length}개 · ${esc(CD.CATS.find((c) => c.key === key).sub)}</span></div>
+      ${key === "kcs" ? `<div class="c-chips c-types">${CD.TYPES.map((x) => `<button class="c-chip${x.t === t ? " on" : ""}" data-go="cat:kcs" data-extra="${x.t}">${esc(x.name)} <small>${CD.D.cat.filter((r) => r.t === x.t && !r.old).length}</small></button>`).join("")}</div>` : ""}
+      <div class="c-filter"><input class="m-input" id="flt" placeholder="이 분류에서 거르기 (예: 정착, 20 52, 콘크리트)"></div>
+      <div id="list">${gs.map(([g, rs], i) => `<details class="m-card c-grp"${i < 2 ? " open" : ""}><summary class="c-h3">${esc(g)} <small>${rs.length}</small></summary>${sub2(g, rs)}</details>`).join("")}
+      ${leg.length ? `<details class="m-card c-grp"><summary class="c-h3">코드화 이전 과거 기준 <small>${leg.length} · 목차만</small></summary>
+      ${leg.map((l) => `<button class="c-item" data-go="legacy:${esc(l.id)}"><i class="c-bar c-${key}"></i><span class="c-id">${l.y}</span><span class="c-nm">${esc(l.n)}</span>${l.toc ? "" : '<span class="c-badge">목차 없음</span>'}</button>`).join("")}</details>` : ""}</div>`;
     $("#flt").addEventListener("input", (e) => {
       const q = e.target.value.replace(/\s/g, "").toLowerCase();
       view.querySelectorAll("#list .c-item").forEach((b) => { b.hidden = q && !b.textContent.replace(/\s/g, "").toLowerCase().includes(q); });
-      view.querySelectorAll("#list .c-grp").forEach((s) => { s.hidden = q && !s.querySelector(".c-item:not([hidden])"); });
+      view.querySelectorAll("#list .c-grp").forEach((s) => { s.hidden = q && !s.querySelector(".c-item:not([hidden])"); if (q) s.open = true; });
     });
   };
 
-  V.code = function (id) {
+  V.code = async function (id) {
+    await CD.loadHist(CD.typeOf(id));
     const r = CD.D.byId[id] || { id, n: "", v: "", g: [] };
     setTitle(id); recent(id);
     const eds = CD.eds(id), last = eds.length - 1;
     const pa = KV.permit ? CD.editionAt(id, KV.permit) : null;
     if (S.sel == null || S.sel > last || S.selFor !== id) { S.sel = pa && pa.idx >= 0 ? pa.idx : last; S.cmp = null; S.selFor = id; }
-    const docs = S.docs.filter((d) => d.code === id);
+    const docs = S.docs.filter((d) => d.code === id && d.kind !== "api"), api = S.docs.find((d) => d.id === "api:" + id);
+    const newer = api && r.v && api.ver && api.ver < r.v;
     const sel = eds[S.sel];
     let cmpHtml = "";
     if (S.cmp != null && S.cmp !== S.sel) {
@@ -177,9 +186,13 @@
           ${leg ? `<button class="m-btn" data-go="legacy:${esc(leg.id)}">그때 기준 목차 보기 — ${esc(leg.n)}</button>` : ""}</div>` : ""}
       </section>
       ${cmpHtml}
-      <section class="m-card"><h3 class="c-h3">원문 (내 기기)</h3>
-        ${docs.map((d) => `<button class="c-item" data-go="doc:${d.id}"><i class="c-bar c-${CD.catOf(id)}"></i><span class="c-nm">${esc(d.name)} <small class="m-muted">${d.ver ? d.ver + "년판 · " : ""}${d.n}쪽 · 조항 ${d.clauses.length}개</small></span>${r.v && d.ver && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : ""}</button>`).join("") || '<p class="m-muted">아직 받은 원문이 없습니다. 국가건설기준센터(kcsc.re.kr)에서 받은 PDF 를 가져오면 조항 목록 · 검색 · 쪽 보기가 됩니다.</p>'}
-        <div class="c-btns"><button class="m-btn ok" data-import="${esc(id)}">PDF 가져오기</button><button class="m-btn" data-dl="${esc(id)}">기준 받기</button></div></section>
+      <section class="m-card c-orig"><h3 class="c-h3">원문</h3>
+        ${api ? `<button class="c-item c-apibtn" data-go="doc:${esc(api.id)}"><i class="c-bar c-${CD.catOf(id)}"></i><span class="c-nm"><b>원문 보기 — ${esc(api.name)}</b><small class="m-muted">${esc(api.ver)}년판 · 조항 ${api.n}개 · ${esc(api.fetched)} 받음 (기기에 저장, 인터넷 없이 열림)</small></span>${newer ? '<span class="c-badge warn">새 개정판 있음</span>' : '<span class="c-badge ok">받음</span>'}</button>`
+          : `<div class="c-getorig"><button class="m-btn ok" data-api="${esc(id)}">원문 받기 (국가건설기준센터)</button><span class="m-muted">조항별 본문을 받아 기기에 저장합니다. 한 번 받으면 인터넷 없이 봅니다.</span></div>`}
+        ${api ? `<div class="c-btns"><button class="m-btn" data-api="${esc(id)}">원문 다시 받기</button></div>` : ""}
+        ${docs.length ? '<h3 class="c-h3" style="margin-top:12px">가져온 PDF</h3>' : ""}
+        ${docs.map((d) => `<button class="c-item" data-go="doc:${d.id}"><i class="c-bar c-${CD.catOf(id)}"></i><span class="c-nm">${esc(d.name)} <small class="m-muted">${d.ver ? d.ver + "년판 · " : ""}${d.n}쪽 · 조항 ${d.clauses.length}개</small></span>${r.v && d.ver && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : ""}</button>`).join("")}
+        <div class="c-btns"><button class="m-btn" data-import="${esc(id)}">PDF 가져오기 (쪽 그림으로 보기)</button></div></section>
       <section class="m-card"><h3 class="c-h3">내 메모</h3><textarea class="m-input c-memo" id="memo" placeholder="이 기준에 대한 메모 (기기에만 저장)">${esc(KV.memo[id] || "")}</textarea></section>`;
     view.querySelectorAll("[data-ed]").forEach((b) => b.onclick = () => { S.sel = +b.dataset.ed; V.code(id); });
     $("#cmpBtn").onclick = () => { S.cmp = S.cmp != null ? null : S.sel; V.code(id); };
@@ -215,14 +228,13 @@
   V.eval = function () {
     setTitle("내진성능평가");
     const codes = CD.EVAL_CODES.map((id) => CD.D.byId[id]).filter(Boolean);
-    view.innerHTML = `<div class="c-cat-h c-eval"><b>내진성능평가기준</b><span>기존 건축물 평가 · 판별</span></div>
-      <section class="m-card"><h3 class="c-h3">평가요령 · 지침</h3>${CD.EVAL_DOCS.map((x) => {
-        const d = S.docs.find((dd) => dd.cat === "eval" && dd.name.replace(/\s/g, "").includes(x.n.replace(/[\s()·]/g, "").slice(0, 8)));
-        return d ? `<button class="c-item" data-go="doc:${d.id}"><i class="c-bar c-eval"></i><span class="c-nm"><b>${esc(x.n)}</b><small class="m-muted">${esc(d.name)} · ${d.n}쪽</small></span><span class="c-badge ok">받음</span></button>`
-          : `<div class="c-item c-off"><i class="c-bar c-eval"></i><span class="c-nm"><b>${esc(x.n)}</b><small class="m-muted">${esc(x.org)} — ${esc(x.note)}</small></span><span class="c-badge">자료 없음</span></div>`;
-      }).join("")}
+    view.innerHTML = `<div class="c-cat-h c-eval"><b>내진성능평가기준</b><span>기존 건축물 · 학교시설 평가 · 보강</span></div>
+      <section class="m-card"><h3 class="c-h3">평가 지침 · 매뉴얼 <small>앱 안에 들어 있음 · 인터넷 없이</small></h3>
+      ${CD.D.evalIdx.map((x) => `<button class="c-item" data-go="doc:ev:${esc(x.id)}"><i class="c-bar c-eval"></i><span class="c-nm"><b>${esc(x.name)}</b><small class="m-muted">${esc([x.org, x.note].filter(Boolean).join(" · "))} · ${x.n}쪽 · 목차 ${x.cl}개</small></span><span class="c-v">${esc(x.year)}</span></button>`).join("")}
+      ${CD.EVAL_DOCS.map((x) => `<div class="c-item c-off"><i class="c-bar c-eval"></i><span class="c-nm"><b>${esc(x.n)}</b><small class="m-muted">${esc(x.org)} — ${esc(x.note)}</small></span><span class="c-badge">자료 없음</span></div>`).join("")}
       ${docList((d) => d.cat === "eval")}
-      <div class="c-btns"><button class="m-btn ok" data-import="" data-cat="eval">평가요령 PDF 가져오기</button></div></section>
+      <div class="c-btns"><button class="m-btn" data-import="" data-cat="eval">다른 평가 자료 PDF 가져오기</button></div>
+      <p class="m-muted">앱 안 자료는 글만 들어 있습니다 (그림 · 표 모양은 원본 PDF 를 가져오면 쪽 그림으로 봅니다).</p></section>
       <section class="m-card"><h3 class="c-h3">관련 설계기준</h3>${codes.map((r) => codeRow(r)).join("")}</section>`;
   };
 
@@ -245,7 +257,7 @@
 
   function docList(filter) {
     const ds = S.docs.filter(filter);
-    return ds.map((d) => `<div class="c-docrow"><button class="c-item" data-go="doc:${d.id}"><i class="c-bar c-${d.cat || CD.catOf(d.code || "KDS")}"></i><span class="c-id">${esc(d.code || "—")}</span><span class="c-nm">${esc(d.name)} <small class="m-muted">${d.ver ? d.ver + "년판 · " : ""}${d.n}쪽 · ${(d.size / 1048576).toFixed(1)} MB · ${d.added}</small></span></button><button class="c-del" data-del="${d.id}">지우기</button></div>`).join("");
+    return ds.map((d) => `<div class="c-docrow"><button class="c-item" data-go="doc:${esc(d.id)}"><i class="c-bar c-${d.cat || CD.catOf(d.code || "KDS")}"></i><span class="c-id">${esc(d.code || "—")}</span><span class="c-nm">${esc(d.name)} <small class="m-muted">${d.kind === "api" ? "원문 (API) · " : "PDF · "}${d.ver ? d.ver + "년판 · " : ""}${d.n}${d.kind === "api" ? "조항" : "쪽"} · ${(d.size / 1048576).toFixed(1)} MB · ${d.added || d.fetched}</small></span></button><button class="c-del" data-del="${d.id}">지우기</button></div>`).join("");
   }
 
   V.lib = async function () {
@@ -254,26 +266,62 @@
     try { const e = await navigator.storage.estimate(); est = `${(e.usage / 1048576).toFixed(1)} MB 사용 / 남은 곳 ${((e.quota - e.usage) / 1073741824).toFixed(1)} GB`; } catch (e) { est = ""; }
     const used = S.docs.reduce((a, d) => a + d.size, 0);
     const want = CD.D.cat.filter((r) => !r.old && (r.id.startsWith("KDS 41") || r.id.startsWith("KDS 14 20") || r.id.startsWith("KDS 14 3") || r.id.startsWith("KDS 17") || r.id.startsWith("KCS 14 20 1")));
-    view.innerHTML = `<section class="m-card"><h3 class="c-h3">받은 원문 ${S.docs.length}개 · ${(used / 1048576).toFixed(1)} MB</h3>
+    const via = typeof STR.kcsc === "function";
+    const upd = KV.apiList ? Object.keys(KV.apiList.items).length : 0;
+    const newCnt = S.docs.filter((d) => d.kind === "api" && KV.apiList && KV.apiList.items[d.code] && KV.apiList.items[d.code].v > d.ver).length;
+    view.innerHTML = `<section class="m-card c-keycard"><h3 class="c-h3">국가건설기준센터 연결</h3>
+      ${via ? '<p>앱 서버를 거쳐 받습니다 (인증키 입력 필요 없음).</p>' : `<p class="m-muted">인증키는 이 기기에만 저장되고 저장소 · 서버로 보내지 않습니다. (앱 업데이트 뒤에는 서버를 거쳐 받아 입력이 필요 없어집니다.)</p>
+      <div class="c-keyrow"><input class="m-input" id="kkey" type="password" autocomplete="off" placeholder="인증키 (OpenAPI)" value="${esc(KV.kcscKey || "")}"><button class="m-btn" id="kshow">보기</button><button class="m-btn ok" id="ksave">저장</button></div>`}
+      <div class="c-btns"><button class="m-btn" id="klist">기준 목록 새로 받기 (새 개정판 확인)</button></div>
+      <p class="m-muted">${KV.apiList ? `목록 ${upd}개 · ${esc(KV.apiList.at)} 받음${newCnt ? ` · <b>받아 둔 원문 중 ${newCnt}개에 새 개정판</b>` : ""}` : "목록은 앱 안 자료(공공데이터, " + esc(CD.D.meta ? CD.D.meta.built : "") + ")를 씁니다."}</p></section>
+      <section class="m-card"><h3 class="c-h3">받은 원문 ${S.docs.length}개 · ${(used / 1048576).toFixed(1)} MB</h3>
       <div class="c-bar-w"><i style="width:${Math.min(100, used / 1048576 / 5)}%"></i></div><p class="m-muted">${esc(est)}</p>
       ${docList(() => true) || '<p class="m-muted">아직 없음</p>'}
       <div class="c-btns"><button class="m-btn ok" data-import="">받아 둔 PDF 에서 가져오기</button></div>
       <p class="m-muted">원문은 이 기기에만 저장되고 서버로 보내지 않습니다. 인터넷이 없어도 열립니다.</p></section>
-      <section class="m-card"><h3 class="c-h3">기준 받기 — 주요 기준 ${want.length}개</h3>
-      <p class="m-muted">국가건설기준센터에서 바로 받는 기능은 앱 업데이트(파일 받기) 뒤에 열립니다. 그 전에는 kcsc.re.kr 에서 PDF 를 받아 두고 [가져오기] 하세요.</p>
-      ${want.map((r) => { const d = S.docs.find((x) => x.code === r.id); const st = !d ? `<button class="c-chip" data-dl="${esc(r.id)}">받기</button>` : d.ver && r.v && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : '<span class="c-badge ok">받음 ✓</span>';
+      <section class="m-card"><h3 class="c-h3">원문 받기 — 건축 구조 주요 기준 ${want.length}개</h3>
+      <div class="c-btns"><button class="m-btn ok" id="getall">아직 안 받은 것 모두 받기</button></div>
+      ${want.map((r) => { const d = S.docs.find((x) => x.id === "api:" + r.id); const st = !d ? `<button class="c-chip" data-api="${esc(r.id)}">받기</button>` : d.ver && r.v && d.ver < r.v ? `<button class="c-chip warn" data-api="${esc(r.id)}">새 개정판 받기</button>` : '<span class="c-badge ok">받음 ✓</span>';
         return `<div class="c-dlrow"><button class="c-item" data-go="code:${esc(r.id)}"><i class="c-bar c-${CD.catOf(r.id)}"></i><span class="c-id">${esc(r.id)}</span><span class="c-nm">${esc(r.n)}</span><span class="c-v">${esc(r.v)}</span></button>${st}</div>`; }).join("")}</section>`;
+    const kk = $("#kkey");
+    if (kk) {
+      $("#kshow").onclick = () => { kk.type = kk.type === "password" ? "text" : "password"; };
+      $("#ksave").onclick = () => { KV.kcscKey = kk.value.trim(); CDB.save("kcscKey"); STR.toast(KV.kcscKey ? "인증키를 이 기기에 저장했습니다" : "인증키를 지웠습니다"); };
+    }
+    $("#klist").onclick = async () => {
+      try { STR.toast("목록 받는 중…"); const items = await CKCSC.fetchList(); KV.apiList = { at: new Date().toISOString().slice(0, 10), items }; CDB.save("apiList"); STR.toast(`목록 ${Object.keys(items).length}개를 받았습니다`); V.lib(); }
+      catch (e) { openSheet(`<h3>목록을 못 받았습니다</h3><p>${esc(e.message)}</p><button class="m-btn" data-close>닫기</button>`); }
+    };
+    $("#getall").onclick = async () => {
+      const todo = want.filter((r) => !S.docs.some((d) => d.id === "api:" + r.id));
+      if (!todo.length) return STR.toast("모두 받아 두었습니다");
+      for (let i = 0; i < todo.length; i++) { STR.toast(`받는 중 ${i + 1} / ${todo.length} — ${todo[i].id}`); if (!(await getApi(todo[i].id, true))) break; }
+      V.lib();
+    };
   };
 
-  // 받기: 메인 앱에 STR.download 가 생기면 그것으로 (REQUESTS.md), 없으면 안내
-  document.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-dl]"); if (!b) return;
-    e.preventDefault(); e.stopPropagation();
-    if (typeof STR.download === "function") return STR.toast("받는 주소 연결 준비 중입니다 — PDF 가져오기를 써 주세요");
-    openSheet(`<h3>${esc(b.dataset.dl)} 받기</h3><p>앱에서 바로 받는 기능은 다음 앱 업데이트에 들어갑니다 (메인 앱에 '파일 받기' 요청해 둠).</p>
-      <p>지금은 <b>국가건설기준센터 (www.kcsc.re.kr)</b> 에서 <b>${esc(b.dataset.dl)}</b> PDF 를 받아 두고 아래 [PDF 가져오기] 를 누르세요.</p>
-      <div class="c-btns"><button class="m-btn ok" data-import="${esc(b.dataset.dl)}">PDF 가져오기</button><button class="m-btn" data-close>닫기</button></div>`);
-  }, true);
+  // 원문 받기 (API) → 기기 저장
+  async function getApi(id, quiet) {
+    if (!STR.canWork()) { STR.toast("뷰어 상태입니다"); return false; }
+    try {
+      if (!quiet) openSheet(`<h3>${esc(id)} 원문 받는 중</h3><p class="m-muted">국가건설기준센터에서 받고 있습니다…</p>`);
+      const d = await CKCSC.fetchCode(id);
+      await CDB.put("docs", d.id, d);
+      S.docs = S.docs.filter((x) => x.id !== d.id).concat(d);
+      if (!quiet) { closeSheet(); STR.toast(`${id} 원문을 기기에 저장했습니다 (조항 ${d.n}개)`); }
+      return true;
+    } catch (e) {
+      console.warn(e);
+      openSheet(`<h3>원문을 못 받았습니다</h3><p>${esc(e.message)}</p><p class="m-muted">인터넷이 안 되면 kcsc.re.kr 에서 받은 PDF 를 [PDF 가져오기] 로 넣을 수도 있습니다.</p>
+        <div class="c-btns">${/인증키/.test(e.message) ? '<button class="m-btn ok" data-go="lib" data-close>인증키 넣으러 가기</button>' : ""}<button class="m-btn" data-import="${esc(id)}">PDF 가져오기</button><button class="m-btn" data-close>닫기</button></div>`);
+      return false;
+    }
+  }
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-api]"); if (!b) return;
+    e.preventDefault();
+    if (await getApi(b.dataset.api)) { if (S.cur.name === "code") go("doc", "api:" + b.dataset.api); else render(); }
+  });
 
   // ── PDF 가져오기 ───────────────────────────
   const pick = $("#pick"); let pickFor = { code: "", cat: "" };
@@ -296,7 +344,7 @@
   function confirmDoc(doc, buf) {
     const opts = CD.D.cat.filter((r) => !r.old).map((r) => `<option value="${esc(r.id)}"${r.id === doc.code ? " selected" : ""}>${esc(r.id)} ${esc(r.n)}</option>`).join("");
     openSheet(`<h3>이 PDF 는 어떤 기준인가요?</h3><p class="m-muted">${esc(doc.name)} · ${doc.n}쪽 · 찾은 조항 ${doc.clauses.length}개</p>
-      <label class="c-lab">분류<select class="m-input" id="dcat">${[["kds", "구조기준"], ["kcs", "시방서"], ["law", "건축법령"], ["eval", "내진성능평가"]].map(([k, n]) => `<option value="${k}"${(doc.cat || "kds") === k ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label class="c-lab">분류<select class="m-input" id="dcat">${[["kds", "설계기준"], ["kcs", "시방서"], ["law", "건축법령"], ["eval", "내진성능평가"]].map(([k, n]) => `<option value="${k}"${(doc.cat || "kds") === k ? " selected" : ""}>${n}</option>`).join("")}</select></label>
       <label class="c-lab">기준 번호<select class="m-input" id="dcode"><option value="">(번호 없음 — 법령 · 평가요령 · 과거 기준)</option>${opts}</select></label>
       <label class="c-lab">판 연도<input class="m-input" id="dver" inputmode="numeric" value="${esc(doc.ver)}" placeholder="예: 2022"></label>
       <label class="c-lab">이름<input class="m-input" id="dname" value="${esc(doc.name)}"></label>
@@ -316,8 +364,13 @@
   });
 
   // ── 원문 보기 ──────────────────────────────
+  async function getDoc(id) {
+    if (id.startsWith("ev:")) { try { return await CD.loadEval(id.slice(3)); } catch (e) { return null; } }
+    return S.docs.find((x) => x.id === id) || null;
+  }
   V.doc = async function (id, page) {
-    const d = S.docs.find((x) => x.id === id); if (!d) return V.lib();
+    const d = await getDoc(id); if (!d) return V.lib();
+    if (d.kind === "api") return V.api(d, page);
     setTitle(d.code || d.name);
     const P = { no: Math.max(1, Math.min(d.n, +page || 1)), zoom: 1 };
     view.innerHTML = `<div class="c-doc">
@@ -327,13 +380,13 @@
       <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${d.clauses.map((c) => `<button class="c-cl" data-p="${c.p}" style="padding-left:${8 + (c.no.split(".").length - 2) * 10}px"><b>${esc(c.no)}</b> ${esc(c.t)}</button>`).join("") || '<p class="m-muted">조항 번호를 못 찾았습니다.</p>'}</aside>
       <div class="c-page" id="pg"><canvas id="cv"></canvas><pre class="c-ptext" id="pt" hidden></pre></div></div></div>`;
     const cv = $("#cv"), pg = $("#pg");
-    try { if (!S.pdf || S.pdfId !== id) { if (S.pdf) S.pdf.destroy(); S.pdf = await CPDF.openDoc(await CDB.get("blobs", id)); S.pdfId = id; } }
+    try { if (!S.pdf || S.pdfId !== id) { if (S.pdf) S.pdf.destroy(); S.pdf = null; const buf = d.kind === "builtin" ? null : await CDB.get("blobs", id); if (buf) { S.pdf = await CPDF.openDoc(buf); S.pdfId = id; } } }
     catch (e) { console.error(e); S.pdf = null; }
     async function show() {
       $("#pno").textContent = `${P.no} / ${d.n}`;
       S.cur.extra = P.no;
       if (S.pdf) { try { await CPDF.render(S.pdf, P.no, cv, Math.max(280, pg.clientWidth - 8) * P.zoom); } catch (e) { console.warn(e); } }
-      else { cv.hidden = true; const t = $("#pt"); t.hidden = false; t.textContent = d.pages[P.no - 1] || ""; }
+      else { cv.hidden = true; const t = $("#pt"); t.hidden = false; t.textContent = d.pages[P.no - 1] || ""; pg.scrollTop = 0; window.scrollTo(0, 0); }
     }
     $("#pv").onclick = () => { if (P.no > 1) { P.no--; show(); } };
     $("#nx").onclick = () => { if (P.no < d.n) { P.no++; show(); } };
@@ -358,14 +411,42 @@
     show();
   };
 
+  // ── API 원문 보기 (조항별 HTML) ─────────────
+  V.api = function (d, at) {
+    setTitle(d.code);
+    const r = CD.D.byId[d.code] || {};
+    view.innerHTML = `<div class="c-doc">
+      <div class="c-doctool"><b class="c-apit">${esc(d.code)} ${esc(d.name)}</b><span class="m-muted">${esc(d.ver)}년판 · ${esc(d.fetched)} 받음${r.v && d.ver && d.ver < r.v ? ' · <span class="c-badge warn">새 개정판 있음</span>' : ""}</span><span class="sp"></span>
+        <input class="m-input c-dq" id="dq" placeholder="이 원문에서 찾기"><button class="c-tb c-tocbtn" id="tocb">목차</button></div>
+      <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${d.items.map((it, i) => it.t ? `<button class="c-cl" data-i="${i}" style="padding-left:${8 + (it.lv - 1) * 12}px">${it.lv <= 2 ? `<b>${esc(it.t)}</b>` : esc(it.t)}</button>` : "").join("")}</aside>
+      <article class="c-art" id="art">${d.items.map((it, i) => { const has = it.t && CKCSC.text(it.h).replace(/\s/g, "").startsWith(it.t.replace(/\s/g, ""));   // 본문에 제목이 없으면 붙이기
+        return `<section id="it-${i}" class="c-it lv${Math.min(it.lv, 4)}">${has || !it.t ? "" : `<div class="c-ith">${esc(it.t)}</div>`}${it.h}</section>`; }).join("")}
+      <p class="m-muted c-foot">출처: 국가건설기준센터 (kcsc.re.kr) ${esc(d.code)} : ${esc(d.ver)} · 그림은 인터넷이 될 때만 보일 수 있습니다.</p></article></div></div>`;
+    view.querySelectorAll(".c-art img").forEach((im) => im.addEventListener("error", () => { const n = document.createElement("span"); n.className = "c-noimg"; n.textContent = "[그림 — 인터넷이 될 때 보입니다]"; im.replaceWith(n); }));
+    const jump = (i) => { const el = $("#it-" + i); if (!el) return; $("#dtoc").classList.remove("open"); el.scrollIntoView({ block: "start" }); window.scrollBy(0, -120); el.classList.add("c-flash"); setTimeout(() => el.classList.remove("c-flash"), 1500); S.cur.extra = i + 1; };
+    $("#tocb").onclick = () => $("#dtoc").classList.toggle("open");
+    $("#dtoc").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) jump(+b.dataset.i); });
+    let st = null;
+    $("#dq").addEventListener("input", (e) => {
+      clearTimeout(st); st = setTimeout(() => {
+        const q = e.target.value.trim(), h = $("#hits");
+        if (!q) { h.innerHTML = ""; return; }
+        const hs = CD.search(q, [d]).filter((x) => x.type === "doc");
+        h.innerHTML = `<div class="c-h3">찾음 ${hs.length}곳</div>` + hs.slice(0, 60).map((x) => `<button class="c-cl" data-i="${x.page - 1}"><b>${esc((d.items[x.page - 1].t || "").slice(0, 30))}</b> ${esc(x.sub)}</button>`).join("");
+        $("#dtoc").classList.add("open");
+      }, 250);
+    });
+    if (at) setTimeout(() => jump(+at - 1), 50);
+  };
+
   // ── 검색 ───────────────────────────────────
   V.search = function (q0) {
     setTitle("찾기");
     view.innerHTML = `<div class="c-filter c-sticky"><input class="m-input" id="q" placeholder="예: 정착길이, 피복, 14 20 52, 내진, 무량판" value="${esc(q0 || "")}" enterkeyhint="search"></div><div id="res"></div>`;
-    const NAMES = { code: "기준", hist: "개정 내용", legacy: "과거 기준 목차", doc: "받은 원문" };
+    const NAMES = { code: "기준", hist: "개정 내용", legacy: "과거 기준 목차", doc: "원문 · 평가 자료" };
     const run = () => {
       const q = $("#q").value; S.cur.arg = q;
-      const res = CD.search(q, S.docs), el = $("#res");
+      const res = CD.search(q, S.docs.concat(S.evalDocs || [])), el = $("#res");
       if (!q.trim()) { el.innerHTML = `<p class="m-muted">모든 판의 기준 이름 · 번호 · 개정 내용 · 과거 기준 목차 · 받아 둔 원문을 한꺼번에 찾습니다. 인터넷 없이 됩니다.</p>`; return; }
       const by = {}; for (const r of res) (by[r.type] = by[r.type] || []).push(r);
       el.innerHTML = Object.keys(NAMES).filter((k) => by[k]).map((k) => `<section class="m-card"><h3 class="c-h3">${NAMES[k]} <small>${by[k].length}</small></h3>
@@ -373,6 +454,7 @@
         ${by[k].length > 40 ? `<p class="m-muted">… ${by[k].length - 40}개 더 — 단어를 더 넣어 좁혀 보세요</p>` : ""}</section>`).join("") || '<p class="m-muted">찾은 것이 없습니다.</p>';
     };
     let t = null; $("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 200); });
+    if (!S.evalDocs) CD.loadAllEval().then((ds) => { S.evalDocs = ds; if (S.cur && S.cur.name === "search") run(); }).catch((e) => console.warn(e));
     run(); if (!q0) setTimeout(() => $("#q").focus(), 50);
   };
 

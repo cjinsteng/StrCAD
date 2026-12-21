@@ -5,11 +5,10 @@
 #   - DOCUMENT_CONTENT : 현행 기준 목록 (codeType · code · name · version · updateDate)
 #   - DOCUMENT_HISTORY : 기준별 제·개정 연혁 (건설기준코드 · 건설기준(판 이름) · 개정일자 · 주요내용 · 비고)
 #   - D_DOCUMENT       : 코드화 이전 과거 기준 (제목 · 작성일자 · 문서내용(목차))
-#   고를 범위는 아래 KEEP_* 를 고치면 됨.
+#   현행 목록 · 연혁은 모든 종류(KDS · KCS · 전문시방서 SMCS · LHCS · EXCS · KRCCS · KWCS · NHCS · KRACS)를 넣음.
+#   연혁은 종류별 파일(history-KDS.json …)로 나눠 필요할 때만 읽음. KEEP_* 는 '허가일로 찾기' 쪽 무리(js/data.js FAMILY)와 별개.
 import json, re, sys, os
 
-KEEP_KDS = ("14", "17", "41")                                  # 설계기준: 콘크리트·강구조(14) · 내진(17) · 건축(41)
-KEEP_KCS = ("1400", "1420", "1430", "1431", "4100", "4130", "4131")  # 시방서: 구조재료 · 건축 콘크리트/강구조
 # 과거 기준(D_DOCUMENT)에서 고를 제목 · 뺄 제목
 LEG_IN = ("건축구조", "건축 구조", "콘크리트구조", "콘크리트 구조", "강구조", "구조물기초", "내진 설계", "건축기초구조",
           "콘크리트 표준시방서", "건축공사 표준시방서", "강구조공사 표준시방서")
@@ -28,10 +27,7 @@ def clean(s):
 
 
 def keep(t, c):
-    c = re.sub(r"\D", "", c)
-    if t == "KDS": return c[:2] in KEEP_KDS
-    if t == "KCS": return c[:4] in KEEP_KCS
-    return False
+    return bool(t) and bool(re.sub(r"\D", "", c))
 
 
 def main(fc, fh, fd):
@@ -54,7 +50,7 @@ def main(fc, fh, fd):
     hist = {}
     for h in H:
         code = clean(h.get("건설기준코드"))
-        m = re.match(r"(KDS|KCS)\s*([\d ]+)", code)
+        m = re.match(r"([A-Z]{3,5})\s*([\d ]+)", code)
         if not m: continue
         t, c = m.group(1), re.sub(r"\D", "", m.group(2))
         if not keep(t, c): continue
@@ -85,8 +81,11 @@ def main(fc, fh, fd):
     os.makedirs(OUT, exist_ok=True)
     meta = {"source": "공공데이터포털 국가건설기준센터 건설기준 목록 · 연혁 · 과거기준 (CONTENT/HISTORY/D_DOCUMENT)",
             "built": __import__("datetime").date.today().isoformat()}
-    for name, obj in (("catalog", {"meta": meta, "items": cat}), ("history", {"meta": meta, "codes": hist}),
-                      ("legacy", {"meta": meta, "items": leg})):
+    for old in [f for f in os.listdir(OUT) if f.startswith("history")]: os.remove(os.path.join(OUT, old))
+    types = sorted({k.split(" ")[0] for k in hist})
+    files = [("catalog", {"meta": meta | {"types": types}, "items": cat}), ("legacy", {"meta": meta, "items": leg})]
+    files += [(f"history-{t}", {"meta": meta, "codes": {k: v for k, v in hist.items() if k.startswith(t + " ")}}) for t in types]
+    for name, obj in files:
         p = os.path.join(OUT, name + ".json")
         with open(p, "w", encoding="utf-8") as f: json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
         print(name, os.path.getsize(p) // 1024, "KB")

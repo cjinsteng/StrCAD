@@ -1,5 +1,12 @@
 # 기준확인 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-21 (2차) — 원문 보기(API) · 설계기준 · 전문시방서 · 내진평가 자료
+- **원문 받기** `js/kcsc.js` (CKCSC) 새로: 국가건설기준센터 OpenAPI `fetchCode(id)`(CodeViewer → 조항별 HTML), `fetchList()`(CodeList → 새 개정판 확인), `clean()`(HTML 정리: script · on* 빼기, 상대 주소 → kcsc.re.kr), `call()` 받는 길 = `STR.kcsc` → 기기 인증키 직접. 받은 원문은 IndexedDB `docs` 에 `api:<번호>` 로 저장 → 인터넷 없이 봄.
+- `app.js`: `V.api()` 원문 보기(왼쪽 목차 · 본문 · 원문 안 찾기 · 그림 없을 때 안내), `getApi()` 받기, `V.code()` '원문' 칸(원문 보기 / 원문 받기 / 다시 받기 / 새 개정판 표시), `V.lib()` 인증키(기기에만 저장 `KV.kcscKey`) · 기준 목록 새로 받기(`KV.apiList`) · 주요 기준 모두 받기, `getDoc()` · `V.doc()` 앱 안 자료(글만) 보기.
+- **'구조기준' → '설계기준'**: KDS 548개 전체 (`V.cat()` 묶음 접기 + 소분류). **시방서**: 표준시방서 KCS + 전문시방서 7종 종류 칩(`CD.TYPES`: 서울 SMCS · LH · 도로공사 EXCS · 수자원 KWCS · KRCCS · KRACS · NHCS).
+- 데이터 `tools/build_data.py`: 모든 종류 3,557개 목록, 연혁은 종류별 `data/history-<종류>.json` (KDS · KCS 는 처음에, 나머지는 `CD.loadHist()` 로 열 때).
+- **내진성능평가 자료 5개 앱 안에**: `tools/build_eval.py` → `data/eval/*.json` (쪽별 글 + 목차) — 학교시설 내진성능평가 및 보강 매뉴얼(2021) · 내진성능평가 세부지침(건축물) · 세부지침 해설서 · 기존 시설물(건축물) 내진성능평가 예제집(2024) · 내진보강 매뉴얼(2024). `V.eval()` 목록, 전체 검색에도 들어감 (`CD.loadAllEval()`). 검색에서 목차 쪽은 뒤로.
+
 ## 2026-12-21 — 첫 동작판 (모듈 계정)
 - **데이터** `tools/build_data.py` (앱에는 안 들어감): 공공데이터포털 건설기준 3개 파일 → `data/catalog.json`(현행 130개: KDS 14 · 17 · 41, KCS 14 · 41 콘크리트/강구조) · `data/history.json`(125개 기준의 제·개정 연혁, 코드화 이전 판까지) · `data/legacy.json`(과거 기준 49개 목차). 고를 범위는 맨 위 `KEEP_KDS` · `KEEP_KCS` · `LEG_IN` · `LEG_OUT`.
 - `js/data.js` (CD): `load()` 데이터 읽기, `editionAt(id, 날짜)` 그때 판, `lookup(날짜)` 허가일로 무리별 판 묶기(`FAMILY`), `legacyFor()` 옛 판 → 과거 기준 목차, `search()` 전체 검색. 분류 · 법령 목록 · 내진평가 목록은 `CATS` · `LAWS` · `EVAL_CODES` · `EVAL_DOCS`.
