@@ -86,6 +86,15 @@ const HOME = (() => {
     toast(msg, ms) { if (window.toast) toast(msg, ms); },
     close() { closeModule(); },
     setBack(fn) { modBack = typeof fn === "function" ? fn : null; },
+    // 모듈이 만든 파일(PDF 등) 내보내기 — 앱: 공유 창(저장 · 카카오톡 · 메일), 브라우저: 내려받기. bytes = Uint8Array
+    async saveFile(name, bytes, mime) {
+      const fname = String(name || "file").replace(/[\\/:*?"<>|]/g, "_");
+      if (this.native && typeof nativeShare === "function") { await nativeShare(bytes, fname, fname); return true; }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([bytes], { type: mime || "application/octet-stream" })); a.download = fname;
+      document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      return true;
+    },
     // 현장조사에서 열어 둔 조사 파일 (sql.js) — 읽기 전용 질의. 파일이 없으면 null
     survey() { return hasDb() ? { name: S.fileName || S.name || "", sheets: (S.sheets || []).map((x) => ({ id: x.id, name: x.name, lv: x.lv })) } : null; },
     query(sql, params) {

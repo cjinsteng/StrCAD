@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>StrCAD 부재검토</title>
 <link rel="stylesheet" href="../_shared/base.css">
 <link rel="stylesheet" href="style.css">
@@ -10,12 +10,37 @@
 <header class="m-top">
   <button class="m-back" data-str-close>← 홈</button>
   <h1>부재검토</h1>
+  <button class="m-back rv-hide" id="btnList">부재 목록</button>
   <span class="sp"></span>
-  <span id="who" class="m-muted" style="color:#a9b4cc"></span>
+  <span id="who" class="rv-who"></span>
+  <button class="m-back rv-ico rv-hide" id="btnUndo" aria-label="되돌리기">↶</button>
+  <button class="m-back rv-ico rv-hide" id="btnMenu" aria-label="메뉴">⋯</button>
 </header>
-<main class="m-main" id="app">
-  <div class="m-card m-soon"><b>부재검토 — 준비 중</b>보 · 기둥 · 슬래브 · 벽 강도 검토<br><span class="m-muted">곧 업데이트됩니다.</span></div>
-</main>
+<main id="app"></main>
 <script src="../_shared/host.js"></script>
+<!-- 순서: 계산(calc_*) → 공용 도구(rv) → 부재 종류 화면(t_*) → PDF(report) → 화면 틀(app) -->
+<script src="calc_beam.js"></script>
+<script src="calc_span.js"></script>
+<script src="calc_plate.js"></script>
+<script src="calc_slab.js"></script>
+<script src="calc_slist.js"></script>
+<script src="calc_deep.js"></script>
+<script src="calc_col.js"></script>
+<script src="calc_wall.js"></script>
+<script src="calc_found.js"></script>
+<script src="steel_data.js"></script>
+<script src="calc_steel.js"></script>
+<script src="calc_bstr.js"></script>
+<script src="rv.js"></script>
+<script src="t_slist.js"></script>
+<script src="t_slab.js"></script>
+<script src="t_beam.js"></script>
+<script src="t_deep.js"></script>
+<script src="t_col.js"></script>
+<script src="t_wall.js"></script>
+<script src="t_found.js"></script>
+<script src="t_steel.js"></script>
+<script src="t_bstr.js"></script>
+<script src="report.js"></script>
 <script src="app.js"></script>
 </body></html>

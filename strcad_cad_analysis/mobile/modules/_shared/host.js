@@ -31,6 +31,8 @@
     close: () => A.close(),                 // 홈으로
     // 안드로이드 뒤로 버튼: fn() 이 true 를 돌려주면 모듈 안에서 처리, 아니면 홈으로
     onBack(fn) { backFns.push(fn); A.setBack(() => { for (let i = backFns.length - 1; i >= 0; i--) if (backFns[i]() === true) return true; return false; }); },
+    // 파일 내보내기 (PDF 등): 앱 = 공유 창, 브라우저 = 내려받기. 옛 앱이거나 개발 모드면 없음(undefined) → 모듈이 직접 내려받기
+    saveFile: A.saveFile ? (name, bytes, mime) => A.saveFile(name, bytes, mime) : undefined,
     survey: () => A.survey(),               // 현장조사에서 열어 둔 조사 파일 {name, sheets} 또는 null
     query: (sql, params) => A.query(sql, params),   // 그 파일에 SELECT (읽기만) → [{…}] 또는 null
   };
