@@ -40,6 +40,13 @@ body.v3 { display: flex; flex-direction: column; height: 100vh; height: 100dvh; 
 .v3-kinds .v3-chip i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
 .v3-minfo { line-height: 1.6; padding: 0 4px; color: #94a3b8; }
 
+/* 양쪽 목록 접기 */
+.v3-left.fold, .v3-right.fold { display: none; }
+.v3-tgl { position: absolute; top: 8px; z-index: 5; min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid #334155; background: rgba(15,23,42,.88); color: #e2e8f0; font-weight: 800; font-size: 14px; cursor: pointer; }
+.v3-tgl-l { left: 8px; } .v3-tgl-r { right: 8px; }
+.v3-vopt { flex: none; display: flex; align-items: center; gap: 6px; padding-left: 4px; border-left: 1px solid #334155; }
+.v3-vopt span { color: #94a3b8; font-size: 13px; font-weight: 700; white-space: nowrap; }
+
 /* 범례 */
 .v3-legend { position: absolute; left: 8px; bottom: 8px; max-width: min(520px, 70%); max-height: 40%; overflow-y: auto; background: rgba(15,23,42,.88); color: #e2e8f0; border: 1px solid #334155; border-radius: 12px; padding: 6px; font-size: 13px; }
 .v3-legend:empty { display: none; }
@@ -100,4 +107,5 @@ body.v3 { display: flex; flex-direction: column; height: 100vh; height: 100dvh; 
   .v3-right.closed { display: none; }
   .v3-legend { max-width: calc(100% - 90px); max-height: 30%; }
   .v3-hint { display: none; }
+  .v3-tgl { display: none; }
 }

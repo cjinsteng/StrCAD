@@ -26,6 +26,11 @@
     <button data-mode="plan">층 평면</button>
     <button data-mode="explode">층 띄우기</button>
   </div>
+  <div id="vOpt" class="v3-vopt hidden" title="층을 띄울 때 바닥과 같이 띄울 기둥 · 벽">
+    <span>같이 띄울 수직재</span>
+    <button id="btnVdn" class="v3-chip">아래 수직재</button>
+    <button id="btnVup" class="v3-chip">위 수직재</button>
+  </div>
   <label class="v3-sel">색 기준
     <select id="selColor">
       <option value="kind">부재 종류</option>
@@ -83,6 +88,8 @@
   <div id="stage" class="v3-stage hidden">
     <canvas id="cv"></canvas>
     <canvas id="lbl" class="v3-lbl"></canvas>
+    <button id="tglLeft" class="v3-tgl v3-tgl-l"></button>
+    <button id="tglRight" class="v3-tgl v3-tgl-r"></button>
     <div id="storyBar" class="v3-storybar v3-phone"></div>
     <div id="legend" class="v3-legend"></div>
     <div id="hint" class="v3-hint">한 손가락 돌리기 · 두 손가락 확대/이동 · 두 번 눌러 맞춤 · 눌러서 부재 고르기</div>

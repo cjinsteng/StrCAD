@@ -21,8 +21,8 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const isPhone = () => matchMedia("(max-width: 760px)").matches;
 const LSK = "view3d.settings";
-const S = Object.assign({ mode: "all", color: "kind", draw: isPhone() ? "line" : "solid", labels: false }, (() => { try { return JSON.parse(localStorage.getItem(LSK)) || {}; } catch (e) { return {}; } })());
-const saveS = () => { try { localStorage.setItem(LSK, JSON.stringify({ mode: S.mode, color: S.color, draw: S.draw, labels: S.labels })); } catch (e) { /* 저장 못 해도 동작 */ } };
+const S = Object.assign({ mode: "all", color: "kind", draw: isPhone() ? "line" : "solid", labels: false, vup: true, vdn: false, leftOpen: true, rightOpen: true }, (() => { try { return JSON.parse(localStorage.getItem(LSK)) || {}; } catch (e) { return {}; } })());
+const saveS = () => { try { localStorage.setItem(LSK, JSON.stringify({ mode: S.mode, color: S.color, draw: S.draw, labels: S.labels, vup: S.vup, vdn: S.vdn, leftOpen: S.leftOpen, rightOpen: S.rightOpen })); } catch (e) { /* 저장 못 해도 동작 */ } };
 const mm = (v) => Math.round(v * 1000);
 const fmt = (v, d = 2) => (Math.round(v * 10 ** d) / 10 ** d).toFixed(d);
 
@@ -272,6 +272,18 @@ function buildScene() {
       g.edge = new THREE.LineSegments(eg, mats.edge);
       g.root.add(g.mesh, g.edge);
     }
+    // 기둥 · 벽 · 가새: 층 띄우기에서 '위층 바닥 쪽'에도 그릴 둘째 묶음 (도형 · 색은 같이 씀)
+    if (VERT.has(g.kind)) {
+      g.root2 = new THREE.Group(); g.root2.visible = false; root.add(g.root2);
+      if (g.line) {
+        g.line2 = new THREE.LineSegments(g.line.geometry, mats.line);
+        g.solid2 = new THREE.InstancedMesh(boxGeo, mats.solid, g.frames.length);
+        g.solid2.instanceMatrix = g.solid.instanceMatrix; g.solid2.instanceColor = g.solid.instanceColor;
+        g.solid2.boundingSphere = g.solid.boundingSphere;
+        g.root2.add(g.line2, g.solid2);
+      }
+      if (g.mesh) g.root2.add(new THREE.Mesh(g.mesh.geometry, g.mesh.material), new THREE.LineSegments(g.edge.geometry, mats.edge));
+    }
   }
 }
 
@@ -389,21 +401,39 @@ $("legend").addEventListener("click", (ev) => {
 });
 
 /* ───────── 6. 보이기 · 그리기 방식 · 층 띄우기 ───────── */
+const VERT = new Set(["col", "wall", "brace"]);
 function storyShown(s) { return S.mode === "one" || S.mode === "plan" ? s === view.cur : !!view.storyOn[s]; }
-function isVisible(i) { const e = M.elems[i]; return storyShown(e.story) && view.kindOn[e.kind]; }
+// 층 띄우기에서 수직재(기둥 · 벽 · 가새, 층 s 에서 s+1 까지)를 어느 바닥과 같이 띄울지
+//   vup = 바닥 s 의 '위 수직재'로 (아래 바닥과 같이), vdn = 바닥 s+1 의 '아래 수직재'로 (위 바닥과 같이) — 둘 다면 두 번 그림
+function copies(i) {
+  const e = M.elems[i];
+  if (!view.kindOn[e.kind]) return [];
+  if (S.mode !== "explode" || !VERT.has(e.kind)) return storyShown(e.story) ? [zOff(e.story)] : [];
+  const out = [], up = e.story + 1, top = up >= M.stories.length;
+  if (S.vup && storyShown(e.story)) out.push(zOff(e.story));
+  if (S.vdn && (top ? storyShown(e.story) : storyShown(up))) out.push(zOff(up));
+  return out;
+}
+function isVisible(i) { return copies(i).length > 0; }
 function zOff(s) {
   if (S.mode !== "explode" || M.stories.length < 2) return 0;
   const st = M.stories, hs = (st[st.length - 1].level - st[0].level) / (st.length - 1) || 3;
-  return s * Math.max(hs * 1.3, 3);
+  return s * Math.max(hs * 2, 4);   // 층 사이를 층고만큼 더 벌림
 }
 function applyVisibility() {
-  for (const g of groups) { g.root.visible = storyShown(g.story) && view.kindOn[g.kind]; g.root.position.z = zOff(g.story); }
+  const ex = S.mode === "explode";
+  for (const g of groups) {
+    const on = view.kindOn[g.kind], up = g.story + 1, top = up >= M.stories.length;
+    g.root.visible = on && storyShown(g.story) && (!ex || !g.root2 || S.vup);
+    g.root.position.z = zOff(g.story);
+    if (g.root2) { g.root2.visible = ex && on && S.vdn && (top ? storyShown(g.story) : storyShown(up)); g.root2.position.z = zOff(up); }
+  }
   drawSelection();
   req();
 }
 function applyDraw() {
   const solid = S.draw === "solid";
-  for (const g of groups) { if (g.line) { g.line.visible = !solid; g.solid.visible = solid; } }
+  for (const g of groups) { if (g.line) { g.line.visible = !solid; g.solid.visible = solid; } if (g.line2) { g.line2.visible = !solid; g.solid2.visible = solid; } }
   mats.wall.opacity = solid ? 0.82 : 0.3; mats.wall.depthWrite = solid;
   mats.slab.opacity = solid ? 0.6 : 0.22; mats.slab.depthWrite = false;
   mats.edge.opacity = solid ? 0.3 : 0.5;
@@ -443,7 +473,7 @@ function setView(v, refit) {
 function visiblePoints(ids) {
   const pts = [];
   const list = ids || M.elems.map((e, i) => i).filter(isVisible);
-  for (const i of list) { const e = M.elems[i], dz = zOff(e.story); for (const n of e.n) { const p = P(n); p[2] += dz; pts.push(p); } }
+  for (const i of list) { const e = M.elems[i], zs = copies(i); for (const dz of zs.length ? zs : [zOff(e.story)]) for (const n of e.n) { const p = P(n); p[2] += dz; pts.push(p); } }
   return pts;
 }
 function fit(ids) {
@@ -454,7 +484,8 @@ function fit(ids) {
   const c = box.getCenter(new THREE.Vector3()), r = Math.max(box.getSize(new THREE.Vector3()).length() / 2, ids && ids.length < 4 ? 6 : 1);   // 부재 하나는 주변도 조금 보이게
   ctl.target.copy(c); ctl.r = r;
   const st = $("stage"), asp = (st.clientWidth || 1) / (st.clientHeight || 1), t = Math.tan((FOV * Math.PI) / 360);
-  ctl.dist = (r / (t * Math.min(1, asp))) * (S.mode === "plan" ? 0.95 : 1.05);
+  const tt = t * Math.min(1, asp);
+  ctl.dist = S.mode === "plan" ? (r / tt) * 0.95 : (r / Math.sin(Math.atan(tt))) * 1.12;   // 원근: 공 전체가 화면 안에
   updCam();
 }
 
@@ -464,7 +495,7 @@ function bindPointer() {
   const hideHint = () => { $("hint").style.opacity = "0"; };
   el.addEventListener("contextmenu", (e) => e.preventDefault());
   el.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".v3-legend, .v3-storybar")) return;
+    if (e.target.closest(".v3-legend, .v3-storybar, .v3-tgl")) return;
     el.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 1) { down = { x: e.clientX, y: e.clientY, t: performance.now(), btn: e.button, shift: e.shiftKey }; moved = false; }
@@ -519,8 +550,8 @@ function pick(cx, cy) {
   const thr = isPhone() ? 22 : 14;
   let best = -1, bd = Infinity, bz = Infinity, plate = -1, pz = Infinity;
   for (let i = 0; i < M.elems.length; i++) {
-    if (!isVisible(i)) continue;
-    const e = M.elems[i], dz = zOff(e.story);
+    const e = M.elems[i];
+    for (const dz of copies(i)) {
     if (e.n.length === 2) {
       const a = scr(P(e.n[0]), dz), b = scr(P(e.n[1]), dz);
       if (a[2] > 1 || b[2] > 1 || a[2] < -1 || b[2] < -1) continue;
@@ -536,6 +567,7 @@ function pick(cx, cy) {
         if ((q[a][1] > y) !== (q[b][1] > y) && x < ((q[b][0] - q[a][0]) * (y - q[a][1])) / (q[b][1] - q[a][1]) + q[a][0]) inside = !inside;
       }
       if (inside) { const z = q.reduce((s, p) => s + p[2], 0) / q.length; if (z < pz) { pz = z; plate = i; } }
+    }
     }
   }
   if (best >= 0 && (plate < 0 || bz <= pz + 0.002 || bd < thr * 0.6)) return best;
@@ -558,8 +590,8 @@ function drawSelection() {
   if (!view.sel.size) return;
   const ids = [...view.sel].filter(isVisible).slice(0, 3000), out = [];
   const push = (p, q) => out.push(p[0], p[1], p[2], q[0], q[1], q[2]);
-  for (const i of ids) {
-    const e = M.elems[i], dz = zOff(e.story), f = INFO[i];
+  for (const i of ids) for (const dz of copies(i)) {
+    const e = M.elems[i], f = INFO[i];
     if (e.n.length === 2) {
       const a = P(e.n[0]), b = P(e.n[1]); a[2] += dz; b[2] += dz;
       const { x, y, z, L } = frameBasis(a, b, e.angle);
@@ -598,7 +630,7 @@ function drawLabels() {
   let drawn = 0;
   for (const i of order) {
     if (drawn > 900) break;
-    const e = M.elems[i], dz = zOff(e.story), q = e.n.map(P);
+    const e = M.elems[i], dz = copies(i)[0], q = e.n.map(P);
     let px = 0, py = 0, pz = 0;
     if (e.kind === "col") { const top = q[0][2] > q[1][2] ? q[0] : q[1]; [px, py, pz] = top; }
     else { for (const p of q) { px += p[0]; py += p[1]; pz += p[2]; } px /= q.length; py /= q.length; pz /= q.length; }
@@ -623,6 +655,8 @@ function syncBar() {
   for (const b of $("segDraw").children) b.classList.toggle("on", b.dataset.draw === S.draw);
   $("selColor").value = S.color;
   $("btnLabel").classList.toggle("on", S.labels || S.mode === "plan");
+  $("vOpt").classList.toggle("hidden", S.mode !== "explode");
+  $("btnVdn").classList.toggle("on", S.vdn); $("btnVup").classList.toggle("on", S.vup);
 }
 $("segMode").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-mode]"); if (!b) return;
@@ -632,11 +666,27 @@ $("segMode").addEventListener("click", (ev) => {
   else if (was === "plan") setView("iso", true);
   else fit();
 });
+$("vOpt").addEventListener("click", () => fit());
 $("segDraw").addEventListener("click", (ev) => { const b = ev.target.closest("[data-draw]"); if (!b) return; S.draw = b.dataset.draw; saveS(); syncBar(); applyDraw(); });
 $("selColor").addEventListener("change", () => { S.color = $("selColor").value; saveS(); legendAll = false; legendOpen = true; applyColors(); });
 $("btnLabel").onclick = () => { if (S.mode === "plan") return STR.toast("층 평면에서는 이름을 늘 보여 줍니다"); S.labels = !S.labels; saveS(); syncBar(); req(); };
 $("segView").addEventListener("click", (ev) => { const b = ev.target.closest("[data-view]"); if (b) setView(b.dataset.view, true); });
 $("btnPanel").onclick = () => $("left").classList.toggle("closed");
+$("btnVdn").onclick = () => { S.vdn = !S.vdn; if (!S.vdn && !S.vup) S.vup = true; saveS(); syncBar(); applyVisibility(); };
+$("btnVup").onclick = () => { S.vup = !S.vup; if (!S.vdn && !S.vup) S.vdn = true; saveS(); syncBar(); applyVisibility(); };
+// 양쪽 목록 접기 (탭 · PC). 휴대폰은 서랍 · 아래 카드라 그대로
+function applyPanels() {
+  const ph = isPhone();
+  $("left").classList.toggle("fold", !ph && !S.leftOpen);
+  $("right").classList.toggle("fold", !ph && !S.rightOpen);
+  $("tglLeft").textContent = S.leftOpen ? "◀" : "▶ 층";
+  $("tglRight").textContent = S.rightOpen ? "▶" : "정보 ◀";
+  $("tglLeft").title = S.leftOpen ? "층 목록 접기" : "층 목록 펴기";
+  $("tglRight").title = S.rightOpen ? "정보 접기" : "정보 펴기";
+}
+$("tglLeft").onclick = () => { S.leftOpen = !S.leftOpen; saveS(); applyPanels(); };
+$("tglRight").onclick = () => { S.rightOpen = !S.rightOpen; saveS(); applyPanels(); };
+applyPanels();
 
 function setCur(i, refit) {
   view.cur = i;
