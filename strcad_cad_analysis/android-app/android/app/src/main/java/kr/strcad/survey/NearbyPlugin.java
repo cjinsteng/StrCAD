@@ -58,7 +58,8 @@ import java.util.Set;
     permissions = {
         @Permission(alias = "loc", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }),
         @Permission(alias = "bt", strings = { "android.permission.BLUETOOTH_ADVERTISE", "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_SCAN" }),
-        @Permission(alias = "wifi", strings = { "android.permission.NEARBY_WIFI_DEVICES" })
+        @Permission(alias = "wifi", strings = { "android.permission.NEARBY_WIFI_DEVICES" }),
+        @Permission(alias = "notif", strings = { "android.permission.POST_NOTIFICATIONS" })
     }
 )
 public class NearbyPlugin extends Plugin {
@@ -67,10 +68,46 @@ public class NearbyPlugin extends Plugin {
     private final Map<Long, Payload> incomingFiles = new HashMap<>();
     private final Set<Long> outgoing = new HashSet<>();
 
+    private final Set<String> connected = new HashSet<>();     // (v2.92) 지금 연결된 상대
+
     @Override
     public void load() {
         client = Nearby.getConnectionsClient(getContext());
+        // (v2.92) 오래 주고받은 것이 없으면(LiveService) → 상대에게 알리고 방 닫기 → 앱(JS)에 'idle'
+        LiveService.onIdle = () -> {
+            try {
+                if (!connected.isEmpty()) {
+                    String j = "{\"t\":\"bye\",\"end\":true,\"idle\":true,\"why\":\"" + (LiveService.idleMs / 60000) + "분 동안 주고받은 것이 없어 실시간 협업을 끝냈습니다\"}";
+                    client.sendPayload(new ArrayList<>(connected), Payload.fromBytes(j.getBytes(StandardCharsets.UTF_8)));
+                }
+            } catch (Exception ignore) { /* ignore */ }
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                client.stopAdvertising(); client.stopDiscovery(); client.stopAllEndpoints(); connected.clear(); keep(false);
+                JSObject o = new JSObject();
+                o.put("min", LiveService.idleMs / 60000);
+                notifyListeners("idle", o);
+            }, 600);
+        };
     }
+
+    // (v2.92) 앞쪽 서비스 켜기/끄기 — on, text("방 1234 · 방장"), idleMin(15)
+    @PluginMethod
+    public void service(PluginCall call) {
+        try {
+            if (Boolean.TRUE.equals(call.getBoolean("on", true))) LiveService.start(getContext(), call.getString("text", "실시간 협업 중"), call.getInt("idleMin", 15));
+            else LiveService.stop(getContext());
+            call.resolve();
+        } catch (Exception e) { call.reject(String.valueOf(e.getMessage())); }
+    }
+
+    // (v2.92) 알림 권한 (Android 13+, 알림줄 표시용 — 없어도 연결 유지는 됨)
+    @PluginMethod
+    public void ensureNotif(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 33 || getPermissionState("notif") == PermissionState.GRANTED) { JSObject r = new JSObject(); r.put("granted", true); call.resolve(r); return; }
+        requestPermissionForAlias("notif", call, "notifCb");
+    }
+    @PermissionCallback
+    private void notifCb(PluginCall call) { JSObject r = new JSObject(); r.put("granted", getPermissionState("notif") == PermissionState.GRANTED); call.resolve(r); }
 
     // 실패 이유: "code 8034 STATUS_MISSING_PERMISSION_…" 형태 (JS 가 쉬운 말로 바꿔 보여 줌)
     private static String msg(Exception e) {
@@ -182,6 +219,7 @@ public class NearbyPlugin extends Plugin {
     private final ConnectionLifecycleCallback connCb = new ConnectionLifecycleCallback() {
         @Override
         public void onConnectionInitiated(@NonNull String id, @NonNull ConnectionInfo info) {
+            LiveService.touch();
             JSObject o = new JSObject();
             o.put("id", id);
             o.put("name", info.getEndpointName());
@@ -193,6 +231,8 @@ public class NearbyPlugin extends Plugin {
         @Override
         public void onConnectionResult(@NonNull String id, @NonNull ConnectionResolution res) {
             int code = res.getStatus().getStatusCode();
+            if (code == ConnectionsStatusCodes.STATUS_OK) connected.add(id);
+            LiveService.touch();
             JSObject o = new JSObject();
             o.put("id", id);
             o.put("ok", code == ConnectionsStatusCodes.STATUS_OK);
@@ -202,6 +242,7 @@ public class NearbyPlugin extends Plugin {
 
         @Override
         public void onDisconnected(@NonNull String id) {
+            connected.remove(id);
             JSObject o = new JSObject();
             o.put("id", id);
             notifyListeners("disconnected", o);
@@ -223,6 +264,7 @@ public class NearbyPlugin extends Plugin {
 
     @PluginMethod
     public void disconnect(PluginCall call) {
+        connected.remove(call.getString("id", ""));
         client.disconnectFromEndpoint(call.getString("id", ""));
         call.resolve();
     }
@@ -232,7 +274,9 @@ public class NearbyPlugin extends Plugin {
         client.stopAdvertising();
         client.stopDiscovery();
         client.stopAllEndpoints();
+        connected.clear();
         keep(false);
+        try { LiveService.stop(getContext()); } catch (Exception ignore) { /* ignore */ }
         cleanDir(new File(getContext().getCacheDir(), "live_in"));
         cleanDir(new File(getContext().getCacheDir(), "live"));
         call.resolve();
@@ -258,30 +302,45 @@ public class NearbyPlugin extends Plugin {
             .addOnFailureListener(e -> call.reject(msg(e)));
     }
 
+    // (v2.92) 파일은 상대마다 따로 보냄 — 한 Payload 를 여러 명에게 보내면 파일 읽는 위치를 같이 써서
+    //   한 사람만 제대로 받고 나머지는 빈/깨진 파일을 받음 (5명 시험에서 '한 사람만 양방향' 문제)
     @PluginMethod
     public void sendFile(PluginCall call) {
         List<String> ids = ids(call);
         String uri = call.getString("uri", "");
         if (ids.isEmpty()) { call.resolve(); return; }
-        try {
-            String path = uri.startsWith("file:") ? Uri.parse(uri).getPath() : uri;
-            final Payload p = Payload.fromFile(new File(path));
+        String path = uri.startsWith("file:") ? Uri.parse(uri).getPath() : uri;
+        File f = new File(path);
+        LiveService.touch();
+        final JSArray pids = new JSArray();
+        final int[] left = { ids.size() };
+        final String[] err = { null };
+        for (String id : ids) {
+            final Payload p;
+            try { p = Payload.fromFile(f); } catch (FileNotFoundException e) { call.reject("file not found: " + uri); return; }
             outgoing.add(p.getId());
-            client.sendPayload(ids, p)
-                .addOnSuccessListener(v -> {
-                    JSObject r = new JSObject();
-                    r.put("pid", p.getId());
-                    call.resolve(r);
-                })
-                .addOnFailureListener(e -> call.reject(msg(e)));
-        } catch (FileNotFoundException e) {
-            call.reject("file not found: " + uri);
+            pids.put(p.getId());
+            client.sendPayload(id, p)
+                .addOnCompleteListener(t -> {
+                    if (!t.isSuccessful() && t.getException() != null) err[0] = msg(t.getException());
+                    synchronized (left) {
+                        if (--left[0] == 0) {
+                            if (err[0] != null && err[0].length() > 0 && ids.size() == 1) { call.reject(err[0]); return; }
+                            JSObject r = new JSObject();
+                            r.put("pid", pids.length() > 0 ? pids.opt(0) : null);
+                            r.put("pids", pids);
+                            if (err[0] != null) r.put("partial", err[0]);
+                            call.resolve(r);
+                        }
+                    }
+                });
         }
     }
 
     private final PayloadCallback payloadCb = new PayloadCallback() {
         @Override
         public void onPayloadReceived(@NonNull String id, @NonNull Payload p) {
+            if (p.getType() == Payload.Type.FILE) LiveService.touch();          // (v2.92) 묶음을 받으면 '주고받음'
             if (p.getType() == Payload.Type.BYTES) {
                 byte[] b = p.asBytes();
                 JSObject o = new JSObject();
