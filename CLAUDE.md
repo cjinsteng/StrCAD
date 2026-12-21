@@ -57,6 +57,9 @@ STR.close()           // 홈으로
 STR.onBack(fn)        // 뒤로 버튼: fn() 이 true 면 모듈 안에서 처리(예: 열린 창 닫기), 아니면 홈으로
 STR.survey()          // 현장조사에서 열어 둔 조사 파일 {name, sheets:[{id,name,lv}]} 또는 null
 STR.query(sql, args)  // 그 파일(sql.js)에 SELECT(읽기만) → [{...}] — 표 구조는 mobile/js/app.js 의 CREATE TABLE 참고
+STR.saveFile(name, bytes, mime)  // 파일 내보내기 (앱 = 공유 창, 브라우저 = 내려받기)
+STR.openModule(id, data)  // 다른 모듈 열기: 글 = 주소 뒤 "#…", 값 = 받는 쪽 STR.inbox() 로   (v2.95)
+STR.inbox()           // 다른 모듈이 보낸 {from, data} 또는 null (한 번 꺼내면 사라짐)
 ```
 새 기능이 필요하면 `REQUESTS.md` 에 적기 (메인이 `js/home.js` 의 `STRHOST` 와 `_shared/host.js` 에 추가).
 

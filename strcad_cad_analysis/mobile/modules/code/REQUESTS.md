@@ -5,6 +5,6 @@
 - [ ] 2026-12-21 · **`STR.download(url, name)` → ArrayBuffer** (안드로이드는 CapacitorHttp) · [기준 받기] 버튼에서 국가건설기준센터 PDF 를 바로 받기 위해. WebView `fetch` 는 CORS 로 막힘. 지금은 `typeof STR.download === "function"` 일 때만 쓰고, 없으면 "PDF 가져오기" 안내 (`app.js` 의 `data-dl` 처리).
 - [ ] 2026-12-21 · **파일 고르기 확인**: 안드로이드 WebView 에서 `<input type="file" accept=".pdf">` 가 열리는지 (`index.html #pick`). 안 되면 `STR.pickFile([".pdf"])` → `File`.
 - [ ] 2026-12-21 · **조사 파일 허가일**: 현장조사 `meta` 에 `permit_date`(허가일) · `start_date`(착공일) 칸 (값 `YYYY-MM-DD`). 있으면 기준확인이 그때 기준을 자동으로 찾음 (`app.js permitFromSurvey()`).
-- [ ] 2026-12-21 · **모듈끼리 열기**: `STR.openModule("code", "#code=KDS 14 20 52")` — 부재검토 계산 과정의 조항을 누르면 기준확인 그 기준으로. 기준확인 쪽은 `index.html#code=…` · `#permit=YYYY-MM-DD` · `#q=단어` 를 이미 받음.
+- [x] 2026-12-21 · **모듈끼리 열기**: `STR.openModule("code", "#code=KDS 14 20 52")` — 부재검토 계산 과정의 조항을 누르면 기준확인 그 기준으로. 기준확인 쪽은 `index.html#code=…` · `#permit=YYYY-MM-DD` · `#q=단어` 를 이미 받음. → **v2.95 메인 반영**
 - [ ] 2026-12-21 · **바깥 링크 열기**: 건축법령 화면의 국가법령정보센터 링크(`target=_blank`)가 앱 밖 브라우저로 열리게 (Capacitor Browser / `STR.openUrl`).
-- [ ] 2026-12-21 · **sw.js 캐시**: `modules/code/data/*.json`(약 480 KB) · `modules/code/js/*.js` 를 오프라인 캐시 목록에 넣기 (현장 인터넷 없음).
+- [x] 2026-12-21 · **sw.js 캐시**: `modules/code/data/*.json`(약 480 KB) · `modules/code/js/*.js` 를 오프라인 캐시 목록에 넣기 (현장 인터넷 없음). → **v2.95 메인 반영**

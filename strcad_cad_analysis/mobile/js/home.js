@@ -1,4 +1,5 @@
-// StrCAD — 홈 (v2.86): 로그인 후 앱 고르기 — 현장조사 · 부재검토 · 기준확인 · 3D View
+// StrCAD — 홈 (v2.86)
+//  · (v2.95) 모듈끼리 열기 STRHOST.openModule(id, data) / inbox() — 세 모듈 main 합침: 로그인 후 앱 고르기 — 현장조사 · 부재검토 · 기준확인 · 3D View
 //  · (v2.94) 두 화면: view "apps" = 메인(앱 고르기 카드 4개) / view "pj" = 현장조사 메인(프로젝트, js/projects.js 의 PJ.render)
 //          [현장조사] 카드 → 현장조사 메인, 현장조사 메인의 [⌂ 메인] → 메인. 로그인 직후 = 메인
 //  · 현장조사 = 지금 앱 (이 index.html 그대로)
@@ -15,7 +16,7 @@ const HOME = (() => {
       svg: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h8"/>' },
     { id: "code", name: "기준확인", sub: "KDS · KBC 조항 찾기 · 확인", tone: "amber", src: "modules/code/index.html",
       svg: '<path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M9 7h6M9 11h5"/>' },
-    { id: "view3d", name: "3D View", sub: "도면 · 부재를 3D로 보기", tone: "violet", src: "modules/view3d/index.html",
+    { id: "view3d", name: "3D View", sub: "MIDAS 모델(MGT) 3D 로 보기", tone: "violet", src: "modules/view3d/index.html",
       svg: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' },
   ];
   const $h = () => document.getElementById("home");
@@ -45,12 +46,14 @@ const HOME = (() => {
   function hide() { const h = $h(); if (h) h.classList.add("hidden"); }
   const isShown = () => { const h = $h(); return !!h && !h.classList.contains("hidden"); };
 
-  function open(id) {
+  const inbox = {};                                   // (v2.95) 모듈끼리 열기로 넘긴 값 — 받는 모듈이 STR.inbox() 로 한 번 꺼냄
+  // open(id, hash): hash = "#code=KDS 14 20 52" 처럼 모듈 주소 뒤에 붙일 글 (모듈끼리 열기)
+  function open(id, hash) {
     const a = APPS.find((x) => x.id === id); if (!a) return;
     try { localStorage.setItem("home_last", id); } catch (e) { /* ignore */ }
     if (id === "survey") { show("pj"); return; }                       // (v2.94) 현장조사 → 현장조사 메인(프로젝트)
     closeModule(true);
-    frame = el("iframe", { id: "modFrame", src: a.src + "?v=" + encodeURIComponent(window.APP_VERSION || ""), title: a.name, allow: "fullscreen" });
+    frame = el("iframe", { id: "modFrame", src: a.src + "?v=" + encodeURIComponent(window.APP_VERSION || "") + (hash ? (hash[0] === "#" ? hash : "#" + hash) : ""), title: a.name, allow: "fullscreen" });
     document.body.append(frame);
     cur = id; modBack = null;
   }
@@ -86,6 +89,15 @@ const HOME = (() => {
     toast(msg, ms) { if (window.toast) toast(msg, ms); },
     close() { closeModule(); },
     setBack(fn) { modBack = typeof fn === "function" ? fn : null; },
+    // (v2.95) 모듈끼리 열기: data 가 글이면 주소 뒤(#…)에 붙이고, 값(객체)이면 받는 모듈이 STR.inbox() 로 꺼냄
+    openModule(id, data) {
+      if (!APPS.some((x) => x.id === id && x.src)) return false;
+      const hash = typeof data === "string" ? data : "";
+      if (data != null && typeof data !== "string") inbox[id] = { from: cur, data };
+      setTimeout(() => open(id, hash), 0);              // 부른 모듈(iframe) 안에서 바로 지우지 않도록 다음 차례에
+      return true;
+    },
+    inbox() { const v = cur && inbox[cur]; if (cur) delete inbox[cur]; return v || null; },   // {from, data} 또는 null
     // 모듈이 만든 파일(PDF 등) 내보내기 — 앱: 공유 창(저장 · 카카오톡 · 메일), 브라우저: 내려받기. bytes = Uint8Array
     async saveFile(name, bytes, mime) {
       const fname = String(name || "file").replace(/[\\/:*?"<>|]/g, "_");

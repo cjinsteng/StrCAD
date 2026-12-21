@@ -15,6 +15,8 @@
     close: () => { if (history.length > 1) history.back(); else alert("앱 안에서는 홈으로 돌아갑니다"); },
     setBack: () => {},
     survey: () => null, query: () => null,
+    openModule: (id, data) => { const h = typeof data === "string" ? data : ""; if (data != null && typeof data !== "string") try { sessionStorage.setItem("str.inbox." + id, JSON.stringify({ from: null, data })); } catch (e) { /* ignore */ } location.href = "../" + id + "/index.html" + h; return true; },
+    inbox: () => { const k = "str.inbox." + location.pathname.split("/").slice(-2, -1)[0]; try { const v = sessionStorage.getItem(k); sessionStorage.removeItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } },
   };
   const A = H || stub;
   window.STR = {
@@ -33,6 +35,10 @@
     onBack(fn) { backFns.push(fn); A.setBack(() => { for (let i = backFns.length - 1; i >= 0; i--) if (backFns[i]() === true) return true; return false; }); },
     // 파일 내보내기 (PDF 등): 앱 = 공유 창, 브라우저 = 내려받기. 옛 앱이거나 개발 모드면 없음(undefined) → 모듈이 직접 내려받기
     saveFile: A.saveFile ? (name, bytes, mime) => A.saveFile(name, bytes, mime) : undefined,
+    // 모듈끼리 열기 (v2.95): STR.openModule("code", "#code=KDS 14 20 52") · STR.openModule("review", {…값})
+    //   받는 쪽: 글은 location.hash, 값은 STR.inbox() → {from, data} 또는 null (한 번 꺼내면 사라짐)
+    openModule: A.openModule ? (id, data) => A.openModule(id, data) : undefined,
+    inbox: () => (A.inbox ? A.inbox() : null),
     survey: () => A.survey(),               // 현장조사에서 열어 둔 조사 파일 {name, sheets} 또는 null
     query: (sql, params) => A.query(sql, params),   // 그 파일에 SELECT (읽기만) → [{…}] 또는 null
   };
