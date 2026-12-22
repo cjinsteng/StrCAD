@@ -1402,7 +1402,7 @@ class LinkServer:
                         rep = (outer.importer or (lambda f: import_package(f, outer.cfg, log=outer.log, originals_dir=None)))(tmp)
                     if outer.on_imported:
                         outer.on_imported(rep)
-                    return self._json(200, rep)
+                    return self._json(200, {k: v for k, v in rep.items() if not k.startswith("_")})
                 except Exception as e:      # noqa: BLE001
                     return self._json(400, {"error": str(e)})
                 finally:

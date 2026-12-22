@@ -18,7 +18,7 @@ from tkinter import ttk
 
 from cad_analysis import theme as TH
 from cad_analysis.common.model import KIND_KO, VERT_KINDS, HORZ_KINDS
-from cad_analysis.ui.stage_ui import bind_list_drag, dims_of, ST_COL, GRAY
+from cad_analysis.ui.source_ui import bind_list_drag, dims_of, ST_COL, GRAY
 
 FAM = TH.FAM
 KINDS = ("column", "girder", "beam", "wall", "masonry")

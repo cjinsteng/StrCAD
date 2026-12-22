@@ -12,7 +12,7 @@ import tkinter as tk
 
 from cad_analysis.recog import topology as T
 from cad_analysis.common.model import KIND_KO
-from cad_analysis.ui.stage_ui import apply_section, dims_of, fully_inside
+from cad_analysis.ui.source_ui import apply_section, dims_of, fully_inside
 
 GRIP = "#2563eb"
 MSEL = "#f97316"

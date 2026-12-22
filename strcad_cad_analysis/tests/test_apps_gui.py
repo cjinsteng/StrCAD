@@ -1,0 +1,259 @@
+"""두 프로그램 화면 시험 — CAD Analysis(분석 전용) · BDOI(현장조사 전용).  화면이 없으면 건너뜀 (리눅스: xvfb-run -a pytest)"""
+import os
+import time
+import tkinter as tk
+
+import pytest
+
+from cad_analysis.common import db
+from cad_analysis.survey import bdoi_store as BS
+import strsv_util as U
+
+SAMPLE = os.path.join(os.path.dirname(__file__), "..", "samples", "건축평면_예제.dxf")
+
+
+@pytest.fixture(scope="module")
+def tkroot():
+    """프로그램처럼 Tk 는 하나만 (아이콘을 한 번만 읽어 같이 씀)"""
+    try:
+        r = tk.Tk()
+    except tk.TclError:
+        pytest.skip("화면(DISPLAY) 없음")
+    r.withdraw()
+    yield r
+    r.destroy()
+
+
+@pytest.fixture
+def root(home, monkeypatch, tkroot):
+    r = tkroot
+    said = []
+    from tkinter import messagebox, simpledialog
+    for n, v in (("showinfo", "ok"), ("showwarning", "ok"), ("showerror", "ok"), ("askyesno", True), ("askyesnocancel", False)):
+        monkeypatch.setattr(messagebox, n, lambda t="", m="", v=v, n=n, **k: (said.append((n, str(m))), v)[1])
+    monkeypatch.setattr(simpledialog, "askstring", lambda *a, **k: k.get("initialvalue") or "이름")
+    err = []
+    r.report_callback_exception = lambda *e: err.append(e)
+    r.said = said
+    yield r
+    for w in list(r.winfo_children()):
+        w.destroy()
+    assert not err, err
+
+
+def pump(app, cond=lambda: False, sec=0.6):
+    t = time.time()
+    while time.time() - t < sec and not cond():
+        app.root.update()
+        time.sleep(0.01)
+    app.root.update()
+
+
+def wait(app, cond, sec=60):
+    pump(app, cond, sec)
+    assert cond(), "시간 초과"
+
+
+@pytest.fixture
+def cad(root):
+    from cad_analysis.ui.app import open_window
+    app = open_window(root)
+    pump(app)
+    return app
+
+
+@pytest.fixture
+def bdoi(root, home):
+    from cad_analysis.survey.bdoi_app import open_project
+    st = BS.Store(str(home / "bdoi"))
+    tid = st.add_task("과업")
+    st.add_project(tid, "청사")
+    task, proj = st.tasks()[0], st.projects(tid)[0]
+    app = open_project(root, st, task, proj, "홍길동")
+    app.bd_sheet_reg = lambda: None                 # 처음 뜨는 도면 등록 창은 시험하지 않음
+    pump(app)
+    return app
+
+
+def drawn(app):
+    """바탕 그림이 화면 안에 보이게 그려졌나"""
+    app.root.update()
+    b = app.cv.bbox("bgimg")
+    W, H = app.cv.winfo_width(), app.cv.winfo_height()
+    return b is not None and b[0] < W and b[2] > 0 and b[1] < H and b[3] > 0 and max((b[2] - b[0]) / W, (b[3] - b[1]) / H) > 0.6
+
+
+def test_cad_is_analysis_only(cad):
+    assert list(cad.tabs) == ["file", "struct", "arch", "sched", "help"]
+    for n in ("mobile_import", "damage_report", "survey_dxf", "_survey_click", "show_survey", "collab_dialog"):
+        assert not hasattr(cad, n), n
+    for k in cad.tabs:
+        cad._goto_tab(k)
+        pump(cad, sec=0.1)
+
+
+def test_bdoi_is_survey_only(bdoi):
+    for n in ("start_analysis", "stage_start", "ai_review", "toggle_member", "batch_analyze", "bd_analyze", "analysis_settings"):
+        assert not hasattr(bdoi, n), n
+    for n in ("bd_axes_only", "bd_axes_edit", "bd_axes_copy", "mobile_import", "damage_report"):
+        assert hasattr(bdoi, n), n
+    for k, _t in bdoi.RB_TABS:
+        bdoi.bd_tab(k)
+        pump(bdoi, sec=0.05)
+
+
+def test_apps_do_not_import_each_other():
+    import subprocess
+    import sys
+    base = os.path.join(os.path.dirname(__file__), "..")
+    for mod, no in (("cad_analysis.ui.app", ("survey_app", "mobile_ui", "damage_ui", "bdoi_app")),
+                    ("cad_analysis.survey.bdoi_app", ("ui.app", "analysis_ui", "stage_ui", "member_edit"))):
+        out = subprocess.run([sys.executable, "-c", f"import sys, {mod}; print(*sys.modules)"], cwd=base, capture_output=True,
+                             text=True, check=True).stdout.split()
+        assert not [m for m in out if m.endswith(no)], mod
+
+
+def test_bdoi_import_open_edit_save(bdoi, home, root):
+    f = U.make(home / "a.strsv", [dict(name="1F 구조평면도", suid="sh_a", image=U.png(1600, 1200), cat="구조평면도", lv="1F")],
+               recs=[(1, U.rec("r1", 1, 10000, 10000))])
+    bdoi.mobile_import(str(f))
+    wait(bdoi, lambda: bdoi.res is not None and not bdoi.busy, 10)
+    pump(bdoi)
+    assert drawn(bdoi) and len(bdoi.res.surveys) == 1
+    assert bdoi._bd_sheet_of("구조평면도", "1F") == bdoi.db_id              # Works › Story 에 표시
+    # 검측점 찍기 → 저장 → 다시 열기
+    bdoi.bd_tool.set("sv:균열검토")
+    bdoi.bd_tool_changed()
+    assert bdoi._survey_tab() and bdoi.sv_box.winfo_manager()
+    x, y = bdoi.w2s(25000, 15000)
+    for ev in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+        bdoi.cv.event_generate(ev, x=int(x), y=int(y))
+    pump(bdoi, sec=0.2)
+    assert len(bdoi.res.surveys) == 2 and bdoi._sv_edit is not None
+    bdoi._ctrl_s()
+    assert not bdoi.dirty
+    bdoi.undo()
+    aid = bdoi.db_id
+    bdoi.dirty = False
+    assert bdoi._open_db_id(aid) and len(bdoi.res.surveys) == 2
+    pump(bdoi)
+    assert drawn(bdoi)
+
+
+def test_bdoi_missing_image_shows_reason_then_restored(bdoi, home):
+    f = U.make(home / "a.strsv", [dict(name="1F", suid="sh_a", image=U.png(), cat="구조평면도", lv="1F")])
+    bdoi.mobile_import(str(f))
+    wait(bdoi, lambda: bdoi.res is not None and not bdoi.busy, 10)
+    os.remove(bdoi.res.bg_image)
+    bdoi._bgimg.path = None
+    bdoi.redraw()
+    assert bdoi.cv.find_withtag("bgerr")
+    bdoi.mobile_import(str(f))
+    wait(bdoi, lambda: not bdoi.busy, 10)
+    pump(bdoi, sec=0.2)
+    assert not bdoi.cv.find_withtag("bgerr") and drawn(bdoi)
+
+
+def test_open_before_window_is_laid_out(root, home):
+    """창이 다 뜨기 전에 도면을 열어도 뜬 뒤 화면에 맞게 보임"""
+    from cad_analysis.survey import sheets as SH
+    from cad_analysis.survey.bdoi_app import BdoiApp
+    from PIL import Image
+    aid = db.save(SH.new_image("", mm_per_px=20, img=Image.new("RGB", (1600, 1200), "gray")), None, "1F", None, project="[과업] 청사")
+    st = BS.Store(str(home / "bdoi"))
+    win = tk.Toplevel(root)
+    app = BdoiApp(win, st, {"id": 1, "name": "과업"}, {"id": 1, "name": "청사"}, "홍길동")
+    app._open_db_id(aid)                              # 아직 한 번도 그려지지 않은 창
+    pump(app, sec=1)
+    assert drawn(app)
+
+
+def test_cad_analyses_and_keeps_survey(cad):
+    cad.load_path(SAMPLE)
+    wait(cad, lambda: cad.mode == "preview" and not cad.busy)
+    cad.use_ai.set(False)
+    cad.region = cad.plans[0] if cad.plans else cad.dd.extents
+    from cad_analysis.recog.region import crop
+    cad.sub = crop(cad.dd, cad.region)
+    cad.analysis_kind = "arch"
+    cad.auto_review.set(False)
+    cad._run_analysis({k: v[0] for k, v in cad._classify_roles(cad.sub, "arch", cad._roles_ctx("arch")).items()})
+    wait(cad, lambda: cad.mode == "result" and not cad.busy)
+    assert cad.res.members
+    cad.project, cad.db_name = "P", "1F"
+    cad.res.surveys.append(U.rec("r1", 1, 0, 0))        # BDOI 에서 쌓은 기록이 있는 도면을 CAD 에서 열어 저장해도 그대로
+    cad.db_id = db.save(cad.res, None, "1F", None, project="P")
+    aid = cad.db_id
+    cad._open_db_id(aid)
+    cad.select(cad.members[0])
+    cad.delete_selected()
+    cad.undo()
+    assert cad.save_db() and len(db.load(aid)[1].surveys) == 1
+    cad.toggle_member(True)
+    assert cad._edit_tab()
+    cad.toggle_schedule(True)
+    pump(cad, sec=0.3)
+    assert cad.sched_box.winfo_ismapped() and not cad.member_mode.get()
+    cad._goto_tab("file")
+    pump(cad, sec=0.3)
+    assert cad.info_box.winfo_ismapped() and not cad.sched_box.winfo_ismapped()
+
+
+def test_cad_stage_flow(cad):
+    """구조도면 단계 인식 ① → ② → ③"""
+    cad.load_path(SAMPLE)
+    wait(cad, lambda: cad.mode == "preview" and not cad.busy)
+    cad.use_ai.set(False)
+    cad.select_region(cad.plans[0] if cad.plans else cad.dd.extents, "1F")
+    from cad_analysis.recog.region import crop
+    cad.sub = crop(cad.dd, cad.region)
+    cad.stage_start({k: v[0] for k, v in cad._classify_roles(cad.sub, "struct", cad._roles_ctx()).items()})
+    wait(cad, lambda: cad.stage == "vert" and not cad.busy)
+    cad.fit()
+    cad._esc()
+    cad.stage_next()
+    wait(cad, lambda: cad.stage == "horz" and not cad.busy)
+    cad.undo()
+    cad.stage_next() if cad.stage == "horz" else cad.stage_finish()
+    wait(cad, lambda: cad.mode == "result" and not cad.busy)
+    assert not cad.stage_box.winfo_ismapped()
+
+
+def test_bdoi_dxf_axes(bdoi):
+    """DXF 영역 넣기 → 축 읽기(선 고르기 화면) → 축 편집 창"""
+    bdoi.load_path(SAMPLE)
+    wait(bdoi, lambda: bdoi.mode == "preview" and not bdoi.busy)
+    bdoi.use_ai.set(False)
+    bdoi.region = bdoi.plans[0] if bdoi.plans else bdoi.dd.extents
+    bdoi.bd_story.set("1F")
+    bdoi.bd_place(stay=False)
+    wait(bdoi, lambda: bdoi.mode == "result" and not bdoi.busy and bdoi.db_id)
+    pump(bdoi, sec=0.3)
+    assert drawn(bdoi)
+    bdoi.bd_axes_only()
+    wait(bdoi, lambda: bdoi._axpick is not None)
+    pump(bdoi, sec=0.2)
+    bdoi._axpick.run() if hasattr(bdoi._axpick, "run") else None
+    pump(bdoi, sec=0.5)
+    bdoi.bd_axes_edit()
+    pump(bdoi, sec=0.2)
+
+
+def test_bdoi_takes_members_from_cad(bdoi, monkeypatch):
+    from cad_analysis.common.model import AnalysisResult
+    from cad_analysis.recog import topology as T
+    from cad_analysis.survey import sheets as SH
+    src = AnalysisResult(extents=(0, 0, 30000, 20000), source_file="C:\\도면\\a.dxf", kind="struct")
+    T.add_column(src, 5000, 5000, 600, 600, 0, 1.0, name="C1")
+    sid = db.save(src, None, "1F 분석", None, project="구조검토")
+    cur = SH.new_blank(30, 20)
+    cur.source_file = "/x/a.dxf"
+    cur.surveys.append(dict(U.rec("r1", 1, 1000, 1000), id=1))
+    bdoi._open_db_id(db.save(cur, None, "1F 구조평면도", None, project=bdoi.bd_project))
+    from cad_analysis.ui import dialogs
+    monkeypatch.setattr(dialogs, "DbDialog", lambda root, go, **k: go(sid))
+    bdoi.bd_import_members()
+    assert [m.name for m in bdoi.res.members] == ["C1"] and len(bdoi.res.surveys) == 1 and bdoi.dirty
+    bdoi.undo()
+    assert not bdoi.res.members
+    bdoi.dirty = False

@@ -258,7 +258,8 @@ class BgImage:
         try:
             Image, _ = _pil()
             from PIL import ImageTk
-        except (RuntimeError, ImportError):
+        except (RuntimeError, ImportError) as e:
+            self.error = f"그림을 여는 부품(Pillow)이 없어 도면을 그릴 수 없습니다 ({e})"
             return
         try:
             st = os.stat(path)

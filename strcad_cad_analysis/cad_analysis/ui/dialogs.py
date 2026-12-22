@@ -360,7 +360,7 @@ class SaveDialog(tk.Toplevel):
         self.n = tk.StringVar(value=name)
         e = ttk.Entry(f, textvariable=self.n, width=30)
         e.grid(row=1, column=1, pady=2)
-        ttk.Label(f, text="같은 프로젝트의 도면은 현장조사 탭에서 ‹ n/N › 로 넘겨 봅니다.", foreground="#666",
+        ttk.Label(f, text="같은 프로젝트의 도면은 Works › Stories 에서 층별로 열 수 있습니다.", foreground="#666",
                   font=FONT).grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))
         b = ttk.Frame(f)
         b.grid(row=3, column=0, columnspan=2, sticky="e", pady=(8, 0))
@@ -515,7 +515,7 @@ class AboutDialog(tk.Toplevel):
         body.pack(fill="both")
         tk.Label(body, bg=TH.PANEL, fg=TH.INK, font=TH.FONT_M, justify="left", text=(
             "구조·건축 평면도(DXF/DWG)에서 기둥·거더·보·벽을 찾아 중심선과 절점으로 정리하고,\n"
-            "부재리스트와 현장조사(휴대폰·패드 연동), 간이 휨·전단 검토를 지원합니다.\n"
+            "일람표·부재리스트, 층별 검토, 3D 모델과 현장조사(BDOI Manager)를 지원합니다.\n"
             "좌표·길이·크기는 도면 형상에서 직접 계산하며, AI(Ollama)는 레이어·부재명 해석과 검토에만 씁니다.")
                  ).pack(anchor="w")
         tk.Label(body, bg=TH.PANEL, fg=TH.WARN, font=TH.FONT_S, justify="left", text=(
@@ -538,13 +538,14 @@ class AboutDialog(tk.Toplevel):
 
 # ============================================================================
 class NewSheetDialog(tk.Toplevel):
-    """도면 없이 현장조사 — 빈 도면 / 사진·이미지 배경 / 종이 도면 사진 인식."""
+    """DXF 없이 도면 만들기 — 빈 도면 / 사진·이미지 배경 / 종이 도면 사진 인식.
+    recognize=False: 부재 인식 빼고 (BDOI) · fixed=(이름,): 프로젝트·이름을 묻지 않음"""
     PAPERS = ("A0", "A1", "A2", "A3", "A4")
     SCALES = ("50", "100", "150", "200", "300", "500")
 
-    def __init__(self, master, project, on_ok, mode="blank", path=""):
+    def __init__(self, master, project, on_ok, mode="blank", path="", recognize=True, fixed=None):
         super().__init__(master)
-        self.title("새 조사 도면 (DXF 없이)")
+        self.title("새 도면 (DXF 없이)")
         self.transient(master)
         self.resizable(False, False)
         self.configure(bg=TH.PANEL)
@@ -552,22 +553,26 @@ class NewSheetDialog(tk.Toplevel):
         f = ttk.Frame(self, padding=16, style="Card.TFrame")
         f.pack(fill="both")
         r = 0
-        ttk.Label(f, text="프로젝트(건물·과업)", style="Card.TLabel").grid(row=r, column=0, sticky="w", pady=3)
         self.p = tk.StringVar(value=project)
-        ttk.Combobox(f, textvariable=self.p, values=db.projects(), width=30).grid(row=r, column=1, sticky="w")
-        r += 1
-        ttk.Label(f, text="도면(층) 이름", style="Card.TLabel").grid(row=r, column=0, sticky="w", pady=3)
-        self.n = tk.StringVar(value="1F")
-        ttk.Entry(f, textvariable=self.n, width=32).grid(row=r, column=1, sticky="w")
+        self.n = tk.StringVar(value=fixed or "1F")
+        self.fixed = fixed
+        if fixed:
+            ttk.Label(f, text=fixed, style="Card.TLabel", font=TH.FONT_B).grid(row=r, column=0, columnspan=2, sticky="w", pady=3)
+        else:
+            ttk.Label(f, text="프로젝트(건물·과업)", style="Card.TLabel").grid(row=r, column=0, sticky="w", pady=3)
+            ttk.Combobox(f, textvariable=self.p, values=db.projects(), width=30).grid(row=r, column=1, sticky="w")
+            r += 1
+            ttk.Label(f, text="도면(층) 이름", style="Card.TLabel").grid(row=r, column=0, sticky="w", pady=3)
+            ttk.Entry(f, textvariable=self.n, width=32).grid(row=r, column=1, sticky="w")
         r += 1
         ttk.Separator(f).grid(row=r, column=0, columnspan=2, sticky="ew", pady=10)
         r += 1
         self.mode = tk.StringVar(value=mode)
-        modes = (("blank", "빈 도면 (격자)", "도면이 전혀 없을 때 — 격자 위에 검측위치·스케치를 기록"),
-                 ("photo", "사진·이미지·PDF를 배경으로", "도면 사진/스캔/캡처/PDF를 깔고 그 위에 검측위치 기록"),
+        modes = (("blank", "빈 도면 (격자)", "도면이 전혀 없을 때 — 1 m 격자"),
+                 ("photo", "사진·이미지·PDF를 배경으로", "도면 사진/스캔/캡처/PDF를 바탕으로 깔기"),
                  ("recognize", "도면 사진·PDF → 부재 인식", "기둥·보·벽과 부재명(G1, C1 …)을 찾아 후보로 만듦 "
                                                           "(CAD에서 만든 PDF는 글자를 그대로 읽음)"))
-        for k, t, d in modes:
+        for k, t, d in modes if recognize else modes[:2]:
             ttk.Radiobutton(f, text=t, value=k, variable=self.mode, command=self._mode).grid(
                 row=r, column=0, columnspan=2, sticky="w")
             ttk.Label(f, text="     " + d, foreground=TH.MUTED, font=TH.FONT_S, style="Card.TLabel").grid(
@@ -615,7 +620,7 @@ class NewSheetDialog(tk.Toplevel):
         self.warp = tk.BooleanVar(value=True)
         self.warp_cb = ttk.Checkbutton(self.fp, text="용지 모서리 맞춰 반듯하게 펴기 (비스듬히 찍은 사진)", variable=self.warp)
         self.warp_cb.pack(anchor="w", pady=(6, 0))
-        ttk.Label(self.fp, text="축척을 모르면 그대로 두고, 나중에 현장조사 › 📏 축척 맞추기로 아는 길이 두 점을 찍어 맞추세요.",
+        ttk.Label(self.fp, text="축척을 모르면 그대로 두고, 나중에 📏 축척 맞추기로 아는 길이 두 점을 찍어 맞추세요.",
                   foreground=TH.MUTED, font=TH.FONT_S, style="Card.TLabel", wraplength=420).pack(anchor="w", pady=(4, 0))
         b = ttk.Frame(f, style="Card.TFrame")
         b.grid(row=r + 2, column=0, columnspan=2, sticky="e", pady=(14, 0))
@@ -642,7 +647,7 @@ class NewSheetDialog(tk.Toplevel):
         if p:
             self.path.set(p)
             self._is_pdf()
-            if not self.n.get().strip() or self.n.get() == "1F":
+            if not self.fixed and (not self.n.get().strip() or self.n.get() == "1F"):
                 self.n.set(os.path.splitext(os.path.basename(p))[0][:30])
 
     def _is_pdf(self):
