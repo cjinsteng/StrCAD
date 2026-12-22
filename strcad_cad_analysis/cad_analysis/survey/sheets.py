@@ -42,6 +42,49 @@ def new_blank(width_m=30.0, height_m=20.0) -> AnalysisResult:
     return res
 
 
+def image_ok(path) -> bool:
+    """도면 그림 파일이 온전한지 — 없음 · 빈 파일 · 저장하다 끊긴 파일이면 False (그림 전체를 풀지 않고 앞뒤만 봄)"""
+    try:
+        if not path or os.path.getsize(path) < 16:
+            return False
+        Image, _ = _pil()
+        with Image.open(path) as im:
+            fmt = im.format
+        with open(path, "rb") as f:
+            f.seek(-min(64, os.path.getsize(path)), os.SEEK_END)
+            tail = f.read()
+    except Exception:       # noqa: BLE001
+        return False
+    if {"JPEG": b"\xff\xd9", "PNG": b"IEND"}.get(fmt, b"") in tail:
+        return True
+    try:                                    # 끝 표시 뒤에 카메라 정보가 붙은 사진(갤럭시 등)일 수 있음 → 실제로 풀어 봄
+        with Image.open(path) as im:
+            im.load()
+        return True
+    except Exception:       # noqa: BLE001
+        return False
+
+
+def store_bytes(data: bytes, uid: str) -> str:
+    """받은 그림(조사 파일 안의 도면 그림)을 도면 폴더에 저장 → 경로. 다 쓴 뒤에 이름을 바꿔 반쪽 파일이 남지 않게"""
+    os.makedirs(SHEET_DIR, exist_ok=True)
+    path = os.path.join(SHEET_DIR, f"{uid}.jpg")
+    if image_ok(path):                  # 같은 도면이 다른 프로젝트에도 있음 → 그 그림(원본 크기)은 건드리지 않음
+        with open(path, "rb") as f:
+            if f.read() == data:
+                return path
+        path = os.path.join(SHEET_DIR, f"{uid}_{uuid.uuid4().hex[:6]}.jpg")
+    tmp = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    try:
+        os.replace(tmp, path)
+    except OSError:                     # 윈도우: 다른 화면이 그 파일을 열고 있음 → 새 이름으로
+        path = os.path.join(SHEET_DIR, f"{uid}_{uuid.uuid4().hex[:6]}.jpg")
+        os.replace(tmp, path)
+    return path
+
+
 def _pil():
     try:
         from PIL import Image, ImageOps
@@ -197,6 +240,8 @@ class BgImage:
 
     def __init__(self, mode="RGB", tag="bgimg"):
         self.path = None
+        self.stamp = None                               # (수정 시각, 크기) — 같은 이름으로 다시 저장된 그림도 새로 읽게
+        self.error = ""                                 # 그림을 못 열었을 때 이유 (화면에 안내)
         self.img = None
         self.key = None
         self.photo = None
@@ -206,21 +251,30 @@ class BgImage:
         self._hi_want = None
 
     def draw(self, cv, res, w2s, view_box, W, H):
+        self.error = ""
         path = getattr(res, "bg_image", "") if res else ""
         if not path or not res.bg_rect:
             return
         try:
             Image, _ = _pil()
             from PIL import ImageTk
-        except (RuntimeError, ImportError):
+        except (RuntimeError, ImportError) as e:
+            self.error = f"그림을 여는 부품(Pillow)이 없어 도면을 그릴 수 없습니다 ({e})"
             return
-        if path != self.path:
-            self.path, self.key, self.photo = path, None, None
+        try:
+            st = os.stat(path)
+            stamp = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        if path != self.path or (stamp is not None and stamp != self.stamp):
+            self.path, self.stamp, self.key, self.photo, self.img = path, stamp, None, None, None
             try:
-                self.img = Image.open(path).convert(self.mode)
-            except OSError:
-                self.img = None
+                with Image.open(path) as im:
+                    self.img = im.convert(self.mode)
+            except Exception:       # noqa: BLE001 — 없는 파일 · 깨진 파일 · 모르는 형식
+                self.stamp = None                       # 다음에 그릴 때 다시 열어 봄
         if self.img is None:
+            self.error = "도면 그림 파일이 없습니다" if stamp is None else "도면 그림 파일을 열 수 없습니다"
             return
         x0, y0, x1, y1 = res.bg_rect
         vx0, vy0, vx1, vy1 = view_box

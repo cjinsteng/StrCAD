@@ -1,4 +1,4 @@
-"""층(Story) · 일람표 분석 — CadAnalysisApp Mixin.
+"""층(Story) · 일람표 — 도면 화면 Mixin (CAD Analysis · BDOI 같이 씀, ui/drawing.py)
 
 · 프로젝트 단위로 DB(project_info)에 저장: 층 목록(레벨·층고·도면 연결) + 일람표(파일별 부재 목록)
 · 일람표는 모든 층이 한 파일에 묶여 있는 경우가 많아 프로젝트에 한 번 넣고, 층별 도면(분석)마다 매칭
@@ -72,7 +72,7 @@ class ScheduleMixin:
             st = [f"{r['name']}({r['level']:+.2f})" for r in rows]
             self.log(f"층 정보 저장 [{self.project}]: " + (", ".join(st) or "(없음)"))
         StoryDialog(self.root, self.project, info, sheets, save,
-                    actions={"batch": self.open_batch, "check": self.story_check, "3d": self.view_3d})
+                    actions={"batch": getattr(self, "open_batch", None), "check": self.story_check, "3d": self.view_3d})
 
     def current_story(self):
         from cad_analysis.sched.story_ui import story_of_sheet
@@ -463,18 +463,6 @@ class ScheduleMixin:
             pass
 
     # ---------------------------------------------------------------- 일자로 펴기 · PDF 시트
-    def straighten_now(self):
-        """⟷ 일자로 펴기 — 한 줄인데 꺾인 벽·보를 지금 도면에서 바로 폄 (Ctrl+Z)"""
-        from cad_analysis.recog import topology as TP
-        if self.mode != "result" or self.res is None:
-            return
-        self._push_undo()
-        n = TP.straighten_runs(self.res, log=self.log)
-        if n:
-            self._after_edit()
-        else:
-            self.status.config(text="꺾인 벽·보가 없습니다")
-
     def register_pdf(self, path=None):
         """📑 PDF 시트 등록 — 쪽마다 구조도면·일람표·건축도면 지정 → Works › Sheets › 미지정 Sheet"""
         from cad_analysis.sched.story_ui import PdfSheetsDialog
@@ -667,7 +655,7 @@ class ScheduleMixin:
 
     def v3d_section(self, payload, sx=None, sy=None):
         """Works 의 Section / Thickness 줄을 3D 에 끌어 놓음 → 선택한 부재(없으면 놓은 자리 부재)가 그 단면으로"""
-        from cad_analysis.ui.stage_ui import ST as _ST
+        from cad_analysis.recog import staged as _ST
         v = self.v3d
         elems = sorted(v.sel_e)
         if not elems and sx is not None:
@@ -749,7 +737,7 @@ class ScheduleMixin:
         tk.Label(f, text="빈 칸은 그대로 · 같은 종류만 바뀜", fg="#64748b").grid(row=len(fields), column=0, columnspan=2, sticky="w")
 
         def ok():
-            from cad_analysis.ui.stage_ui import ST as _ST
+            from cad_analysis.recog import staged as _ST
             self._v3d_begin(tg)
             sts, keep = [], []
             for st, m in tg:
@@ -901,134 +889,6 @@ class ScheduleMixin:
         if ms:
             self.select_members(ms)
         self._works_fill()
-
-    # ---------------------------------------------------------------- 층별 일괄 분석
-    def open_batch(self):
-        from cad_analysis.building.batch_ui import BatchDialog
-        if not self.project or not self._pinfo().get("stories"):
-            messagebox.showinfo("층별 일괄 분석", "먼저 🏢 층 정보(Story)에서 층과 레벨을 만드세요.", parent=self.root)
-            self.open_story()
-            return
-        w = getattr(self, "_batch_dlg", None)
-        if w is not None and w.winfo_exists():
-            w.lift()
-            return
-        self._batch_dlg = BatchDialog(self.root, self)
-
-    def batch_analyze(self, jobs, match=True):
-        """층마다 (DXF·영역) → 수직재 → 수평재 → 노드·중심선 → 저장 · Story 연결 → 일람표 매칭 → 층별 연속성 검토"""
-        from cad_analysis.recog import staged as ST
-        from cad_analysis.recog.dxf_loader import load_drawing
-        from cad_analysis.recog.region import crop
-        ctx = self._roles_ctx("struct")
-        stc = self._st_ctx()
-        snap = self.snap_axes.get()
-        mw, mc = self.size_opts()
-        cur_path = getattr(self.dd, "path", None) if self.dd is not None else None
-        cur_dd = self.dd
-        cur_roles = dict(self._roles) if getattr(self, "_roles", None) and getattr(self, "_roles_ok", False) else None
-        logs = self.log
-        cache = {}
-
-        def get_dd(path, page=None, scale=None):
-            if path.lower().endswith(".pdf"):                   # PDF 시트 (벡터 PDF 한 쪽)
-                key = (path, page or 0)
-                if key not in cache:
-                    from cad_analysis.recog import pdf_vector as PV
-                    dd, _info = PV.load_pdf_vector(path, page or 0, float(scale or self.cfg.get("pdf_scale", 100.0)),
-                                                   log=lambda *a: None)
-                    if dd is None:
-                        raise RuntimeError("벡터 선이 거의 없는 PDF(스캔본) — 일괄 분석은 벡터 PDF 만 (그 쪽을 열어 따로 분석하세요)")
-                    cache[key] = dd
-                return cache[key]
-            if path == cur_path and cur_dd is not None:
-                return cur_dd
-            if path not in cache:
-                cache[path] = load_drawing(path, progress=lambda *a: None)
-            return cache[path]
-
-        def work():
-            out = []
-            for k, j in enumerate(jobs, 1):
-                try:
-                    path, rect = j["file"], j["rect"]
-                    if path is None:                      # 저장된 도면 다시 분석 → 원래 DXF·영역
-                        _n, old, _cs = db.load(j["sheet"])
-                        path, rect = old.source_file, old.region
-                        j["page"] = getattr(old, "pdf_page", None)
-                        j["scale"] = getattr(old, "pdf_scale", None)
-                        if not path or not os.path.exists(path) or not rect:
-                            out.append((j, None, "원래 DXF 파일·영역을 찾지 못함"))
-                            continue
-                    if not os.path.exists(path):
-                        out.append((j, None, f"파일 없음: {path}"))
-                        continue
-                    logs(f"[일괄 {k}/{len(jobs)}] 층 {j['story']} — {os.path.basename(path)} {j.get('label', '')}")
-                    page = j.get("page")
-                    if page is None and path is not None and path.lower().endswith(".pdf"):
-                        page = 0
-                    dd = get_dd(path, page, j.get("scale"))
-                    if rect is None:
-                        rect = tuple(dd.extents)
-                    sub = crop(dd, rect)
-                    style = "pdf" if path.lower().endswith(".pdf") else stc["style"]
-                    if cur_roles and path == cur_path:
-                        roles = {n: (v[0] if isinstance(v, tuple) else v) for n, v in cur_roles.items()}
-                    else:
-                        roles = {n: v[0] for n, v in self._classify_roles(sub, "struct", ctx).items()}
-                    base, verts, _others, items = ST.vertical(sub, roles, style, stc["client"], stc["infer"],
-                                                              log=lambda *a: None, snap=snap, min_wall=mw, min_col=mc)
-                    nxt = max([m.id for m in verts] + [0]) + 1000
-                    horz, _ = ST.horizontal(sub, roles, verts, style, items, stc["infer"], log=lambda *a: None,
-                                            start_id=nxt, axes=getattr(base, "axes", []), snap=snap)
-                    res = ST.finalize(base, verts, horz, None, wall_girder=False, infer=stc["infer"], log=lambda *a: None,
-                                      dd=sub, snap=snap, split=True)
-                    res.kind, res.src_type = "struct", style
-                    res.layer_roles = dict(roles)
-                    res.region, res.source_file = tuple(rect), path
-                    if page is not None:
-                        res.pdf_page = page
-                        res.pdf_scale = j.get("scale")
-                    cnt = {}
-                    for m in res.members:
-                        cnt[m.kind] = cnt.get(m.kind, 0) + 1
-                    logs(f"   → 기둥 {cnt.get('column', 0)} · 거더 {cnt.get('girder', 0)} · 보 {cnt.get('beam', 0)} · "
-                         f"벽 {cnt.get('wall', 0)} · 절점 {len(res.nodes)}")
-                    out.append((j, res, ""))
-                except Exception as e:      # noqa: BLE001
-                    import traceback
-                    traceback.print_exc()
-                    out.append((j, None, str(e)))
-            return out
-
-        def done(out):
-            info = self._pinfo()
-            es = [e for v in info.get("schedule", {}).values() for e in v] if match else []
-            ok = 0
-            for j, res, err in out:
-                if res is None:
-                    self.log(f"층 {j['story']}: 분석 실패 — {err}")
-                    continue
-                if es:
-                    SL.match(res, es, j["story"], log=lambda *a: None, listcheck=True)
-                name = j.get("sheet_name") or f"{j['story']} 구조평면도"
-                aid = j.get("sheet")
-                if aid is None:
-                    same = [i for i, n in db.project_sheets(self.project) if n == name]
-                    aid = same[0] if same else None
-                aid = db.save(res, None, name, aid, project=self.project)
-                for r in info.get("stories", []):
-                    if r.get("name") == j["story"]:
-                        r["drawing"], r["drawing_name"] = aid, name
-                ok += 1
-                if aid == self.db_id and self.mode == "result":
-                    self._set_result(res)
-                    self._set_dirty(False)
-            self._pinfo_save(info)
-            self.log(f"층별 일괄 분석: {ok}/{len(out)}개 층 저장 · Story 연결 → 층별 연속성 검토")
-            if ok:
-                self.story_check()
-        self._run_bg(work, done, f"층별 일괄 분석 중 ({len(jobs)}개 층)…")
 
     def _draw_plan_assign(self):
         """미리보기: 이 DXF 평면 중 층이 지정된 것에 층 이름 표시"""

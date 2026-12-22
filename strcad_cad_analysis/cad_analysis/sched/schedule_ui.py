@@ -1,4 +1,4 @@
-"""현장조사 › 부재리스트 패널 — 종류 탭(슬래브/거더/보/기둥/벽체/기타) × 부재 | 부재일람 | 현장검측 | 조사여부."""
+"""부재리스트 패널 (CAD Analysis: 부재 | 부재일람 · BDOI: 현장검측 | 조사여부까지) — 종류 탭(슬래브/거더/보/기둥/벽체/기타) × 부재 | 부재일람 | 현장검측 | 조사여부."""
 from __future__ import annotations
 
 import tkinter as tk
@@ -75,16 +75,17 @@ class SizeDialog(tk.Toplevel):
 
 
 class SchedulePanel(tk.Frame):
-    """app: CadAnalysisApp (res, log, _set_dirty, redraw, _sv_select, _pick_member)"""
+    """app: 도면 화면 (res, log, _set_dirty, _pick_member · survey=True 면 _sv_open_record 도)"""
 
-    def __init__(self, parent, app, on_close):
+    def __init__(self, parent, app, on_close, survey=True):
         super().__init__(parent, bg=SV_BG)
         self.app = app
+        self.survey = survey
         self.kind = "girder"
         head = tk.Frame(self, bg=SV_BG)
         head.pack(fill="x", padx=8, pady=(8, 2))
         tk.Label(head, text="부재리스트", bg=SV_BG, font=(TH.FAM, 12, "bold")).pack(side="left")
-        tk.Button(head, text="← 검측 입력", bg=TH.ACCENT, fg="white", activebackground=TH.ACCENT_D, activeforeground="white", relief="flat", font=FB,
+        tk.Button(head, text="← 검측 입력" if survey else "✕ 닫기", bg=TH.ACCENT, fg="white", activebackground=TH.ACCENT_D, activeforeground="white", relief="flat", font=FB,
                   command=on_close).pack(side="right")
         tools = tk.Frame(self, bg=SV_BG)
         tools.pack(fill="x", padx=8, pady=(2, 4))
@@ -112,6 +113,8 @@ class SchedulePanel(tk.Frame):
             self.tv.column(c, width=w, anchor="center")
         sb = ttk.Scrollbar(frm, orient="vertical", command=self.tv.yview)
         self.tv.configure(yscrollcommand=sb.set)
+        if not survey:
+            self.tv.configure(displaycolumns=("name", "design"))
         sb.pack(side="right", fill="y")
         self.tv.pack(fill="both", expand=True)
         self.tv.tag_configure("done", background="#E3F6E9")
@@ -121,7 +124,8 @@ class SchedulePanel(tk.Frame):
         self.info = tk.Label(self, bg=SV_BG, fg="#555", font=F9, justify="left", anchor="w", wraplength=380, text=(
             "칸을 누르면 수정: 부재 = 이름 · 부재일람 = 설계 단면 · 현장검측 = 검측기록 보기/직접 입력 · "
             "조사여부 = 자동→조사됨→조사안됨.\n행 더블클릭 = 도면에서 그 부재 찾기.  "
-            "검측 입력의 부재명(예: 기둥 C1)과 자동으로 연결됩니다.  초록 = 조사됨, 빨강 = 설계와 다름(±20mm 초과)"))
+            "검측 입력의 부재명(예: 기둥 C1)과 자동으로 연결됩니다.  초록 = 조사됨, 빨강 = 설계와 다름(±20mm 초과)")
+            if survey else "칸을 누르면 수정: 부재 = 이름 · 부재일람 = 설계 단면.\n행 더블클릭 = 도면에서 그 부재 찾기.")
         self.info.pack(fill="x", padx=8, pady=(0, 8))
         self.set_kind("girder")
 
@@ -144,8 +148,6 @@ class SchedulePanel(tk.Frame):
         if msg:
             self.app.log(msg)
         self.refresh()
-        if getattr(self.app, "_sv_fill_form", None):
-            self.app._sv_refresh_list(keep_sel=True)
 
     def set_kind(self, k):
         self.kind = k
@@ -163,7 +165,7 @@ class SchedulePanel(tk.Frame):
         for e in rows:
             st = SC.status(e, self.surveys)
             cmp = SC.compare(e, self.surveys)
-            tags = ("diff",) if cmp == "상이" else (("done",) if st == "조사됨" else ())
+            tags = () if not self.survey else ("diff",) if cmp == "상이" else (("done",) if st == "조사됨" else ())
             n = len(SC.linked(e, self.surveys))
             self.tv.insert("", "end", iid=str(e["id"]), tags=tags,
                            values=(e["name"], SC.design_text(e), SC.meas_text(e, self.surveys),

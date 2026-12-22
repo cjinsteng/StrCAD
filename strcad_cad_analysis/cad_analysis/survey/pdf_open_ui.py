@@ -262,7 +262,7 @@ class PdfOpenDialog(tk.Toplevel):
         self.lv_lbl = ttk.Label(f, text="층 / 종류 :")
         self.cbs = ttk.Combobox(f, textvariable=self.sv, state="readonly", width=16)
         self.lv_btn = ttk.Button(f, text="추가", width=5, command=self._add_lv)
-        self.multi_note = ttk.Label(f, text="층/종류는 Works › Story 에 '[미정] n쪽' 으로 등록됩니다.\n"
+        self.multi_note = ttk.Label(f, text="층/종류는 Works › 도면보기 에 '[미정] n쪽' 으로 등록됩니다.\n"
                                             "Works 에서 [미정] 을 더블클릭하면 이름을 바꿀 수 있습니다.",
                                     foreground=TH.MUTED, font=TH.FONT_S, justify="left")
         b = ttk.Frame(f)

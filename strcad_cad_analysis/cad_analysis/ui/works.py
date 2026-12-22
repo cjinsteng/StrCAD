@@ -18,7 +18,7 @@ from tkinter import ttk
 
 from cad_analysis import theme as TH
 from cad_analysis.common.model import KIND_KO, VERT_KINDS, HORZ_KINDS
-from cad_analysis.ui.stage_ui import bind_list_drag, dims_of, ST_COL, GRAY
+from cad_analysis.ui.source_ui import bind_list_drag, dims_of, ST_COL, GRAY
 
 FAM = TH.FAM
 KINDS = ("column", "girder", "beam", "wall", "masonry")
@@ -45,7 +45,7 @@ class WorksMixin:
         ent = tk.Entry(top, textvariable=fv, relief="flat", bg=TH.PANEL, fg=TH.INK, font=TH.FONT, highlightthickness=0)
         ent.pack(side="left", fill="x", expand=True, padx=2, ipady=5)
         tv = ttk.Treeview(lf, columns=("info", "n"), show="tree headings", selectmode="extended")
-        for c, t, w, a in (("#0", "이름", 170, "w"), ("info", "종류·크기", 120, "w"), ("n", "개수 / L", 70, "e")):
+        for c, t, w, a in (("#0", "이름", 140, "w"), ("info", "종류·크기", 100, "w"), ("n", "개수 / L", 70, "e")):
             tv.heading(c, text=t)
             tv.column(c, width=w, anchor=a)
         vs = ttk.Scrollbar(lf, orient="vertical", command=tv.yview)
