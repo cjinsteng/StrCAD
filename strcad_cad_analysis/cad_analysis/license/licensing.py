@@ -46,8 +46,9 @@ MODULES = {                          # 런처 모듈 id → 표시 이름
 MODULE_ALIASES = {"report_design": ("detail_design",), "information": ("3d_design",),
                   # 새 관리 모듈 — CAD Analysis 키로도 사용 (현장조사 기반)
                   "bdoi": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",)}  # 3D Design 자리 → Information
-# 어플 계정 등급 → 열리는 런처 모듈 (프로 = 전체). 베이직에 더 열거나 막으려면 이 줄만 고치면 됨
+# 어플 계정 등급 → 열리는 런처 모듈. 관리자가 PC 관리자 창 › PC 권한 에서 정한 값(서버)이 먼저이고, 아직 정하지 않았으면 이 기본값
 BASIC_MODULES = {"bdoi", "basic_design", "2d_design", "information"}
+PLAN_DEFAULT = {"basic": BASIC_MODULES, "pro": {"*"}, "expired": set()}      # 베이직(무료 체험) · 프로 · 체험 끝
 EDITIONS = {"trial": "체험판", "standard": "Standard", "pro": "Professional", "site": "사이트(다중 PC)"}
 
 DIR = os.path.join(os.path.expanduser("~"), ".strcad")
@@ -442,8 +443,14 @@ def _days_until(iso, now: datetime) -> int | None:
     return max(0, math.ceil(sec / 86400))
 
 
+def plan_modules(pc_plan: dict | None, key: str) -> set:
+    """등급(basic · pro · expired)에 열리는 모듈. pc_plan = 서버에 저장된 값 (없으면 기본값)"""
+    v = pc_plan.get(key) if isinstance(pc_plan, dict) else None
+    return set(v) if isinstance(v, list) else set(PLAN_DEFAULT[key])
+
+
 def _account_status(a: dict, now: datetime) -> dict:
-    """어플 등급 → status(). 프로 = 전체, 베이직(무료 체험) = BASIC_MODULES, 체험 끝 = 사용 불가."""
+    """어플 등급 → status(). 열리는 모듈은 plan_modules(), 관리자는 항상 전체."""
     plan, left, until = a.get("plan"), None, None
     if plan == "trial":
         until = a.get("trial_until")
@@ -454,14 +461,20 @@ def _account_status(a: dict, now: datetime) -> dict:
         if left == 0:                       # 마지막 확인 뒤에 기간이 끝남
             plan = "expired"
     tail = f" · {left}일 남음" if left else ""
-    st = {"state": "account", "plan": plan, "ok": plan in ("pro", "trial"), "days_left": left, "code": machine_code(),
-          "customer": a.get("name", ""), "expiry": None, "serial": "", "trial_days": TRIAL_DAYS, "modules": set()}
+    pro = plan_modules(a.get("pc_plan"), "pro")
+    mods = {"*"} if a.get("is_admin") else plan_modules(a.get("pc_plan"), {"pro": "pro", "trial": "basic"}.get(plan, "expired"))
+    n = sum(1 for m in MODULES if "*" in mods or m in mods)
+    can = "전체 기능" if n == len(MODULES) else f"프로그램 {n}개 사용"
+    st = {"state": "account", "plan": plan, "ok": bool(n), "days_left": left, "code": machine_code(),
+          "customer": a.get("name", ""), "expiry": None, "serial": "", "trial_days": TRIAL_DAYS, "modules": mods,
+          "pro_modules": pro}
     if plan == "pro":
-        st.update(edition="프로", modules={"*"}, message=f"{a.get('plan_text') or '프로'}{tail} · 전체 기능")
+        st.update(edition="프로", message=f"{a.get('plan_text') or '프로'}{tail} · {can}")
     elif plan == "trial":
-        st.update(edition="베이직", modules=set(BASIC_MODULES), message=f"베이직 · 무료 체험{tail} · 현장조사와 구조검토 일부")
+        st.update(edition="베이직", message=f"베이직 · 무료 체험{tail} · {can}")
     else:
-        st.update(edition="", message="무료 체험이 끝났습니다. 쿠폰을 등록하거나 관리자에게 문의하세요.")
+        st.update(edition="", message="무료 체험이 끝났습니다. " + (f"프로그램 {n}개만 쓸 수 있습니다. " if n else "")
+                  + "쿠폰을 등록하거나 관리자에게 문의하세요.")
     return st
 
 
@@ -474,7 +487,7 @@ def status(now: datetime | None = None) -> dict:
     if load_key() and "*" not in st["modules"]:       # 이미 산 키는 기간이 끝날 때까지 그대로 인정
         k = _key_status(now)
         if k["state"] == "licensed":
-            st.update(ok=True, modules=st["modules"] | k["modules"], key_message=k["message"],
+            st.update(ok=True, key_modules={m for m in MODULES if allows(k, m)}, key_message=k["message"],
                       message=(st["message"] if st["ok"] else "무료 체험 끝") + f"\n등록된 라이선스 키: {k['message']}")
     return st
 
@@ -529,6 +542,8 @@ def _key_status(now: datetime | None = None) -> dict:
 
 def allows(st: dict, module: str) -> bool:
     mods = st.get("modules", ())
+    if st.get("state") == "account":                 # 등급 권한은 체크한 그대로 (옛 키의 별칭 규칙 없음)
+        return bool(st.get("ok")) and ("*" in mods or module in mods or module in st.get("key_modules", ()))
     return bool(st.get("ok")) and ("*" in mods or module in mods
                                    or any(m in mods for m in MODULE_ALIASES.get(module, ())))
 
@@ -546,7 +561,7 @@ def short_text(st: dict) -> str:
     s = st.get("state")
     if s == "account":
         d = f" · {st['days_left']}일" if st.get("days_left") else ""
-        return {"pro": "⭐ 프로" + d, "trial": "베이직" + d}.get(st.get("plan"), "🔑 키 사용" if st.get("ok") else "⛔ 체험 끝")
+        return {"pro": "⭐ 프로" + d, "trial": "베이직" + d}.get(st.get("plan"), "🔑 키 사용" if st.get("key_modules") else "⛔ 체험 끝")
     if s == "licensed":
         dl = st.get("days_left")
         return f"🔑 {st['customer']} · " + ("영구" if dl is None else f"{st['expiry']}까지 ({dl}일)")

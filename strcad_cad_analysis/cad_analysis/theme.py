@@ -179,7 +179,10 @@ _applied = False
 def ensure(widget):
     """다른 화면(런처 등)에서 StrCAD 창을 띄울 때 스타일이 없으면 적용."""
     if not _applied:
-        apply(widget.winfo_toplevel())
+        top = widget.winfo_toplevel()
+        bg = top.cget("bg")
+        apply(top)
+        top.configure(bg=bg)                                    # 띄운 쪽(런처) 바탕색은 그대로
 
 
 def apply(root):

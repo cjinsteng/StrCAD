@@ -11,7 +11,7 @@ STR Design & Check  —  런처 메인 화면
 · Structure Report → 구조계산서 작성 환경 (structure_report/) — 보고서 틀의 박스를 눌러 입력, Word 내보내기
 · 하단 ver. 1.0.0
 로그인: 어플(StrCAD 현장조사)과 같은 아이디 · 비밀번호 (accounts.py → 계정 서버). 가입 · 비밀번호 찾기는 브라우저에서 구글로 본인 확인
-등급: 프로 = 전체, 베이직(무료 체험) = 현장조사 + 구조검토 일부 (cad_analysis/license/licensing.py 의 BASIC_MODULES)
+등급별로 열리는 프로그램: 관리자가 [🛠 관리자] 창(admin_window.py) › PC 권한 에서 정함 (기본값 = cad_analysis/license/licensing.py 의 PLAN_DEFAULT)
 """
 
 import sys, os, hashlib, threading, subprocess, webbrowser
@@ -46,24 +46,9 @@ TXT = "#dde4f0"; TX2 = "#8fa3c0"; TX3 = "#546887"
 WHI = "#f0f5ff"; DIS = "#3d5070"
 VER = "ver. 1.0.0"
 
+from ui_bg import bg as _bg         # 서버 일은 뒤에서
 import accounts as ACC_DB          # 어플과 같은 계정으로 로그인 (accounts.py)
 RECHECK_MS = 60 * 60 * 1000        # 로그인 · 이용 정지를 서버에 다시 확인하는 간격 (1시간)
-
-def _bg(widget, fn, done):
-    """fn() 을 뒤에서 실행하고 끝나면 화면 쪽에서 done(결과, 오류) — 서버를 기다리는 동안 창이 멈추지 않게."""
-    box = []
-    def run():
-        try: box.append((fn(), None))
-        except Exception as e: box.append((None, e))       # noqa: BLE001
-    threading.Thread(target=run, daemon=True).start()
-    def poll():
-        try:
-            if not widget.winfo_exists(): return
-            if box: done(*box[0])
-            else: widget.after(80, poll)
-        except tk.TclError: pass                            # 기다리는 동안 창이 닫힘
-    widget.after(80, poll)
-
 
 def _dk(h, a=20): return "#{:02x}{:02x}{:02x}".format(
     max(0,int(h[1:3],16)-a), max(0,int(h[3:5],16)-a), max(0,int(h[5:7],16)-a))
@@ -295,7 +280,7 @@ class PlanDlg(Dlg):
         self.label(st.get("message",""), size=10, fg=TXT, pady=(0,8))
         for mid, name in self.mods:
             ok = LC.allows(st, mid)
-            self.label(("✔  " if ok else "🔒  ") + name + ("" if ok else "   프로"), fg=TXT if ok else TX3, pady=(1,0))
+            self.label(("✔  " if ok else "🔒  ") + name + ("" if ok or not LC.allows({"state": "account", "ok": True, "modules": st.get("pro_modules", ())}, mid) or st.get("plan") == "pro" else "   프로"), fg=TXT if ok else TX3, pady=(1,0))
         self.label("쿠폰 등록 (프로)", pady=(14,3)); self.cp = _entry(self.frm)
         self.msgline(); self.buttons("쿠폰 등록", self._redeem, "닫기")
         lk = tk.Label(self.frm, text="등급 다시 확인", font=("Malgun Gothic",9,"underline"), bg=BG2, fg=BLU, cursor="hand2")
@@ -406,7 +391,7 @@ class Launcher(tk.Tk):
         self.title("STR Design & Check")
         self.geometry("960x780"); self.minsize(900,680)
         self.configure(bg=BG); self.resizable(True,True)
-        self._user = ""; self._cards = {}; self._home = {}; self._lic = None; self._recheck_id = None
+        self._user = ""; self._cards = {}; self._home = {}; self._lic = None; self._recheck_id = None; self._adm = None
         self._build(); self._center()
         try:
             from cad_analysis import theme as _TH; _TH.set_icon(self)
@@ -437,6 +422,8 @@ class Launcher(tk.Tk):
         self._sv = tk.StringVar(value="로그인 후 이용하세요")
         self._svl = tk.Label(rf, textvariable=self._sv, font=("Malgun Gothic",9), bg=BG2, fg=TX2)
         self._svl.pack(side="left", padx=(0,18))          # 등급 버튼은 로그인 후 이 앞에 표시
+        self._adb = tk.Button(rf, text="🛠 관리자", font=("Malgun Gothic",9,"bold"), bg=BG4, fg=TXT, activebackground=BG5,
+                              activeforeground=WHI, relief="flat", cursor="hand2", padx=10, pady=4, command=self._open_admin)      # 관리자만 보임
         self._lb = tk.Button(rf, text="  로그인  ",
                              font=("Malgun Gothic",10,"bold"),
                              bg=ACC, fg=WHI, relief="flat", cursor="hand2",
@@ -527,6 +514,27 @@ class Launcher(tk.Tk):
         i = self._uinfo
         self._sv.set(f"👤  {i.get('name') or self._user} 님" + (f" · {i['company']}" if i.get("company") else "")
                      + (" · 오프라인" if i.get("offline") else ""))
+        if i.get("is_admin"): self._adb.pack(side="left", padx=(0,10), before=self._lb)
+        else: self._adb.pack_forget(); self._close_admin()
+
+    def _open_admin(self):
+        """관리자 창 (admin_window.py) — 회원 · 변경 요청 · 회사 명단 · 쿠폰 · PC 권한 · 설정"""
+        if self._adm is not None and self._adm.winfo_exists():
+            self._adm.deiconify(); self._adm.lift(); self._adm.focus_force(); return
+        from admin_window import AdminWindow
+        mods = [("bdoi", "현장조사 (BDOI)")] + [(m[0], m[1]) for m in self._MODS]
+        self._adm = AdminWindow(self, self._uinfo, mods, on_plan=self._reload_plan)
+
+    def _close_admin(self):
+        if self._adm is not None and self._adm.winfo_exists(): self._adm.destroy()
+        self._adm = None
+
+    def _reload_plan(self):
+        """PC 권한을 저장한 뒤 이 런처에도 바로 반영"""
+        uid = self._user
+        def done(info, err):
+            if info and self._user == uid: self._uinfo = info; self._show_user(); self._set_plan()
+        _bg(self, ACC_DB.recheck, done)
 
     def _login(self, info, quiet=False):
         uid = info["id"]; self._user = uid; self._uinfo = info
@@ -565,10 +573,16 @@ class Launcher(tk.Tk):
             if not self._user:
                 c.lock(); continue
             if LC is not None and LC.allows(st, mid): c.unlock()
-            else: c.lock("프로 전용" if st.get("ok") else "이용 기간 끝")
+            else: c.lock(self._why(mid))
         self._home["review"].unlock() if self._user else self._home["review"].lock()      # 안의 카드마다 따로 잠김
         if self._user and LC is not None and LC.allows(st, "bdoi"): self._home["survey"].unlock()
-        else: self._home["survey"].lock("" if not self._user else "프로 전용" if st.get("ok") else "이용 기간 끝")
+        else: self._home["survey"].lock(self._why("bdoi") if self._user else "")
+
+    def _why(self, mid):
+        """잠긴 카드에 적는 글"""
+        st = self._lic or {}; pro = st.get("pro_modules", ())
+        if not st.get("ok"): return "이용 기간 끝"
+        return "프로 전용" if st.get("plan") != "pro" and ("*" in pro or mid in pro) else "사용할 수 없음"
 
     def _plan_dialog(self):
         if not self._user: return
@@ -580,6 +594,8 @@ class Launcher(tk.Tk):
         """잠긴 카드를 눌렀을 때"""
         if not self._user: self._toggle(); return
         st = self._lic or {}
+        if self._why(mid) == "사용할 수 없음":
+            messagebox.showinfo("사용할 수 없음", "관리자가 이 등급에서 닫아 둔 프로그램입니다.", parent=self); return
         if st.get("ok"):
             name = dict((m[0], m[1]) for m in self._MODS).get(mid, "현장조사")
             if not messagebox.askyesno("프로 전용", f"{name} 은(는) 프로 등급에서 쓸 수 있습니다.\n지금 등급: {st['message']}\n\n쿠폰을 등록할까요?", parent=self): return
@@ -594,6 +610,7 @@ class Launcher(tk.Tk):
         if self._recheck_id: self.after_cancel(self._recheck_id); self._recheck_id = None
         ACC_DB.logout()
         self._user = ""; self._uinfo = {}; self._lic = None; LC.set_account(None)
+        self._adb.pack_forget(); self._close_admin()
         self._show("home")
         self._licb.pack_forget()
         self._sv.set("로그인 후 이용하세요")
@@ -1026,7 +1043,7 @@ def _selftest(out):
     try:
         import importlib
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_design"))
-        for m in ("accounts", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
+        for m in ("accounts", "admin_window", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
                   "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")

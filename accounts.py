@@ -2,6 +2,7 @@
 
 · 가입 · 비밀번호 찾기 = 브라우저에서 구글 계정으로 본인 확인 (google()) → 가입 정보 (signup()) / 새 비밀번호 (reset_password())
     서버가 구글 계정으로만 가입을 받음. 이 PC 의 127.0.0.1 로 결과를 돌려받음 (PKCE — 주소에 토큰이 나오지 않음)
+· 관리자 창(admin_window.py)은 rpc() 로 서버의 admin_* 함수를 부름 — 관리자인지는 서버가 확인
 · 내 정보 수정(변경 요청)은 어플에서. 쿠폰 등록은 PC 에서도 (redeem())
 · 로그인 순서 = 어플 mobile/js/account.js 의 signInPw() 와 같음
     login_lookup(아이디, 비밀번호) → 로그인 이메일 → 비밀번호 로그인(토큰) → my_status(이름 · 소속 · 등급)
@@ -106,6 +107,21 @@ def _check(st) -> dict:
     return st
 
 
+def _status(s: dict) -> dict:
+    """내 상태 + 등급별 PC 권한(pc_plan). 서버에 02_pc_plan.sql 을 아직 안 넣었으면 pc_plan = None (기본값 사용)."""
+    st = _http("/rest/v1/rpc/my_status", {}, s["access_token"])
+    if isinstance(st, dict):
+        try:
+            st["pc_plan"] = _http("/rest/v1/rpc/pc_plan", {}, s["access_token"])
+        except OfflineError:
+            raise
+        except AccountError as e:
+            if getattr(e, "status", None) != 404:
+                raise
+            st["pc_plan"] = None
+    return st
+
+
 def plan_text(st: dict) -> str:
     p = st.get("plan")
     if p == "pro":
@@ -120,7 +136,7 @@ def public(st: dict, offline: bool = False) -> dict:
     return {"id": uid, "name": st.get("name") or uid, "company": st.get("org") or "", "email": st.get("email") or "",
             "plan": st.get("plan") or "", "plan_text": plan_text(st), "is_admin": bool(st.get("is_admin")),
             "trial_until": st.get("trial_until"), "pro_until": st.get("pro_until"), "source": st.get("source") or "",
-            "offline": offline}
+            "pc_plan": st.get("pc_plan"), "offline": offline}
 
 
 # ------------------------------------------------------------------ 이 PC 에 저장
@@ -209,7 +225,7 @@ def login(uid: str, pw: str, keep: bool = True, canceled=lambda: False) -> dict:
     with _lock:
         s = _tokens(_http("/auth/v1/token?grant_type=password", {"email": r["email"], "password": pw}) or {})
         try:
-            s["status"] = _check(_http("/rest/v1/rpc/my_status", {}, s["access_token"]))
+            s["status"] = _check(_status(s))
             if canceled():
                 raise AccountError("취소했습니다.")
         except AccountError:
@@ -237,7 +253,7 @@ def _refresh(s: dict):
     """토큰(1시간)이 끝나가면 새로 받고, 이름 · 소속 · 등급을 다시 확인."""
     try:
         _renew(s)
-        st = _http("/rest/v1/rpc/my_status", {}, s["access_token"])
+        st = _status(s)
     except AccountError as e:
         if getattr(e, "status", None) in (400, 401, 403):
             raise ExpiredError("로그인이 만료되었습니다. 다시 로그인하세요.") from None
@@ -343,7 +359,7 @@ def google(canceled=lambda: False) -> dict:
         raise AccountError("구글 계정 확인에 실패했습니다.\n" + str(got.get("error_description") or got.get("error") or ""))
     s = _tokens(_http("/auth/v1/token?grant_type=pkce", {"auth_code": got["code"], "code_verifier": verifier}) or {})
     try:
-        st = s["status"] = _http("/rest/v1/rpc/my_status", {}, s["access_token"])
+        st = s["status"] = _status(s)
         if not isinstance(st, dict):
             raise AccountError("계정 정보를 읽을 수 없습니다.")
         if st.get("source") == "revoked":
@@ -440,7 +456,7 @@ def signup(s: dict, f: dict):
         s["status"] = _rpc(s, "set_login_id", {"p_login": f["login"]})
     if "pw" in need:
         _set_password(s, f["pw"])
-        s["status"] = _rpc(s, "my_status", {})
+        s["status"] = _status(s)
 
 
 def reset_password(s: dict, pw: str):
@@ -464,6 +480,15 @@ def commit(s: dict, keep: bool = True) -> dict:
 
 def discard(s: dict):
     threading.Thread(target=_signout, args=(s,), daemon=True).start()
+
+
+def rpc(fn: str, args: dict | None = None):
+    """로그인한 사람으로 서버 함수 부르기 (관리자 창). 실패하면 AccountError — 서버에 없는 함수면 .status == 404"""
+    with _lock:
+        s = _sess
+        if s is None:
+            raise AccountError("먼저 로그인하세요.")
+        return _rpc(s, fn, args or {})
 
 
 def redeem(code: str) -> tuple[dict, int]:

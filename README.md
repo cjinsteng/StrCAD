@@ -23,7 +23,7 @@ VS Code: 이 폴더를 열고 F5 → 'StrCAD 런처' / 'CAD Analysis 단독 실�
 
 ## 라이선스 (판매용)
 - 런처는 **어플 계정 등급**을 따름: **프로**(관리자 · 회사 명단 · 쿠폰) = 전체, **베이직**(가입 후 무료 체험) = 현장조사 · Basic Design · 2D Design · Information, 체험 끝 = 잠김
-  - 베이직에 열 프로그램: `strcad_cad_analysis/cad_analysis/license/licensing.py` 의 `BASIC_MODULES`
+  - 위는 기본값. 등급마다 열 프로그램은 관리자가 런처 **🛠 관리자 › PC 권한** 에서 정함 (서버에 저장, 코드 수정 필요 없음). 기본값은 `licensing.py` 의 `PLAN_DEFAULT`
   - 어플의 '프로 잠금(enforce)' 스위치와 상관없이 PC 는 항상 등급대로 잠금
 - 예전에 등록한 라이선스 키는 기간이 끝날 때까지 그 키의 모듈을 계속 열어 줌. CAD Analysis 를 런처 없이 단독 실행할 때는 예전처럼 14일 체험판 · 키 방식
 - 발급: `python strcad_cad_analysis/tools/license_admin.py` (판매자 개인키 필요 — **저장소에 올리지 말 것**)
@@ -34,6 +34,10 @@ VS Code: 이 폴더를 열고 F5 → 'StrCAD 런처' / 'CAD Analysis 단독 실�
 - 로컬에서 만들 때: Windows에서 `build_windows.bat 1.0.0` (Python 3.12, Inno Setup 6 필요)
 - 휴대폰 앱(APK): `build-apk.yml` 이 `strcad_cad_analysis/mobile`·`android-app` 이 바뀌면 빌드해 릴리스 **apk-latest** 에 올립니다.
 - (예전 `cjinsteng/cad_analysis` 저장소는 이 저장소의 `strcad_cad_analysis/` 로 합쳐졌습니다.)
+
+## 관리자 창 (PC)
+- 관리자 계정으로 로그인하면 런처 위에 **🛠 관리자** 버튼이 보임: 회원 · 변경 요청 · 회사 명단 · 쿠폰 · PC 권한 · 설정 (`admin_window.py`)
+- 관리자인지는 서버가 매번 확인. PC 권한은 서버에 `strcad_cad_analysis/server/supabase/02_pc_plan.sql` 을 한 번 실행해야 저장됨
 
 ## 계정
 - 어플(StrCAD 현장조사)과 **같은 아이디 · 비밀번호**로 로그인 (같은 계정 서버). 회원가입 · 비밀번호 · 아이디 찾기도 로그인 창에서 (브라우저에서 구글 계정으로 본인 확인)

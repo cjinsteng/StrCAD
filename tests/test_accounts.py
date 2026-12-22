@@ -18,7 +18,7 @@ from cad_analysis.license import licensing as LC  # noqa: E402
 
 
 class Fake(BaseHTTPRequestHandler):
-    calls, status, refresh_ok, n, pw_err, saved = [], {}, True, 0, None, {}
+    calls, status, refresh_ok, n, pw_err, saved, plan = [], {}, True, 0, None, {}, None
 
     def log_message(self, *a):
         pass
@@ -47,12 +47,15 @@ class Fake(BaseHTTPRequestHandler):
             out = {"access_token": f"a{F.n}", "refresh_token": f"r{F.n}", "expires_in": 3600}
         elif self.path.endswith("my_status"):
             out = dict(F.status) if self.headers["Authorization"] == f"Bearer a{F.n}" else None
+        elif self.path.endswith("pc_plan"):
+            code, out = (200, F.plan) if F.plan else (404, {"code": "PGRST202", "message": "Could not find the function"})
+        elif self.path.endswith("admin_users"):
+            out = [{"id": "1"}] if F.status.get("source") == "admin" else {"error": "관리자만 할 수 있습니다"}
         b = json.dumps(out).encode()
         self.send_response(code)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
-
 
     def do_PUT(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -101,6 +104,7 @@ class AccountsTest(unittest.TestCase):
         LC.LIC_PATH = os.path.join(self.tmp.name, "license.key")
         LC.STATE_PATH = os.path.join(self.tmp.name, ".state")
         LC.set_account(None)
+        Fake.plan = None
         Fake.status = {"login_id": "hong", "name": "홍길동", "org": "회사A", "email": "h@x.kr", "plan": "pro",
                        "source": "company", "profile_ok": True, "offline_days": "3"}
 
@@ -245,6 +249,46 @@ class AccountsTest(unittest.TestCase):
             self.assertFalse(LC.allows(st, "bdoi"))
         finally:
             LC.PUBLIC_KEY_B64 = old
+
+    def test_pc_plan(self):
+        """관리자가 서버에 정한 등급별 PC 권한: 체크한 그대로, 오프라인에서도 유지, 관리자는 전체"""
+        def opened(info):
+            LC.set_account(info)
+            return {m for m in LC.MODULES if LC.allows(LC.status(), m)}
+        Fake.status.update(plan="trial", source="trial", trial_until=iso(5))
+        Fake.plan = {"basic": ["bdoi", "auto_table"], "pro": ["bdoi", "csi"], "expired": ["information"]}
+        self.assertEqual(opened(A.login("hong", "abcd1234")), {"bdoi", "auto_table"})
+        url, A.URL = A.URL, "http://127.0.0.1:9"
+        self.restart()
+        self.assertEqual(opened(A.resume()), {"bdoi", "auto_table"})
+        A.URL = url
+        Fake.status.update(plan="expired")
+        self.assertEqual(opened(A.recheck()), {"information"})
+        self.assertIn("체험 끝", LC.short_text(LC.status()))
+        with self.assertRaisesRegex(A.AccountError, "관리자만"):
+            A.rpc("admin_users")
+        Fake.status.update(plan="pro", source="company")
+        self.assertEqual(opened(A.recheck()), {"bdoi", "csi"})
+        Fake.plan = {"basic": [], "pro": ["*"], "expired": None}                            # 모두 끔 · 전체 · 정하지 않음
+        self.assertEqual(opened(A.recheck()), set(LC.MODULES))
+        self.assertEqual((LC.plan_modules(Fake.plan, "basic"), LC.plan_modules(Fake.plan, "expired")), (set(), set()))
+        Fake.plan = {"basic": [], "pro": [], "expired": []}
+        Fake.status.update(source="admin", is_admin=True)
+        self.assertEqual(opened(A.recheck()), set(LC.MODULES))
+        self.assertEqual(A.rpc("admin_users"), [{"id": "1"}])
+
+    def test_admin_window_helpers(self):
+        try:
+            import admin_window as W
+        except ImportError:
+            self.skipTest("tkinter 없음")
+        self.assertTrue(W.org_similar("(주)한빛구조엔지니어링", "한빛구조"))
+        self.assertFalse(W.org_similar("한빛구조", "대한구조"))
+        self.assertEqual(W.modules_to_save({"a", "b"}, ["a", "b"]), ["*"])
+        self.assertEqual(W.modules_to_save({"b"}, ["a", "b"]), ["b"])
+        self.assertEqual([W._safe(v) for v in ("=1+1", None, 3)], ["'=1+1", "", "3"])
+        users = [{"name": "가", "marketing": True}, {"name": "나"}, {"name": "다", "marketing": True, "revoked": True}]
+        self.assertEqual([r[0] for r in W.csv_rows(users, [], [], True)[1:]], ["가"])
 
 
 if __name__ == "__main__":
