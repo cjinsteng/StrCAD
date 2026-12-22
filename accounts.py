@@ -149,7 +149,7 @@ def _store():
         if sys.platform.startswith("win"):
             data = _dpapi(data, True)
         _write(SESSION_PATH, base64.b64encode(data))
-    except OSError:
+    except Exception:  # noqa: BLE001  — 저장 문제로 로그인까지 막지 않게
         _forget_file()                               # 저장 못 하면 다음에 다시 로그인
 
 
@@ -168,7 +168,7 @@ def _load() -> dict | None:
             data = _dpapi(data, False)
         d = json.loads(data.decode("utf-8"))
         return d if isinstance(d, dict) and d.get("refresh_token") and isinstance(d.get("status"), dict) else None
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001  — 파일이 없거나 못 읽으면 다시 로그인
         return None
 
 
