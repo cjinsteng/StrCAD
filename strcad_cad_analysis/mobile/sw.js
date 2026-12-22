@@ -1,5 +1,5 @@
 /* offline cache for the app shell (works when served over https, e.g. GitHub Pages) */
-const CACHE = "strcad-survey-v101";
+const CACHE = "strcad-survey-v103";
 // (v2.95) 세 모듈(부재검토 · 기준확인 · 3D View) — 현장에서 인터넷 없이 열리도록 미리 캐시
 const MODS = [
   "modules/code/app.js", "modules/code/data/catalog.json", "modules/code/data/eval/example2024.json", "modules/code/data/eval/guide-comm.json",

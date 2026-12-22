@@ -271,9 +271,10 @@ class ResetDlg(Dlg):
 
 # ── 내 등급 · 쿠폰 ────────────────────────────────────────
 class PlanDlg(Dlg):
-    """위쪽 등급 버튼 → 등급 · 쓸 수 있는 프로그램 · 쿠폰 등록 · 다시 확인. result = 새 사용자 정보"""
-    def __init__(self, parent, info, st, mods):
-        self.i = info; self.st = st; self.mods = mods; super().__init__(parent, "⭐   내 등급", 440)
+    """위쪽 등급 버튼 → 등급 · 쓸 수 있는 프로그램 · [등급 다시 확인] [쿠폰 등록]. result = 새 사용자 정보
+    쿠폰 칸은 [쿠폰 등록] 을 누르면 나옴 (coupon=True 면 처음부터)"""
+    def __init__(self, parent, info, st, mods, coupon=False):
+        self.i = info; self.st = st; self.mods = mods; self.coupon = coupon; super().__init__(parent, "⭐   내 등급", 440)
     def _build(self):
         i, st = self.i, self.st
         self.label(f"{i.get('name')}  ({i.get('id')})" + (f" · {i['company']}" if i.get("company") else ""), size=11, fg=WHI, bold=True, pady=(0,4))
@@ -281,13 +282,28 @@ class PlanDlg(Dlg):
         for mid, name in self.mods:
             ok = LC.allows(st, mid)
             self.label(("✔  " if ok else "🔒  ") + name + ("" if ok or not LC.allows({"state": "account", "ok": True, "modules": st.get("pro_modules", ())}, mid) or st.get("plan") == "pro" else "   프로"), fg=TXT if ok else TX3, pady=(1,0))
-        self.label("쿠폰 등록 (프로)", pady=(14,3)); self.cp = _entry(self.frm)
-        self.msgline(); self.buttons("쿠폰 등록", self._redeem, "닫기")
-        lk = tk.Label(self.frm, text="등급 다시 확인", font=("Malgun Gothic",9,"underline"), bg=BG2, fg=BLU, cursor="hand2")
-        lk.pack(pady=(12,0)); lk.bind("<Button-1>", lambda _: self._again())
+        self.cbox = tk.Frame(self.frm, bg=BG2); self.label("받은 쿠폰 번호를 넣으세요. 등록하면 프로 기간이 늘어납니다.", pady=(12,3), parent=self.cbox)
+        self._go = _button(self.cbox, "등록", self._redeem, ACC, WHI); self._gotext = "등록"
+        self._go.pack(side="right", padx=(8,0)); self.cp = _entry(self.cbox); self.cp.bind("<Return>", lambda _: self._redeem())
+        self.msgline()
+        br = self.br = tk.Frame(self.frm, bg=BG2); br.pack(fill="x", pady=(8,0))
+        _button(br, "닫기", self.destroy, BG3, TX2).pack(side="left", fill="x", expand=True)
+        _button(br, "등급 다시 확인", self._again, BG4, TXT).pack(side="left", fill="x", expand=True, padx=6)
+        self._cbtn = _button(br, "쿠폰 등록", self._show_coupon, ACC, WHI); self._cbtn.pack(side="left", fill="x", expand=True)
+        if self.coupon: self._show_coupon()
+    def _show_coupon(self):
+        """쿠폰 칸 펴기 · 접기"""
+        if self._busy: return
+        if self.cbox.winfo_manager(): self.cbox.pack_forget(); self.say("")
+        else: self.cbox.pack(fill="x", before=self._ml); self.cp.focus_set()
+        self.update_idletasks()
+        if self.winfo_viewable():                                   # 창 크기를 내용에 맞추기 (작은 화면에서 아래가 잘리지 않게)
+            h = self.winfo_reqheight()
+            self.geometry(f"{self._wd}x{h}+{self.winfo_x()}+{max(min(self.winfo_y(), self.winfo_screenheight()-h-70),0)}")
     def _redeem(self):
         if self._busy: return
-        code = self.cp.get()
+        code = self.cp.get().strip()
+        if not code: self.say("쿠폰 번호를 넣으세요."); return
         def done(r):
             self.result, days = r
             messagebox.showinfo("쿠폰 등록", f"쿠폰을 등록했습니다. 프로 +{days}일", parent=self); self.destroy()
@@ -591,9 +607,9 @@ class Launcher(tk.Tk):
         if not st.get("ok"): return "이용 기간 끝"
         return "프로 전용" if st.get("plan") != "pro" and ("*" in pro or mid in pro) else "사용할 수 없음"
 
-    def _plan_dialog(self):
+    def _plan_dialog(self, coupon=False):
         if not self._user: return
-        dlg = PlanDlg(self, self._uinfo, self._lic or LC.status(), self._perm_list()); self.wait_window(dlg)
+        dlg = PlanDlg(self, self._uinfo, self._lic or LC.status(), self._perm_list(), coupon); self.wait_window(dlg)
         if dlg.result and self._user: self._uinfo = dlg.result; self._show_user(); self._set_plan()
 
     def _locked(self, mid, parent=None):
@@ -606,7 +622,7 @@ class Launcher(tk.Tk):
         if st.get("ok"):
             name = dict(self._perm_list()).get(mid, "현장조사")
             if not messagebox.askyesno("프로 전용", f"{name} 은(는) 프로 등급에서 쓸 수 있습니다.\n지금 등급: {st['message']}\n\n쿠폰을 등록할까요?", parent=parent): return
-        self._plan_dialog()
+        self._plan_dialog(coupon=True)
 
     def _module_ok(self, mid, parent=None):
         if not self._user: self._locked(mid); return False         # 로그아웃한 뒤 남아 있던 창

@@ -285,10 +285,23 @@ const FX = (() => {
       let nm = p.name;
       for (const ch of changes) {
         if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`);
-        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([EQUIP_BY[ch.code] ? eqMark(EQUIP_BY[ch.code]) : ch.code, ch.code])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${c}-${eqNoTxt(ch.nw)}`);
+        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${c}-${eqNoTxt(ch.nw)}`);
         else if (ch.kind === "no") nm = nm.replace(new RegExp("_" + pad3(ch.old) + "_" + reEsc(purposeCode(r.purpose)) + "_"), `_${pad3(ch.nw)}_${purposeCode(r.purpose)}_`);
       }
       if (nm !== p.name) await renamePhoto(id, nm);
+    }
+  }
+
+  // (v2.102) 부재검측 사진 이름을 지금 구조 · 번호로: 장비조사_RC-DS-01 → 장비조사_S-DS-01 (예전 장비조사_DS-01 도). r = 저장하기 직전의 기록
+  function renameDs(r) {
+    const eq = ((r.fields || {}).eq) || {}, e = eq.DS; if (!e || !e.no) return;
+    const to = `_${DS_MARK[dsMat(eq)]}-${namePart(eqNoTxt(e.no))}`;
+    for (const id of e.ph || []) {
+      const p = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (!p) continue;
+      let nm = p.name.replace(/_(?:(?:RC|S|SRC)-)?DS-[^_.]+(?=[_.]|$)/, to); if (nm === p.name) continue;
+      if (q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, id]).length) nm = freeName(nm, id);
+      for (const n of Array.isArray(r.notes) ? r.notes : []) if (n.t === "photo") { if (n.ph === id) n.pn = nm; if (n.sk === id) n.sn = nm; }
+      renamePhoto(id, nm).catch((x) => console.warn("사진 이름 변경 실패", x));
     }
   }
 
@@ -315,15 +328,16 @@ const FX = (() => {
       for (const r of L) { r.label = String(nw); if (!r.no || +r.no === +old) r.no = nw; note(r, { kind: "label", old: String(old), nw: String(nw) }); }
       out.push({ t: `균열 ${old} → ${nw}`, who: authorName(L[0]) }); });
     // ② 장비조사 번호 (시험마다 조사 전체)
-    for (const t of EQUIP_TYPES) {
-      const b = new Map(); let mx = 0;
-      for (const r of rows) { const e = (((r.fields || {}).eq) || {})[t.c]; if (!e || !e.no) continue;
+    for (const [t, mat] of EQUIP_TYPES.flatMap((t) => (t.c === "DS" ? Object.keys(DS_MARK).map((m) => [t, m]) : [[t, ""]]))) {      // (v2.102) 부재검측은 구조(RC · 철골 · SRC)마다
+      const b = new Map(), mk = mat ? DS_MARK[mat] : eqMark(t); let mx = 0;
+      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (mat === "철골") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0);
+        if (!e || !e.no || (mat && dsMat(eq) !== mat)) continue;
         for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; mx = Math.max(mx, n);
           if (!b.has(n)) b.set(n, new Map()); const m = b.get(n), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
       resolve(b, (old, L) => { const nw = ++mx;
         for (const r of L) { const e = r.fields.eq[t.c]; e.no = String(e.no).split(/[,\s]+/).filter(Boolean).map((x) => (parseInt(x) === +old ? String(nw) : x)).join(",");
-          note(r, { kind: "eq", code: t.c, old, nw }); }
-        out.push({ t: `${eqMark(t)}-${eqNoTxt(old)} → ${eqMark(t)}-${eqNoTxt(nw)}`, who: authorName(L[0]) }); });
+          note(r, { kind: "eq", code: t.c, mark: mk, old, nw }); }
+        out.push({ t: `${mk}-${eqNoTxt(old)} → ${mk}-${eqNoTxt(nw)}`, who: authorName(L[0]) }); });
     }
     // ③ 그 밖의 검측 번호 (도면마다 · 조사마다)
     const ob = new Map(), omax = new Map();
@@ -612,7 +626,7 @@ const FX = (() => {
           const v = prompt("휴대폰 촬영 목록에 보일 요청 (예: 균열 끝부분 근접, 반대면)", ""); if (v == null) return; set({ note: v.trim() || "추가 촬영", by: inspector(), t: nowIso() }); } }, "요청하기"));
   }
 
-  return { mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName };
+  return { mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
 })();
 window.FX = FX;
 
@@ -648,7 +662,7 @@ const SH = (() => {
       if (P.equip) {
         const eq = ((r.fields || {}).eq) || {}; let any = false;
         for (const [ti, t] of EQUIP_TYPES.entries()) { const e = eq[t.c]; if (!e || !e.no) continue; any = true;
-          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
+          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t, r)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
         if (!any) out.push(Object.assign({}, base, { lab: `장비 ${r.no || ""}`, title: "장비조사 (시험 등록 전)", sub: r.name || "", n: (r.photos || []).length, req: rq, k1: 2, k2: "", k3: +r.no || 0 }));
         continue;
       }

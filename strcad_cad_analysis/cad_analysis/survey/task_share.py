@@ -1,7 +1,9 @@
-"""과업 목록 공유 — BDOI Manager 메인 ↔ 어플 현장조사 메인 (같은 StrCAD 계정으로 로그인한 기기끼리).
+"""과업 목록 공유 — BDOI Manager 메인 ↔ 어플 현장조사 메인 (같은 회사로 확인된 회원끼리, 그 밖에는 같은 계정의 기기끼리).
 
 · 서버 함수 work_sync (server/supabase/03_work_share.sql) 하나로 '바꾼 것 올리기 + 바뀐 것 받기'
 · 줄 종류: task 과업 · bld 프로젝트(건물) · prog PC 작업자별 진행률 · act 어플 조사 요약 (칸 이름은 mobile/js/taskshare.js 와 같음)
+· 과업함(space): "c:…" = 회사, 계정 번호 = 나만. 어느 것을 쓸지는 서버가 정함 (회사가 바뀌면 _switch).
+  tasks.space 에 올린 회사를 적어 두어, 회사를 옮기면 예전 회사 과업은 숨기고 새 회사로 올리지 않음
 · 도면 · 사진 · 조사 기록(.strsv)은 보내지 않음
 · 바뀐 줄 찾기: 지금 내용의 표시(h)와 마지막으로 맞춘 표시(share_items.h)가 다르면 바뀐 것. 둘 다 고쳤으면 나중에 고친 쪽
 · 공유 전부터 PC 와 어플에 따로 있던, 이름이 같은 과업은 하나로 합침 (_adopt — 어플 번호를 따름)
@@ -80,15 +82,15 @@ def prog_id(uid, worker, cat):
     return f"g:{uid}:" + hashlib.md5(f"{worker}|{cat}".encode("utf-8")).hexdigest()[:12]
 
 
-def _rows(c):
-    """→ {id: {id, kind, parent, data, at, deleted, h}}"""
+def _rows(c, space):
+    """이 과업함에 올릴 수 있는 줄 → {id: {id, kind, parent, data, at, deleted, h}}"""
     out = {}
 
     def put(id_, kind, parent, data, at, deleted=False):
         out[id_] = {"id": id_, "kind": kind, "parent": parent, "data": {} if deleted else data, "at": _ms(at), "deleted": deleted,
                     "h": "" if deleted else _h(parent, data)}
     tuid, puid = {}, {}
-    for t in c.execute("SELECT * FROM tasks"):
+    for t in c.execute("SELECT * FROM tasks WHERE space IN ('', ?)", (space,)):
         tuid[t["id"]] = t["uid"]
         put(t["uid"], "task", "", task_data(t), t["updated"], bool(t["deleted"]))
     for p in c.execute("SELECT * FROM projects"):
@@ -115,7 +117,7 @@ def _mark(c, acct, id_, rev, h):
 
 def _dirty(c, acct):
     seen, out = _synced(c, acct), []
-    for it in _rows(c).values():
+    for it in _rows(c, acct).values():
         s = seen.get(it["id"])
         if it["deleted"] and (s is None or s[1] == ""):       # 보낸 적 없거나 이미 지운 것으로 맞춘 것
             continue
@@ -133,7 +135,7 @@ def _adopt(c, it, blds, acct):
     if not d.get("pre"):
         return None
     k = _key(d.get("name"))
-    for t in c.execute("SELECT * FROM tasks WHERE deleted=0 AND pre=1 AND uid LIKE 't%'").fetchall():
+    for t in c.execute("SELECT * FROM tasks WHERE deleted=0 AND pre=1 AND uid LIKE 't%' AND space IN ('', ?)", (acct,)).fetchall():
         if _key(t["name"]) != k or (t["uid"] in seen and not it["id"].startswith("p")):
             continue
         old = [t["uid"]]
@@ -148,7 +150,7 @@ def _adopt(c, it, blds, acct):
                 old.append(p["uid"])
                 c.execute("UPDATE projects SET uid=? WHERE id=?", (b["id"], p["id"]))
         # 옛 번호는 지운 줄로 남겨 서버에서도 지워지게 (화면에는 안 보임)
-        dead = c.execute("INSERT INTO tasks (name, updated, uid, deleted) VALUES (?,?,?,1)", (t["name"], BS.now(), old[0])).lastrowid
+        dead = c.execute("INSERT INTO tasks (name, updated, uid, space, deleted) VALUES (?,?,?,?,1)", (t["name"], BS.now(), old[0], t["space"])).lastrowid
         for u in old[1:]:
             c.execute("INSERT INTO projects (task_id, name, updated, uid, deleted) VALUES (?,?,?,?,1)", (dead, "", BS.now(), u))
         return t
@@ -160,7 +162,7 @@ def _apply(c, acct, items):
     blds = [it for it in items if it["kind"] == "bld" and not it["deleted"]]
     order = sorted((it for it in items if not it["deleted"]), key=lambda it: RANK[it["kind"]]) \
         + sorted((it for it in items if it["deleted"]), key=lambda it: -RANK[it["kind"]])
-    n, before, seen = 0, _rows(c), _synced(c, acct)
+    n, before, seen = 0, _rows(c, acct), _synced(c, acct)
     done = {}                                               # 반영한 줄 {id: (rev, 지움, PC 값으로 채움)}
     taken = {}                                              # 이름으로 합친 과업: 빈 칸은 PC 값으로 채움
     for it in order:
@@ -221,7 +223,7 @@ def _apply(c, acct, items):
                            BS._int(d.get("pct")), _s(d.get("updated")) or at))
         done[id_] = (it["rev"], it["deleted"], filled)
         n += 1
-    after = _rows(c)
+    after = _rows(c, acct)
     for id_, (rv, dead, filled) in done.items():
         # 합치면서 PC 값으로 채운 칸이 있으면 '바뀐 것'(x) 으로 남겨 어플에도 보냄
         _mark(c, acct, id_, rv, "" if dead or id_ not in after else "x" if filled else after[id_]["h"])
@@ -229,8 +231,37 @@ def _apply(c, acct, items):
 
 
 # ---------------------------------------------------------------------- 맞추기
+class _Moved(Exception):
+    """회사(과업함)가 바뀜"""
+
+
+def _switch(store, user, space):
+    """계정의 과업함을 바꿈. 예전 회사 과업은 PC 에 남지만 이 계정에는 안 보임 (그 회사로 돌아오면 다시 보임)"""
+    with store._con() as c:
+        c.execute("BEGIN IMMEDIATE")
+        r = c.execute("SELECT space FROM share_acct WHERE acct=?", (user,)).fetchone()
+        if r and r["space"].startswith("c:"):
+            c.execute("INSERT OR REPLACE INTO share_left VALUES (?,?)", (user, r["space"]))
+        c.execute("DELETE FROM share_left WHERE acct=? AND space=?", (user, space))
+        c.execute("INSERT OR REPLACE INTO share_acct VALUES (?,?,'',0)", (user, space))
+
+
 def sync(store, acct, rpc):
-    """과업 목록을 서버와 맞춤 → 받아서 바뀐 줄 수.  rpc(since, items) → 서버 결과"""
+    """과업 목록을 서버와 맞춤 → 받아서 바뀐 줄 수.  rpc(since, items, 과업함) → 서버 결과"""
+    for k in range(3):
+        try:
+            return max(_sync(store, acct, rpc), 1 if k else 0)       # 회사가 바뀌었으면 받은 것이 없어도 화면을 다시 그리게
+        except _Moved as e:
+            _switch(store, acct, e.args[0])
+    raise NotReady("소속이 바뀌는 중입니다")
+
+
+def _sync(store, user, rpc):
+    with store._con() as c:
+        r = c.execute("SELECT space FROM share_acct WHERE acct=?", (user,)).fetchone()
+    acct = r["space"] if r else user                         # 아래의 acct = 과업함
+    said = {}
+
     def rev():
         with store._con() as c:
             r = c.execute("SELECT rev FROM share_state WHERE acct=?", (acct,)).fetchone()
@@ -239,9 +270,12 @@ def sync(store, acct, rpc):
     def go(send):
         got, since, more, batch, ok = [], rev() or 0, True, send, {}
         while more:                                         # 다 받은 뒤 한 번에 반영 (프로젝트가 과업보다 먼저 올 수 있음)
-            r = rpc(since, [{k: v for k, v in x.items() if k != "h"} for x in batch])
+            r = rpc(since, [{k: v for k, v in x.items() if k != "h"} for x in batch], acct)
             if not isinstance(r, dict) or not isinstance(r.get("items"), list):
                 raise NotReady("서버의 응답을 읽을 수 없습니다")
+            said.update(org=r.get("org") or "", wait=1 if r.get("wait") else 0)
+            if (r.get("space") or user) != acct:             # 서버가 v2.101 의 03_work_share.sql 이면 space 가 없음 = 나만
+                raise _Moved(r.get("space") or user)
             ok.update(r.get("ok") or {})
             got += r["items"]
             since, more, batch = r["rev"], bool(r.get("more")), []
@@ -251,7 +285,10 @@ def sync(store, acct, rpc):
                 if x["id"] in ok:
                     _mark(c, acct, x["id"], ok[x["id"]], x["h"])
             n = _apply(c, acct, got)
+            if acct.startswith("c:"):                        # 이 회사에 올린 과업으로 표시
+                c.execute("UPDATE tasks SET space=? WHERE space<>? AND uid IN (SELECT id FROM share_items WHERE acct=?)", (acct, acct, acct))
             c.execute("INSERT OR REPLACE INTO share_state VALUES (?,?,?)", (acct, since, BS.now()))
+            c.execute("INSERT OR REPLACE INTO share_acct VALUES (?,?,?,?)", (user, acct, said["org"], said["wait"]))
         return n
     n = go([]) if rev() is None else 0                       # 처음: 받기부터 (이름이 같은 과업을 두 번 만들지 않게)
     for k in range(2):                                      # 받은 것과 합치면서 새로 보낼 것이 생기면 바로 한 번 더
@@ -264,6 +301,15 @@ def sync(store, acct, rpc):
     return n
 
 
+def account():
+    """런처에서 로그인한 계정 번호 (없으면 '')"""
+    try:
+        import accounts
+        return accounts.uid()
+    except ImportError:
+        return ""
+
+
 def sync_account(store):
     """런처에서 로그인한 계정으로 맞춤. 못 하면 NotReady(까닭)"""
     try:
@@ -274,10 +320,18 @@ def sync_account(store):
     if not acct:
         raise NotReady("로그인하면 어플과 과업이 맞춰집니다")
 
-    def rpc(since, items):
+    store.acct = acct
+
+    def rpc(since, items, space):
         if accounts.uid() != acct:                           # 맞추는 사이에 다른 계정으로 로그인
             raise NotReady("로그인이 바뀌었습니다")
-        return accounts.rpc("work_sync", {"p_since": since, "p_items": items})
+        a = {"p_since": since, "p_items": items}
+        try:
+            return accounts.rpc("work_sync", dict(a, p_space=space))
+        except accounts.AccountError as e:
+            if getattr(e, "status", None) != 404:
+                raise
+            return accounts.rpc("work_sync", a)              # 서버가 아직 v2.101 의 03_work_share.sql
     try:
         return sync(store, acct, rpc)
     except accounts.AccountError as e:

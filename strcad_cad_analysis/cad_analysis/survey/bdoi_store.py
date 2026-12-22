@@ -36,11 +36,13 @@ CREATE TABLE IF NOT EXISTS progress (project_id INTEGER, worker TEXT, cat TEXT, 
     pct INTEGER DEFAULT 0, updated TEXT, PRIMARY KEY (project_id, worker, cat));
 CREATE TABLE IF NOT EXISTS acts (id TEXT PRIMARY KEY, uid TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS share_state (acct TEXT PRIMARY KEY, rev INTEGER DEFAULT 0, at TEXT);
+CREATE TABLE IF NOT EXISTS share_acct (acct TEXT PRIMARY KEY, space TEXT, org TEXT, wait INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS share_left (acct TEXT, space TEXT, PRIMARY KEY (acct, space));
 CREATE TABLE IF NOT EXISTS share_items (acct TEXT, id TEXT, rev INTEGER, h TEXT, PRIMARY KEY (acct, id));
 """
 # 나중에 더한 칸 (예전 bdoi.db 에도 더함)
 ADDED = {"tasks": (("uid", "TEXT"), ("start", "TEXT DEFAULT ''"), ("state", "TEXT DEFAULT ''"), ("extra", "TEXT DEFAULT '{}'"),
-                   ("pre", "INTEGER DEFAULT 0"), ("deleted", "INTEGER DEFAULT 0")),
+                   ("pre", "INTEGER DEFAULT 0"), ("deleted", "INTEGER DEFAULT 0"), ("space", "TEXT DEFAULT ''")),      # space: 회사 과업함 (빈 칸 = 회사에 올린 적 없음)
          "projects": (("uid", "TEXT"), ("extra", "TEXT DEFAULT '{}'"), ("deleted", "INTEGER DEFAULT 0"), ("worked", "TEXT DEFAULT ''"))}
 
 
@@ -65,6 +67,7 @@ def now():
 class Store:
     def __init__(self, folder=None):
         self.folder = folder or DEFAULT_DIR
+        self.acct = ""                               # 로그인한 계정 → 그 계정의 회사 과업만 보임 (_see)
         os.makedirs(self.folder, exist_ok=True)
         self.path = os.path.join(self.folder, "bdoi.db")
         with self._con() as c:
@@ -93,10 +96,25 @@ class Store:
         con.row_factory = sqlite3.Row
         return con
 
+    # ------------------------------------------------------------------ 회사
+    def company(self):
+        """→ {"space": 과업함, "org": 회사 이름(회사와 공유 중일 때), "wait": 회사 확인 대기}"""
+        with self._con() as c:
+            r = c.execute("SELECT * FROM share_acct WHERE acct=?", (self.acct,)).fetchone()
+        return dict(r) if r else {"space": "", "org": "", "wait": 0}
+
+    def _see(self):
+        """보이는 과업 조건 — 회사와 공유 중이면 그 회사 것 + 아직 안 올린 것, 아니면 떠난 회사 것만 빼고"""
+        sp = self.company()["space"] or ""
+        if sp.startswith("c:"):
+            return "deleted=0 AND space IN ('', ?)", (sp,)
+        return "deleted=0 AND space NOT IN (SELECT space FROM share_left WHERE acct=?)", (self.acct,)
+
     # ------------------------------------------------------------------ 과업
     def tasks(self):
+        w, a = self._see()
         with self._con() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM tasks WHERE deleted=0 ORDER BY id")]
+            return [dict(r) for r in c.execute(f"SELECT * FROM tasks WHERE {w} ORDER BY id", a)]
 
     def add_task(self, name, due="", start=""):
         t = now()
@@ -122,7 +140,8 @@ class Store:
     def projects(self, tid=None):
         with self._con() as c:
             if tid is None:
-                rows = c.execute("SELECT * FROM projects WHERE deleted=0 ORDER BY task_id, sort, id")
+                w, a = self._see()
+                rows = c.execute(f"SELECT * FROM projects WHERE deleted=0 AND task_id IN (SELECT id FROM tasks WHERE {w}) ORDER BY task_id, sort, id", a)
             else:
                 rows = c.execute("SELECT * FROM projects WHERE task_id=? AND deleted=0 ORDER BY sort, id", (tid,))
             return [dict(r) for r in rows]
