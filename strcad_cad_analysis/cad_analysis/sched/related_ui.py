@@ -132,8 +132,9 @@ class RelatedWindow(tk.Toplevel):
                                       r.get("inspector", "")), (aid, r.get("id"))))
         self._table("도면 부재 (이 프로젝트 도면)", (("sheet", "도면", 220), ("where", "분류 · 층", 220), ("n", "개수", 60),
                                                 ("size", "도면 단면", 120)), mem_rows, self._open_members, height=5)
-        self._table("현장 검측 기록", (("no", "번호", 70), ("sheet", "도면", 200), ("pur", "용도", 80), ("size", "치수", 100),
-                                     ("rebar", "철근", 260), ("who", "검토자", 80)), rec_rows, self._open_rec, height=5)
+        if hasattr(self.app, "_sv_select"):         # 현장 검측은 BDOI 에서만
+            self._table("현장 검측 기록", (("no", "번호", 70), ("sheet", "도면", 200), ("pur", "용도", 80), ("size", "치수", 100),
+                                         ("rebar", "철근", 260), ("who", "검토자", 80)), rec_rows, self._open_rec, height=5)
 
     # ------------------------------------------------------------------ 일람표 도면 하나
     def _sheet_view(self, aid, title):

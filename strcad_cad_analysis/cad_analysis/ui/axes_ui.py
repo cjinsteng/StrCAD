@@ -531,6 +531,9 @@ class AxisPicker:
             app.root.unbind("<Escape>", self._esc)
         except Exception:       # noqa: BLE001
             pass
+        dlg = getattr(self, "_ldlg", None)
+        if dlg is not None and dlg.winfo_exists():      # 열어 둔 레이어 창도 같이 닫음
+            dlg.destroy()
         try:
             self.bar.destroy()
         except Exception:       # noqa: BLE001

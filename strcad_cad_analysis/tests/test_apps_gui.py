@@ -257,3 +257,13 @@ def test_bdoi_takes_members_from_cad(bdoi, monkeypatch):
     bdoi.undo()
     assert not bdoi.res.members
     bdoi.dirty = False
+
+
+def test_one_error_does_not_stop_later_results(bdoi, monkeypatch, root):
+    """뒤에서 하던 일 하나가 실패해도 다음 결과는 화면에 반영"""
+    seen, got = [], []
+    monkeypatch.setattr(root, "report_callback_exception", lambda *e: seen.append(e))
+    bdoi.q.put(("call", lambda: 1 / 0))
+    bdoi.q.put(("call", lambda: got.append(1)))
+    pump(bdoi, lambda: bool(got), 3)
+    assert got and len(seen) == 1

@@ -2053,7 +2053,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         slabs = (getattr(res, "slabs", None) or []) if res else []
         add(P("E"), "E:slab", "슬래브", SWATCH, "", len(slabs))
         # 단면 Section (종류별 묶음)
-        from cad_analysis.ui.result_sel import dims_of
+        from cad_analysis.ui.source_ui import dims_of
         add("", "S", "단면 Section")
         for k in ("girder", "beam", "column", "wall", "masonry"):
             lst = by.get(k, [])
