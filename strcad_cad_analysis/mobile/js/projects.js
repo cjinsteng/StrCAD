@@ -12,14 +12,49 @@ const PJ = (() => {
   const STRUCTS = ["RC", "SRC", "철골", "조적"];
   const KIND_TONE = { 정밀안전진단: "blue", 정밀점검: "violet", 내진성능평가: "amber", 구조검토: "green", 리모델링: "teal" };
   let D = { projects: [] }, loaded = false;
-  const V = { pid: null, bid: null, tab: "doing", q: "", sort: "due", showDone: false };
-  try { Object.assign(V, JSON.parse(localStorage.getItem("pj:view") || "{}"), { q: "" }); } catch (e) { /* ignore */ }
+  const V = { pid: null, bid: null, tab: "all", q: "", sort: "due", showDone: false };
+  try { Object.assign(V, JSON.parse(localStorage.getItem("pj:view") || "{}"), { q: "" }); if (V.tab !== "all" && !TS.STATES.includes(V.tab)) V.tab = "all"; } catch (e) { /* ignore */ }
   const keepV = () => { try { localStorage.setItem("pj:view", JSON.stringify({ pid: V.pid, bid: V.bid, tab: V.tab, sort: V.sort, showDone: V.showDone })); } catch (e) { /* ignore */ } };
 
   // ------------------------------------------------------------------ 저장 (IndexedDB: 같은 "strcad-survey" 의 files)
-  async function load() { try { const v = await IDB.get(KEY); if (v && Array.isArray(v.projects)) D = v; } catch (e) { console.warn("프로젝트 불러오기", e); } loaded = true; }
+  async function load() { try { const v = await IDB.get(KEY); if (v && Array.isArray(v.projects)) D = v; canShare = true; } catch (e) { console.warn("프로젝트 불러오기", e); }
+    for (const p of D.projects) if (p.done) { p.state = p.state || "완료"; p.done = false; }        // 예전 '완료 처리' → 상태
+    loaded = true; shareSoon(1500); }
   let saveT = null;
-  function save() { clearTimeout(saveT); saveT = setTimeout(() => { IDB.put(KEY, D).catch((e) => console.warn("프로젝트 저장", e)); }, 250); }
+  const store = () => IDB.put(KEY, D).catch((e) => console.warn("프로젝트 저장", e));
+  function save() { TS.note(D, devId()); clearTimeout(saveT); saveT = setTimeout(store, 250); shareSoon(2500); }
+
+  // ------------------------------------------------------------------ 과업 공유 (PC · 다른 기기, js/taskshare.js) — 로그인했을 때만
+  let canShare = false, shT = null, shRun = false, shAgain = false, devC = "";
+  const SHST = { at: 0, msg: "" };                       // 마지막으로 맞춘 때 · 안 된 까닭
+  const devId = () => devC;
+  const editing = () => { const h = host(), a = document.activeElement; return !!(document.querySelector(".pj-wiz") || $("#modal").classList.contains("show")
+    || (a && h && h.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !a.classList.contains("pj-search"))); };
+  function shareSoon(t) { clearTimeout(shT); shT = setTimeout(() => share(false), t); }
+  async function share(byHand) {
+    const id = window.ACC && ACC.loggedIn() && ACC.status && ACC.status.id;
+    if (!loaded || !canShare || !id) { if (byHand) toast("로그인하면 PC · 다른 기기와 과업 목록이 맞춰집니다"); return; }
+    if (shRun) { shAgain = true; return; }
+    if (editing()) { shareSoon(4000); return; }          // 입력 중인 칸이 바뀌지 않게 나중에
+    shRun = true; shAgain = false;
+    try {
+      devC = (await ACC.myDev()).id || "";
+      const r = await TS.sync(D, id, devC, (since, items) => ACC.rpc("work_sync", { p_since: since, p_items: items }), blankB, () => !editing() && ACC.status && ACC.status.id === id);
+      if (r.done) { SHST.at = Date.now(); SHST.msg = ""; if (byHand) toast("과업 목록을 맞췄습니다"); } else shareSoon(4000);
+      await store();
+      if (r.ch && window.HOME && HOME.isShown() && !editing()) { if (V.pid && !P(V.pid)) V.pid = null; render(); }
+    } catch (e) {
+      SHST.msg = e.offline ? "인터넷 연결 안 됨" : e.status === 404 ? "서버 준비 전" : "맞추지 못함";
+      if (!e.offline && e.status !== 404) console.warn("과업 공유", e);
+      if (byHand) toast(e.status === 404 ? "계정 서버에 과업 공유가 아직 준비되지 않았습니다" : e.offline ? e.message : "과업 목록을 맞추지 못했습니다: " + (e.message || e), 3500);
+    } finally { shRun = false; paintShare(); if (shAgain) shareSoon(1500); }
+  }
+  setInterval(() => { if (document.visibilityState === "visible" && window.HOME && HOME.isShown()) share(false); }, 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") shareSoon(800); });
+  window.addEventListener("online", () => shareSoon(800));
+  const shareTxt = () => (!(window.ACC && ACC.loggedIn()) ? "☁ 로그인하면 PC 와 과업 공유" : SHST.msg ? `☁ PC 와 과업 공유 · ${SHST.msg}` : SHST.at ? `☁ PC 와 과업 공유 · ${rel(SHST.at)}` : "☁ PC 와 과업 공유");
+  const shareBtn = () => el("button", { class: "pj-share", onclick: () => share(true) }, shareTxt());
+  function paintShare() { const h = host(); if (h) h.querySelectorAll(".pj-share").forEach((x) => { x.textContent = shareTxt(); }); }
   async function idbDel(key) { try { const db = await IDB.open(); await new Promise((res) => { const tx = db.transaction("files", "readwrite"); tx.objectStore("files").delete(key); tx.oncomplete = res; tx.onerror = res; }); } catch (e) { /* ignore */ } }
   const P = (id) => D.projects.find((p) => p.id === id) || null;
   const B = (p, bid) => (p ? p.buildings.find((b) => b.id === bid) || null : null);
@@ -63,21 +98,26 @@ const PJ = (() => {
   const scale = (b) => (b.b1 !== "" || b.f !== "" ? `B${b.b1 || 0} / ${b.f || 0}F` : "");
   const scaleLong = (b) => (b.b1 !== "" || b.f !== "" ? `지하 ${b.b1 || 0}층 / 지상 ${b.f || 0}층` : "");
   function bStatus(b) {
-    const n = (b.sum && b.sum.nRec) || 0;
-    if (b.done) return { t: "조사 완료", cls: "done" };
+    const n = TS.nRec(D, b), g = TS.bProg(D, b);
+    if (g.st === "완료") return { t: "조사 완료", cls: "done" };
+    if (!n && g.st === "진행중") return { t: `조사 중 ${g.pct}%`, cls: "doing" };       // PC 에서 넣은 진행률
     if (!n) return { t: "조사 전", cls: "" };
     const tg = parseInt(b.target) || 0;
     return { t: tg ? `조사 중 ${Math.min(100, Math.round((n / tg) * 100))}%` : `조사 중 ${n}점`, cls: "doing" };
   }
-  const pRec = (p) => p.buildings.reduce((a, b) => a + ((b.sum && b.sum.nRec) || 0), 0);
+  const pRec = (p) => p.buildings.reduce((a, b) => a + TS.nRec(D, b), 0);
   const pTarget = (p) => p.buildings.reduce((a, b) => a + (parseInt(b.target) || 0), 0);
   function lastAct(p) {
     let best = null;
     for (const b of p.buildings) { const g = b.sum && b.sum.log && b.sum.log[0]; if (g && (!best || g.at > best.at)) best = { who: g.who, at: g.at, text: g.ph ? `사진 ${g.ph}장` : `${g.purpose} ${g.n}점` }; }
+    for (const b of p.buildings) { const g = TS.remoteLast(D, b); if (g && (!best || g.at > best.at)) best = g; }
     const e = p.lastEdit; if (e && (!best || e.at > best.at)) best = { who: e.who, at: e.at, text: e.what };
     return best;
   }
-  const workers = (p) => [...p.members, ...p.buildings.flatMap((b) => ((b.sum && b.sum.log) || []).map((g) => g.who))];
+  const workers = (p) => [...p.members, ...p.buildings.flatMap((b) => [...((b.sum && b.sum.log) || []).map((g) => g.who), ...TS.remoteWho(D, b)])];
+  const stOf = (p) => TS.stateOf(D, p), ST_CLS = { 작업전: "wait", 진행중: "doing", 완료: "done", 중지: "stop" };
+  const stBadge = (p) => { const s = stOf(p); return el("span", { class: "pj-state " + ST_CLS[s] }, s); };
+  const pctTxt = (p) => { const v = TS.pctOf(D, p); return v == null ? "" : `진행 ${v}%`; };
 
   // ------------------------------------------------------------------ 조사 파일 ↔ 건물 묶기
   function infoOf(p, b) { return { name: p.name, kind: p.kind, client: p.client, start: p.start, end: p.end, members: p.members, b: Object.assign({}, b, { sum: undefined, id: undefined }) }; }
@@ -181,6 +221,7 @@ const PJ = (() => {
       const box = el("div", { class: "pj-start" }); b0.append(box);
       const opt = (ic0, t, sub, fn) => el("button", { class: "pj-opt", onclick: () => { closeModal(); fn(); } }, el("span", { class: "pj-opt-ic" }, ic0), el("span", {}, el("b", {}, t), el("small", {}, sub)));
       box.append(el("h3", {}, `${b.name} — 현장조사 시작`), el("p", { class: "small" }, "이 건물은 아직 조사가 없습니다. 어떻게 시작할까요?"),
+        TS.nRec(D, b) ? el("p", { class: "small acc-warn" }, `다른 기기에서 조사 중입니다 (${[...new Set(TS.remoteWho(D, b))].slice(0, 3).join(", ")} · 검측 ${TS.nRec(D, b)}점). 이어서 하려면 그 기기의 조사 파일(.strsv)을 불러오거나 팀원 방에 참가하세요.`) : "",
         opt("📄", "도면으로 새 조사", "PDF · 도면 사진 · 빈 도면", () => { bind(); HOME.hide(); NS.dialog(true, `${p.name} · ${b.name}`); }),
         opt("📂", "조사 파일 불러오기", "받은 .strsv 파일", () => { bind(); $("#fileOpen").click(); }),
         opt("⚡", "팀원 방에 참가", "근처 방장의 조사를 받아 함께", () => { if (window.LV) LV.search(); }),
@@ -194,12 +235,13 @@ const PJ = (() => {
   const host = () => document.getElementById("home");
   function filtered(tab) {
     const qq = V.q.trim().toLowerCase();
-    let L = D.projects.filter((p) => (tab === "done" ? p.done : !p.done));
+    let L = D.projects.filter((p) => tab === "all" || stOf(p) === tab);
     if (qq) L = L.filter((p) => [p.name, p.kind, p.client, ...p.members, ...p.buildings.map((b) => b.name), ...workers(p)].join(" ").toLowerCase().includes(qq));
     const due = (p) => { const r = period(p); return r ? r.left : 99999; };
     const last = (p) => { const a = lastAct(p); return a ? a.at : p.created || ""; };
-    L.sort(V.sort === "name" ? (a, b) => a.name.localeCompare(b.name, "ko") : V.sort === "recent" ? (a, b) => String(last(b)).localeCompare(String(last(a))) : (a, b) => due(a) - due(b));
-    return L;
+    const ord = (a, b) => (tab === "all" ? TS.ORDER.indexOf(stOf(a)) - TS.ORDER.indexOf(stOf(b)) : 0);      // 진행중 · 작업전 · 중지 · 완료 차례
+    const by = (V.sort === "name" ? (a, b) => a.name.localeCompare(b.name, "ko") : V.sort === "recent" ? (a, b) => String(last(b)).localeCompare(String(last(a))) : (a, b) => due(a) - due(b));
+    return L.sort((a, b) => ord(a, b) || by(a, b));
   }
   const SORTS = { due: "마감 가까운 순", recent: "최근 작업 순", name: "이름순" };
   function userChip() {
@@ -213,36 +255,44 @@ const PJ = (() => {
     return el("label", { class: "pj-sbox" }, ic("search", 17), i);
   }
   const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? "해당하는 프로젝트가 없습니다" : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
+  // 상태마다 제목 줄을 넣은 목록 (item = 카드 만들기)
+  function grouped(L, item) {
+    const out = []; let cur = null;
+    for (const p of L) { const s = stOf(p); if (s !== cur) { cur = s; out.push(el("div", { class: "pj-group" }, el("i", { class: "pj-gdot " + ST_CLS[s] }), `${s} ${L.filter((x) => stOf(x) === s).length}`)); } out.push(item(p)); }
+    return out;
+  }
+  const phoneItems = () => { const L = filtered(V.tab); return L.length ? (V.tab === "all" ? grouped(L, (p) => card(p)) : L.map((p) => card(p))) : [emptyMsg()]; };
+  const leftItems = () => grouped(filtered("all").filter((p) => stOf(p) !== "완료"), leftItem);
   function refreshLists() {
-    const pl = host().querySelector(".pj-plist"); if (pl) { const L = filtered(V.tab); pl.replaceChildren(...(L.length ? L.map((p) => card(p)) : [emptyMsg()])); }
-    const ll = host().querySelector(".pj-llist"); if (ll) ll.replaceChildren(...filtered("doing").map(leftItem));
-    const dl = host().querySelector(".pj-dlist"); if (dl) dl.replaceChildren(...(V.showDone ? filtered("done").map(leftItem) : []));
+    const pl = host().querySelector(".pj-plist"); if (pl) pl.replaceChildren(...phoneItems());
+    const ll = host().querySelector(".pj-llist"); if (ll) ll.replaceChildren(...leftItems());
+    const dl = host().querySelector(".pj-dlist"); if (dl) dl.replaceChildren(...(V.showDone ? filtered("완료").map(leftItem) : []));
   }
   const mainBtn = () => el("button", { class: "pj-mainbtn", "aria-label": "메인 화면", title: "메인 화면 (현장조사 · 부재검토 · 기준확인 · 3D View)", onclick: () => HOME.show("apps") }, ic("chevl", 18), el("span", {}, "메인"));
   function card(p, sel) {
     const r = period(p), n = pRec(p), tg = pTarget(p), a = lastAct(p);
     const incomplete = p.buildings.filter((b) => ovPct(b) < 100).length, allDone = p.buildings.length && p.buildings.every((b) => b.done);
     return el("button", { class: "pj-card" + (sel ? " sel" : ""), onclick: () => { V.pid = p.id; V.bid = (p.buildings[0] || {}).id || null; keepV(); render(); } },
-      el("div", { class: "pj-card-top" }, kindBadge(p.kind), el("span", { class: "sp" }), ddBadge(p)),
+      el("div", { class: "pj-card-top" }, stBadge(p), kindBadge(p.kind), el("span", { class: "sp" }), stOf(p) === "완료" ? "" : ddBadge(p)),
       el("b", { class: "pj-title" }, p.name),
-      el("small", {}, `건물 ${p.buildings.length}동 · ${allDone ? "현장조사 완료" : p.start || p.end ? `${fmtD(p.start)} ~ ${fmtD(p.end)}` : incomplete ? `개요 작성 중 ${incomplete}동` : "개요 완료"}`),
+      el("small", {}, `건물 ${p.buildings.length}동 · ${pctTxt(p) ? pctTxt(p) + " · " : ""}${allDone ? "현장조사 완료" : p.start || p.end ? `${fmtD(p.start)} ~ ${fmtD(p.end)}` : incomplete ? `개요 작성 중 ${incomplete}동` : "개요 완료"}`),
       r && r.total ? el("div", { class: "pj-prog" }, el("div", { class: "pj-prog-l" }, el("span", {}, `기간 경과 ${r.gone} / ${r.total}일`), el("span", {}, tg ? `검측 ${n} / ${tg}점` : `검측 ${n}점`)),
         el("div", { class: "pj-bar" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` }), tg ? el("em", { style: `left:${Math.min(100, (n / tg) * 100)}%` }) : "")) : "",
       a || p.members.length ? el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, a ? `${a.who} · ${rel(a.at)} · ${a.text}` : "")) : "");
   }
   // ---------------- 휴대폰: 목록
   function phoneList() {
-    const L = filtered(V.tab), nDo = D.projects.filter((p) => !p.done).length, nDone = D.projects.length - nDo;
+    const cnt = (s) => D.projects.filter((p) => stOf(p) === s).length;
     const sort = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t)));
     sort.onchange = () => { V.sort = sort.value; keepV(); render(); };
     return [
       el("div", { class: "pj-top" }, mainBtn(), el("div", { class: "pj-brand" }, el("div", {}, el("b", {}, "현장조사"), el("small", {}, "프로젝트"))), el("span", { class: "sp" }), userChip()),
       el("div", { class: "pj-topsearch" }, searchBox()),
       el("div", { class: "pj-body" },
-        el("div", { class: "pj-tabs" }, el("button", { class: V.tab === "doing" ? "on" : "", onclick: () => { V.tab = "doing"; render(); } }, `진행 중 ${nDo}`),
-          el("button", { class: V.tab === "done" ? "on" : "", onclick: () => { V.tab = "done"; render(); } }, `완료 ${nDone}`), el("span", { class: "sp" }), sort),
+        el("div", { class: "pj-tabs st" }, ...["all", ...TS.STATES].map((s) => el("button", { class: V.tab === s ? "on" : "", onclick: () => { V.tab = s; keepV(); render(); } }, s === "all" ? `전체 ${D.projects.length}` : `${s} ${cnt(s)}`))),
+        el("div", { class: "pj-row" }, shareBtn(), el("span", { class: "sp" }), sort),
         el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가 — 방장의 프로젝트로 함께 조사"),
-        el("div", { class: "pj-plist" }, ...(L.length ? L.map((p) => card(p)) : [emptyMsg()])),
+        el("div", { class: "pj-plist" }, ...phoneItems()),
         el("button", { class: "pj-legacy", onclick: legacy }, "📂 프로젝트 없이 조사 파일로 열기 (예전 방식)")),
       el("div", { class: "pj-nav" }, el("button", { onclick: () => HOME.show("apps") }, ic("menu", 20), el("span", {}, "메인")),
         el("button", { class: "pj-fab", onclick: () => wizard(null) }, ic("plus", 26)),
@@ -257,7 +307,7 @@ const PJ = (() => {
     return [
       el("div", { class: "pj-dtop" },
         el("div", { class: "pj-dhead" }, el("button", { class: "pj-iconbtn", onclick: () => { V.pid = null; keepV(); render(); } }, ic("chevl", 22)),
-          el("div", { class: "pj-dtitle" }, el("b", {}, p.name), el("small", {}, [p.kind, `건물 ${p.buildings.length}동`].filter(Boolean).join(" · "))),
+          el("div", { class: "pj-dtitle" }, el("b", {}, p.name), el("small", {}, [stOf(p), pctTxt(p), p.kind, `건물 ${p.buildings.length}동`].filter(Boolean).join(" · "))),
           el("button", { class: "pj-iconbtn", onclick: () => projMenu(p) }, ic("edit", 20))),
         r ? el("div", { class: "pj-ddbox" }, el("div", {}, el("b", {}, r.left >= 0 ? `${r.left}일 남음` : `${-r.left}일 지남`), el("small", {}, ` 마감 ${fmtD(p.end)} (${r.wk})`),
           r.total ? el("span", { class: "pj-ddbox-r" }, `${r.gone} / ${r.total}일`) : ""), r.total ? el("div", { class: "pj-bar amber" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` })) : "") : "",
@@ -308,7 +358,7 @@ const PJ = (() => {
 
   // ---------------- 탭: 3단
   function tabletView() {
-    const L = filtered("doing"), done = filtered("done");
+    const done = filtered("완료"), L = filtered("all").filter((p) => stOf(p) !== "완료");
     if (!P(V.pid)) V.pid = (L[0] || done[0] || {}).id || null;
     const p = P(V.pid);
     if (p && !B(p, V.bid)) V.bid = (p.buildings[0] || {}).id || null;
@@ -316,11 +366,11 @@ const PJ = (() => {
     const left = el("div", { class: "pj-col pj-left" },
       el("button", { class: "pj-newbtn", onclick: () => wizard(null) }, "+ 새 프로젝트"),
       el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가"),
-      el("div", { class: "pj-colh" }, el("b", {}, `진행 중 · ${L.length}`), el("span", { class: "sp" }), (() => { const s0 = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t))); s0.onchange = () => { V.sort = s0.value; keepV(); render(); }; return s0; })()),
-      el("div", { class: "pj-llist" }, ...L.map(leftItem)),
+      el("div", { class: "pj-colh" }, el("b", {}, `과업 · ${L.length}`), el("span", { class: "sp" }), (() => { const s0 = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t))); s0.onchange = () => { V.sort = s0.value; keepV(); render(); }; return s0; })()),
+      el("div", { class: "pj-llist" }, ...leftItems()),
       el("button", { class: "pj-donebtn", onclick: () => { V.showDone = !V.showDone; keepV(); render(); } }, `완료 · ${done.length} ${V.showDone ? "접기 ▴" : "펼쳐 보기 ▾"}`),
       el("div", { class: "pj-dlist" }, ...(V.showDone ? done.map(leftItem) : [])),
-      el("button", { class: "pj-legacy", onclick: legacy }, "📂 프로젝트 없이 파일로 열기"));
+      el("button", { class: "pj-legacy", onclick: legacy }, "📂 프로젝트 없이 파일로 열기"), shareBtn());
     const mid = el("div", { class: "pj-col pj-mid" },
       p ? [el("div", { class: "pj-colh" }, el("b", {}, "건물"), el("span", { class: "sp" }), el("button", { class: "pj-dash", onclick: () => addBuilding(p) }, "+ 건물 추가")),
         ...p.buildings.map((x) => { const st = bStatus(x), pc = ovPct(x), g = x.sum && x.sum.log && x.sum.log[0];
@@ -331,7 +381,7 @@ const PJ = (() => {
         : el("p", { class: "small" }, "왼쪽에서 프로젝트를 고르세요"));
     const right = el("div", { class: "pj-col pj-right" });
     if (p && b) {
-      const r = period(p), n = (b.sum && b.sum.nRec) || 0, tg = parseInt(b.target) || 0;
+      const r = period(p), n = TS.nRec(D, b), tg = parseInt(b.target) || 0;
       right.append(
         el("div", { class: "pj-rhead" }, el("div", {}, el("button", { class: "pj-crumb", onclick: () => projMenu(p) }, `${p.name} ›`), el("h2", {}, b.name)), el("span", { class: "sp" }),
           r ? el("div", { class: "pj-ddark" }, el("div", {}, el("b", {}, r.left >= 0 ? `${r.left}일 남음` : `${-r.left}일 지남`), el("small", {}, ` ~ ${fmtD(p.end)}`)),
@@ -352,7 +402,7 @@ const PJ = (() => {
     const a = lastAct(p);
     return el("button", { class: "pj-litem" + (p.id === V.pid ? " sel" : ""), onclick: () => { V.pid = p.id; V.bid = null; keepV(); render(); } },
       el("div", { class: "pj-litem-t" }, el("b", {}, p.name), ddBadge(p)),
-      el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, `건물 ${p.buildings.length}${a ? " · " + rel(a.at) : ""}`)));
+      el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, [`건물 ${p.buildings.length}`, pctTxt(p), a ? rel(a.at) : ""].filter(Boolean).join(" · "))));
   }
   let rT = null, lastW = window.innerWidth;
   function render() {
@@ -384,15 +434,25 @@ const PJ = (() => {
       const opt = (t, sub, fn, cls) => el("button", { class: "pj-opt" + (cls ? " " + cls : ""), onclick: () => { closeModal(); fn(); } }, el("span", {}, el("b", {}, t), el("small", {}, sub)));
       x.append(el("h3", {}, p.name),
         opt("✏️ 과업 · 건물 수정", "과업명 · 구분 · 기간 · 참여자 · 건물", () => wizard(p)),
-        opt(p.done ? "↺ 다시 진행 중으로" : "✅ 완료 처리", p.done ? "진행 중 목록으로" : "완료 목록으로 옮김", () => { p.done = !p.done; save(); render(); }),
-        opt("🗑 프로젝트 지우기", "이 기기에서 프로젝트와 건물 조사를 지움 (먼저 파일로 저장 권장)", async () => {
-          if (prompt(`'${p.name}' 를 지우려면 "지우기" 라고 쓰세요.\n건물 조사 ${p.buildings.filter((b) => b.hasSurvey).length}개도 이 기기에서 지워집니다.`) !== "지우기") return;
+        stateRow(p),
+        p.nosync || p.buildings.some((b) => b.nosync) ? opt("☁ 다시 공유하기", "PC 나 다른 기기에서 지운 과업 — 이 기기의 내용으로 다시 올림", () => { delete p.nosync; p.buildings.forEach((b) => { delete b.nosync; }); save(); render(); }) : "",
+        ...(p.nosync ? [false] : [false, true]).map((all) => opt(all ? "🗑 PC · 다른 기기에서도 지우기" : "🗑 이 기기에서만 지우기",
+          all ? "과업 목록에서 모두 지움 (PC 의 도면은 남음)" : "이 기기의 과업과 건물 조사를 지움 · PC 목록에는 남음 (먼저 파일로 저장 권장)", async () => {
+          if (prompt(`'${p.name}' 를 ${all ? "모든 기기의 목록" : "이 기기"}에서 지우려면 "지우기" 라고 쓰세요.\n건물 조사 ${p.buildings.filter((b) => b.hasSurvey).length}개도 이 기기에서 지워집니다.`) !== "지우기") return;
+          if (!all) TS.hide(D, p);
           for (const b of p.buildings) await idbDel("b:" + b.id);
           if (S.cur && S.cur.pid === p.id) S.cur = null;
           D.projects = D.projects.filter((x0) => x0 !== p); V.pid = null; keepV(); save(); render(); toast("지웠습니다");
-        }, "danger"),
+        }, "danger")),
+        TS.nHidden(D) ? opt("↺ 이 기기에서 지운 과업 다시 받기", `${TS.nHidden(D)}개 · 과업 정보만 (조사 파일은 되살아나지 않음)`, () => { TS.unhide(D); save(); share(true); }) : "",
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "닫기")));
     });
+  }
+  // 과업 상태 고르기: 자동 = 건물 조사 진행에 따라
+  function stateRow(p) {
+    const now = p.state || "";
+    return el("div", { class: "pj-stpick" }, el("small", {}, "과업 상태"), el("div", {}, ...["", ...TS.STATES].map((s) => el("button", { type: "button", class: now === s ? "on" : "", onclick: () => {
+      p.state = s; p.lastEdit = { who: me(), at: nowIso(), what: `상태 ${s || "자동"}` }; save(); closeModal(); render(); } }, s || `자동 (${TS.autoState(D, p)})`))));
   }
   function addBuilding(p) {
     if (wide()) { wizard(p, true); return; }
@@ -587,6 +647,6 @@ const PJ = (() => {
 
   load();
   return { render, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, back, wizard,
-    get data() { return D; }, get view() { return V; }, period, dday, orgSafe: null };
+    share, get data() { return D; }, get view() { return V; }, period, dday, orgSafe: null };
 })();
 window.PJ = PJ;

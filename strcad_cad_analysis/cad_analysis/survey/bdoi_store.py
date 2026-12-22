@@ -5,17 +5,26 @@
 · 진행 = 작업자마다 외관조사·하중조사·재료시험 각각 상태(작업전·진행중·완료·해당없음) + 진행률(%)
   메인 화면에서는 작업자 평균 (해당없음인 작업자는 빼고, 작업전·진행중·완료만 평균)
 
+· 상태 = 작업전 · 진행중 · 완료 · 중지 — 비워 두면 진행률에 따라 자동 (task_state)
+· 어플과 공유 = task_share.py (uid = 어플과 같은 번호, extra = 어플에만 있는 칸, acts = 어플 조사 요약)
+  지운 과업 · 프로젝트는 줄을 없애지 않고 deleted=1 로 둠 (어플에도 지움을 알리려고)
+
 데이터 폴더(기본 ~/.strcad/bdoi)를 공유 폴더로 바꾸면 여러 사람이 같은 과업 현황을 봄.
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import sqlite3
-from datetime import datetime
+import uuid
+from datetime import date, datetime
 
 CATS = ("외관조사", "하중조사", "재료시험")
 STATES = ("작업전", "진행중", "완료", "해당없음")
-STATE_COL = {"완료": "#16a34a", "진행중": "#f59e0b", "작업전": "#dc2626", "해당없음": "#9ca3af"}
+TASK_STATES = ("작업전", "진행중", "완료", "중지")
+TASK_ORDER = ("진행중", "작업전", "중지", "완료")         # 전체 보기에서 놓는 차례
+STATE_COL = {"중지": "#64748b", "완료": "#16a34a", "진행중": "#f59e0b", "작업전": "#dc2626", "해당없음": "#9ca3af"}
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), ".strcad", "bdoi")
 
 SCHEMA = """
@@ -25,7 +34,28 @@ CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY AUTOINCREMENT, task_
     cad_project TEXT, members TEXT DEFAULT '', created TEXT, updated TEXT, sort INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS progress (project_id INTEGER, worker TEXT, cat TEXT, status TEXT DEFAULT '작업전',
     pct INTEGER DEFAULT 0, updated TEXT, PRIMARY KEY (project_id, worker, cat));
+CREATE TABLE IF NOT EXISTS acts (id TEXT PRIMARY KEY, uid TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS share_state (acct TEXT PRIMARY KEY, rev INTEGER DEFAULT 0, at TEXT);
+CREATE TABLE IF NOT EXISTS share_items (acct TEXT, id TEXT, rev INTEGER, h TEXT, PRIMARY KEY (acct, id));
 """
+# 나중에 더한 칸 (예전 bdoi.db 에도 더함)
+ADDED = {"tasks": (("uid", "TEXT"), ("start", "TEXT DEFAULT ''"), ("state", "TEXT DEFAULT ''"), ("extra", "TEXT DEFAULT '{}'"),
+                   ("pre", "INTEGER DEFAULT 0"), ("deleted", "INTEGER DEFAULT 0")),
+         "projects": (("uid", "TEXT"), ("extra", "TEXT DEFAULT '{}'"), ("deleted", "INTEGER DEFAULT 0"), ("worked", "TEXT DEFAULT ''"))}
+
+
+def new_uid(kind):
+    """PC 에서 만든 것: 과업 t… · 프로젝트 c… (어플에서 만든 것은 p… · b…)"""
+    return kind + uuid.uuid4().hex[:12]
+
+
+def norm_date(txt):
+    """'2026.12.31' · '20261231' · '2026-12-31' → '2026-12-31'. 날짜가 아니면 ''"""
+    m = re.fullmatch(r"\s*(\d{4})\s*[-./년]?\s*(\d{1,2})\s*[-./월]?\s*(\d{1,2})\s*[.일]?\s*", str(txt or ""))
+    try:
+        return date(*map(int, m.groups())).isoformat() if m else ""
+    except ValueError:
+        return ""
 
 
 def now():
@@ -39,6 +69,24 @@ class Store:
         self.path = os.path.join(self.folder, "bdoi.db")
         with self._con() as c:
             c.executescript(SCHEMA)
+            self._upgrade(c)
+
+    @staticmethod
+    def _upgrade(c):
+        c.execute("BEGIN IMMEDIATE")                 # 공유 폴더를 여러 PC 가 같이 열어도 한 번만
+        for tb, cols in ADDED.items():
+            have = {r[1] for r in c.execute(f"PRAGMA table_info({tb})")}
+            for col, typ in cols:
+                if col not in have:
+                    c.execute(f"ALTER TABLE {tb} ADD COLUMN {col} {typ}")
+            if tb == "tasks" and "pre" not in have:
+                c.execute("UPDATE tasks SET pre=1")                                  # 공유 전부터 있던 과업
+            if tb == "projects" and "worked" not in have:                            # 진행을 넣었거나 도면을 저장한 적이 있으면 그 날
+                c.execute("UPDATE projects SET worked=COALESCE(updated,'') WHERE updated<>created "
+                          "OR id IN (SELECT project_id FROM progress WHERE status<>'작업전')")
+        for tb, k in (("tasks", "t"), ("projects", "c")):
+            for r in c.execute(f"SELECT id FROM {tb} WHERE uid IS NULL OR uid=''").fetchall():
+                c.execute(f"UPDATE {tb} SET uid=? WHERE id=?", (new_uid(k), r[0]))
 
     def _con(self):
         con = sqlite3.connect(self.path, timeout=15)
@@ -48,12 +96,13 @@ class Store:
     # ------------------------------------------------------------------ 과업
     def tasks(self):
         with self._con() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM tasks ORDER BY id")]
+            return [dict(r) for r in c.execute("SELECT * FROM tasks WHERE deleted=0 ORDER BY id")]
 
-    def add_task(self, name, due=""):
+    def add_task(self, name, due="", start=""):
         t = now()
         with self._con() as c:
-            cur = c.execute("INSERT INTO tasks (name, due, created, updated) VALUES (?,?,?,?)", (name, due, t, t))
+            cur = c.execute("INSERT INTO tasks (name, due, start, created, updated, uid) VALUES (?,?,?,?,?,?)",
+                            (name, due, start, t, t, new_uid("t")))
             return cur.lastrowid
 
     def update_task(self, tid, **kw):
@@ -65,19 +114,17 @@ class Store:
 
     def delete_task(self, tid):
         with self._con() as c:
-            pids = [r[0] for r in c.execute("SELECT id FROM projects WHERE task_id=?", (tid,))]
-            for pid in pids:
-                c.execute("DELETE FROM progress WHERE project_id=?", (pid,))
-            c.execute("DELETE FROM projects WHERE task_id=?", (tid,))
-            c.execute("DELETE FROM tasks WHERE id=?", (tid,))
+            t = now()
+            c.execute("UPDATE projects SET deleted=1, updated=? WHERE task_id=? AND deleted=0", (t, tid))
+            c.execute("UPDATE tasks SET deleted=1, updated=? WHERE id=?", (t, tid))
 
     # ------------------------------------------------------------------ 프로젝트
     def projects(self, tid=None):
         with self._con() as c:
             if tid is None:
-                rows = c.execute("SELECT * FROM projects ORDER BY task_id, sort, id")
+                rows = c.execute("SELECT * FROM projects WHERE deleted=0 ORDER BY task_id, sort, id")
             else:
-                rows = c.execute("SELECT * FROM projects WHERE task_id=? ORDER BY sort, id", (tid,))
+                rows = c.execute("SELECT * FROM projects WHERE task_id=? AND deleted=0 ORDER BY sort, id", (tid,))
             return [dict(r) for r in rows]
 
     def project(self, pid):
@@ -89,10 +136,22 @@ class Store:
         t = now()
         task = next((x for x in self.tasks() if x["id"] == tid), {"name": ""})
         with self._con() as c:
-            cur = c.execute("INSERT INTO projects (task_id, name, cad_project, members, created, updated) VALUES (?,?,?,?,?,?)",
-                            (tid, name, f"[{task['name']}] {name}", members, t, t))
+            n = c.execute("SELECT COALESCE(MAX(sort),-1)+1 FROM projects WHERE task_id=? AND deleted=0", (tid,)).fetchone()[0]
+            cur = c.execute("INSERT INTO projects (task_id, name, cad_project, members, created, updated, uid, sort) VALUES (?,?,?,?,?,?,?,?)",
+                            (tid, name, self.cad_name(c, task["name"], name), members, t, t, new_uid("c"), n))
             c.execute("UPDATE tasks SET updated=? WHERE id=?", (t, tid))
             return cur.lastrowid
+
+    @staticmethod
+    def cad_name(c, task, name):
+        """CAD Analysis 도면을 묶는 이름 — 이미 다른 프로젝트가 쓰면 (2), (3) … (도면이 섞이지 않게)"""
+        base = f"[{task}] {name}"
+        used = {r[0] for r in c.execute("SELECT cad_project FROM projects")}
+        k, v = 1, base
+        while v in used:
+            k += 1
+            v = f"{base} ({k})"
+        return v
 
     def update_project(self, pid, **kw):
         kw["updated"] = now()
@@ -101,13 +160,12 @@ class Store:
 
     def delete_project(self, pid):
         with self._con() as c:
-            c.execute("DELETE FROM progress WHERE project_id=?", (pid,))
-            c.execute("DELETE FROM projects WHERE id=?", (pid,))
+            c.execute("UPDATE projects SET deleted=1, updated=? WHERE id=?", (now(), pid))
 
     def touch(self, pid):
         t = now()
         with self._con() as c:
-            c.execute("UPDATE projects SET updated=? WHERE id=?", (t, pid))
+            c.execute("UPDATE projects SET updated=?, worked=? WHERE id=?", (t, t, pid))
             c.execute("UPDATE tasks SET updated=? WHERE id=(SELECT task_id FROM projects WHERE id=?)", (t, pid))
 
     # ------------------------------------------------------------------ 진행 (작업자별)
@@ -133,11 +191,33 @@ class Store:
             pct = 100
         with self._con() as c:
             c.execute("INSERT OR REPLACE INTO progress VALUES (?,?,?,?,?,?)", (pid, worker, cat, status, int(pct), t))
-            c.execute("UPDATE projects SET updated=? WHERE id=?", (t, pid))
+            c.execute("UPDATE projects SET updated=?, worked=? WHERE id=?", (t, t, pid))
             c.execute("UPDATE tasks SET updated=? WHERE id=(SELECT task_id FROM projects WHERE id=?)", (t, pid))
 
 
+    # ------------------------------------------------------------------ 어플 조사 요약
+    def acts(self):
+        """→ {프로젝트 uid: [{"n": 검측점, "last": {who, at, text}, "who": [...]}]} — 기기마다 하나"""
+        out = {}
+        with self._con() as c:
+            for r in c.execute("SELECT uid, data FROM acts"):
+                try:
+                    d = json.loads(r["data"])
+                except ValueError:
+                    continue
+                if isinstance(d, dict):
+                    out.setdefault(r["uid"], []).append(d)
+        return out
+
+
 # ---------------------------------------------------------------------- 집계
+def _int(v):
+    try:
+        return int(float(v or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def cat_summary(rows):
     """한 프로젝트·한 분야의 작업자별 진행 → (상태, 평균%, [작업자])  — 해당없음 작업자는 평균에서 뺌"""
     act = [r for r in rows if r["status"] != "해당없음"]
@@ -152,22 +232,79 @@ def cat_summary(rows):
     return st, pct, workers
 
 
-def project_summary(p, prog):
-    """→ {"cats": {cat: (st, pct)}, "workers": [...], "done": bool, "pct": int, "updated": str}"""
+def project_summary(p, prog, acts=None):
+    """→ {"cats": {cat: (st, pct)}, "workers": [...], "done": bool, "pct": int | None, "state": str, "n": int, "updated": str, "worked": str}
+
+    진행률 = PC 에서 작업자가 넣은 값. 없으면 어플 검측점 / 계획 검측점 (계획이 없으면 pct = None — 몇 % 인지 모름)
+    어플 mobile/js/taskshare.js 의 bProg 와 같은 규칙
+    """
     mine = [r for r in prog if r["project_id"] == p["id"]]
+    ax = (acts or {}).get(p.get("uid")) or []
+    try:
+        extra = json.loads(p.get("extra") or "{}")
+    except ValueError:
+        extra = {}
     cats = {}
     for c in CATS:
         st, pct, _w = cat_summary([r for r in mine if r["cat"] == c])
         cats[c] = (st, pct)
     workers = []
-    for nm in [x.strip() for x in (p.get("members") or "").split(",") if x.strip()] + [r["worker"] for r in mine]:
-        if nm not in workers:
+    for nm in ([x.strip() for x in (p.get("members") or "").split(",") if x.strip()] + [r["worker"] for r in mine]
+               + [w for a in ax for w in a.get("who") or []]):
+        if nm and nm not in workers:
             workers.append(nm)
     act = [v for v in cats.values() if v[0] != "해당없음"]
+    n = max([_int(a.get("n")) for a in ax] or [0])
     done = bool(act) and all(v[0] == "완료" for v in act)
     pct = round(sum(v[1] for v in act) / len(act)) if act else 0
+    state = "완료" if done else "진행중"
+    if extra.get("done"):
+        done, pct, state = True, 100, "완료"
+    elif not any(r["status"] not in ("작업전", "해당없음") for r in mine):       # PC 에 넣은 진행이 없음 → 어플 검측점으로
+        target = _int(extra.get("target"))
+        state = "진행중" if n else "작업전"
+        pct = 0 if not n else min(99, round(n / target * 100)) if target > 0 else None
     upd = max([p.get("updated") or ""] + [r.get("updated") or "" for r in mine])
-    return {"cats": cats, "workers": workers, "done": done, "pct": pct, "updated": upd}
+    last = [str((a.get("last") or {}).get("at") or "").replace("T", " ")[:19] for a in ax]
+    worked = max([p.get("worked") or ""] + [r.get("updated") or "" for r in mine if r["status"] != "작업전"] + last)
+    return {"cats": cats, "workers": workers, "done": done, "pct": pct, "state": state, "n": n, "updated": max([upd] + last), "worked": worked}
+
+
+def task_state(t, sums):
+    """과업 상태 — 정해 둔 것이 있으면 그것, 없으면 프로젝트 진행에 따라"""
+    if t.get("state") in TASK_STATES:
+        return t["state"]
+    sts = [s["state"] for s in sums]
+    if sts and all(x == "완료" for x in sts):
+        return "완료"
+    return "진행중" if any(x != "작업전" for x in sts) else "작업전"
+
+
+def task_pct(t, sums):
+    """과업 진행률(프로젝트 평균). 완료 = 100, 모두 모르면 None"""
+    if task_state(t, sums) == "완료":
+        return 100
+    ps = [s["pct"] for s in sums]
+    if ps and all(x is None for x in ps):
+        return None
+    return round(sum(x or 0 for x in ps) / len(ps)) if ps else 0
+
+
+def task_members(t):
+    try:
+        m = json.loads(t.get("extra") or "{}").get("members")
+    except (ValueError, AttributeError):
+        m = None
+    return [str(x) for x in m if x] if isinstance(m, list) else []
+
+
+def days_left(due, today=None):
+    """→ (글, 남은 날수 | None)"""
+    d = norm_date(due)
+    if not d:
+        return "", None
+    n = (date.fromisoformat(d) - (today or date.today())).days
+    return (f"{n}일 남음" if n > 0 else "오늘 마감" if n == 0 else f"{-n}일 지남"), n
 
 
 def group_status(states):
