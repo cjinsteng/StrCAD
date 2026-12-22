@@ -840,7 +840,7 @@ td.small { font-size: 11px; color: #475569; }
 @media (max-width: 520px) { #btnPrevOv { min-width: 36px; padding: 0 5px; font-size: 11px; } }
 
 /* 촬영본 스케치 */
-.note-th.ps .ps-tag { position: absolute; left: 3px; bottom: 3px; font-size: 10px; background: #0f172acc; color: #fff; border-radius: 6px; padding: 1px 5px; font-weight: 600; }
+.note-th.ps .ps-tag, .ph.ps .ps-tag { position: absolute; left: 3px; bottom: 3px; font-size: 10px; background: #0f172acc; color: #fff; border-radius: 6px; padding: 1px 5px; font-weight: 600; }
 .ps-pad { width: auto; max-width: 100%; display: block; margin: 0 auto; background: #000; }
 .ps-sheet { max-width: 960px; }
 .seg { display: inline-flex; gap: 0; margin: 2px 0 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }

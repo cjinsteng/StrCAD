@@ -720,6 +720,7 @@ const SH = (() => {
     run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(r), r.updated, r.uid]);
     if (window.CO) CO.mark("rec", r.uid);
     if (S.sheet && S.sheet.id === sid) { const i = S.recs.findIndex((x) => x.uid === r.uid); if (i >= 0) S.recs[i] = r; }
+    if (S.sel && S.sel.uid === r.uid && !S.edit) { S.sel = r; if (typeof renderForm === "function") renderForm(); }      // (v2.98) 열어 둔 입력창도 같은 내용으로
     persistSoon();
   }
   async function addTo(it, files) {
@@ -730,23 +731,32 @@ const SH = (() => {
       const ids = await addPhotoFiles(files, r); r.photos = [...(r.photos || []), ...ids]; if (ids.length) saveRow(r, it.sid); return ids.length;
     } finally { S.photoSheet = null; }
   }
+  // (v2.98) 촬영 목록에서도 사진 삭제 — 여기는 [저장] 단추가 없어 물어보고 바로 지움
+  function delPhoto(it, id) {
+    if (window.ACC && ACC.canWork && !ACC.canWork()) { if (ACC.lockedPrompt) ACC.lockedPrompt(); return false; }
+    const old = fresh(it), r = fresh(it);
+    if (!isMine(r)) { notMineToast(r); return false; }
+    if (S.edit && S.edit.uid === r.uid) { toast("입력창에서 편집 중인 기록입니다 — 먼저 저장하거나 취소하세요", 2600); return false; }
+    if (!confirm(`${it.lab} 사진을 지울까요?`)) return false;
+    removePhoto(r, id); saveRow(r, it.sid); dropRemovedPhotos(old, r); return true;
+  }
   function act(it) {
     overlay((b, closeO) => {
       const r = fresh(it);
       const ids = it.eqc ? ((((r.fields || {}).eq || {})[it.eqc] || {}).ph || []) : (r.photos || []);
       const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
       const gal = el("input", { type: "file", accept: "image/*", multiple: "", style: "display:none" });
-      let shot = 0;
+      let shot = 0, gone = 0;
       // (v2.93) 찍을 때마다 창을 닫지 않음 → 연속 촬영. 실시간 협업은 이 창을 닫을 때(완료) 한 번에 보냄
       const onF = async (ev) => { const fs = [...ev.target.files]; ev.target.value = ""; if (!fs.length) return; const n = await addTo(it, fs); shot += n; paintGal(); render();
         toast(`${it.lab} 사진 ${n}장 저장 — 계속 찍거나 [완료]`, 1800); };
       const finish = () => { closeO(); render();
-        if (shot && window.LV && LV.active()) setTimeout(() => LV.tick(), 50);
+        if ((shot || gone) && window.LV && LV.active()) setTimeout(() => LV.tick(), 50);
         const r2 = fresh(it); if (shot && r2.req && (!r2.req.code || r2.req.code === it.eqc) && confirm(`📌 요청 "${r2.req.note || "추가 촬영"}" 을 완료로 할까요?`)) { delete r2.req; saveRow(r2, it.sid); render(); } };
       cam.onchange = onF; gal.onchange = onF;
       const g = el("div", { class: "sh-gal" }), none = el("p", { class: "small" }, "아직 사진이 없습니다");
       const paintGal = () => { const r3 = fresh(it); const L = it.eqc ? ((((r3.fields || {}).eq || {})[it.eqc] || {}).ph || []) : (r3.photos || []);
-        g.replaceChildren(...L.map((id) => { const u = photoURL(id); return el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?"); }));
+        g.replaceChildren(...L.map((id) => { const c = photoCell(r3, id, false), rm = el("button", { type: "button", class: "del", "aria-label": "사진 삭제", onclick: () => { if (delPhoto(it, id)) { gone++; paintGal(); render(); } } }, "✕"); c.append(rm); return c; }));
         g.classList.toggle("hidden", !L.length); none.classList.toggle("hidden", !!L.length);
         done.textContent = shot ? `완료 (${shot}장${window.LV && LV.active() ? " · 팀원에게 보내기" : ""})` : "닫기"; };
       const done = el("button", { class: "b ok" }, "닫기"); done.onclick = finish;

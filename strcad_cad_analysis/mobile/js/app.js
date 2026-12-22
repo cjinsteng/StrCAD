@@ -294,7 +294,7 @@ function equipTable(rec, editing, ro) {
         const x = E[t.c] = E[t.c] || {}; x.v = vals; if (!x.no && Object.keys(vals).length) x.no = String(eqNextNo(t.c)); renderForm(); draw(); }); } },
         vs.length ? vs.join(" / ") : (e.v && e.v.memo ? "메모 있음" : "입력")),
       el("button", { class: "eq-cam", onclick: () => { if (!ro) cam.click(); } }, "촬영"),
-      el("button", { class: "eq-see" + (nph ? "" : " none"), onclick: () => eqPhotos(t, rec, editing && !ro) }, nph ? `촬영본 ${nph}` : "촬영본 보기"),
+      el("button", { class: "eq-see" + (nph ? "" : " none"), onclick: () => eqPhotos(t, rec, !ro) }, nph ? `촬영본 ${nph}` : "촬영본 보기"),
       cam));
   }
   return box;
@@ -381,19 +381,18 @@ function eqInput(t, cur, done) {
 // 촬영본 보기 = 그 시험 사진만 (누르면 크게 · 편집 중이면 빼기)
 // (v2.76) 장비조사 폼 아래: 시험별 촬영본 줄 (SH-01 반발경도 · 사진들)
 function eqPhotoStrips(rec, can) {
-  const eq = ((rec.fields || {}).eq) || {}, box = el("div", { class: "eq-strips" }), used = new Set();
+  const eq = ((rec.fields || {}).eq) || {}, box = el("div", { class: "eq-strips" }), used = new Set(), getT = () => (beginEdit() ? S.edit : null);
   for (const t of EQUIP_TYPES) {
     const e = eq[t.c]; if (!e || !(e.ph || []).length) continue;
     const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${eqMark(t)}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
     const g = el("div", { class: "photos" });
-    for (const id of e.ph) { used.add(id); const u = photoURL(id); g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?")); }
-    row.append(g); row.onclick = (ev) => { if (ev.target.tagName !== "IMG") eqPhotos(t, rec, can); }; box.append(row);
+    for (const id of e.ph) { used.add(id); g.append(photoCell(rec, id, can, getT, renderForm)); }
+    row.append(g); row.onclick = (ev) => { if (!ev.target.closest(".ph")) eqPhotos(t, rec, can); }; box.append(row);
   }
   const rest = (rec.photos || []).filter((id) => !used.has(id));
   if (rest.length) {                                 // 예전 기록: 시험 없이 찍은 사진
     const g = el("div", { class: "photos" });
-    for (const id of rest) { const u = photoURL(id); g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
-      can ? el("button", { class: "del", onclick: () => { if (!beginEdit()) return; S.edit.photos = S.edit.photos.filter((x) => x !== id); renderForm(); } }, "✕") : "")); }
+    for (const id of rest) g.append(photoCell(rec, id, can, getT, renderForm));
     box.append(el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, "기타"), el("span", {}, `시험 없는 사진 ${rest.length}장`)), g));
   }
   if (!box.children.length) box.append(el("p", { class: "small" }, "사진은 시험마다 [촬영] — 이름 장비조사_SH-01, 폴더 장비조사/SH_반발경도/"));
@@ -404,12 +403,8 @@ function eqPhotos(t, rec, can) {
   if (!ids.length) { toast(`${eqMark(t)} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
   overlay((b, close) => {
     const g = el("div", { class: "eq-gal" });
-    for (const id of ids) {
-      const u = photoURL(id);
-      g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
-        can ? el("button", { class: "del", onclick: () => { if (!beginEdit()) return; const x = S.edit.fields.eq[t.c]; x.ph = x.ph.filter((y) => y !== id);
-          S.edit.photos = S.edit.photos.filter((y) => y !== id); close(); renderForm(); eqPhotos(t, S.edit, can); } }, "✕") : ""));
-    }
+    for (const id of ids) g.append(photoCell(rec, id, can, () => (beginEdit() ? S.edit : null),
+      () => { close(); renderForm(); if (((((S.edit || S.sel).fields || {}).eq || {})[t.c] || {}).ph?.length) eqPhotos(t, S.edit || S.sel, can); }));
     const gal = el("input", { type: "file", accept: "image/*", multiple: "", style: "display:none" });
     gal.onchange = async (ev) => { if (!beginEdit()) return; const x = (S.edit.fields.eq = S.edit.fields.eq || {})[t.c] = S.edit.fields.eq[t.c] || {};
       if (!x.no) x.no = String(eqNextNo(t.c));
@@ -1979,8 +1974,7 @@ function crackAdd(at, opt) {
       if (type.f[0] === "crack_w")                                                    // 형태 — 여러 개 (수직 및 수평 균열)
         b.append(el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "형태"), shapeChips(rec.fields.shape, true, (v) => { rec.fields.shape = v; render(); })));
       const ph = el("div", { class: "photos" });
-      for (const id of rec.photos) { const u = photoURL(id); ph.append(el("div", { class: "ph" }, u ? el("img", { src: u }) : "?",
-        el("button", { class: "del", onclick: () => { rec.photos = rec.photos.filter((x) => x !== id); run("DELETE FROM photos WHERE uid=?", [id]); render(); } }, "✕"))); }
+      for (const id of rec.photos) ph.append(photoCell(rec, id, true, () => rec, render));
       const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
       const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
       const onFiles = async (ev) => { const ids = await addPhotoFiles([...ev.target.files], rec); rec.photos.push(...ids); ev.target.value = ""; render(); };
@@ -2284,14 +2278,41 @@ function dropRemovedPhotos(oldRec, newRec) {
   if (!oldRec) return 0;
   const keep = recPhotoIds(newRec); let n = 0;
   for (const id of recPhotoIds(oldRec)) {
-    if (keep.has(id)) continue;
-    if (q("SELECT 1 FROM surveys WHERE deleted=0 AND uid<>? AND rec LIKE ? LIMIT 1", [newRec.uid, `%${id}%`]).length) continue;   // 다른 기록이 같이 쓰는 사진은 남김
-    run("DELETE FROM photos WHERE uid=?", [id]); n++;
-    try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
-    const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
+    if (!keep.has(id) && dropPhoto(id, newRec.uid)) n++;
   }
   return n;
 }
+function dropPhoto(id, recUid) {                   // 사진 한 장을 조사 파일 · 기기에서 지움
+  if (q("SELECT 1 FROM surveys WHERE deleted=0 AND uid<>? AND rec LIKE ? LIMIT 1", [recUid, `%${id}%`]).length) return false;   // 다른 기록이 같이 쓰는 사진은 남김
+  run("DELETE FROM photos WHERE uid=?", [id]);
+  try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
+  const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
+  return true;
+}
+// (v2.98) 기록에서 사진 빼기 — 사진 목록 · 장비조사 시험별 목록 · 촬영본 스케치 내용까지 같이.
+//   저장된 기록에 있던 사진은 [저장] 할 때 지워지고(취소하면 그대로), 아직 저장 안 한 사진은 바로 지움
+function dropIfUnsaved(t, id) {
+  let old = null; try { const r0 = q("SELECT rec FROM surveys WHERE uid=? AND deleted=0", [t.uid])[0]; old = r0 ? JSON.parse(r0.rec) : null; } catch (e) { old = null; }
+  if (!old || !recPhotoIds(old).has(id)) dropPhoto(id, t.uid);
+}
+function removePhoto(t, id) {
+  const i = psNoteIdx(t, id);
+  if (i >= 0) { t.notes = notesOf(t).slice(); t.notes.splice(i, 1); syncMemo(t); }
+  t.photos = (t.photos || []).filter((x) => x !== id);
+  for (const e of Object.values((t.fields || {}).eq || {})) if (e && e.ph) e.ph = e.ph.filter((x) => x !== id);
+  dropIfUnsaved(t, id);
+}
+// 이 사진이 촬영본 스케치면 그 내용(notes)의 순서, 아니면 -1
+function psNoteIdx(r, id) { return notesOf(r).findIndex((n) => n.t === "photo" && psRef(r, n, "sk") === id); }
+// 사진 미리보기 한 칸 (모든 입력창 공통) — 누르면 크게, 촬영본 스케치는 원본/스케치 보기 · 수정, ✕ 삭제
+function photoCell(rec, id, can, getT, after, onDel) {
+  const u = photoURL(id), i = psNoteIdx(rec, id), T = (fn) => () => { const t = getT(); if (t) fn(t); };
+  const open = () => { if (i < 0) { photoZoom(u); return; }
+    viewPhotoSketch(rec, notesOf(rec)[i], can, T((t) => photoSketchEdit(t, psNoteIdx(t, id), after)), onDel || T((t) => photoSketchDel(t, psNoteIdx(t, id), after))); };
+  return el("div", { class: "ph" + (i >= 0 ? " ps" : "") }, u ? el("img", { src: u, onclick: open }) : "?", i >= 0 ? el("b", { class: "ps-tag" }, "✎ 스케치") : "",
+    can ? el("button", { type: "button", class: "del", "aria-label": "사진 삭제", onclick: (e) => { e.stopPropagation(); (onDel || T((t) => { removePhoto(t, id); after(); if (S.edit === t) toast("사진을 뺐습니다 — 저장을 누르세요"); }))(); } }, "✕") : "");
+}
+function photoZoom(u) { overlay((b, close) => b.append(el("img", { src: u, style: "width:100%;border-radius:8px", onclick: close }), el("button", { class: "bigbtn ghost", onclick: close }, "닫기"))); }
 function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.inspector) S.edit.inspector = inspector();
   if (inspector() && S.edit.inspector !== inspector()) S.edit.editor = inspector();      // (v2.94) 고친 사람
   let old = null; try { const r0 = q("SELECT rec FROM surveys WHERE uid=?", [S.edit.uid])[0]; old = r0 ? JSON.parse(r0.rec) : null; } catch (e) { old = null; }
@@ -2480,9 +2501,7 @@ function renderForm() {
   // photos
   const ph = el("div", { class: "photos" });
   for (const id of rec.photos || []) {
-    const u = photoURL(id);
-    ph.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?",
-      el("button", { class: "del", onclick: () => { if (!beginEdit()) return; S.edit.photos = S.edit.photos.filter((x) => x !== id); renderForm(); } }, "✕")));
+    ph.append(photoCell(rec, id, !ro, () => (beginEdit() ? S.edit : null), renderForm));
   }
   const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
   const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
@@ -2491,7 +2510,7 @@ function renderForm() {
   cam.onchange = onFiles; gal.onchange = onFiles;
   if (P.crack && !isPrev && TRACE_TYPES.includes((rec.fields || {}).ctype)) f.append(traceRow((rec.fields || {}).trace, editing && !ro,
     (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields.trace = S.edit.fields.trace === v ? "" : v; renderForm(); }));
-  if (P.equip) f.append(eqPhotoStrips(rec, editing && !ro));       // (v2.76) 장비조사 = 시험별 촬영본만 (일반 사진 칸 없음)
+  if (P.equip) f.append(eqPhotoStrips(rec, !ro));       // (v2.76) 장비조사 = 시험별 촬영본만 (일반 사진 칸 없음) · (v2.98) 사진마다 ✕ 삭제
   else {
     if (!ro && !isPrev) f.append(el("div", { class: "row two" }, el("div", { class: "lab" }, "사진"),
       el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")), cam, gal);
@@ -2539,12 +2558,15 @@ function syncMemo(r) { r.memo = (r.notes || []).filter((n) => n.t === "text" && 
 function notesBox(rec, canEdit, getTarget, after) {
   const box = el("div", { class: "notes" });
   const list = notesOf(rec);
-  box.append(el("div", { class: "notes-head" }, el("b", {}, `추가사항${list.length ? ` ${list.length}` : ""}`),
+  // (v2.98) 촬영본 스케치는 사진 미리보기에만 보임 (스케치 사진을 못 찾을 때만 여기에 남겨 지울 수 있게)
+  const inPhotos = (n) => n.t === "photo" && !!psRef(rec, n, "sk"), cnt = list.filter((n) => !inPhotos(n)).length;
+  box.append(el("div", { class: "notes-head" }, el("b", {}, `추가사항${cnt ? ` ${cnt}` : ""}`),
     canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; typeNote(t, null, after); } }, "＋ 타이핑") : "",
     canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; sketchNote(t, after); } }, "＋ 스케치") : "",
     canEdit ? el("button", { class: "b gray", onclick: () => { const t = getTarget(); if (!t) return; photoSketchNew(t, after); } }, "＋ 촬영본 스케치") : ""));
   const thumbs = el("div", { class: "note-thumbs" });
   list.forEach((n, i) => {
+    if (inPhotos(n)) return;
     const delFn = () => { const t = getTarget(); if (!t) return; t.notes = notesOf(t).slice(); t.notes.splice(i, 1); syncMemo(t); after(); };
     const del = canEdit ? el("button", { class: "del", onclick: (e) => { e.stopPropagation(); delFn(); } }, "✕") : "";
     if (n.t === "photo") {                              // 촬영본 스케치: 스케치 그림이 작게 (📷 표시) — 누르면 원본/스케치 보기 · 수정
@@ -2729,7 +2751,7 @@ function sketchNote(t, after, idx) {
           t.notes = notesOf(t).slice(); if (old) t.notes[idx] = note; else t.notes.push(note); syncMemo(t); close(); after(); } }, "확인")));
   });
 }
-// ---- 추가사항: 촬영본 스케치 — 찍은 사진 위에 스케치. 원본 사진과 스케치 사진은 따로 (둘 다 이 기록의 사진, 스케치 = '원본이름_스케치.jpg')
+// ---- 촬영본 스케치 (시작 = 추가사항 [＋ 촬영본 스케치], 저장 = 사진 미리보기) — 찍은 사진 위에 스케치. 원본 사진과 스케치 사진은 따로 (둘 다 이 기록의 사진, 스케치 = '원본이름_스케치.jpg')
 //   note = { t: "photo", ph: 원본 uid, sk: 스케치 uid, pn: 원본 이름, sn: 스케치 이름, d, strokes: [{c, w(사진 폭 비율), p: [[x,y] 0~1]}], texts: [{x, y, s, c, text}] }
 //   PC 로 갔다 오면 uid 가 바뀌므로 이름(pn · sn)으로도 찾음
 function psRef(r, n, key) {
@@ -2755,7 +2777,7 @@ function photoSketchNew(t, after) {
     const have = (t.photos || []).filter((id) => !notesOf(t).some((n) => n.t === "photo" && psRef(t, n, "sk") === id));
     const pick = el("div", { class: "photos" });
     for (const id of have) { const u = photoURL(id); if (u) pick.append(el("div", { class: "ph", onclick: () => { close(); photoSketchPad(t, id, null, after); } }, el("img", { src: u }))); }
-    b.append(el("h3", {}, "추가사항 — 촬영본 스케치"), el("p", { class: "small" }, "사진을 찍거나 고르면 그 위에 스케치합니다. 원본 사진과 스케치 사진은 따로 저장됩니다."),
+    b.append(el("h3", {}, "촬영본 스케치"), el("p", { class: "small" }, "사진을 찍거나 고르면 그 위에 스케치합니다. 원본 사진과 스케치 사진은 사진 미리보기에 따로 저장됩니다."),
       el("div", { class: "btn-pair" }, el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
       have.length ? el("p", { class: "small" }, "또는 이 기록의 사진에 그리기:") : "", have.length ? pick : "", cam, gal,
       el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
@@ -2771,9 +2793,8 @@ function photoSketchDel(t, idx, after) {
   const n = notesOf(t)[idx]; if (!n) return;
   if (!confirm("촬영본 스케치를 지울까요?\n(스케치 사진만 지우고 원본 사진은 남겨 둡니다)")) return;
   const sk = psRef(t, n, "sk");
-  t.notes = notesOf(t).slice(); t.notes.splice(idx, 1);
-  if (sk) { t.photos = (t.photos || []).filter((x) => x !== sk); run("DELETE FROM photos WHERE uid=?", [sk]); S.photoURL.delete(sk); }
-  syncMemo(t); persistSoon(); after();
+  if (sk) removePhoto(t, sk); else { t.notes = notesOf(t).slice(); t.notes.splice(idx, 1); syncMemo(t); }
+  persistSoon(); after();
 }
 function viewPhotoSketch(r, n, canEdit, onEdit, onDel) {
   overlay((b, close) => {
@@ -2784,7 +2805,7 @@ function viewPhotoSketch(r, n, canEdit, onEdit, onDel) {
       tg.append(el("button", { class: show === "sk" ? "on" : "", onclick: () => { show = "sk"; paintV(); } }, "✎ 스케치"),
         el("button", { class: show === "ph" ? "on" : "", onclick: () => { show = "ph"; paintV(); } }, "📷 원본")); };
     paintV();
-    b.append(el("h3", {}, "추가사항 — 촬영본 스케치" + (n.d ? ` (${n.d})` : "")), tg, img,
+    b.append(el("h3", {}, "촬영본 스케치" + (n.d ? ` (${n.d})` : "")), tg, img,
       el("div", { class: "btns" }, canEdit ? el("button", { class: "b danger", onclick: () => { close(); onDel(); } }, "삭제") : "", el("span", { class: "sp" }),
         el("button", { class: "b gray", onclick: close }, "닫기"), canEdit && pu ? el("button", { class: "b ok", onclick: () => { close(); onEdit(); } }, "✎ 수정") : ""));
   });
@@ -2855,11 +2876,12 @@ function photoSketchPad(t, phId, idx, after) {
       const skId = "ph_" + uid().slice(0, 16);
       run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [skId, t.uid, sn, "image/jpeg", data, nowIso()]);
       if (window.CO) CO.mark("ph", skId);
-      if (NATIVE) { try { await saveToDevice(`StrCAD/사진/${safeName(S.meta.project)}/${photoSub(t)}${sn}`, data); } catch (e) { console.warn("스케치 사진 저장 실패", e); } }
-      let ph = (t.photos || []).slice();
-      if (oldSk) { const at = ph.indexOf(oldSk); if (at >= 0) ph[at] = skId; else ph.push(skId); run("DELETE FROM photos WHERE uid=?", [oldSk]); S.photoURL.delete(oldSk); }
-      else { const at = ph.indexOf(phId); if (at >= 0) ph.splice(at + 1, 0, skId); else ph.push(phId, skId); }
-      t.photos = ph;
+      const eqm = (t.fields || {}).eq || {}, eqc = Object.keys(eqm).find((c) => ((eqm[c] || {}).ph || []).some((x) => x === phId || x === oldSk));      // (v2.98) 장비조사 = 원본 사진의 시험에 같이
+      if (NATIVE) { try { await saveToDevice(`StrCAD/사진/${safeName(S.meta.project)}/${photoSub(t, eqc)}${sn}`, data); } catch (e) { console.warn("스케치 사진 저장 실패", e); } }
+      const put = (L) => { const ph = (L || []).slice(), a = oldSk ? ph.indexOf(oldSk) : -1, o = ph.indexOf(phId);
+        if (a >= 0) ph[a] = skId; else if (o >= 0) ph.splice(o + 1, 0, skId); else ph.push(skId); return ph; };
+      t.photos = put(t.photos); if (eqc) eqm[eqc].ph = put(eqm[eqc].ph);
+      if (oldSk) dropIfUnsaved(t, oldSk);                        // 저장된 스케치를 고친 것이면 [저장] 할 때 예전 것을 지움 (취소하면 그대로)
       const note = { t: "photo", ph: phId, sk: skId, pn, sn, d: today(),
         strokes: strokes.map((s0) => ({ c: s0.c, w: +s0.w.toFixed(5), p: s0.p.map(([x, y]) => [+x.toFixed(4), +y.toFixed(4)]) })), texts };
       t.notes = notesOf(t).slice(); if (old) t.notes[idx] = note; else t.notes.push(note);
