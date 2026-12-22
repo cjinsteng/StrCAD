@@ -770,7 +770,7 @@ class SurveyMixin:
                 vs = sm.split(" ", 1)[1] if " " in sm else ""
             if v.get("memo"):
                 vs = (vs + "  · " if vs else "") + str(v["memo"])
-            tk.Label(box, text=f"{SV.eq_mark(c)}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
+            tk.Label(box, text=f"{SV.eq_mark(c, rec)}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
                      font=(TH.FAM, 10, "bold")).grid(row=k, column=0, sticky="w", padx=(0, 6))
             tk.Label(box, text=t, bg="#fef2f2", font=(TH.FAM, 9)).grid(row=k, column=1, sticky="w")
             tk.Label(box, text=vs or "-", bg="#fef2f2", font=(TH.FAM, 9), wraplength=220, justify="left").grid(
