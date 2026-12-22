@@ -2,7 +2,7 @@
 
 - 부재 하나 (예: G1): ① 일람표 (모든 층의 같은 부호 · 단면 · 배근)  ② 도면 부재 (이 프로젝트 도면마다 같은 이름 부재 수)
                      ③ 현장 검측 (같은 부재명의 검측 기록)
-- 일람표 도면 하나 (Story › 일람표 › 층): 그 도면에서 인식한 부재 목록 → 줄 더블클릭 = 그 부재의 관련 목록
+- 일람표 도면 하나 (도면보기 › 일람표 › 층): 그 도면에서 인식한 부재 목록 → 줄 더블클릭 = 그 부재의 관련 목록
 줄 더블클릭: 일람표 = 그 칸 확대 · 도면 부재 = 그 도면 열고 같은 이름 부재 선택 · 검측 = 그 도면 열고 그 기록 선택
 """
 from __future__ import annotations
@@ -147,7 +147,7 @@ class RelatedWindow(tk.Toplevel):
                     [((_code(e), e.get("story", ""), KIND_KO.get(e.get("kind"), e.get("kind", "")), _size(e), _rebar(e)), e) for e in es],
                     lambda e: RelatedWindow(self.app, _name(e)), height=18)
         if not es:
-            ttk.Label(self.body, text="아직 인식한 부재가 없습니다 — Works › Story › 일람표 오른쪽 클릭 › 일람표 인식",
+            ttk.Label(self.body, text="아직 인식한 부재가 없습니다 — Works › 도면보기 › 일람표 오른쪽 클릭 › 일람표 인식",
                       foreground=TH.MUTED).pack(anchor="w")
 
     # ------------------------------------------------------------------ 줄 더블클릭

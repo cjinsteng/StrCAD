@@ -267,3 +267,121 @@ def test_one_error_does_not_stop_later_results(bdoi, monkeypatch, root):
     bdoi.q.put(("call", lambda: got.append(1)))
     pump(bdoi, lambda: bool(got), 3)
     assert got and len(seen) == 1
+
+
+# ---------------------------------------------------------------- BDOI › Works 탭 (도면보기 | 단면보기 | 현장조사)
+SIX = ["구조평면도", "건축평면도", "일람표", "단면도", "주심도", "전차도면"]
+
+
+def tops(app):
+    tv = app.trees[1]
+    return [tv.item(i, "text") for i in tv.get_children()]
+
+
+def load(app, home, sheets, recs=(), name="a.strsv"):
+    app.mobile_import(U.make(home / name, sheets, recs=recs))
+    pump(app, sec=0.1)
+    wait(app, lambda: not app.busy, 15)
+    pump(app, sec=0.3)
+
+
+def dbl(app, iid, col="#0"):
+    """줄의 글자 부분을 실제 마우스처럼 더블클릭"""
+    tv = app.trees[1]
+    tv.see(iid)
+    app.root.update()
+    x, y, w, h = tv.bbox(iid, col)
+    for ev in ("<ButtonPress-1>", "<ButtonRelease-1>") * 2:            # 같은 자리 두 번 = Tk 가 더블클릭으로 봄
+        tv.event_generate(ev, x=x + min(w - 5, 90), y=y + h // 2)
+    pump(app, sec=0.1)
+
+
+def test_works_same_groups_as_phone(bdoi, home):
+    """어플 도면 LIST 와 같은 분류 · 순서 · 개수, 분류를 안 정한 현장 PDF 도 보임"""
+    load(bdoi, home, [dict(name="B1 구조평면도", suid="s1", image=U.png(), cat="구조평면도", lv="B1"),
+                      dict(name="2층 평면", suid="s2", image=U.png(), cat="평면도(건축)"),      # PC 없이 어플에서 시작한 조사
+                      dict(name="현장.pdf-1", suid="s3", image=U.png()),
+                      dict(name="주심도", suid="s4", image=U.png(), cat="주심도")], recs=[(3, U.rec("r1", 1, 10, 10)), (3, U.rec("r2", 2, 20, 20))])
+    assert tops(bdoi) == ["구조평면도 (1)", "건축평면도 (1)", "일람표 (0)", "단면도 (0)", "주심도 (1)", "전차도면 (0)", "미정 (1)"]
+    tv = bdoi.trees[1]
+    aid = next(a for a, n in db.project_sheets(bdoi.bd_project) if n == "현장.pdf-1")
+    assert tv.item(f"B2:SH:{aid}", "values")[0] == "2건" == tv.item("B2:ST:미정", "values")[0]
+    assert "work" in tv.item(f"B2:SH:{aid}", "tags")
+    # 분류를 정하면 어플로도 같은 이름 · 순서로 나감
+    bdoi.bd_move_type(aid, "단면도")
+    pump(bdoi, sec=0.2)
+    assert "단면도 (1)" in tops(bdoi) and not any(t.startswith("미정") for t in tops(bdoi))
+    from cad_analysis.link import sync
+    import json
+    import sqlite3
+    out = str(home / "out.strsv")
+    sync.export_package(out, bdoi.bd_project, bdoi.cfg)
+    con = sqlite3.connect(out)
+    assert json.loads(con.execute("SELECT value FROM meta WHERE key='sheet_cats'").fetchone()[0]) == SIX
+    cats = {n: json.loads(o).get("cat") for n, o in con.execute("SELECT name, origin FROM sheets")}
+    con.close()
+    assert cats == {"B1 구조평면도": "구조평면도", "2층 평면": "건축평면도", "현장.pdf-1": "단면도", "주심도": "주심도"}
+
+
+def test_works_same_story_twice_shows_both(bdoi, home):
+    """PC 에 1F 가 있는데 현장에서 PDF 로 또 1F 를 열어 조사 → 둘 다 목록에"""
+    load(bdoi, home, [dict(name="1F 구조평면도", suid="s1", image=U.png(), cat="구조평면도", lv="1F")])
+    load(bdoi, home, [dict(id=9, name="1F 현장 PDF", suid="s9", image=U.png(500, 300), w=50000, cat="평면도(구조)", lv="1F")],
+         recs=[(9, U.rec("r9", 1, 10, 10))], name="b.strsv")
+    tv = bdoi.trees[1]
+    ids = [i for i in tv.get_children("B2:ST:구조평면도") if i.startswith("B2:SH:")]
+    assert len(ids) == 2 and [tv.item(i, "values")[0] for i in ids] == ["", "1건"]
+    n = len(db.project_sheets(bdoi.bd_project))
+    load(bdoi, home, [dict(id=9, name="1F 현장 PDF", suid="s9", image=U.png(500, 300), w=50000, cat="평면도(구조)", lv="1F")], name="c.strsv")
+    assert len(db.project_sheets(bdoi.bd_project)) == n and tops(bdoi)[0] == "구조평면도 (2)"      # 다시 받아도 그대로
+
+
+def test_works_double_click_text_toggles_and_opens(bdoi, home):
+    load(bdoi, home, [dict(name="1F", suid="s1", image=U.png(), cat="구조평면도", lv="1F"), dict(name="A단면", suid="s2", image=U.png(), cat="단면도")])
+    tv = bdoi.trees[1]
+    tv.item("B2:ST:단면도", open=False)
+    dbl(bdoi, "B2:ST:단면도")
+    assert tv.item("B2:ST:단면도", "open")
+    aid = next(a for a, n in db.project_sheets(bdoi.bd_project) if n == "A단면")
+    dbl(bdoi, f"B2:SH:{aid}")
+    assert bdoi.db_id == aid and bdoi.bd_type.get() == "단면도"
+    dbl(bdoi, "B2:ST:단면도")
+    assert not tv.item("B2:ST:단면도", "open")
+
+
+def test_works_counts_follow_edits_and_tabs(bdoi, home):
+    load(bdoi, home, [dict(name="1F", suid="s1", image=U.png(), cat="구조평면도", lv="1F")], recs=[(1, U.rec("r1", 1, 10000, 10000))])
+    tv, iid = bdoi.trees[1], f"B2:SH:{bdoi.db_id}"
+    bdoi.bd_tool.set("sv:균열검토")
+    bdoi.bd_tool_changed()
+    x, y = bdoi.w2s(25000, 15000)
+    for ev in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+        bdoi.cv.event_generate(ev, x=int(x), y=int(y))
+    pump(bdoi, sec=0.2)
+    bdoi.res.sketches.append({"uid": "k1", "kind": "free", "pts": [0, 0, 100, 100]})
+    bdoi._set_dirty(True)
+    pump(bdoi, sec=0.2)
+    assert tuple(tv.item(iid, "values")) == ("2건", "✏ 1")             # 저장 전에도
+    bdoi.bd_works_tab("sv")
+    pump(bdoi, sec=0.1)
+    assert tops(bdoi) == ["부재검측", "균열검토", "스케치"]
+    bdoi.bd_works_tab("sec")
+    pump(bdoi, sec=0.1)
+    assert tops(bdoi) == ["부재 Elements", "단면 Section", "인식 단면 Section"]
+    bdoi.bd_works_tab("sheet")
+    assert tv.exists(iid) and tv.item("B2:ST:구조평면도", "open")
+    bdoi.dirty = False
+
+
+def test_old_project_is_repaired_on_open(bdoi):
+    """예전에 같은 층 이름으로 겹쳐 안 보이던 도면 · 분류 표시가 없던 도면이 프로젝트를 열면 보임"""
+    from cad_analysis.survey import sheets as SH
+    a, b, c = (db.save(SH.new_blank(30, 20), None, n, None, project=bdoi.bd_project) for n in ("1F", "1F 추가", "그냥"))
+    info = bdoi._pinfo()
+    info["bdoi_sheets"] = {str(a): {"type": "평면도(구조)", "story": "1F"}, str(b): {"type": "평면도(구조)", "story": "1F"}}
+    info["bdoi_levels"] = {"평면도(구조)": ["1F"]}
+    bdoi._pinfo_save(info)
+    bdoi._bd_start()
+    pump(bdoi, sec=0.3)
+    assert tops(bdoi)[0] == "구조평면도 (2)" and tops(bdoi)[-1] == "미정 (1)"
+    assert all(bdoi.trees[1].exists(f"B2:SH:{x}") for x in (a, b, c))

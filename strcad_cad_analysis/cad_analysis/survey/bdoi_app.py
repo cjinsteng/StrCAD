@@ -5,8 +5,8 @@
       · 축(축 읽기 · 축 편집) · 전차보고서 · 현장조사 현황(작업자별 분야 상태·진행률)
       · 수정(검측별 부재검측·균열검토·하중조사 / 스케치 부재·자유선·메모 / 직교·되돌리기·스냅·삭제 — 휴대폰 앱과 같은 방식)
       · 내보내기(조사표 CSV · 검측·스케치 DXF · 손상물량표·사진첩) · 도움말
-왼쪽 Works 2: 부재 Elements · 단면 Section · 부재검토(균열검토 › 종류 › 번호·크기) · 스케치
-코드: 이 파일 = 리본 · 층/종류 · 도면 넣기 · 축 · 스케치 · Works 2 / survey_app.py = 검측위치 · 입력창 / mobile_ui.py = 휴대폰 파일
+왼쪽 Works 탭: 도면보기(어플 도면 LIST 와 같은 분류 · 검측/스케치 개수) | 단면보기(부재 · 단면 · 일람표 인식) | 현장조사(지금 도면의 검측 · 스케치)
+코드: 이 파일 = 리본 · 층/종류 · 도면 넣기 · 축 · 스케치 · Works / survey_app.py = 검측위치 · 입력창 / mobile_ui.py = 휴대폰 파일
       damage_ui.py = 손상물량표 / ui/drawing.py = 도면 화면 공통(CAD Analysis 와 같이 씀)
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 
 from cad_analysis import theme as TH
 from cad_analysis.common import db
+from cad_analysis.common import sheet_types as ST
 from cad_analysis.survey import survey as SV
 from cad_analysis.survey import bdoi_store as BS
 from cad_analysis.survey.damage_ui import DamageMixin
@@ -28,7 +29,6 @@ from cad_analysis.survey.survey_app import SurveyMixin
 from cad_analysis.ui.drawing import DrawingApp
 from cad_analysis.common.model import KIND_KO
 
-TYPES = ("구조평면도", "건축평면도", "일람표")
 SK_PREFIX = {"beam": "G", "column": "C", "wall": "W"}
 SK_KO = {"beam": "보", "column": "기둥", "wall": "벽체"}
 SWATCH = TH.ACCENT                 # Works 목록 도면 점 색
@@ -60,7 +60,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self.root.after(150, self._bd_start)
         self.cv.bind("<ButtonPress-3>", lambda e: setattr(self, "_bd_r3", (e.x, e.y)), add="+")
         self.cv.bind("<ButtonRelease-3>", self._bd_rclick, add="+")      # 도면 오른쪽 클릭(끌지 않고) = 메뉴
-        if len(self.trees) > 1:                                          # 인식 단면 Section: Delete 키 = 고른 부재 삭제
+        if len(self.trees) > 1:                                          # 단면보기 › 인식 단면 Section: Delete 키 = 고른 부재 삭제
             self.trees[1].bind("<Delete>", self._bd_sr_delkey, add="+")
 
     # ------------------------------------------------------------------ 머리글 · 리본
@@ -160,11 +160,11 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         p = T["file"]
         # ① 도면 종류
         g = self._grp(p, "도면 종류")
-        self.bd_type = tk.StringVar(value=TYPES[0])
+        self.bd_type = tk.StringVar(value=ST.SHEET_TYPES[0])
         self.bd_story = tk.StringVar(value="")
         ttk.Label(g, text="도면 종류 :").grid(row=0, column=0, sticky="w")
         self.bd_type_cb = ttk.Combobox(g, textvariable=self.bd_type, state="readonly", width=10,
-                                       values=list(TYPES) + list(self.cfg.get("bdoi_types", [])))
+                                       values=self._bd_types())
         self.bd_type_cb.grid(row=0, column=1, padx=3, pady=2)
         ttk.Button(g, text="추가", width=4, command=self.bd_add_type).grid(row=0, column=2)
         ttk.Label(g, text="층 / 종류 :").grid(row=1, column=0, sticky="w")
@@ -194,7 +194,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                                                       ("✏  새로작성 (Auto Table)", self.edit_in_autotable),
                                                       ("📋  리스트 보기", self.show_schedule_list),
                                                       ("↔  부재일람 ↔ 현장검측 비교", lambda: self.toggle_schedule(True)),
-                                                      ("🔎  일람표 인식 (Story › 일람표 도면에서 부재 찾기)", lambda: self.bd_sched_recog(None)))))
+                                                      ("🔎  일람표 인식 (도면보기 › 일람표 도면에서 부재 찾기)", lambda: self.bd_sched_recog(None)))))
         # ── 현장조사 전 : 축 · 전차보고서
         p = T["pre"]
         # ③ 축 (어플의 축 인식 · 축 편집과 같은 기능 — 부재 분석은 CAD Analysis 에서)
@@ -311,6 +311,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
 
     # ------------------------------------------------------------------ 시작 · 저장 · 층/종류
     def _bd_start(self):
+        self._bd_fix_types()
         self._bd_fill_stories()
         try:
             sheets = db.project_sheets(self.bd_project)
@@ -336,6 +337,65 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
 
     def _bd_tags(self):
         return self._pinfo().get("bdoi_sheets", {})
+
+    def _bd_types(self, extra=()):
+        """도면 종류 = 어플 도면 LIST 와 같은 기본 종류 + 추가한 종류"""
+        return ST.ordered(self.cfg.get("bdoi_types"), extra)
+
+    def _bd_fix_types(self):
+        """프로젝트를 열 때: 목록에서 빠지는 도면이 없게 분류 표시를 바로잡음
+        · 어플 분류 이름('평면도(구조)' …) → PC 도면 종류 · 같은 종류·층에 두 장이면 뒤 도면은 '이름 (2)' · 표시가 없으면 '미정'"""
+        for aid, _nm in db.project_sheets(self.bd_project):
+            info = self._pinfo()
+            tag = (info.get("bdoi_sheets") or {}).get(str(aid))
+            if tag is None:
+                if not any(r.get("drawing") == aid for r in info.get("stories", [])):
+                    self.bd_move_type(aid, ST.UNSET)
+            elif ST.norm(tag.get("type")) != tag.get("type") or self._bd_sheet_of(tag["type"], tag.get("story"), info) != aid:
+                self.bd_move_type(aid, ST.norm(tag.get("type")))
+
+    def _bd_free_level(self, t, nm, aid, info):
+        """그 종류에서 다른 도면이 쓰지 않는 층/종류 이름 — 겹치면 'nm (2)' (같은 이름이면 뒤 도면이 목록에서 가려지므로)"""
+        out, k = nm, 2
+        while self._bd_sheet_of(t, out, info) not in (None, aid):
+            out, k = f"{nm} ({k})", k + 1
+        return out
+
+    def bd_move_type(self, aid, t):
+        """도면의 분류 바꾸기 (어플 도면 LIST ⋯ › 분류 와 같음)"""
+        from cad_analysis.survey import sheet_reg as R
+        info = self._pinfo()
+        tag = (info.get("bdoi_sheets") or {}).get(str(aid)) or {}
+        name = (db.meta(aid) or ("",))[0]
+        t0 = tag.get("type")
+        if t0 is None:                              # Story 에 연결만 된 도면
+            t0 = next(("구조평면도" for r in info.get("stories", []) if r.get("drawing") == aid), ST.UNSET)
+        nm = tag.get("story") or name
+        if t0 == "구조평면도":                       # 예전 자리 비우기
+            for r in info.get("stories", []):
+                if r.get("drawing") == aid:
+                    r["drawing"], r["drawing_name"] = None, ""
+        (info.get("bdoi_sheets") or {}).pop(str(aid), None)
+        own = (info.get("bdoi_levels") or {}).get(t0, [])
+        if nm in own and self._bd_sheet_of(t0, nm, info) is None:
+            own.remove(nm)
+        if t in ("구조평면도", "건축평면도"):          # 이름에 층이 있고 그 층에 도면이 없으면 그 층으로
+            st = R.guess(name)[1]
+            hit = next((x for x in self._bd_levels(t, info) if st and R.norm_story(x) == R.norm_story(st)), None)
+            if hit and self._bd_sheet_of(t, hit, info) is None:
+                nm = hit
+        nm = self._bd_free_level(t, nm, aid, info)
+        if nm not in self._bd_levels(t, info):
+            info.setdefault("bdoi_levels", {}).setdefault(t, []).append(nm)
+        self._pinfo_save(info)
+        self._bd_tag(aid, name, t, nm)
+        if aid == self.db_id:
+            self.bd_type.set(t)
+            self._bd_fill_stories()
+            self.bd_story.set(nm)
+        self._bd_cur_shown = None
+        self._works_fill()
+        self.log(f"도면 분류: {name} → {t} · {nm}")
 
     def _bd_levels(self, t=None, info=None):
         """도면 종류별 층/종류 목록 — 구조평면도 = Story 층(레벨 순) + 추가한 것, 나머지 = 종류마다 따로"""
@@ -363,10 +423,10 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         v = simpledialog.askstring("도면 종류 추가", "도면 종류 이름 (예: 입면도, 단면도, 기초평면도)", parent=master or self.root)
         if v and v.strip():
             lst = self.cfg.setdefault("bdoi_types", [])
-            if v.strip() not in lst and v.strip() not in TYPES:
+            if v.strip() not in lst and v.strip() not in ST.SHEET_TYPES:
                 lst.append(v.strip())
                 self._save_cfg()
-            self.bd_type_cb.config(values=list(TYPES) + lst)
+            self.bd_type_cb.config(values=self._bd_types())
             self.bd_type.set(v.strip())
 
     def bd_add_story(self, t=None, master=None):
@@ -573,7 +633,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                 if aid is not None and first is None:
                     first = (aid, story)
             msg = (f"PDF 여러 장 넣기: {len(out)}장 → {typ} · 층/종류 '[미정]' — "
-                   "Works › Story 에서 [미정] 을 더블클릭해 이름(층)을 바꾸세요")
+                   "Works › 도면보기 에서 [미정] 을 더블클릭해 이름(층)을 바꾸세요")
             self.log(msg)
             if first:
                 self.dirty = False
@@ -695,10 +755,10 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             gone, kept = self._prev_drop_old(info) if (info.get("prev_report") or {}).get("floors") else ([], [])
             self._pinfo_save(info)
             types = self.cfg.setdefault("bdoi_types", [])
-            if t not in types and t not in TYPES:
+            if t not in types and t not in ST.SHEET_TYPES:
                 types.append(t)
                 self._save_cfg()
-            self.bd_type_cb.config(values=list(TYPES) + types)
+            self.bd_type_cb.config(values=self._bd_types())
             floors, items = [], []
             have = set(self._bd_levels(t))
             for k, pr in enumerate(out, 1):
@@ -1035,7 +1095,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self._run_bg(work, done, "전차도면 겹치는 중… (색 있는 부분만)")
 
     def bd_rename_story(self, t, old):
-        """Works › Story 층/종류 이름 바꾸기 — 빈 층(도면 없음)을 고르면 그 층으로 옮김, 새 이름이면 이름만 바꿈 (도면 이름도)"""
+        """Works › 도면보기 층/종류 이름 바꾸기 — 빈 층(도면 없음)을 고르면 그 층으로 옮김, 새 이름이면 이름만 바꿈 (도면 이름도)"""
         from tkinter import ttk as _t
         info = self._pinfo()
         lv = self._bd_levels(t, info)
@@ -1211,20 +1271,21 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
     def _bd_pkg_sheet(self, aid, name, cat, lv, existing=False):
         """가져온 파일의 도면 → 도면 종류 · 층/종류 표시 (어플 도면 LIST 분류 그대로).
         existing=True: 이미 있는 도면 — 어플에서 분류를 바꾼 경우만 PC Works 를 따라 바꿈"""
+        cat = ST.norm(cat)                       # 어플에서 분류를 안 정했으면 어플처럼 '미정'
         if existing:
             cur = self._bd_tags().get(str(aid)) or {}
-            if cur.get("type") == cat and (not lv or cur.get("story") == lv):
+            if cur.get("type") == cat and (not lv or cur.get("story") == lv or str(cur.get("story")).startswith(f"{lv} (")):
                 return
             self.log(f"도면 '{name}': 어플 도면 LIST 분류 → {cat} · {lv or cur.get('story') or name}")
             lv = lv or cur.get("story") or ""
-        cat = cat or "구조평면도"
-        lv = lv or name
         info = self._pinfo()
+        lv = self._bd_free_level(cat, lv or name, aid, info)
         if lv not in self._bd_levels(cat, info):
             info.setdefault("bdoi_levels", {}).setdefault(cat, []).append(lv)
             self._pinfo_save(info)
-        if cat not in TYPES and cat not in self.cfg.setdefault("bdoi_types", []):
-            self.cfg["bdoi_types"].append(cat)
+        if cat not in self._bd_types() and cat != ST.UNSET:
+            self.cfg.setdefault("bdoi_types", []).append(cat)
+            self.bd_type_cb.config(values=self._bd_types())
             self._save_cfg()
         self._bd_tag(aid, name, cat, lv)
 
@@ -1273,7 +1334,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         W = cv.winfo_width()
         cv.create_rectangle(0, 0, W, 28, fill=TH.OK_BG if pl else TH.NOTE_BG, outline="")
         cv.create_text(10, 14, anchor="w", fill="#111", font=(TH.FAM, 10, "bold"),
-                       text=(f"넣은 영역 {len(pl)}개 (초록) — 다음 영역을 클릭·드래그 → 도면 종류·층 → '넣고 계속 지정' · 다 넣었으면 Works 2 › Story 에서 열기"
+                       text=(f"넣은 영역 {len(pl)}개 (초록) — 다음 영역을 클릭·드래그 → 도면 종류·층 → '넣고 계속 지정' · 다 넣었으면 Works › 도면보기 에서 열기"
                              if pl else "영역(파란 박스)을 클릭하거나 드래그 → 도면 종류·층 선택 → 넣기 · 한 DXF 의 평면도·일람표 등을 여러 영역으로 차례로 넣을 수 있습니다"))
 
     def _set_dirty(self, v=True):
@@ -1281,6 +1342,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         name = self.db_name or (f"{self.bd_story.get()} {self.bd_type.get()}".strip() if hasattr(self, "bd_type") else "")
         self.root.title(f"{self.WIN_TITLE} — {self.bd_task['name']} / {self.bd_proj['name']}"
                         + (f" — {name}{' *' if v else ''}" if name else ""))
+        if v and len(getattr(self, "trees", ())) > 1:          # 검측·스케치를 넣고 지울 때마다 목록의 개수도
+            self._bd_left_soon()
 
     def new_field_sheet(self, path="", mode="blank", confirmed=False):
         """빈 도면 · 사진 배경 — 프로젝트와 이름은 리본의 도면 종류·층으로 정해짐"""
@@ -1294,7 +1357,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         return story if typ and typ in story else f"{story} {typ}".strip()
 
     def _ns_opened(self, o):
-        """새 도면을 고른 종류·층에 표시 (안 하면 Works › Story 에 안 보임)"""
+        """새 도면을 고른 종류·층에 표시 (안 하면 Works › 도면보기 에 안 보임)"""
         if self.db_id is not None:
             self._bd_tag(self.db_id, self.db_name, self.bd_type.get(), self.bd_story.get())
         self._goto_tab("survey")
@@ -1450,7 +1513,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     self.region = None
                     self.redraw()
                     msg = (f"넣음: '{name}' — 다음 영역을 클릭·드래그하세요 · "
-                           f"이 DXF 에서 넣은 도면 {len(pl)}개 (Works 2 › Story 에서 열기)")
+                           f"이 DXF 에서 넣은 도면 {len(pl)}개 (Works › 도면보기 에서 열기)")
                     self.status.config(text=msg)
                     self.log(msg)
                 return
@@ -2012,36 +2075,114 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         else:
             self.status.config(text="그 자리에 지울 스케치·검측위치가 없습니다")
 
-    # ------------------------------------------------------------------ 왼쪽 Works 2
+    # ------------------------------------------------------------------ 왼쪽 Works — 도면보기 | 단면보기 | 현장조사
+    WTABS = (("sheet", "도면보기"), ("sec", "단면보기"), ("sv", "현장조사"))
+    WHEADS = {"sheet": ("도면", "검측", "스케치"), "sec": ("이름", "종류·크기", "개수"), "sv": ("이름", "크기", "개수")}
+
+    def _build_works(self, parent, title="Works"):
+        if parent is not self.left_dock:
+            return super()._build_works(parent, title)
+        self._bd_wtab = self.cfg.get("bdoi_wtab") if self.cfg.get("bdoi_wtab") in self.WHEADS else "sheet"
+        self._bd_wopen = {}                    # 탭마다 펼쳐 둔 줄
+        bar = tk.Frame(parent, bg=TH.LINE)
+        bar.pack(fill="x", padx=2, pady=(2, 0))
+        self.bd_wtab_btn = {}
+        for k, t in self.WTABS:
+            b = tk.Label(bar, text=t, font=TH.FONT_B, pady=7, cursor="hand2")
+            b.pack(side="left", fill="x", expand=True, padx=(0, 1), pady=(0, 1))
+            b.bind("<Button-1>", lambda e, k=k: self.bd_works_tab(k))
+            self.bd_wtab_btn[k] = b
+        tv = super()._build_works(parent, "Works")
+        tv.tag_configure("work", font=TH.FONT_B, foreground=TH.ACCENT)       # 검측·스케치가 있는 도면
+        tv.tag_configure("none", foreground=TH.MUTED)                        # 아직 도면이 없는 층
+        self._bd_paint_wtab()
+        return tv
+
+    def _bd_paint_wtab(self):
+        for k, b in self.bd_wtab_btn.items():
+            on = k == self._bd_wtab
+            b.config(bg=TH.ACCENT if on else TH.PANEL, fg="white" if on else TH.INK)
+        tv = self.trees[-1]
+        for c, t, w in zip(("#0", "info", "n"), self.WHEADS[self._bd_wtab],
+                           (140, 56, 58) if self._bd_wtab == "sheet" else (120, 100, 46)):
+            tv.heading(c, text=t)
+            tv.column(c, width=w, minwidth=40, stretch=c == "#0")
+
+    def bd_works_tab(self, k):
+        """Works 위 탭 누름"""
+        if k == self._bd_wtab:
+            return
+        self._bd_wopen[self._bd_wtab] = self._bd_open_rows()
+        self._bd_wtab = self.cfg["bdoi_wtab"] = k
+        self._save_cfg()
+        self._bd_paint_wtab()
+        tv = self.trees[1]
+        self._wsync = True                     # 줄을 비울 때 선택이 풀렸다는 신호는 무시
+        tv.delete(*tv.get_children())
+        self._wsync = False
+        self._bd_fill_left()
+        tv.yview_moveto(0)
+
+    def _bd_open_rows(self):
+        tv, out = self.trees[1], set()
+
+        def walk(p):
+            for i in tv.get_children(p):
+                if tv.item(i, "open"):
+                    out.add(i)
+                walk(i)
+        walk("")
+        return out
+
     def _bd_rows(self):
+        """왼쪽 Works 의 줄 — 지금 탭 것만 만듦"""
         rows = []
 
         def add(parent, iid, text, color=None, info="", n="", data=None):
-            rows.append((parent, "B2:" + iid if iid else iid, text, color, (info, n), data))
+            rows.append(("B2:" + parent if parent else "", "B2:" + iid, text, color, (info, n), data))
+        {"sheet": self._bd_rows_sheet, "sec": self._bd_rows_sec, "sv": self._bd_rows_sv}[self._bd_wtab](add)
+        return rows
 
-        def P(x):
-            return "B2:" + x if x else ""
-        res = self.res if self.mode == "result" else None
-        add("", "W", "Works", info=f"{self.bd_story.get() or '-'} · {self.bd_type.get()}")
-        ms = list(res.members) if res else []
-        rows[-1] = (rows[-1][0], rows[-1][1], rows[-1][2], rows[-1][3], rows[-1][4], {"members": ms})
-        # Story — 도면 종류별 층/종류 (더블클릭 = 열기, 없으면 빈 화면)
+    def _bd_rows_sheet(self, add):
+        """도면보기 = 어플 도면 LIST 와 같은 분류 · 순서. 도면 옆에 검측 · 스케치 개수 (더블클릭 = 열기)"""
         info = self._pinfo()
-        types = list(self.bd_type_cb.cget("values"))
-        nlv = sum(len(self._bd_levels(t, info)) for t in types)
-        add(P("W"), "ST", "Story", n=nlv)
-        for t in types:
-            lv = self._bd_levels(t, info)
-            if not lv and t not in TYPES:
-                continue
-            add(P("ST"), f"ST:{t}", t, None, "", len(lv))
-            for nm in lv:
-                has = self._bd_sheet_of(t, nm, info) is not None
-                cur = t == self.bd_type.get() and nm == self.bd_story.get()
-                add(P(f"ST:{t}"), f"ST:{t}:{nm}", ("▶ " if cur else "") + nm, SWATCH if has else None,
-                    "도면 있음" if has else "도면 없음", "", {"bd_open": (t, nm)})
-            add(P(f"ST:{t}"), f"ST:{t}:+", "＋ 층/종류 추가", None, "", "", {"bd_add": t})
-        add(P("W"), "E", "부재 Elements", n=len(ms), data={"members": ms})
+        work = db.sheet_work(self.bd_project)
+        if self.res is not None and self.db_id in work:                      # 지금 도면은 저장 전 내용까지
+            work[self.db_id] = (work[self.db_id][0], *db.count_work(self.res.surveys, self.res.sketches))
+        shown = set()
+        tags = info.get("bdoi_sheets") or {}
+        for t in self._bd_types([v.get("type") for v in tags.values()]) + [ST.UNSET]:
+            lst = []
+            for nm in self._bd_levels(t, info):
+                aid = self._bd_sheet_of(t, nm, info)
+                aid = aid if aid in work and aid not in shown else None
+                shown.add(aid)
+                lst.append((nm, aid))
+            if t == ST.UNSET:                                                # 분류 표시가 없는 도면도 빠뜨리지 않고
+                lst += [(w[0], a) for a, w in work.items() if a not in shown]
+                if not lst:
+                    continue
+            a, b = (sum(work[x][k] for _n, x in lst if x is not None) for k in (1, 2))
+            add("", f"ST:{t}", f"{t} ({sum(1 for _n, x in lst if x is not None)})", None, *self._bd_marks(a, b), {"work": a + b})
+            for nm, aid in lst:
+                name, a, b = work.get(aid, ("", 0, 0))
+                full = nm if not name or nm in name else f"{nm}  {name}"
+                add(f"ST:{t}", f"ST:{t}:{nm}" if aid is None else f"SH:{aid}", ("▶ " if aid is not None and aid == self.db_id else "") + full,
+                    SWATCH if aid is not None else None, *(self._bd_marks(a, b) if aid is not None else ("도면 없음", "")),
+                    {"bd_open": (t, nm), "aid": aid, "work": a + b})
+            if t != ST.UNSET:
+                add(f"ST:{t}", f"ST:{t}:+", "＋ 층/종류 추가", None, "", "", {"bd_add": t})
+
+    @staticmethod
+    def _bd_marks(n_rec, n_sk):
+        return (f"{n_rec}건" if n_rec else "", f"✏ {n_sk}" if n_sk else "")
+
+    def _bd_rows_sec(self, add):
+        """단면보기 = 부재 Elements · 단면 Section · 인식 단면 Section(일람표)"""
+        res = self.res if self.mode == "result" else None
+        info = self._pinfo()
+        ms = list(res.members) if res else []
+        add("", "E", "부재 Elements", n=len(ms), data={"members": ms})
         by = {}
         for m in ms:
             by.setdefault(m.kind, []).append(m)
@@ -2049,9 +2190,9 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             lst = by.get(k, [])
             if k == "masonry" and not lst:
                 continue
-            add(P("E"), f"E:{k}", KIND_KO[k], SWATCH, "", len(lst), {"kind": k, "members": lst})
+            add("E", f"E:{k}", KIND_KO[k], SWATCH, "", len(lst), {"kind": k, "members": lst})
         slabs = (getattr(res, "slabs", None) or []) if res else []
-        add(P("E"), "E:slab", "슬래브", SWATCH, "", len(slabs))
+        add("E", "E:slab", "슬래브", SWATCH, "", len(slabs))
         # 단면 Section (종류별 묶음)
         from cad_analysis.ui.source_ui import dims_of
         add("", "S", "단면 Section")
@@ -2059,12 +2200,12 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             lst = by.get(k, [])
             if not lst:
                 continue
-            add(P("S"), f"S:{k}", KIND_KO[k], None, "", "")
+            add("S", f"S:{k}", KIND_KO[k], None, "", "")
             g = {}
             for m in lst:
                 g.setdefault((m.name or "", m.size_text()), []).append(m)
             for (name, size), mm in sorted(g.items(), key=lambda kv: (kv[0][0] == "", kv[0][0], kv[0][1])):
-                add(P(f"S:{k}"), f"S:{k}:{name}:{size}", name or "(미표기)", SWATCH, size, len(mm),
+                add(f"S:{k}", f"S:{k}:{name}:{size}", name or "(미표기)", SWATCH, size, len(mm),
                     {"kind": k, "name": name, "dims": dims_of(mm[0]), "members": mm})
         # 인식 단면 Section — 프로젝트 부재리스트(Auto Table · 일람표 인식) · 일람표 도면 위치 (더블클릭 = 그 칸 확대)
         from cad_analysis.sched import sched_recog as SR
@@ -2079,33 +2220,35 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             lst = byk.get(k, [])
             if not lst:
                 continue
-            add(P("SR"), f"SR:{k}", SR.KO.get(k, k), None, f"위치 {sum(1 for e in lst if e.get('box'))}", len(lst), {"sr": True})
+            add("SR", f"SR:{k}", SR.KO.get(k, k), None, f"위치 {sum(1 for e in lst if e.get('box'))}", len(lst), {"sr": True})
             for i, e in enumerate(sorted(lst, key=lambda e: (SL_nat(e.get("code") or e.get("name") or ""), str(e.get("story") or "")))):
-                add(P(f"SR:{k}"), f"SR:{k}:{i}", e.get("code") or e.get("name") or "?", SWATCH if e.get("box") else None,
+                add(f"SR:{k}", f"SR:{k}:{i}", e.get("code") or e.get("name") or "?", SWATCH if e.get("box") else None,
                     " ".join(x for x in (SR.SL.size_text(e), "🔩" if SR._has_rebar(e) else "",
                                          ("📍" + str(e.get("sheet") or e.get("file") or "")) if e.get("box") else "위치 없음") if x),
                     "", {"sched": e, "sr": True})
-        # 부재검토 (현장조사 기록)
-        add("", "R", "부재검토")
-        recs = [r for r in (res.surveys if res else []) if SV.is_placed(r) or r.get("purpose") == "균열검토"]
+
+    def _bd_rows_sv(self, add):
+        """현장조사 = 지금 도면의 검측(용도별) · 스케치"""
+        res = self.res if self.mode == "result" else None
+        recs = [r for r in (res.surveys if res else []) if not r.get("deleted")]
         byp = {}
         for r in recs:
             byp.setdefault(r.get("purpose") or "기타", []).append(r)
         for pur, lst in byp.items():
-            add(P("R"), f"R:{pur}", pur, None, "", len(lst), {"svs": [r["id"] for r in lst]})
+            add("", f"R:{pur}", pur, None, "", len(lst), {"svs": [r["id"] for r in lst]})
             if pur == "균열검토":
                 byt = {}
                 for r in lst:
                     byt.setdefault((r.get("fields") or {}).get("ctype") or "기타", []).append(r)
                 for ct, rl in byt.items():
-                    add(P(f"R:{pur}"), f"R:{pur}:{ct}", ct, None, "", len(rl), {"svs": [r["id"] for r in rl]})
+                    add(f"R:{pur}", f"R:{pur}:{ct}", ct, None, "", len(rl), {"svs": [r["id"] for r in rl]})
                     bysz = {}
                     for r in rl:
                         bysz.setdefault(SV.crack_size(r.get("fields") or {}).replace("mm", "").replace("m", "").replace(" ", ""),
                                         []).append(r)
                     code = SV.CRACK_CODE.get(ct, "ET")
                     for i, (sz, sl) in enumerate(sorted(bysz.items()), 1):
-                        add(P(f"R:{pur}:{ct}"), f"R:{pur}:{ct}:{sz}", f"{code}{i}", SWATCH, sz.replace("×", " × "), len(sl),
+                        add(f"R:{pur}:{ct}", f"R:{pur}:{ct}:{sz}", f"{code}{i}", SWATCH, sz.replace("×", " × "), len(sl),
                             {"svs": [r["id"] for r in sl]})
             else:
                 byn = {}
@@ -2113,7 +2256,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     key = (r.get("fields") or {}).get("use") if pur == "하중조사" else (r.get("name") or "(부재 없음)")
                     byn.setdefault(key or "(미기입)", []).append(r)
                 for nm, rl in sorted(byn.items(), key=lambda kv: str(kv[0])):
-                    add(P(f"R:{pur}"), f"R:{pur}:{nm}", str(nm), SWATCH, "", len(rl), {"svs": [r["id"] for r in rl]})
+                    add(f"R:{pur}", f"R:{pur}:{nm}", str(nm), SWATCH, "", len(rl), {"svs": [r["id"] for r in rl]})
         # 스케치
         sks = [s for s in ((getattr(res, "sketches", None) or []) if res else []) if not s.get("deleted")]
         if sks:
@@ -2124,14 +2267,18 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             for k, sl in byk.items():
                 nm = {"beam": "보", "column": "기둥", "wall": "벽체", "free": "자유선", "text": "메모", "axis": "축",
                       "dim": "치수"}.get(k, k)
-                add(P("K"), f"K:{k}", nm, SK_COLOR, "", len(sl), {"sks": [s.get("uid") for s in sl]})
-        return rows
+                add("K", f"K:{k}", nm, SK_COLOR, "", len(sl), {"sks": [s.get("uid") for s in sl]})
+        if not recs and not sks:
+            add("", "R", "이 도면에는 검측 · 스케치가 없습니다" if res else "도면을 열면 검측 · 스케치가 나옵니다")
 
     def _works_fill(self):
         super()._works_fill()
         if len(self.trees) < 2 or not hasattr(self, "bd_type"):
             return
-        if not getattr(self, "_bd_wpending", False):           # 왼쪽 목록은 쉬는 틈에 한 번만 (빠르게)
+        self._bd_left_soon()
+
+    def _bd_left_soon(self):
+        if not getattr(self, "_bd_wpending", False):           # 쉬는 틈에 한 번만 (빠르게)
             self._bd_wpending = True
             self.root.after_idle(self._bd_fill_left)
 
@@ -2143,19 +2290,34 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         except tk.TclError:
             return
         self._bd_wrows = self._bd_rows()
+        for i in [i for i in self._wmap if i.startswith("B2:")]:
+            del self._wmap[i]
         for r in self._bd_wrows:
             self._wmap[r[1]] = r[5]
         tv = self.trees[1]
+        first = not tv.get_children()
         self._works_fill_tv(tv, self._bd_wrows)
-        for iid in ("B2:W", "B2:ST", f"B2:ST:{self.bd_type.get()}", "B2:E", "B2:S", "B2:R"):
-            if tv.exists(iid) and not getattr(self, "_bd_opened", False):
-                tv.item(iid, open=True)
-        self._bd_opened = True
+        if first:                                              # 탭을 처음 열 때 / 돌아왔을 때 펼칠 줄
+            for iid in self._bd_wopen.get(self._bd_wtab, {"B2:E", "B2:S"} | {r[1] for r in self._bd_wrows if r[1].startswith("B2:R:") and not r[0]}):
+                if tv.exists(iid):
+                    tv.item(iid, open=True)
+        cur = f"B2:SH:{self.db_id}"
+        if tv.exists(cur) and getattr(self, "_bd_cur_shown", None) != self.db_id:      # 새로 연 도면의 분류는 펼쳐서 보여 줌 (어플처럼)
+            tv.item(tv.parent(cur), open=True)
+            tv.see(cur)
+            self._bd_cur_shown = self.db_id
 
     def _works_fill_tv(self, tv, rows):
         if len(self.trees) > 1 and tv is self.trees[1] and rows is getattr(self, "_wrows", None):
-            rows = getattr(self, "_bd_wrows", rows)          # 왼쪽 거르기(검색)도 BDOI 목록으로
-        return super()._works_fill_tv(tv, rows)
+            rows = getattr(self, "_bd_wrows", None)          # 왼쪽 거르기(검색)도 BDOI 목록으로
+            if rows is None:
+                return
+        super()._works_fill_tv(tv, rows)
+        for r in rows:
+            d = r[5] or {}
+            tag = "work" if d.get("work") else "none" if "aid" in d and d["aid"] is None else ""
+            if tag and tv.exists(r[1]):
+                tv.item(r[1], tags=(tag,))
 
     def _works_select(self, tv, focus=False):
         if self._wsync:
@@ -2180,19 +2342,40 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self._sk_hl = set()
         return super()._works_select(tv, focus)
 
+    def _bd_rename_row(self, d):
+        t, nm = d["bd_open"]
+        if d.get("aid") is not None and str(d["aid"]) not in self._bd_tags():      # 분류 표시가 아직 없는 도면
+            self.bd_move_type(d["aid"], t)
+            nm = self._bd_tags()[str(d["aid"])]["story"]
+        self.bd_rename_story(t, nm)
+
+    def _bd_open_row(self, d):
+        """도면보기 줄 → 그 도면 열기 (도면이 없는 층이면 빈 화면)"""
+        t, nm = d["bd_open"]
+        if d.get("aid") is not None:
+            if d["aid"] != self.db_id and self._confirm_discard():
+                self._open_db_id(d["aid"])
+            return
+        self.bd_type.set(t)
+        self._bd_fill_stories()
+        self.bd_story.set(nm)
+        self.bd_goto()
+
     def _works_dbl(self, tv, e):
         iid = tv.identify_row(e.y)
         d = self._wmap.get(iid) or {}
+        if iid and "indicator" in str(tv.identify_element(e.x, e.y)):      # 화살표는 한 번 누를 때 이미 펼쳐짐
+            return "break"
+        if iid and tv.get_children(iid):           # 아래 목록이 있는 줄 = 글자를 더블클릭해도 펼치기/접기
+            tv.item(iid, open=not tv.item(iid, "open"))
+            return "break"
         if "bd_open" in d and str(d["bd_open"][1]).startswith("[미정]"):      # [미정] 더블클릭 = 이름(층) 바꾸기
-            self.bd_rename_story(*d["bd_open"])
+            self._bd_rename_row(d)
             return "break"
         if "bd_open" in d:                         # Story › 층 더블클릭 = 그 도면 열기 (없으면 빈 화면)
-            self.bd_type.set(d["bd_open"][0])
-            self._bd_fill_stories()
-            self.bd_story.set(d["bd_open"][1])
-            self.bd_goto()
+            self._bd_open_row(d)
             if d["bd_open"][0] == "일람표":            # 일람표 도면이면 그 도면에서 인식한 부재 목록도 (관련 목록)
-                aid = self._bd_sheet_of("일람표", d["bd_open"][1], self._pinfo())
+                aid = d.get("aid")
                 if aid is not None:
                     from cad_analysis.sched.related_ui import RelatedWindow
                     RelatedWindow(self, sheet_aid=aid, title=f"일람표 {d['bd_open'][1]}")
@@ -2213,7 +2396,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         return super()._works_dbl(tv, e)
 
     def _works_menu(self, tv, e):
-        """BDOI 왼쪽 목록: Story › 일람표 · 인식 단면 Section 에 '일람표 인식'"""
+        """BDOI 왼쪽 목록: 도면보기 › 일람표 · 인식 단면 Section 에 '일람표 인식'"""
         iid = tv.identify_row(e.y)
         d = self._wmap.get(iid) or {}
         sched_sheet = iid == "B2:ST:일람표" or (d.get("bd_open") or ("",))[0] == "일람표"
@@ -2224,9 +2407,13 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         mn = tk.Menu(self.root, tearoff=0)
         if d.get("bd_open"):                           # Story › 층/종류 : 열기 · 이름 바꾸기
             t_, n_ = d["bd_open"]
-            mn.add_command(label=f"📂 열기 — {n_}", command=lambda: (self.bd_type.set(t_), self._bd_fill_stories(),
-                                                                    self.bd_story.set(n_), self.bd_goto()))
-            mn.add_command(label="✏ 이름(층) 바꾸기", command=lambda: self.bd_rename_story(t_, n_))
+            mn.add_command(label=f"📂 열기 — {n_}", command=lambda: self._bd_open_row(d))
+            mn.add_command(label="✏ 이름(층) 바꾸기", command=lambda: self._bd_rename_row(d))
+            if d.get("aid") is not None:
+                sub = tk.Menu(mn, tearoff=0)
+                for t2 in self._bd_types():
+                    sub.add_command(label=t2, state="disabled" if t2 == t_ else "normal", command=lambda t2=t2: self.bd_move_type(d["aid"], t2))
+                mn.add_cascade(label="🗂 분류 바꾸기", menu=sub)
             if not sched_sheet:
                 try:
                     mn.tk_popup(e.x_root, e.y_root)
@@ -2235,7 +2422,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                 return
             mn.add_separator()
         if sched_sheet and d.get("bd_open"):
-            aid = self._bd_sheet_of("일람표", d["bd_open"][1])
+            aid = d.get("aid")
             mn.add_command(label=f"🔎 일람표 인식 — {d['bd_open'][1]}", state="normal" if aid is not None else "disabled",
                            command=lambda: self.bd_sched_recog([aid]))
         mn.add_command(label="🔎 일람표 인식 — 일람표 도면 전체", command=lambda: self.bd_sched_recog(None))
@@ -2264,7 +2451,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             mn.grab_release()
 
     def bd_sched_recog(self, aids=None):
-        """Story › 일람표 도면에서 부재 인식 → 부재리스트에 칸 위치 붙이기 / 없는 부재는 추가 → '인식 단면 Section'"""
+        """도면보기 › 일람표 도면에서 부재 인식 → 부재리스트에 칸 위치 붙이기 / 없는 부재는 추가 → '인식 단면 Section'"""
         from cad_analysis.sched import sched_recog as SR
         info = self._pinfo()
         sheets = SR.sched_sheets(info)
@@ -2272,7 +2459,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             aids = [a for a, _n in sheets]
         aids = [a for a in aids if a is not None]
         if not aids:
-            messagebox.showinfo("일람표 인식", "Story › 일람표 에 넣은 도면이 없습니다.\n도면 종류 '일람표' 로 DXF 영역이나 PDF 쪽을 넣은 뒤 사용하세요.",
+            messagebox.showinfo("일람표 인식", "도면보기 › 일람표 에 넣은 도면이 없습니다.\n도면 종류 '일람표' 로 DXF 영역이나 PDF 쪽을 넣은 뒤 사용하세요.",
                                 parent=self.root)
             return
         logs = []
@@ -2294,6 +2481,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self._works_fill()
             tv = self.trees[1] if len(self.trees) > 1 else None
             if tv is not None:
+                self.bd_works_tab("sec")
                 self.root.after(300, lambda: tv.exists("B2:SR") and (tv.item("B2:SR", open=True), tv.see("B2:SR")))
             w = getattr(self, "_sched_win", None)
             if w is not None and w.winfo_exists():
@@ -2360,7 +2548,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         from cad_analysis.sched.story_ui import sched_key, sched_sketches
         if not e.get("box"):
             messagebox.showinfo("일람표", f"{e.get('code') or e.get('name')}: 일람표 도면에서 위치를 못 찾았습니다.\n"
-                                "Works › Story › 일람표 (또는 이 목록) 오른쪽 클릭 › 일람표 인식", parent=self.root)
+                                "Works › 도면보기 › 일람표 (또는 이 목록) 오른쪽 클릭 › 일람표 인식", parent=self.root)
             return
         SR.SchedBoxView(self.root, e, sched_sketches(self).get(sched_key(e)))
 

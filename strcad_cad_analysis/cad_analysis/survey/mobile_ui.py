@@ -21,7 +21,7 @@ def import_text(rep):
     if rep.get("renumbered"):
         t.append(f"번호 겹침으로 바뀐 번호 {rep['renumbered']}건 (추가사항에 기록)")
     if rep.get("new_sheets"):
-        t.append(f"새 도면 {rep['new_sheets']}장 (Works 2 › Story 에서 열기)")
+        t.append(f"새 도면 {rep['new_sheets']}장 (Works › 도면보기 에서 열기)")
     if rep.get("sketches"):
         t.append(f"스케치 {rep['sketches']}건")
     if rep.get("missing"):

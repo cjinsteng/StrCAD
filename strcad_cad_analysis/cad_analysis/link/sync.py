@@ -26,6 +26,7 @@ import sqlite3
 from datetime import datetime
 
 from cad_analysis.common import db
+from cad_analysis.common import sheet_types as ST
 from cad_analysis.survey import survey as SV
 
 FORMAT = "strcad-survey"
@@ -502,11 +503,8 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
     except Exception:       # noqa: BLE001
         pinfo2, tags = {}, {}
     if tags:
-        # PC Works › Story 와 똑같은 순서 (survey/bdoi_app.py _bd_levels 와 같게: 도면 종류 = 기본 3개 + 추가한 종류, 구조평면도 층 = 레벨 높은 층부터)
-        types = ["구조평면도", "건축평면도", "일람표"] + [t for t in (cfg.get("bdoi_types") or []) if t not in ("구조평면도", "건축평면도", "일람표")]
-        for v in tags.values():
-            if v.get("type") and v["type"] not in types:
-                types.append(v["type"])
+        # PC Works › 도면보기 와 똑같은 순서 (survey/bdoi_app.py _bd_types · _bd_levels 와 같게: 기본 종류 + 추가한 종류, 구조평면도 층 = 레벨 높은 층부터)
+        types = ST.ordered(cfg.get("bdoi_types"), [v.get("type") for v in tags.values()])
         levels = {t: list((pinfo2.get("bdoi_levels") or {}).get(t, [])) for t in types}
         sts = [r.get("name") for r in sorted(pinfo2.get("stories", []), key=lambda r: -float(r.get("level") or 0))]
         levels["구조평면도"] = sts + [x for x in levels.get("구조평면도", []) if x not in sts]
@@ -521,7 +519,7 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
         mt = db.meta(aid)
         origin, ext, mem, bg, gr = _sheet_geometry(res)
         tg = tags.get(str(aid)) if tags else None
-        if tg and tg.get("type"):
+        if tg and ST.norm(tg.get("type")) != ST.UNSET:
             origin["cat"], origin["lv"] = tg["type"], tg.get("story", "")
         if getattr(res, "dev", None):                       # 어플 전개도 (상위 도면 · 축 · 크기)
             dv = dict(res.dev)
