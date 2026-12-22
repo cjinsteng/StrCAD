@@ -409,13 +409,11 @@
     } }, "+추가"));
     return row;
   }
-  function photoRow(it, rec, can, onFiles, onDel) {
+  function photoRow(it, rec, can, onFiles, getT, after) {
     const old = (it && it.ph || []).map(photoOf).filter(Boolean);
     const ou = old.length ? phURL(old[0].uid) : null;
     const cur = el("div", { class: "pv-cur" });
-    for (const id of rec.photos || []) { const u = photoURL(id);
-      cur.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => zoomPhoto(u) }) : "?",
-        can ? el("button", { class: "del", onclick: () => onDel(id) }, "✕") : "")); }
+    for (const id of rec.photos || []) cur.append(photoCell(rec, id, can, getT, after));
     const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", hidden: "" });
     const gal = el("input", { type: "file", accept: "image/*", multiple: "", hidden: "" });
     cam.onchange = gal.onchange = (ev) => onFiles([...ev.target.files], ev.target);
@@ -443,7 +441,7 @@
     b.append(el("h3", { class: "pv-title" }, `${rec.label} · (OLD)${it.content || ""}`));
     fields(b, rec, it, true, (k, v, r) => { rec.fields[k] = v; if (r) o.render(); }, o.render);
     b.append(photoRow(it, rec, true, async (files, inp) => { const ids = await addPhotoFiles(files, rec); rec.photos.push(...ids); inp.value = ""; o.render(); },
-      (id) => { rec.photos = rec.photos.filter((x) => x !== id); run("DELETE FROM photos WHERE uid=?", [id]); o.render(); }));
+      () => rec, o.render));
     b.append(el("p", { class: "small" }, `사진 이름: crack_${rec.label}_01, _02 …`), notesBox(rec, true, () => rec, o.render));
     b.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: o.onBack }, "‹ 종류"), el("span", { class: "sp" }),
       el("button", { class: "b gray", onclick: o.onCancel }, "취소"),
@@ -456,7 +454,7 @@
     f.append(el("div", { class: "pv-title2" }, `(OLD)${(it && it.content) || rec.fields.prev_txt || ""}`));
     fields(f, rec, it, editing && !ro, (k, v, r) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields[k] = v; if (r) renderForm(); }, renderForm);
     f.append(photoRow(it, rec, !ro, async (files, inp) => { if (!beginEdit()) return; const ids = await addPhotoFiles(files, S.edit); S.edit.photos.push(...ids); inp.value = ""; renderForm(); toast(`사진 ${ids.length}장 — 저장을 누르세요`); },
-      (id) => { if (!beginEdit()) return; S.edit.photos = S.edit.photos.filter((x) => x !== id); renderForm(); }));
+      () => (beginEdit() ? S.edit : null), renderForm));
     if (!ro && isPlaced(rec)) f.append(el("button", { class: "val wide", onclick: () => startPlacing(rec) }, "↻ 이 위치 다시 지정"));
   };
 

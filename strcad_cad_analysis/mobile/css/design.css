@@ -861,6 +861,11 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .sh-kind button.on, .sh-tests button.on { background: #2563eb; border-color: #2563eb; color: #fff; } .sh-kind button.on b, .sh-tests button.on b { opacity: 1; }
 @media (max-width: 460px) { .sh-kind { gap: 4px; } .sh-kind button { padding: 0 6px; font-size: 14px; gap: 3px; } }
 
+/* (v2.98) 사진 ✕ 삭제 단추 크게 · 촬영본 스케치 표시 */
+.photos .ph { width: 92px; height: 92px; } .photos .del, .eq-gal .ph .del, .sh-gal .ph .del, .pv-cur .ph .del { width: 34px; height: 34px; font-size: 15px; }
+.ph.ps { outline: 2px solid #f59e0b; outline-offset: -2px; } .ph .ps-tag { pointer-events: none; }
+.sh-gal .ph { position: relative; } .sh-gal .ph .del { position: absolute; right: 4px; top: 4px; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .65); color: #fff; }
+
 /* v2.99 관리자 › 회원: 소속 색(회사 파랑 · 개인 초록 · 학생 보라) · 등급 · 남은 기간 */
 .t-company { --tc: #2563eb; --tb: #dbeafe; --tt: #1e40af; } .t-personal { --tc: #059669; --tb: #d1fae5; --tt: #065f46; }
 .t-student { --tc: #9333ea; --tb: #f3e8ff; --tt: #6b21a8; } .t-none { --tc: #94a3b8; --tb: #e2e8f0; --tt: #475569; }
