@@ -491,6 +491,12 @@ def rpc(fn: str, args: dict | None = None):
         return _rpc(s, fn, args or {})
 
 
+def uid() -> str:
+    """지금 로그인한 계정의 고유 번호 (로그인 전이면 ''). 과업 공유(cad_analysis/survey/task_share.py)가 씀"""
+    s = _sess
+    return str((s or {}).get("status", {}).get("id") or "")
+
+
 def redeem(code: str) -> tuple[dict, int]:
     """쿠폰 등록 → (사용자 정보, 늘어난 날수)."""
     code = (code or "").strip()
