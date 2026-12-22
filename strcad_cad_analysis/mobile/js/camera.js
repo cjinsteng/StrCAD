@@ -1,4 +1,4 @@
-// StrCAD — 앱 안 연속 촬영 카메라 (v2.94 · v2.96 정사각 1:1 · 플래시 · 확대/축소 · 찍은 사진 크게 보기)
+// StrCAD — 앱 안 연속 촬영 카메라 (v2.94 · v2.96 정사각 1:1 · v2.100 비율 1:1 / 3:4 고르기 · 플래시 · 확대/축소 · 찍은 사진 크게 보기)
 //  · 기본 카메라 앱은 한 장 찍을 때마다 앱으로 돌아와 사진을 처리해야 해서 빠르게 연속으로 찍기 어려움
 //    → 앱 안에서 카메라 화면을 띄워 셔터만 계속 누르고, [완료] 때 한꺼번에 저장 (찍는 동안 처리 없음)
 //  · 동작: 앱의 모든 '촬영' 단추(input type=file capture)를 누르면 이 화면이 대신 열림 (HTMLInputElement.click 을 감쌈)
@@ -41,7 +41,11 @@ const CAM = (() => {
       const okBtn = el("button", { class: "cam-ok" }, "완료");
       const shutter = el("button", { class: "cam-shutter", "aria-label": "찍기" }, el("i"));
       const ov = el("div", { class: "cam-ov" });
-      // (v2.96) 1:1 정사각 화면 — 보이는 정사각 그대로 저장 (가운데 기준)
+      // (v2.96) 화면에 보이는 네모 그대로 저장 (가운데 기준) · (v2.100) 비율 1:1 / 3:4 — 고른 비율은 기기에 기억
+      //   3:4 = 세로로 들면 가로 3 : 세로 4, 가로로 눕히면 4:3 (기본 카메라 앱과 같게)
+      let ratio = "1:1"; try { if (localStorage.getItem("camRatio") === "3:4") ratio = "3:4"; } catch (e) { /* ignore */ }
+      const land = () => window.innerWidth > window.innerHeight;
+      const aspect = () => (ratio === "1:1" ? 1 : land() ? 4 / 3 : 3 / 4);          // 가로 ÷ 세로
       const sq = el("div", { class: "cam-sq" }, v, flash, el("i", { class: "cam-grid" }));
       const zLab = el("b", { class: "cam-zlab" }, "1.0×");
       const zIn = el("input", { type: "range", class: "cam-zr", min: "1", max: "8", step: "0.1", value: "1", "aria-label": "확대" });
@@ -58,7 +62,7 @@ const CAM = (() => {
       async function finish(keep) {
         if (done) return; done = true;
         const blobs = keep ? await Promise.all(shots.map((s) => s.p)) : [];
-        stop(); ov.remove(); viewer && viewer.remove(); shots.forEach((s) => URL.revokeObjectURL(s.url));
+        stop(); window.removeEventListener("resize", paintRatio); ov.remove(); viewer && viewer.remove(); shots.forEach((s) => URL.revokeObjectURL(s.url));
         const st = stamp();
         resolve(blobs.filter(Boolean).map((b, i) => new File([b], `IMG_${st}_${String(i + 1).padStart(2, "0")}.jpg`, { type: "image/jpeg", lastModified: Date.now() })));
       }
@@ -69,17 +73,17 @@ const CAM = (() => {
       }
       function snap() {
         if (done || !v.videoWidth) return;
-        // 정사각 잘라내기: 영상의 짧은 변 기준 가운데 (화면 확대 중이면 그만큼 더 작게 잘라 확대한 모습 그대로)
+        // 고른 비율로 잘라내기: 영상에 들어가는 가장 큰 네모, 가운데 (화면 확대 중이면 그만큼 더 작게 잘라 확대한 모습 그대로)
         const W = v.videoWidth, H = v.videoHeight, dz = zr().hw ? 1 : zoom;
-        const side = Math.round(Math.min(W, H) / dz), sx = Math.round((W - side) / 2), sy = Math.round((H - side) / 2);
-        const c = document.createElement("canvas"); c.width = side; c.height = side;
-        c.getContext("2d").drawImage(v, sx, sy, side, side, 0, 0, side, side);
+        const a = aspect(), fw = Math.min(W, H * a), cw = Math.round(fw / dz), ch = Math.round(fw / a / dz), sx = Math.round((W - cw) / 2), sy = Math.round((H - ch) / 2);
+        const c = document.createElement("canvas"); c.width = cw; c.height = ch;
+        c.getContext("2d").drawImage(v, sx, sy, cw, ch, 0, 0, cw, ch);
         flash.classList.remove("on"); void flash.offsetWidth; flash.classList.add("on");
         try { navigator.vibrate && navigator.vibrate(20); } catch (e) { /* ignore */ }
         const p = new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.92));
         const shot = { p, url: "", big: "" };
         // 작은 그림은 따로 (화면 표시용, 빠름) · 크게 보기용 중간 크기
-        const t = document.createElement("canvas"), k = 160 / side; t.width = t.height = Math.round(side * k);
+        const t = document.createElement("canvas"), k = 160 / Math.max(cw, ch); t.width = Math.round(cw * k); t.height = Math.round(ch * k);
         t.getContext("2d").drawImage(c, 0, 0, t.width, t.height); shot.url = t.toDataURL("image/jpeg", 0.7);
         p.then((b) => { if (b) shot.big = URL.createObjectURL(b); });
         shots.push(shot);
@@ -138,10 +142,18 @@ const CAM = (() => {
         if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; setZoom(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d); } });
       const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
       sq.addEventListener("pointerup", up); sq.addEventListener("pointercancel", up);
+      // (v2.100) 비율 고르기 [1:1] [3:4]
+      const rBtns = el("div", { class: "cam-ratio", role: "group", "aria-label": "사진 비율" });
+      function paintRatio() {
+        sq.style.setProperty("--ar", String(aspect()));
+        rBtns.replaceChildren(...["1:1", "3:4"].map((r) => el("button", { class: ratio === r ? "on" : "", "aria-pressed": String(ratio === r),
+          onclick: () => { ratio = r; try { localStorage.setItem("camRatio", r); } catch (e) { /* ignore */ } paintRatio(); } }, r === "3:4" && land() ? "4:3" : r)));
+      }
+      paintRatio(); window.addEventListener("resize", paintRatio);
       ov.append(el("div", { class: "cam-stage" }, sq),
         el("div", { class: "cam-top" }, el("button", { class: "cam-tool txt", onclick: cancel }, "✕ 취소"), el("div", { class: "cam-title" }, el("b", {}, opts.title || "📷 촬영"), cnt), el("span", { class: "sp" }), tools),
         el("div", { class: "cam-bot" }, el("div", { class: "cam-zoom" }, zBtns, zIn, zLab), strip,
-          el("div", { class: "cam-row" }, el("span", { class: "cam-hint" }, multi ? "셔터를 계속 누르세요 — 작은 사진을 누르면 크게 보기" : ""), shutter, okBtn)));
+          el("div", { class: "cam-row" }, el("div", { class: "cam-left" }, rBtns, multi ? el("span", { class: "cam-hint" }, "작은 사진을 누르면 크게 보기") : ""), shutter, okBtn)));
       ov._back = cancel;
       document.body.append(ov); paint(); setZoom(zr().min);
       v.play().catch(() => {});

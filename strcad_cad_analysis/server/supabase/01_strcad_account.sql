@@ -8,6 +8,8 @@
 -- v2.87: 소속 구분(회사 · 개인 · 학생 + 회사/학교 이름) — 바꿀 때도 변경 요청 → 관리자 승인
 -- v2.88: 학생 = 학교 + 학과 따로, 관리자가 비슷한 소속 이름을 하나로 맞추자고 제안 → 사용자가 앱에서 수락/거절
 
+-- v2.99: 회원별 수정요청(관리자 → 회원: 소속 등 확인 · 변경 요청, 회원이 앱에서 수락/직접 고치기/거절)
+
 create schema if not exists extensions;
 create extension if not exists pgcrypto with schema extensions;   -- 비밀번호 확인용 (Supabase 에는 이미 있음)
 -- =====================================================================
@@ -72,6 +74,21 @@ create table if not exists public.org_suggest (
   decided_at timestamptz
 );
 alter table public.org_suggest enable row level security;
+-- (v2.99) 회원별 수정요청: 관리자가 한 사람에게 '이 정보가 맞나요?' (소속은 바꿀 값까지 제안 가능)
+create table if not exists public.edit_requests (
+  id bigserial primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  fields text[] not null,                               -- org | name | birth | phone (확인할 항목)
+  new_org_type text, new_org text, new_org_dept text,   -- 제안하는 소속 (없으면 회원이 직접 고침)
+  msg text,                                             -- 관리자가 적은 말 (회원에게 보임)
+  status text not null default 'pending',               -- pending | accepted(수락) | changed(회원이 직접 변경 요청) | rejected(그대로 둠) | canceled
+  reply text,                                           -- 회원이 적은 답
+  created_at timestamptz not null default now(), created_by text,
+  decided_at timestamptz
+);
+create index if not exists edit_requests_user_ix on public.edit_requests (user_id, id desc);
+alter table public.edit_requests enable row level security;
+revoke all on public.edit_requests from anon, authenticated;
 
 create table if not exists public.devices (          -- 이 계정으로 쓰는 기기 (탭 · 휴대폰)
   user_id uuid not null references auth.users (id) on delete cascade,
@@ -193,6 +210,9 @@ begin
       from public.change_requests c where c.user_id = p.id and c.status <> 'canceled' order by c.id desc limit 1),
     'org_suggest', (select jsonb_build_object('id', g.id, 'status', g.status, 'old_org', g.old_org, 'new_org', g.new_org, 'created_at', g.created_at, 'decided_at', g.decided_at)
       from public.org_suggest g where g.user_id = p.id and g.status <> 'canceled' order by g.id desc limit 1),
+    'edit_request', (select jsonb_build_object('id', e.id, 'status', e.status, 'fields', to_jsonb(e.fields), 'new_org_type', e.new_org_type, 'new_org', e.new_org,
+        'new_org_dept', e.new_org_dept, 'msg', e.msg, 'reply', e.reply, 'created_at', e.created_at, 'decided_at', e.decided_at)
+      from public.edit_requests e where e.user_id = p.id and e.status <> 'canceled' order by e.id desc limit 1),
     'dev_n', (select count(*) from public.devices d where d.user_id = p.id));
 end $$;
 
@@ -426,6 +446,11 @@ begin
   end if;
   update public.change_requests set status = 'canceled', decided_at = now() where user_id = uid and status = 'pending';
   insert into public.change_requests (user_id, new_name, new_birth, new_phone, new_org_type, new_org, new_org_dept, reason) values (uid, nm, bd, ph, ot, og, od, left(nullif(trim(coalesce(p_reason, '')), ''), 200));
+  -- (v2.99) 관리자 수정요청을 받고 그 항목을 직접 고쳤으면 '직접 고침' 으로
+  update public.edit_requests set status = 'changed', decided_at = now()
+   where user_id = uid and status = 'pending' and fields && array_remove(array[
+     case when ot is not null then 'org' end, case when nm is not null then 'name' end,
+     case when bd is not null then 'birth' end, case when ph is not null then 'phone' end], null);
   return public.my_status();
 end $$;
 create or replace function public.cancel_change() returns jsonb
@@ -562,6 +587,7 @@ begin
   delete from public.device_swaps where user_id = uid;
   delete from public.change_requests where user_id = uid;
   delete from public.org_suggest where user_id = uid;
+  delete from public.edit_requests where user_id = uid;
   delete from public.profiles where id = uid;
   delete from auth.users where id = uid;
   return jsonb_build_object('deleted', true);
@@ -657,6 +683,55 @@ begin
   else
     update public.org_suggest set status = 'rejected', decided_at = now() where id = p_id;
   end if;
+  return public.my_status();
+end $$;
+
+-- (v2.99) 회원별 수정요청 보내기 (대기 중인 이전 요청은 새 요청으로 바뀜). p_org_type 이 있으면 소속을 그 값으로 제안
+create or replace function public.admin_edit_request(p_id uuid, p_fields text[], p_msg text default null,
+  p_org_type text default null, p_org text default null, p_org_dept text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; og text; od text; er text; ot text := null;
+begin
+  perform public._need_admin();
+  if coalesce(cardinality(p_fields), 0) = 0 or not p_fields <@ array['org', 'name', 'birth', 'phone'] then
+    return jsonb_build_object('error', '수정요청할 항목을 골라 주세요'); end if;
+  select * into p from public.profiles where id = p_id;
+  if not found then return jsonb_build_object('error', '없는 회원입니다'); end if;
+  if p.joined_at is null then return jsonb_build_object('error', '아직 가입 정보를 넣지 않은 회원입니다'); end if;
+  if p_org_type is not null and 'org' = any(p_fields) then
+    select o_org, o_dept, o_err into og, od, er from public._norm_org(p_org_type, p_org, p_org_dept);
+    if er is not null then return jsonb_build_object('error', er); end if;
+    if p_org_type = coalesce(p.org_type, '') and og = coalesce(p.org, '') and coalesce(od, '') = coalesce(p.org_dept, '') then
+      return jsonb_build_object('error', '지금 소속과 같습니다'); end if;
+    ot := p_org_type;
+  end if;
+  update public.edit_requests set status = 'canceled', decided_at = now() where user_id = p_id and status = 'pending';
+  update public.org_suggest set status = 'canceled', decided_at = now() where user_id = p_id and status = 'pending';
+  insert into public.edit_requests (user_id, fields, new_org_type, new_org, new_org_dept, msg, created_by)
+  values (p_id, p_fields, ot, og, od, left(nullif(trim(coalesce(p_msg, '')), ''), 300), public._my_email());
+  return jsonb_build_object('ok', true);
+end $$;
+create or replace function public.admin_edit_request_cancel(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public._need_admin();
+  update public.edit_requests set status = 'canceled', decided_at = now() where user_id = p_id and status = 'pending';
+  return jsonb_build_object('ok', true);
+end $$;
+-- 회원: 수정요청에 답하기. 수락 = 제안한 소속으로 바뀜 (제안 값이 없는 요청은 request_change 로 직접 고침) / 거절 = 그대로
+create or replace function public.answer_edit_request(p_id bigint, p_ok boolean, p_reply text default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); e public.edit_requests;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  select * into e from public.edit_requests where id = p_id and user_id = uid for update;
+  if not found or e.status <> 'pending' then return public.my_status(); end if;
+  if p_ok and e.new_org_type is null then return jsonb_build_object('error', '내 정보 수정에서 직접 고쳐 주세요'); end if;
+  if p_ok then
+    update public.profiles set org_type = e.new_org_type, org = e.new_org, org_dept = e.new_org_dept where id = uid;
+  end if;
+  update public.edit_requests set status = case when p_ok then 'accepted' else 'rejected' end, decided_at = now(),
+    reply = left(nullif(trim(coalesce(p_reply, '')), ''), 200) where id = p_id;
   return public.my_status();
 end $$;
 
@@ -789,7 +864,7 @@ revoke all on function public._cfg(text), public._is_admin(), public._need_admin
   public._swaps_left(uuid), public._dev_list(uuid), public._check_login(text, uuid) from public, anon, authenticated;
 grant execute on function public.login_lookup(text, text) to anon, authenticated;
 revoke execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
-  public.save_profile(text, date, text, text, boolean, text, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text, text), public.admin_org_suggest(uuid[], text), public.admin_org_suggest_cancel(uuid), public.answer_org_suggest(bigint, boolean), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
+  public.save_profile(text, date, text, text, boolean, text, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text, text), public.admin_org_suggest(uuid[], text), public.admin_org_suggest_cancel(uuid), public.answer_org_suggest(bigint, boolean), public.admin_edit_request(uuid, text[], text, text, text, text), public.admin_edit_request_cancel(uuid), public.answer_edit_request(bigint, boolean, text), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
   public.release_device(text), public.my_devices(),
   public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text, text, int, boolean), public.admin_roster(),
   public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),
@@ -797,7 +872,7 @@ revoke execute on function public.my_status(text, text), public.redeem_coupon(te
   public.admin_user_devices(uuid), public.admin_device_del(uuid, text) from public, anon;
 grant execute on function public.app_public() to anon, authenticated;
 grant execute on function public.my_status(text, text), public.redeem_coupon(text), public.delete_my_account(),
-  public.save_profile(text, date, text, text, boolean, text, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text, text), public.admin_org_suggest(uuid[], text), public.admin_org_suggest_cancel(uuid), public.answer_org_suggest(bigint, boolean), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
+  public.save_profile(text, date, text, text, boolean, text, text, text), public.set_login_id(text), public.check_my_password(text), public.update_my_info(text, boolean), public.request_change(text, date, text, text, text, text, text), public.admin_org_suggest(uuid[], text), public.admin_org_suggest_cancel(uuid), public.answer_org_suggest(bigint, boolean), public.admin_edit_request(uuid, text[], text, text, text, text), public.admin_edit_request_cancel(uuid), public.answer_edit_request(bigint, boolean, text), public.cancel_change(), public.admin_changes(), public.admin_change_decide(bigint, boolean, text), public.claim_device(text, text), public.replace_device(text, text, text),
   public.release_device(text), public.my_devices(),
   public.admin_users(text), public.admin_set_user(uuid, timestamptz, boolean, boolean, text, text, int, boolean), public.admin_roster(),
   public.admin_roster_set(text, text, text, boolean), public.admin_coupons(), public.admin_coupon_create(int, int, timestamptz, text, text),

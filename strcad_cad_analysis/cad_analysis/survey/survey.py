@@ -49,7 +49,7 @@ DEFAULT_PURPOSES = {
         ["ckind", "종류", "", None],                                    # 미장 · 개구부 주변 · 이격 … (여러 개 = 쉼표)
         ["progress", "진행성", "", ["없음", "있음", "관찰필요"]],
         ["trace", "흔적", "", ["있음", "없음"]]]},
-    # (v2.75) 장비조사 — 시험 11종마다 번호 · 값 · 사진 (어플 입력표). fields.eq = {코드: {no, v: {…}, ph: [사진 uid]}}
+    # (v2.75) 장비조사 — 시험마다 번호 · 값 · 사진 (어플 입력표). fields.eq = {코드: {no, v: {…}, ph: [사진 uid]}}
     "장비조사": {"color": "#2563eb", "equip": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": []},
     # 영역(사각형) 조사 — 실 용도 · 마감 · 천장 → 하중 참고값
     "하중조사": {"color": "#0f766e", "area": True, "size": False, "length": False, "rebar": False, "exist": False,
@@ -765,7 +765,7 @@ def equip_photo_folder(folder, rec, photo):
     for c, _t, _f in EQUIP_TYPES:
         e = eq.get(c) if isinstance(eq, dict) else None
         if isinstance(e, dict) and photo in (e.get("ph") or []):
-            return os.path.join(folder, f"{c}_{EQUIP_SHORT.get(c, c)}")
+            return os.path.join(folder, f"{eq_mark(c)}_{EQUIP_SHORT.get(c, c)}")
     return folder
 
 
@@ -865,25 +865,54 @@ def list_value(r, key):
 P_CACHE = dict(DEFAULT_PURPOSES)
 
 
-# ---- (v2.75) 장비조사: 시험 11종 (어플 EQUIP_TYPES 와 같음) — 코드, 이름, 입력 항목 [(키, 이름, 단위)]
-EQUIP_TYPES = [                                   # (v2.78) 순서: 부재검측 DS(추가) · 철근탐사 RC · 반발경도 SH · 나머지
+# ---- 장비조사 시험 목록 (어플 app.js EQUIP_TYPES 와 같음, v2.97 '장비조사 목록.pdf' 순서) — 저장 열쇠, 이름, 항목 [(키, 이름, 단위)]
+#   저장 열쇠는 예전 기록을 그대로 읽으려고 바꾸지 않음. 화면 · 도면 글자는 eq_mark() (예: 열쇠 CS → CT 코어, 열쇠 CT → DFT 도막두께)
+#   여러 번 잰 값은 어플이 '0.2, 0.3' 처럼 이어서 보냄 (빈 칸 = -)
+EQUIP_TYPES = [
     ("DS", "부재검측", [("mat", "구조", ""), ("sec", "형강", "")]),          # 부재유무 · 부재명 · 치수 = 기록 자체(exist · name · size_b/h)
     ("RC", "철근탐사 시험", [("cover", "피복 두께", "mm")]),                 # 철근 = 기록 자체(rebar)
     ("SH", "반발경도 시험", [("r", "평균 반발경도", "R"), ("ang", "타격 각도", "°"), ("fc", "추정 강도", "MPa")]),
     ("PH", "중성화 시험", [("d", "중성화 깊이", "mm"), ("cover", "피복 두께", "mm")]),
-    ("CO", "철근부식도 조사", [("mv", "자연전위", "mV"), ("grade", "부식 등급", "")]),
-    ("CD", "균열깊이 조사", [("d", "균열 깊이", "mm"), ("w", "균열 폭", "mm")]),
-    ("FP", "내화피복 두께조사", [("t", "피복 두께", "mm"), ("req", "기준 두께", "mm")]),
-    ("PT", "침투액탐상 시험", [("res", "결과", ""), ("len", "결함 길이", "mm")]),
-    ("CT", "도막두께 측정시험", [("t", "도막 두께", "㎛"), ("req", "기준 두께", "㎛")]),
-    ("TM", "판두께 측정", [("t", "측정 두께", "mm"), ("nom", "공칭 두께", "mm")]),
-    ("CS", "콘크리트 압축강도 시험", [("fc", "압축강도", "MPa"), ("core", "코어 지름", "mm")]),
-    ("CG", "균열 폭 계측", [("w", "균열 폭", "mm"), ("gauge", "계측기", "")]),
+    ("CS", "코어 압축강도시험", [("core", "코어 직경", "mm"), ("h", "코어 높이", "mm"), ("fc", "압축강도", "MPa")]),
+    ("CG", "균열폭 측정", [("w", "균열폭", "mm"), ("wmax", "최대 균열폭", "mm"), ("prev", "지난번 최대 균열폭", "mm"), ("dw", "균열폭 변화량", "mm"),
+                       ("gauge", "계측기", "")]),
+    ("CO", "철근 부식도 시험", [("mv", "측정값", "mV"), ("grade", "부식 등급", "")]),
+    ("CD", "균열깊이 조사", [("d", "균열깊이", "mm"), ("gap", "탐촉자 간격", "mm"), ("us", "전달시간", "μs"), ("w", "균열 폭", "mm")]),
+    ("MT", "용접부 자분탐상", [("pos", "위치", ""), ("len", "길이", "mm"), ("wid", "폭", "mm"), ("n", "지시 수", "개")]),
+    ("PT", "용접부 침투탐상", [("pos", "위치", ""), ("len", "길이", "mm"), ("wid", "폭", "mm"), ("dia", "지름", "mm"), ("n", "지시 수", "개"),
+                        ("res", "결과", "")]),
+    ("UT", "용접부 초음파탐상", [("bp", "빔 진행거리", "mm"), ("pos", "지시 위치", "mm"), ("dep", "깊이", "mm"), ("len", "지시길이", "mm"),
+                         ("eh", "에코 높이", "%"), ("db", "기준 대비 차이", "dB")]),
+    ("VT", "용접부 육안검사", [("wl", "용접길이", "mm"), ("bw", "비드 폭", "mm"), ("rh", "덧살 높이", "mm"), ("uc", "언더컷 깊이", "mm"),
+                        ("leg", "다리길이", "mm"), ("n", "관찰된 결함 수", "개")]),
+    ("BT", "볼트 토크검사", [("tq", "검사 토크", "N·m"), ("avg", "평균 검사 토크", "N·m"), ("ref", "기준 토크", "N·m"), ("dt", "기준과 차이", "N·m"),
+                       ("dp", "편차율", "%")]),
+    ("CT", "도막두께 측정", [("t1", "1회", "㎛"), ("t2", "2회", "㎛"), ("t3", "3회", "㎛"), ("t", "측점 평균", "㎛"), ("req", "기준 두께", "㎛")]),
+    ("FP", "내화피복 두께 측정", [("t", "피복 두께", "mm"), ("avg", "평균 두께", "mm"), ("min", "최소 두께", "mm"), ("req", "기준 두께", "mm")]),
+    ("SC", "강재 부식 조사", [("t", "잔존 두께", "mm"), ("cl", "부식 범위 길이", "mm"), ("cw", "부식 범위 폭", "mm"), ("ar", "부식 면적", "m²"),
+                       ("t0", "원두께", "mm"), ("dt", "두께 감소량", "mm"), ("dr", "감소율", "%")]),
+    ("SDS", "강재 규격 조사", [("shape", "종류", ""), ("H", "높이", "mm"), ("B", "폭", "mm"), ("tw", "웨브 두께", "mm"), ("tf", "플랜지 두께", "mm"),
+                        ("pt", "강판 두께", "mm"), ("od", "강관 외경", "mm"), ("pth", "강관 두께", "mm")]),
+    ("ST", "강재 강도시험", [("loc", "시료 위치", "")]),
+    ("TM", "판두께 측정", [("t", "측정 두께", "mm"), ("nom", "공칭 두께", "mm")]),          # 목록에서 뺀 시험 — 예전 기록 표시용
 ]
 
+EQUIP_SHORT = {"DS": "부재검측", "RC": "철근탐사", "SH": "반발경도", "PH": "중성화", "CS": "코어강도", "CG": "균열폭", "CO": "철근부식도",
+               "CD": "균열깊이", "MT": "자분탐상", "PT": "침투탐상", "UT": "초음파탐상", "VT": "용접육안", "BT": "볼트토크", "CT": "도막두께",
+               "FP": "내화피복", "SC": "강재부식", "SDS": "강재규격", "ST": "강재강도", "TM": "판두께"}   # 어플 EQUIP_TYPES.k 와 같게 (사진 폴더 이름)
+# 도면 · 사진 이름에 쓰는 글자가 저장 열쇠와 다른 시험 (어플 eqMark)
+EQUIP_MARK = {"CS": "CT", "CG": "CW", "CO": "HCP", "CD": "CRD", "CT": "DFT", "FP": "FPT", "SDS": "S-DS"}
+# 목록에 보일 대표 값 (키, 앞글자) — 어플 EQUIP_TYPES 의 s · sum 과 같게. 없으면 있는 값 모두
+EQUIP_SUM = {"CS": [("core", "Ø"), ("h", "H")], "CG": [("wmax", "최대 "), ("dw", "변화 ")], "CO": [("mv", "")], "CD": [("d", "")], "MT": [("n", "지시 ")],
+             "PT": [("n", "지시 ")], "UT": [("len", ""), ("eh", ""), ("db", "")], "VT": [("wl", "용접 "), ("n", "결함 ")],
+             "BT": [("avg", "평균 "), ("dp", "편차 ")], "CT": [("t", "평균 ")], "FP": [("avg", "평균 "), ("min", "최소 ")],
+             "SC": [("ar", "부식 "), ("dr", "감소 ")], "ST": [("loc", "")]}
+EQUIP_OLD = {"CS": ("fc",), "CG": ("gauge",), "CO": ("grade",), "CD": ("w",), "PT": ("res",), "CT": ("req",), "FP": ("req",)}   # 예전 기록에만 있는 칸
 
-EQUIP_SHORT = {"DS": "부재검측", "SH": "반발경도", "PH": "중성화", "RC": "철근탐사", "CO": "철근부식도", "CD": "균열깊이", "FP": "내화피복",
-               "PT": "침투탐상", "CT": "도막두께", "TM": "판두께", "CS": "압축강도", "CG": "균열폭"}   # 어플 EQUIP_TYPES.k 와 같게 (사진 폴더 이름)
+
+def eq_mark(code):
+    """저장 열쇠 → 도면 표시 글자 (CS → CT, CT → DFT, CD → CRD …)"""
+    return EQUIP_MARK.get(code, code)
 
 
 def eq_no_txt(no):
@@ -896,7 +925,7 @@ def eq_labels(rec):
     eq = ((rec or {}).get("fields") or {}).get("eq") or {}
     if not isinstance(eq, dict):
         return []
-    return [f"{c}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
+    return [f"{eq_mark(c)}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
 
 
 # (v2.79) 부재 치수 글자: 슬래브 · 바닥 · 내력벽 · 벽체 = 두께만 (THK200), 조적벽 = 0.5B THK90, 나머지 = B×H
@@ -925,14 +954,20 @@ def eq_summary(rec):
         if not isinstance(e, dict) or not e.get("no"):
             continue
         v = e.get("v") or {}
-        vs = [f"{v[k]}{u if u and not u.isupper() else ''}" for k, _lab, u in fs if v.get(k) not in (None, "")]
+        pre = dict(EQUIP_SUM.get(c, []))              # (v2.97) 대표 값만 (하나도 없으면 있는 값 모두)
+        if any(v.get(k) not in (None, "") for k in pre):
+            fs = [x for x in fs if x[0] in pre or x[0] in EQUIP_OLD.get(c, ())]
+        vs = [f"{pre.get(k, '')}{v[k]}{u if u and not (len(u) == 1 and u.isupper()) else ''}" for k, _lab, u in fs if v.get(k) not in (None, "")]
+        if c == "SDS":                                # 강재 규격 = '형강 400×200×8×13' · '강판 12mm' · '강관 216.3×6'
+            ks = {"강판": ("pt",), "강관": ("od", "pth")}.get(v.get("shape"), ("H", "B", "tw", "tf"))
+            vs = [f"{v.get('shape') or '형강'} " + "×".join(str(v.get(k) or "?") for k in ks) + ("mm" if len(ks) == 1 else "")] if any(v.get(k) for k in ks) else []
         if c == "DS":                                 # (v2.78) 부재검측 = 구조 · 부재명 · 치수/형강 · 부재유무
             sz = mem_size_txt(rec)
             vs = [x for x in (v.get("mat"), rec.get("name"), sz if v.get("mat") != "철골" else "", v.get("sec") if v.get("mat") in ("철골", "SRC") else "",
                               rec.get("exist") if rec.get("exist") and rec.get("exist") != "존재" else "") if x]
         elif c == "RC":
             vs = ([f"피복 {v['cover']}mm"] if v.get("cover") else []) + (["철근 입력"] if rebar_filled(rec) else [])
-        out.append(f"{c}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
+        out.append(f"{eq_mark(c)}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
     return " · ".join(out)
 
 
