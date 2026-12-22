@@ -21,12 +21,14 @@ FIELDS_OF.update(LEGACY)
 MEMBERS = ["기둥", "큰보", "작은보", "슬래브", "바닥", "내력벽", "조적벽", "직접입력"]
 LABEL = {"crack_w": ("균열폭", "mm"), "crack_l": ("균열길이", "m"), "leak_w": ("누수 폭", "m"), "leak_l": ("누수 길이", "m"),
          "ar_b": ("범위 가로", "m"), "ar_l": ("범위 세로", "m"), "rebar_l": ("노출 길이", "mm"), "dmg_b": ("B", "mm"),
-         "dmg_d": ("D", "mm"), "gap_w": ("이격 폭", "mm"), "gap_l": ("이격 길이", "m"), "cx_b": ("B", "mm"), "cx_d": ("D", "mm")}
+         "dmg_d": ("D", "mm"), "gap_w": ("이격 폭", "mm"), "gap_l": ("이격 길이", "m"), "cx_b": ("B", "mm"), "cx_d": ("D", "mm"),
+         "cm_b": ("B", "m"), "cm_d": ("D", "m")}
 CHIPS = {"crack_w": [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 2.0], "crack_l": [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0],
          "leak_w": [0.1, 0.2, 0.3, 0.5, 1.0], "leak_l": [0.3, 0.5, 1.0, 2.0, 3.0], "dmg_b": [50, 100, 150, 200, 300, 500],
          "dmg_d": [20, 30, 50, 100, 150], "ar_b": [0.3, 0.5, 1.0, 2.0, 3.0], "ar_l": [0.3, 0.5, 1.0, 2.0, 3.0],
          "gap_w": [1, 2, 3, 5, 10], "gap_l": [0.5, 1.0, 2.0, 3.0, 5.0], "rebar_l": [100, 200, 300, 500, 1000],
-         "cx_b": [100, 200, 300, 400, 500, 1000, 1500, 2000], "cx_d": [100, 200, 300, 400, 500, 1000, 1500, 2000]}
+         "cx_b": [100, 200, 300, 400, 500, 1000, 1500, 2000], "cx_d": [100, 200, 300, 400, 500, 1000, 1500, 2000],
+         "cm_b": [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], "cm_d": [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2]}
 PREV_CHIPS_CW = {"cx_b": [0.1, 0.2, 0.3, 0.5, 1.0, 2.0], "cx_d": [300, 500, 1000, 1500, 2000, 3000]}
 SHAPES = ["수직", "수평", "경사", "망상", "기타"]
 PROGRESS = ["없음", "있음", "관찰필요"]
@@ -139,7 +141,8 @@ def build(app, f, rec, editing, r):
     r = _grid(f, r, mem, cm, pick_mem, editing)
     # 크기
     ct = fl.get("ctype") or ""
-    keys = ["cx_b", "cx_d"] if prev else FIELDS_OF.get(ct, ["cx_b", "cx_d"] if (fl.get("cx_b") or fl.get("cx_d") or ct) else [])
+    old_mm = (fl.get("cx_b") or fl.get("cx_d")) and not (fl.get("cm_b") or fl.get("cm_d"))      # 직접 추가한 종류: v2.105 부터 m, 예전 기록은 mm 그대로
+    keys = ["cx_b", "cx_d"] if prev else FIELDS_OF.get(ct, ["cx_b", "cx_d"] if old_mm else ["cm_b", "cm_d"] if (ct or fl.get("cm_b") or fl.get("cm_d")) else [])
     cw = prev and fl.get("prev_skind") == "cw"
     for k in keys:
         lab, unit = LABEL.get(k, (k, ""))

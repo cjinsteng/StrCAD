@@ -1048,7 +1048,7 @@ class SurveyMixin:
             return
         e = self._sv_edit
         m = self.res.by_id().get(e.get("member"))
-        rows, cols = SV.rebar_layout(m.kind if m else "beam")
+        rows, cols = SV.rebar_layout("slab" if SV.is_slab(e) else m.kind if m else "beam")
 
         def save(d):
             e["rebar"] = d

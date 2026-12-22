@@ -308,11 +308,12 @@ class RebarPickDialog(tk.Toplevel):
         self.on_pick(val)
 
 
-ROW_LABEL = {"상부근": "상부 1단", "상부근2": "상부 2단", "하부근": "하부 1단", "하부근2": "하부 2단"}
+ROW_LABEL = {"상부근": "상부 1단", "상부근2": "상부 2단", "하부근": "하부 1단", "하부근2": "하부 2단",
+             "단변상부근": "단변 상부", "단변하부근": "단변 하부", "장변상부근": "장변 상부", "장변하부근": "장변 하부"}
 
 
 def rebar_mode(row):
-    return "spacing" if row in ("스터럽", "띠철근", "배근") else "count"
+    return "spacing" if row in ("스터럽", "띠철근", "배근") or row[:2] in ("단변", "장변") else "count"
 
 
 # ---------------------------------------------------------------- rebar grid

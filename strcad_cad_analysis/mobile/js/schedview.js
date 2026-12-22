@@ -116,6 +116,7 @@
     if (!ed || !(e.pos || []).some((p) => p.top || p.bot || p.stir || p.main || p.hoop || p.vert || p.horz)) return 0;
     if (Object.values(ed.rebar || {}).some(Boolean)) return 0;
     const m = S.sheet && S.sheet.byId ? S.sheet.byId.get(ed.member) : null, k = memberKind(ed, m);
+    if (k === "s") return 0;                         // (v2.105) 슬래브 = 단변 · 장변 칸 — 일람표 배근은 방향을 알 수 없어 직접 입력
     const mp = toMap({ pos: e.pos }, k);
     if (!Object.keys(mp).length) return 0;
     ed.rebar = mp;
@@ -596,6 +597,10 @@
     if (!applyBasic(e, true)) return false;
     const ed = S.edit, m = S.sheet && S.sheet.byId ? S.sheet.byId.get(ed.member) : null;
     const k = memberKind(ed, m), rb = Object.assign({}, ed.rebar || {});
+    if (k === "s") {                               // (v2.105) 슬래브: 두께 · 설계값만, 배근은 단변 · 장변 칸에 직접
+      ed.design = { code: e.code || e.name, kind: e.kind, b: recog.b || e.b, h: recog.h || e.h, pos: recog.pos };
+      renderForm(); draw(); toast(`${e.code || e.name} 부재명 · 설계값을 넣었습니다 — 슬래브 배근은 철근 칸(단변 · 장변)에 직접 입력`, 3200); return true;
+    }
     if (recog.map) {                               // [수정]에서 고친 철근 칸 그대로
       const rk = recog.kind === "column" ? "c" : recog.kind === "wall" ? "w" : "b", mp = rk === k ? recog.map : toMap({ pos: fromMap(recog.map, rk) }, k);
       const [rows, cols] = rebarLayout(k);

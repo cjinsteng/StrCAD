@@ -187,7 +187,9 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
                 it.update(E="A=", F=_mm2m(fl.get("dmg_b")), H="x", I=_mm2m(fl.get("dmg_d")), kind="area")
             elif ct == "철근노출":
                 it.update(E="L=", F=_mm2m(fl.get("rebar_l")), H=None, I=None, J=None, kind="length")
-            elif fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):      # 직접 추가한 종류 (B × D mm)
+            elif fl.get("cm_b") not in (None, "") or fl.get("cm_d") not in (None, ""):      # 직접 추가한 종류 (B × D m, v2.105)
+                it.update(E="A=", F=_num(fl.get("cm_b")), H="x", I=_num(fl.get("cm_d")), kind="area")
+            elif fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):      # 〃 예전 기록 (B × D mm)
                 mm = lambda v: (round(_num(v) / 1000, 6) if isinstance(_num(v), (int, float)) else _num(v))   # noqa: E731  작은 값도 0 이 안 되게
                 it.update(E="A=", F=mm(fl.get("cx_b")), H="x", I=mm(fl.get("cx_d")), kind="area")
             else:

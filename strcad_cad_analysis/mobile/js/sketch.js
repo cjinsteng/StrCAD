@@ -1,6 +1,7 @@
 // StrCAD 현장조사 — 현장 스케치
 //  도구: 부재(보·기둥·벽체, 자동네임) · 축 · 자유선 · 치수 · 글자
 //  아래 줄: 색깔 · 이동 · 지우기 · 되돌리기 · 직교 · 스냅
+//  (v2.105) 스케치를 누르면 자유선 › 자유선으로 시작 (mode)
 //  (v2.94) 왼쪽 도구창 ◀ 숨기기 / ▶ 보이기 (opsHidden), ↷ 앞으로가기(redo), ⬚ 영역선택(끌어서 여러 개 고르기 → 끌어서 이동 · 꾹 눌러 복사/지우기)
 //  한 손가락: 그리기 · 두 손가락: 이동/확대 · 그린 것을 꾹 누른 채 끌면 복사, 꾹 눌렀다 떼면 수정
 //  저장은 도면 절대좌표(검측위치 rec.x/y와 같음) → PC 가져오기 시 같은 위치에 표시.
@@ -1618,6 +1619,7 @@ const SK = (() => {
     }
   }
   function buildOps() {
+    if (S.mode !== "sketch") return;                 // (v2.105) 검측점에서는 같은 자리를 js/pointops.js 가 씀
     const box = $("#skOps"); if (!box) return; box.innerHTML = "";
     if (st.act) box.append(el("button", { class: "on", onclick: () => { st.act = null; hint(""); buildOps(); } }, `✕ ${st.act.kind === "move" ? "이동" : "복사"} 취소`));
     // 아이콘만 (크게) — 무엇인지는 길게 누르거나 누를 때 안내
@@ -1723,6 +1725,8 @@ const SK = (() => {
   function toggleHidden() { const h = !hidden(); setHidden(h); toast(h ? "스케치 숨김" : "스케치 표시"); return h; }
   function mode(on) {
     $("#sketchBar").classList.toggle("hidden", !on); $("#skOps").classList.toggle("hidden", !on);
+    // (v2.105) 스케치를 누르면 늘 자유선 › 자유선으로 시작
+    if (on) { if (st.tf) tfEnd(true); st.tool = "free"; st.freeMode = "free"; st.draft = null; st.op = null; st.act = null; st.memOpen = false; saveOpts(); buildSub(); buildOps(); }
     if (on) { hint("끌어서 그리기 · 누르면 선택 · 길게 누르면 이동·복사·수정"); setTimeout(() => hint(""), 2400); }
     st.cur = null; st.pend = null; if (!on) { st.sel = null; if (st.tf) tfEnd(true); }
   }

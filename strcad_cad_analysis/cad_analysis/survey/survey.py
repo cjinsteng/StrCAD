@@ -43,7 +43,8 @@ DEFAULT_PURPOSES = {
         ["dmg_b", "범위 B", "mm", None], ["dmg_d", "범위 D", "mm", None],
         ["gap_w", "이격폭", "mm", None], ["gap_l", "이격길이", "m", None],
         ["rebar_l", "노출길이", "mm", None],
-        ["cx_b", "B", "mm", None], ["cx_d", "D", "mm", None],          # 휴대폰에서 직접 추가한 종류 (고정불량 / PX …)
+        ["cm_b", "B", "m", None], ["cm_d", "D", "m", None],            # 휴대폰에서 직접 추가한 종류 (고정불량 …) — v2.105 부터 m
+        ["cx_b", "B", "mm", None], ["cx_d", "D", "mm", None],          # 〃 예전 기록 · 전차비교 (mm)
         ["ea", "개소", "EA", None],                                     # 한 위치에 여러 개 (빈칸 = 1)
         ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]],     # 여러 개 = '수직,수평'
         ["ckind", "종류", "", None],                                    # 미장 · 개구부 주변 · 이격 … (여러 개 = 쉼표)
@@ -83,7 +84,9 @@ def crack_size(fl):
         return f"{v('dmg_b')} × {v('dmg_d')}mm"
     if t == "철근노출":
         return f"L={v('rebar_l')}mm"
-    if fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):     # 직접 추가한 종류
+    if fl.get("cm_b") not in (None, "") or fl.get("cm_d") not in (None, ""):     # 직접 추가한 종류 (v2.105 부터 m)
+        return f"{v('cm_b')} × {v('cm_d')}m"
+    if fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):     # 〃 예전 기록 (mm)
         return f"{v('cx_b')} × {v('cx_d')}mm"
     return ""
 
@@ -190,11 +193,18 @@ def add_purpose(cfg, name, field_labels, size=False, length=False, rebar=False, 
 
 
 # --------------------------------------------------------------------------- rebar grid
+def is_slab(rec):
+    """부재명 종류가 슬래브 · 바닥인 기록 (철근 = 단변 · 장변 칸)"""
+    return str(rec.get("mkind") or rec.get("name") or "").startswith(("슬래브", "바닥"))
+
+
 def rebar_layout(kind):
     if kind == "column":
         return ["주근", "띠철근", "주근배치"], ["단부", "중앙"]
     if kind == "wall":
         return ["배근"], ["수직근", "수평근"]
+    if kind == "slab":                                    # (v2.105) 어플 rebarLayout("s") 와 같게
+        return ["단변상부근", "단변하부근", "장변상부근", "장변하부근"], ["단부", "중앙"]
     return ["상부근", "상부근2", "하부근", "하부근2", "스터럽"], ["I단", "중앙", "J단"]
 
 
@@ -563,7 +573,7 @@ def export_csv(path, surveys, byid, P, floor=""):
             col = f"{name}:{lab}" + (f"({unit})" if unit else "")
             extra.append((name, key, col))
     rebar_cols = []
-    for kind in ("girder", "column", "wall"):
+    for kind in ("girder", "column", "wall", "slab"):
         rows, cols = rebar_layout(kind)
         for r in rows:
             for c in cols:
@@ -785,8 +795,10 @@ def rebar_text(rec):
     if not rb:
         return ""
     order_c = ["I단", "단부", "중앙", "J단", "수직근", "수평근"]
-    order_r = ["상부근", "상부근2", "하부근", "하부근2", "스터럽", "주근", "주근배치", "띠철근", "배근"]
-    short = {"상부근": "상", "상부근2": "상2", "하부근": "하", "하부근2": "하2", "스터럽": "스", "주근배치": "배치"}
+    order_r = ["상부근", "상부근2", "하부근", "하부근2", "스터럽", "주근", "주근배치", "띠철근", "배근",
+               "단변상부근", "단변하부근", "장변상부근", "장변하부근"]
+    short = {"상부근": "상", "상부근2": "상2", "하부근": "하", "하부근2": "하2", "스터럽": "스", "주근배치": "배치",
+             "단변상부근": "단상", "단변하부근": "단하", "장변상부근": "장상", "장변하부근": "장하"}
     cols = sorted({k.split("|")[1] for k in rb}, key=lambda c: order_c.index(c) if c in order_c else 99)
     parts = []
     for c in cols:

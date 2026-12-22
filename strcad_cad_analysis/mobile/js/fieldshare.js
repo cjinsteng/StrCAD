@@ -258,6 +258,8 @@ const FX = (() => {
     catch (e) { console.warn("원본 이름 변경 실패", e); }
   }
   function freeName(name, selfUid) {                 // 같은 이름이 있으면 _02, _03 …
+    const ck = /^(No\.[^-_.]+)(?:-\d+)?(\.[A-Za-z0-9]+)$/.exec(name);                 // (v2.105) 균열 사진 No.01 → No.01-02 …
+    if (ck) for (let k = 2; k < 999; k++) { const nm = `${ck[1]}-${pad2(k)}${ck[2]}`; if (!q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, selfUid || ""]).length) return nm; }
     const ext = (name.match(/\.[^.]+$/) || [""])[0], base = name.slice(0, name.length - ext.length).replace(/_\d{2}$/, "");
     for (let k = 2; k < 999; k++) { const nm = `${base}_${pad2(k)}${ext}`; if (!q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, selfUid || ""]).length) return nm; }
     return name;
@@ -276,7 +278,7 @@ const FX = (() => {
     }
     return out;
   }
-  // 번호가 바뀐 기록의 사진 이름: NO.8_CR_… → NO.12_CR_… · 장비조사_DS-03 → DS-05 · …_002_전경_01 → …_004_전경_01
+  // 번호가 바뀐 기록의 사진 이름: No.08-01 → No.12-01 (예전 NO.8_CR_… → NO.12_CR_…) · 장비조사_DS-03 → DS-05 · …_002_전경_01 → …_004_전경_01
   async function renamePhotosFor(r, changes) {
     const ids = new Set(r.photos || []); const eq = ((r.fields || {}).eq) || {};
     for (const c of Object.keys(eq)) for (const x of eq[c].ph || []) ids.add(x);
@@ -284,7 +286,7 @@ const FX = (() => {
       const p = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (!p) continue;
       let nm = p.name;
       for (const ch of changes) {
-        if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`);
+        if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`).replace(new RegExp("^" + reEsc(crackStem(ch.old)) + "(?=[-_.])"), crackStem(ch.nw));
         else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${c}-${eqNoTxt(ch.nw)}`);
         else if (ch.kind === "no") nm = nm.replace(new RegExp("_" + pad3(ch.old) + "_" + reEsc(purposeCode(r.purpose)) + "_"), `_${pad3(ch.nw)}_${purposeCode(r.purpose)}_`);
       }
@@ -626,7 +628,7 @@ const FX = (() => {
           const v = prompt("휴대폰 촬영 목록에 보일 요청 (예: 균열 끝부분 근접, 반대면)", ""); if (v == null) return; set({ note: v.trim() || "추가 촬영", by: inspector(), t: nowIso() }); } }, "요청하기"));
   }
 
-  return { mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
+  return { renameOrig, mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
 })();
 window.FX = FX;
 
