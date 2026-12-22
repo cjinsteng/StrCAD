@@ -10,7 +10,8 @@ STR Design & Check  —  런처 메인 화면
 · BDOI(현장조사) → 건축물 진단 현장조사 관리 (과업·프로젝트·작업자별 진행 → 현장조사 화면) · SPE Manager (준비 중)
 · Structure Report → 구조계산서 작성 환경 (structure_report/) — 보고서 틀의 박스를 눌러 입력, Word 내보내기
 · 하단 ver. 1.0.0
-로그인: 어플(StrCAD 현장조사)과 같은 아이디 · 비밀번호 (accounts.py → 계정 서버). 가입 · 비밀번호 찾기는 어플에서
+로그인: 어플(StrCAD 현장조사)과 같은 아이디 · 비밀번호 (accounts.py → 계정 서버). 가입 · 비밀번호 찾기는 브라우저에서 구글로 본인 확인
+등급: 프로 = 전체, 베이직(무료 체험) = 현장조사 + 구조검토 일부 (cad_analysis/license/licensing.py 의 BASIC_MODULES)
 """
 
 import sys, os, hashlib, threading, subprocess, webbrowser
@@ -31,7 +32,6 @@ from tkinter import ttk, filedialog, messagebox
 
 try:                                    # 라이선스 (사용기간 · 체험판 · PC 고정)
     from cad_analysis.license import licensing as LC
-    from cad_analysis.license.licensing_ui import LicenseDialog
 except Exception as _e:                 # noqa: BLE001  — 라이선스 모듈이 없으면 실행하지 않음
     LC = None; _LIC_ERR = _e
 
@@ -48,11 +48,6 @@ VER = "ver. 1.0.0"
 
 import accounts as ACC_DB          # 어플과 같은 계정으로 로그인 (accounts.py)
 RECHECK_MS = 60 * 60 * 1000        # 로그인 · 이용 정지를 서버에 다시 확인하는 간격 (1시간)
-SIGNUP_HELP = ("PC 는 'StrCAD 현장조사' 어플과 같은 계정을 씁니다.\n\n"
-               "· 회원가입: 어플 시작 화면 › Google로 가입하기 → 아이디 · 비밀번호 만들기\n"
-               "· 비밀번호 · 아이디 찾기: 어플 시작 화면 › 비밀번호를 잊었어요 · 아이디 찾기\n\n"
-               "어플에서 만든 아이디 · 비밀번호를 여기에 그대로 넣으면 됩니다.")
-
 
 def _bg(widget, fn, done):
     """fn() 을 뒤에서 실행하고 끝나면 화면 쪽에서 done(결과, 오류) — 서버를 기다리는 동안 창이 멈추지 않게."""
@@ -74,78 +69,122 @@ def _dk(h, a=20): return "#{:02x}{:02x}{:02x}".format(
     max(0,int(h[1:3],16)-a), max(0,int(h[3:5],16)-a), max(0,int(h[5:7],16)-a))
 
 
-# ── 로그인 다이얼로그 ─────────────────────────────────────
-class LoginDlg(tk.Toplevel):
-    def __init__(self, parent):
-        super().__init__(parent); self.result = None; self._busy = self._closed = self._in = False
-        self.title("로그인"); self.configure(bg=BG2)
-        self.resizable(False,False); self.transient(parent); self.grab_set()
-        self._build()
-        self.update_idletasks()
-        px = parent.winfo_rootx()+parent.winfo_width()//2
-        py = parent.winfo_rooty()+parent.winfo_height()//2
-        w, h = 380, self.winfo_reqheight()
-        self.geometry(f"{w}x{h}+{px-w//2}+{max(py-h//2,0)}")
-        self.bind("<Return>", lambda _: self._try())
+def _entry(parent, show="", size=11, pad=8):
+    e = tk.Entry(parent, font=("Malgun Gothic",size), bg=BG3, fg=TXT, insertbackground=WHI, relief="flat", show=show,
+                 highlightbackground=BDR, highlightcolor=ACCH, highlightthickness=1, disabledbackground=BG2, disabledforeground=TX2)
+    e.pack(fill="x", ipady=pad); return e
+
+def _button(parent, text, cmd, bg, fg):
+    b = tk.Button(parent, text=text, command=cmd, font=("Malgun Gothic",10,"bold"), bg=bg, fg=fg, relief="flat",
+                  cursor="hand2", pady=8, padx=12)
+    b.bind("<Enter>", lambda _: b.config(bg=_dk(bg)))
+    b.bind("<Leave>", lambda _: b.config(bg=bg)); return b
+
+def _check(parent, text, var, wrap=0):
+    return tk.Checkbutton(parent, text=text, variable=var, font=("Malgun Gothic",9), bg=BG2, fg=TX2, activebackground=BG2,
+                          activeforeground=TXT, selectcolor=BG3, relief="flat", bd=0, highlightthickness=0, cursor="hand2",
+                          wraplength=wrap, justify="left", anchor="w")
+
+def _errtext(e):
+    return str(e) if isinstance(e, ACC_DB.AccountError) else f"처리하지 못했습니다: {e}"
+
+
+class Dlg(tk.Toplevel):
+    """계정 창 공통 모양: 파란 머리줄 + self.frm (내용) · self.say() 안내 글"""
+    def __init__(self, parent, title, width):
+        super().__init__(parent); self.result = None; self._busy = False
+        self.title(title.strip()); self.configure(bg=BG2); self.resizable(False,False); self.transient(parent); self.grab_set()
+        hdr = tk.Frame(self, bg=ACCD, height=54); hdr.pack(fill="x"); hdr.pack_propagate(False)
+        tk.Label(hdr, text=title, font=("Malgun Gothic",14,"bold"), bg=ACCD, fg=WHI).pack(expand=True)
+        self.frm = tk.Frame(self, bg=BG2); self.frm.pack(fill="both", expand=True, padx=30, pady=18)
+        self._wd = width; self._msg = tk.StringVar()
+        self._build(); self.update_idletasks()
+        px = parent.winfo_rootx()+parent.winfo_width()//2; py = parent.winfo_rooty()+parent.winfo_height()//2
+        h = self.winfo_reqheight()
+        y = min(max(py-h//2,0), max(self.winfo_screenheight()-h-70,0))      # 작은 화면에서도 아래 버튼이 보이게
+        self.geometry(f"{width}x{h}+{max(px-width//2,0)}+{y}")
         self.bind("<Escape>", lambda _: self.destroy())
+    def label(self, text, size=9, fg=TX2, pady=(8,2), bold=False, parent=None):
+        l = tk.Label(parent or self.frm, text=text, font=("Malgun Gothic",size) + (("bold",) if bold else ()), bg=BG2, fg=fg,
+                     anchor="w", justify="left", wraplength=self._wd-60)
+        l.pack(fill="x", pady=pady); return l
+    def msgline(self, lines=2):
+        self._ml = tk.Label(self.frm, textvariable=self._msg, font=("Malgun Gothic",9), height=lines, bg=BG2, fg="#f87171",
+                            wraplength=self._wd-60, justify="left", anchor="nw"); self._ml.pack(fill="x", pady=(6,0))
+    def say(self, text, ok=False):
+        self._msg.set(text); self._ml.config(fg=TX2 if ok else "#f87171")
+    def buttons(self, ok_text, cmd, cancel="취소"):
+        br = tk.Frame(self.frm, bg=BG2); br.pack(fill="x", pady=(8,0))
+        _button(br, cancel, self.destroy, BG3, TX2).pack(side="left", fill="x", expand=True, padx=(0,6))
+        self._go = _button(br, ok_text, cmd, ACC, WHI); self._go.pack(side="right", fill="x", expand=True)
+        self._gotext = ok_text; self.bind("<Return>", lambda _: cmd())
+    def work(self, text, fn, done):
+        """서버 일을 하는 동안 버튼을 막고 text 를 보임. 성공하면 done(결과), 실패하면 이유를 보임."""
+        self._busy = True; self.say(text, ok=True); self._go.config(state="disabled")
+        def fin(r, err):
+            self._busy = False; self._go.config(state="normal", text=self._gotext); self.say("")
+            if err: self.say(_errtext(err))
+            else: done(r)
+        _bg(self, fn, fin)
+
+
+# ── 로그인 다이얼로그 ─────────────────────────────────────
+class LoginDlg(Dlg):
+    def __init__(self, parent):
+        self._closed = self._in = False
+        super().__init__(parent, "🔐   로그인", 380)
         self.after(60, (self._pw if self._id.get() else self._id).focus_set)
 
     def _build(self):
-        hdr = tk.Frame(self, bg=ACCD, height=54); hdr.pack(fill="x"); hdr.pack_propagate(False)
-        tk.Label(hdr, text="🔐   로그인", font=("Malgun Gothic",14,"bold"),
-                 bg=ACCD, fg=WHI).pack(expand=True)
-        frm = tk.Frame(self, bg=BG2); frm.pack(fill="both", expand=True, padx=30, pady=20)
-        tk.Label(frm, text="StrCAD 현장조사 어플과 같은 아이디 · 비밀번호를 넣으세요.", font=("Malgun Gothic",8),
-                 bg=BG2, fg=TX2, anchor="w").pack(fill="x")
-        def field(lbl, show=""):
-            tk.Label(frm, text=lbl, font=("Malgun Gothic",9), bg=BG2, fg=TX2, anchor="w").pack(fill="x", pady=(10,3))
-            e = tk.Entry(frm, font=("Malgun Gothic",11), bg=BG3, fg=TXT,
-                         insertbackground=WHI, relief="flat", show=show,
-                         highlightbackground=BDR, highlightthickness=1)
-            e.pack(fill="x", ipady=8)
-            e.bind("<FocusIn>",  lambda _: e.config(highlightbackground=ACCH))
-            e.bind("<FocusOut>", lambda _: e.config(highlightbackground=BDR))
-            return e
-        self._id = field("아이디"); self._pw = field("비밀번호", "●")
+        self.label("StrCAD 현장조사 어플과 같은 아이디 · 비밀번호를 넣으세요.", size=8, pady=(0,0))
+        self.label("아이디", pady=(10,3)); self._id = _entry(self.frm)
+        self.label("비밀번호", pady=(10,3)); self._pw = _entry(self.frm, "●")
         self._id.insert(0, ACC_DB.last_id())
         self._keep = tk.BooleanVar(value=True)
-        tk.Checkbutton(frm, text="이 PC에서 로그인 유지", variable=self._keep, font=("Malgun Gothic",9), bg=BG2, fg=TX2,
-                       activebackground=BG2, activeforeground=TXT, selectcolor=BG3, relief="flat", bd=0,
-                       highlightthickness=0, cursor="hand2").pack(anchor="w", pady=(8,0))
-        self._err = tk.StringVar()
-        tk.Label(frm, textvariable=self._err, font=("Malgun Gothic",8), bg=BG2, fg="#f87171", height=2,
-                 wraplength=310, justify="left", anchor="nw").pack(fill="x", pady=(6,0))
-        br = tk.Frame(frm, bg=BG2); br.pack(fill="x", pady=(14,0))
-        def mkb(p, t, cmd, bg_, fg_):
-            b = tk.Button(p, text=t, command=cmd, font=("Malgun Gothic",10,"bold"),
-                          bg=bg_, fg=fg_, relief="flat", cursor="hand2", pady=8)
-            b.bind("<Enter>", lambda _: b.config(bg=_dk(bg_)))
-            b.bind("<Leave>", lambda _: b.config(bg=bg_)); return b
-        mkb(br,"취소",self.destroy,BG3,TX2).pack(side="left", fill="x", expand=True, padx=(0,6))
-        self._go = mkb(br,"로그인",self._try,ACC,WHI); self._go.pack(side="right", fill="x", expand=True)
-        sg = tk.Frame(frm, bg=BG2); sg.pack(fill="x", pady=(12,0))
-        tk.Label(sg, text="계정이 없으신가요?", font=("Malgun Gothic",9), bg=BG2, fg=TX3).pack(side="left")
-        lk = tk.Label(sg, text="회원가입 · 비밀번호 찾기", font=("Malgun Gothic",9,"bold","underline"), bg=BG2, fg=BLU, cursor="hand2")
-        lk.pack(side="left", padx=6); lk.bind("<Button-1>", lambda _: self._signup())
-
-    def _signup(self):
-        messagebox.showinfo("회원가입 · 비밀번호 찾기", SIGNUP_HELP, parent=self)
+        _check(self.frm, "이 PC에서 로그인 유지", self._keep).pack(anchor="w", pady=(8,0))
+        self.msgline(); self.buttons("로그인", self._try)
+        tk.Frame(self.frm, bg=BDR, height=1).pack(fill="x", pady=(16,12))
+        _button(self.frm, "G   Google로 회원가입", lambda: self._google("signup"), WHI, "#1C2433").pack(fill="x")
+        lk = tk.Label(self.frm, text="비밀번호를 잊었어요 · 아이디 찾기", font=("Malgun Gothic",9,"underline"), bg=BG2, fg=BLU, cursor="hand2")
+        lk.pack(pady=(10,0)); lk.bind("<Button-1>", lambda _: self._google("reset"))
 
     def _try(self):
         if self._busy: return
         u = self._id.get().strip(); p = self._pw.get(); keep = self._keep.get()
-        if not u or not p: self._err.set("아이디와 비밀번호를 입력하세요."); return
-        self._busy = True; self._err.set(""); self._go.config(text="로그인 중…", state="disabled")
+        if not u or not p: self.say("아이디와 비밀번호를 입력하세요."); return
         def work():
             info = ACC_DB.login(u, p, keep, lambda: self._closed); self._in = True
             return info
-        _bg(self, work, self._done)
-
-    def _done(self, info, err):
-        if info: self.result = info; self.destroy(); return
-        self._busy = False; self._go.config(text="로그인", state="normal")
-        self._err.set(str(err) if isinstance(err, ACC_DB.AccountError) else f"로그인하지 못했습니다: {err}")
         self._pw.delete(0,"end"); self._pw.focus_set()
+        self.work("로그인 중…", work, self._finish)
+
+    def _finish(self, info):
+        self.result = info; self.destroy()
+
+    def _google(self, mode):
+        """구글로 본인 확인 → 가입 칸 채우기 / 새 비밀번호 정하기"""
+        if self._busy: return
+        if mode == "reset" and not messagebox.askokcancel("비밀번호 · 아이디 찾기",
+                "가입할 때 쓴 구글 계정으로 본인 확인을 한 뒤 아이디를 알려 드리고 새 비밀번호를 정합니다.\n\n"
+                "인터넷 브라우저가 열립니다. 계속할까요?", parent=self): return
+        self.work("열린 브라우저에서 구글 계정을 고르세요. 끝나면 자동으로 이어집니다.",
+                  lambda: ACC_DB.google(lambda: self._closed), lambda s: self._google_done(mode, s))
+
+    def _google_done(self, mode, s):
+        self.lift(); self.focus_force()
+        if ACC_DB.missing(s): dlg = SignupDlg(self, s)              # 새 가입 · 가입하다 만 계정
+        elif mode == "reset": dlg = ResetDlg(self, s)
+        else:                                                       # 이미 가입한 구글 계정 → 바로 로그인
+            messagebox.showinfo("회원가입", f"이미 가입한 구글 계정입니다. 아이디는 {s['status'].get('login_id')} 입니다.\n이 계정으로 로그인합니다.", parent=self)
+            dlg = None
+        if dlg:
+            self.wait_window(dlg)
+            if not dlg.result:
+                ACC_DB.discard(s)
+                if self.winfo_exists(): self.grab_set()
+                return
+        try: self._finish(ACC_DB.commit(s, self._keep.get()))
+        except ACC_DB.AccountError as e: ACC_DB.discard(s); self.grab_set(); self.say(str(e))
 
     def destroy(self):
         self._closed = True                                 # 로그인 중에 [취소] → 늦게 끝난 로그인은 버림
@@ -153,12 +192,133 @@ class LoginDlg(tk.Toplevel):
         super().destroy()
 
 
+# ── 회원가입 · 새 비밀번호 ────────────────────────────────
+class SignupDlg(Dlg):
+    """구글 확인 뒤 가입 마무리 — 빠진 것만 물음 (어플의 회원 가입 화면과 같은 칸)"""
+    ORG = (("company","회사"), ("personal","개인"), ("student","학생"))
+    def __init__(self, parent, s):
+        self.s = s; self.need = ACC_DB.missing(s)
+        super().__init__(parent, "📝   회원가입", 470)
+
+    def _row(self, text, show="", hint="", value=""):
+        r = tk.Frame(self.frm, bg=BG2); r.pack(fill="x", pady=(5,0))
+        tk.Label(r, text=text, font=("Malgun Gothic",9), bg=BG2, fg=TX2, width=12, anchor="w").pack(side="left")
+        if hint: tk.Label(r, text=hint, font=("Malgun Gothic",8), bg=BG2, fg=TX3, width=20, anchor="w").pack(side="right", padx=(8,0))
+        c = tk.Frame(r, bg=BG2); c.pack(side="left", fill="x", expand=True)
+        e = _entry(c, show, 10, 4); e.insert(0, value or ""); return e
+
+    def _build(self):
+        st = self.s["status"]; E = self.e = {}; V = self.v = {}
+        self.label(f"구글 계정: {st.get('email') or ''}", fg=TXT, pady=(0,4))
+        if "login" in self.need: E["login"] = self._row("아이디", hint="소문자·숫자 4~20자")
+        elif "pw" in self.need: self.label(f"아이디: {st.get('login_id')}", pady=(0,0))
+        if "pw" in self.need:
+            E["pw"] = self._row("비밀번호", "●", "영문+숫자 8자 이상"); E["pw2"] = self._row("비밀번호 확인", "●", "한 번 더")
+        if "info" in self.need:
+            tk.Frame(self.frm, bg=BDR, height=1).pack(fill="x", pady=(12,4))
+            E["name"] = self._row("성함", hint="실명", value=st.get("name"))
+            E["birth"] = self._row("생년월일", hint="예: 1990-01-31")
+            E["phone"] = self._row("휴대폰", hint="예: 010-1234-5678")
+            r = tk.Frame(self.frm, bg=BG2); r.pack(fill="x", pady=(6,0))
+            tk.Label(r, text="소속", font=("Malgun Gothic",9), bg=BG2, fg=TX2, width=12, anchor="w").pack(side="left")
+            V["org_type"] = tk.StringVar(value=st.get("org_type") or "company")
+            for k, t in self.ORG:
+                tk.Radiobutton(r, text=t, value=k, variable=V["org_type"], command=self._org, font=("Malgun Gothic",9), bg=BG2, fg=TXT,
+                               activebackground=BG2, activeforeground=WHI, selectcolor=BG3, bd=0, highlightthickness=0,
+                               cursor="hand2").pack(side="left", padx=(0,12))
+            E["org"] = self._row("회사 · 학교", hint="이름"); E["dept"] = self._row("학과", hint="학생만")
+            self.label("성함 · 생년월일 · 휴대폰 · 소속은 가입한 뒤 직접 바꿀 수 없습니다 (어플에서 변경 요청 → 관리자 승인).",
+                       size=8, fg="#fbbf24", pady=(8,2))
+            V["agree"] = tk.BooleanVar(); V["marketing"] = tk.BooleanVar()
+            _check(self.frm, "[필수] 개인정보 수집 · 이용 동의 — 아이디 · 성함 · 생년월일 · 회사 · 휴대폰 · 구글 이메일 · 기기 정보를 "
+                   "회원 관리 · 부정 이용 방지에 씁니다 (탈퇴하면 지움).", V["agree"], 380).pack(fill="x")
+            lk = tk.Label(self.frm, text="개인정보처리방침 보기", font=("Malgun Gothic",8,"underline"), bg=BG2, fg=BLU, cursor="hand2")
+            lk.pack(anchor="w", padx=(22,0)); lk.bind("<Button-1>", lambda _: webbrowser.open(ACC_DB.PRIVACY))
+            _check(self.frm, "[선택] 행사 · 이벤트 · 새 기능 안내 받기 (휴대폰 · 이메일)", V["marketing"], 380).pack(fill="x", pady=(4,0))
+            self._org()
+        self.msgline(); self.buttons("가입 완료" if "info" in self.need else "저장", self._ok)
+        self.after(60, next(iter(E.values())).focus_set)
+
+    def _org(self):
+        t = self.v["org_type"].get()
+        self.e["org"].config(state="disabled" if t == "personal" else "normal")
+        self.e["dept"].config(state="normal" if t == "student" else "disabled")
+
+    def _ok(self):
+        if self._busy: return
+        f = {k: e.get() if k in ("pw","pw2") else e.get().strip() for k, e in self.e.items()}
+        f.update({k: v.get() for k, v in self.v.items()})
+        if "login" in f: f["login"] = f["login"].lower()
+        self.need = ACC_DB.missing(self.s)                  # 앞에서 일부만 저장됐으면 남은 것만
+        why = ACC_DB.check_signup(self.need, f)
+        if why: self.say(why); return
+        if "info" in self.need:
+            org = "개인" if f["org_type"] == "personal" else f["org"] + (f" · {f['dept']}" if f["org_type"] == "student" else "")
+            if not messagebox.askyesno("가입 정보 확인", f"성함: {f['name']}\n생년월일: {f['birth']}\n휴대폰: {f['phone']}\n소속: {org}\n\n"
+                    "이 네 가지는 가입한 뒤 직접 바꿀 수 없습니다. 맞습니까?", parent=self): return
+        def done(_):
+            self.result = True; self.destroy()
+        self.work("저장 중…", lambda: ACC_DB.signup(self.s, f), done)
+
+
+class ResetDlg(Dlg):
+    """구글 확인 뒤 아이디 알려 주기 · 새 비밀번호 (비밀번호를 넣지 않고 [그냥 로그인] 도 됨)"""
+    def __init__(self, parent, s):
+        self.s = s; super().__init__(parent, "🔑   새 비밀번호", 380)
+    def _build(self):
+        self.label("구글 계정으로 본인 확인했습니다.", pady=(0,2))
+        self.label(f"아이디:  {self.s['status'].get('login_id')}", size=12, fg=WHI, bold=True)
+        self.label("새 비밀번호 (영문 + 숫자 8자 이상)", pady=(8,3)); self.p1 = _entry(self.frm, "●")
+        self.label("새 비밀번호 확인", pady=(8,3)); self.p2 = _entry(self.frm, "●")
+        self.label("바꾸면 휴대폰 · 탭에서는 새 비밀번호로 다시 로그인해야 할 수 있습니다.", size=8, fg=TX3)
+        self.msgline(); self.buttons("비밀번호 바꾸기", self._ok)
+        lk = tk.Label(self.frm, text="아이디만 확인 · 비밀번호는 그대로 두고 로그인", font=("Malgun Gothic",9,"underline"), bg=BG2, fg=BLU, cursor="hand2")
+        lk.pack(pady=(12,0)); lk.bind("<Button-1>", lambda _: None if self._busy else self._done(None))
+        self.after(60, self.p1.focus_set)
+    def _ok(self):
+        if self._busy: return
+        pw = self.p1.get(); why = ACC_DB.pw_rule(pw, self.p2.get())
+        if why: self.say(why); return
+        self.work("비밀번호 저장 중…", lambda: ACC_DB.reset_password(self.s, pw), self._done)
+    def _done(self, _):
+        self.result = True; self.destroy()
+
+
+# ── 내 등급 · 쿠폰 ────────────────────────────────────────
+class PlanDlg(Dlg):
+    """위쪽 등급 버튼 → 등급 · 쓸 수 있는 프로그램 · 쿠폰 등록 · 다시 확인. result = 새 사용자 정보"""
+    def __init__(self, parent, info, st, mods):
+        self.i = info; self.st = st; self.mods = mods; super().__init__(parent, "⭐   내 등급", 440)
+    def _build(self):
+        i, st = self.i, self.st
+        self.label(f"{i.get('name')}  ({i.get('id')})" + (f" · {i['company']}" if i.get("company") else ""), size=11, fg=WHI, bold=True, pady=(0,4))
+        self.label(st.get("message",""), size=10, fg=TXT, pady=(0,8))
+        for mid, name in self.mods:
+            ok = LC.allows(st, mid)
+            self.label(("✔  " if ok else "🔒  ") + name + ("" if ok else "   프로"), fg=TXT if ok else TX3, pady=(1,0))
+        self.label("쿠폰 등록 (프로)", pady=(14,3)); self.cp = _entry(self.frm)
+        self.msgline(); self.buttons("쿠폰 등록", self._redeem, "닫기")
+        lk = tk.Label(self.frm, text="등급 다시 확인", font=("Malgun Gothic",9,"underline"), bg=BG2, fg=BLU, cursor="hand2")
+        lk.pack(pady=(12,0)); lk.bind("<Button-1>", lambda _: self._again())
+    def _redeem(self):
+        if self._busy: return
+        code = self.cp.get()
+        def done(r):
+            self.result, days = r
+            messagebox.showinfo("쿠폰 등록", f"쿠폰을 등록했습니다. 프로 +{days}일", parent=self); self.destroy()
+        self.work("쿠폰 확인 중…", lambda: ACC_DB.redeem(code), done)
+    def _again(self):
+        if self._busy: return
+        def done(info): self.result = info; self.destroy()
+        self.work("등급 확인 중…", ACC_DB.recheck, done)
+
+
 # ── 모듈 카드 ─────────────────────────────────────────────
 class ModCard(tk.Frame):
-    def __init__(self, parent, title, subtitle, icon, badge=None, locked=True, on_click=None, big=False):
+    def __init__(self, parent, title, subtitle, icon, badge=None, locked=True, on_click=None, big=False, on_locked=None):
         super().__init__(parent)
         self._t=title; self._s=subtitle; self._i=icon
-        self._badge=badge; self._locked=locked; self._cb=on_click; self._why=""; self._big=big
+        self._badge=badge; self._locked=locked; self._cb=on_click; self._why=""; self._big=big; self._lcb=on_locked
         self._draw()
 
     def _draw(self):
@@ -206,6 +366,7 @@ class ModCard(tk.Frame):
         orig = self.cget("highlightbackground")
         self.configure(highlightbackground=RED)
         self.after(180, lambda: self.configure(highlightbackground=orig))
+        if self._lcb: self._lcb()
     def _hon(self, _=None):
         self.configure(bg=BG5, highlightbackground=ACCH); self._tint(BG5)
     def _hoff(self, _=None):
@@ -271,11 +432,11 @@ class Launcher(tk.Tk):
         tk.Label(lf, text="Structural Design & Analysis Platform",
                  font=("Malgun Gothic",8), bg=BG2, fg=TX3).pack(anchor="w", pady=(2,0))
         rf = tk.Frame(hdr, bg=BG2); rf.pack(side="right", padx=28, pady=20)
-        self._licb = tk.Button(rf, text="라이선스 확인 중…", font=("Malgun Gothic",9,"bold"), bg=BG4, fg=TX2,
-                               relief="flat", cursor="hand2", padx=10, pady=4, command=self._license_dialog)
+        self._licb = tk.Button(rf, text="등급 확인 중…", font=("Malgun Gothic",9,"bold"), bg=BG4, fg=TX2,
+                               relief="flat", cursor="hand2", padx=10, pady=4, command=self._plan_dialog)
         self._sv = tk.StringVar(value="로그인 후 이용하세요")
         self._svl = tk.Label(rf, textvariable=self._sv, font=("Malgun Gothic",9), bg=BG2, fg=TX2)
-        self._svl.pack(side="left", padx=(0,18))          # 라이선스 버튼은 로그인 후 이 앞에 표시
+        self._svl.pack(side="left", padx=(0,18))          # 등급 버튼은 로그인 후 이 앞에 표시
         self._lb = tk.Button(rf, text="  로그인  ",
                              font=("Malgun Gothic",10,"bold"),
                              bg=ACC, fg=WHI, relief="flat", cursor="hand2",
@@ -291,7 +452,8 @@ class Launcher(tk.Tk):
         for c in range(2): home.columnconfigure(c, weight=1, uniform="c")
         home.rowconfigure(0, weight=1)
         for col,(hid,title,sub,icon) in enumerate(self._HOME):
-            card = ModCard(home, title=title, subtitle=sub, icon=icon, locked=True, on_click=self._mkhome(hid), big=True)
+            card = ModCard(home, title=title, subtitle=sub, icon=icon, locked=True, on_click=self._mkhome(hid), big=True,
+                           on_locked=lambda h=hid: self._locked("bdoi" if h == "survey" else None))
             card.grid(row=0, column=col, padx=12, pady=120, sticky="nsew")
             self._home[hid] = card
         # 구조검토 화면: 8가지
@@ -307,7 +469,7 @@ class Launcher(tk.Tk):
         for mid,title,sub,icon,badge,row,col in self._MODS:
             card = ModCard(outer, title=title or "─", subtitle=sub, icon=icon,
                            badge=badge, locked=True,
-                           on_click=self._mkcb(mid))
+                           on_click=self._mkcb(mid), on_locked=lambda m=mid: self._locked(m))
             card.grid(row=row, column=col, padx=10, pady=10, sticky="nsew")
             self._cards[mid] = card
         self.bind("<Escape>", lambda _: self._show("home"))
@@ -356,7 +518,7 @@ class Launcher(tk.Tk):
         uid = self._user
         def done(info, err):
             if self._user != uid or not uid: return
-            if info: self._uinfo = info; self._show_user(); self._recheck_id = self.after(RECHECK_MS, self._recheck); return
+            if info: self._uinfo = info; self._show_user(); self._set_plan(); self._recheck_id = self.after(RECHECK_MS, self._recheck); return
             self._logout()
             messagebox.showwarning("로그인", str(err or "다시 로그인하세요."), parent=self)
         _bg(self, ACC_DB.recheck, done)
@@ -373,25 +535,23 @@ class Launcher(tk.Tk):
         self._recheck_id = self.after(RECHECK_MS, self._recheck)
         self._lb.config(text="  로그아웃  ", bg=GRNH)
         self._lb.bind("<Leave>", lambda _: self._lb.config(bg=GRNH))
-        # 라이선스는 로그인 후에 확인·표시
+        # 등급은 로그인 후에 확인·표시
         self._licb.pack(side="left", padx=(0,14), before=self._svl)
-        self._lic = LC.status() if LC is not None else {}
-        self._apply_license()
-        st = self._lic or {}
-        if st.get("ok"):
-            if quiet and not LC.should_warn(st): return          # 자동 로그인: 알릴 것이 없으면 조용히
-            msg = f"환영합니다, {nm} 님!" + (f"\n어플 등급: {info['plan_text']}" if info.get("plan_text") else "") + f"\n\n라이선스: {st.get('message','')}"
-            if LC.should_warn(st):
-                msg += ("\n\n⚠ " + (f"체험판이 {st['days_left']}일 남았습니다." if st["state"] == "trial"
-                                      else f"라이선스 만료까지 {st['days_left']}일 남았습니다.")
-                        + "\n상단 라이선스 버튼에서 키를 등록·연장할 수 있습니다.")
+        self._set_plan(); st = self._lic
+        if not st.get("ok"):
+            self.after(150, lambda: self._user and self._plan_dialog())
+        elif LC.should_warn(st) or not quiet:                    # 자동 로그인: 알릴 것이 없으면 조용히
+            msg = f"환영합니다, {nm} 님!\n\n{st['message']}"
+            if LC.should_warn(st): msg += f"\n\n⚠ {st['days_left']}일 뒤에 끝납니다. 위쪽 등급 버튼에서 쿠폰을 등록할 수 있습니다."
             self.after(150, lambda: messagebox.showinfo("로그인 성공", msg, parent=self))
-        else:
-            self.after(150, lambda: (messagebox.showwarning("라이선스 필요",
-                f"환영합니다, {nm} 님!\n\n{st.get('message','라이선스가 필요합니다.')}\n라이선스 키를 등록하세요.", parent=self),
-                self._license_dialog()))
 
-    # ── 라이선스 (로그인 후에만 표시) ───────────────────────
+    # ── 등급 (로그인 후에만 표시) ───────────────────────────
+    def _set_plan(self):
+        """로그인한 계정의 등급을 모든 프로그램(LC.status)에 알리고 카드 잠금에 반영"""
+        LC.set_account(self._uinfo if self._user else None)
+        self._lic = LC.status() if self._user else None
+        self._apply_license()
+
     def _apply_license(self):
         st = self._lic or {}
         if not self._user:
@@ -399,35 +559,41 @@ class Launcher(tk.Tk):
         elif LC is not None and st:
             ok = st.get("ok")
             self._licb.config(text=LC.short_text(st),
-                              bg=(GRN if st.get("state") == "licensed" else ORG) if ok else RED, fg=WHI)
-            self._ftr_lic.set(("라이선스: " + st.get("message","").replace("\n"," ")) if ok
-                              else "라이선스 없음 — 상단 '라이선스'에서 등록")
+                              bg=(GRN if st.get("plan") == "pro" else ORG) if ok else RED, fg=WHI)
+            self._ftr_lic.set("등급: " + st.get("message","").replace("\n"," · "))
         for mid, c in self._cards.items():
             if not self._user:
                 c.lock(); continue
             if LC is not None and LC.allows(st, mid): c.unlock()
-            else: c.lock("라이선스 필요" if not st.get("ok") else "라이선스 미포함")
+            else: c.lock("프로 전용" if st.get("ok") else "이용 기간 끝")
         self._home["review"].unlock() if self._user else self._home["review"].lock()      # 안의 카드마다 따로 잠김
         if self._user and LC is not None and LC.allows(st, "bdoi"): self._home["survey"].unlock()
-        else: self._home["survey"].lock("" if not self._user else "라이선스 필요" if not st.get("ok") else "라이선스 미포함")
+        else: self._home["survey"].lock("" if not self._user else "프로 전용" if st.get("ok") else "이용 기간 끝")
 
-    def _license_dialog(self):
-        if LC is None: return
-        dlg = LicenseDialog(self, self._lic)
-        self.wait_window(dlg)
-        self._lic = LC.status(); self._apply_license()
+    def _plan_dialog(self):
+        if not self._user: return
+        mods = [("bdoi", "현장조사 (BDOI)")] + [(m[0], m[1]) for m in self._MODS]
+        dlg = PlanDlg(self, self._uinfo, self._lic or LC.status(), mods); self.wait_window(dlg)
+        if dlg.result and self._user: self._uinfo = dlg.result; self._show_user(); self._set_plan()
+
+    def _locked(self, mid):
+        """잠긴 카드를 눌렀을 때"""
+        if not self._user: self._toggle(); return
+        st = self._lic or {}
+        if st.get("ok"):
+            name = dict((m[0], m[1]) for m in self._MODS).get(mid, "현장조사")
+            if not messagebox.askyesno("프로 전용", f"{name} 은(는) 프로 등급에서 쓸 수 있습니다.\n지금 등급: {st['message']}\n\n쿠폰을 등록할까요?", parent=self): return
+        self._plan_dialog()
 
     def _module_ok(self, mid):
-        self._lic = LC.status() if LC is not None else None       # 사용 중 만료도 확인
-        self._apply_license()
-        if LC is not None and LC.allows(self._lic, mid): return True
-        self._license_dialog()
-        return LC is not None and LC.allows(self._lic or {}, mid)
+        self._lic = LC.status(); self._apply_license()            # 사용 중에 기간이 끝났는지도 확인
+        if LC.allows(self._lic, mid): return True
+        self._locked(mid); return False
 
     def _logout(self):
         if self._recheck_id: self.after_cancel(self._recheck_id); self._recheck_id = None
         ACC_DB.logout()
-        self._user = ""; self._uinfo = {}; self._lic = None
+        self._user = ""; self._uinfo = {}; self._lic = None; LC.set_account(None)
         self._show("home")
         self._licb.pack_forget()
         self._sv.set("로그인 후 이용하세요")

@@ -17,6 +17,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import platform
 import sys
@@ -45,6 +46,8 @@ MODULES = {                          # 런처 모듈 id → 표시 이름
 MODULE_ALIASES = {"report_design": ("detail_design",), "information": ("3d_design",),
                   # 새 관리 모듈 — CAD Analysis 키로도 사용 (현장조사 기반)
                   "bdoi": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",)}  # 3D Design 자리 → Information
+# 어플 계정 등급 → 열리는 런처 모듈 (프로 = 전체). 베이직에 더 열거나 막으려면 이 줄만 고치면 됨
+BASIC_MODULES = {"bdoi", "basic_design", "2d_design", "information"}
 EDITIONS = {"trial": "체험판", "standard": "Standard", "pro": "Professional", "site": "사이트(다중 PC)"}
 
 DIR = os.path.join(os.path.expanduser("~"), ".strcad")
@@ -421,8 +424,63 @@ def activate(key: str) -> dict:
     return status()
 
 
+_account: dict | None = None          # 런처에서 로그인한 어플 계정 (accounts.public() 값). None = 런처 없이 실행 → 예전 키 방식
+
+
+def set_account(info: dict | None):
+    """런처가 로그인 · 로그아웃 · 등급 확인 때 부름 → 이 뒤의 status() 는 계정 등급을 따름."""
+    global _account
+    _account = dict(info) if info else None
+
+
+def _days_until(iso, now: datetime) -> int | None:
+    """남은 날수 (올림, 지났으면 0). 날짜가 없으면 None."""
+    try:
+        sec = datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp() - now.timestamp()
+    except ValueError:
+        return None
+    return max(0, math.ceil(sec / 86400))
+
+
+def _account_status(a: dict, now: datetime) -> dict:
+    """어플 등급 → status(). 프로 = 전체, 베이직(무료 체험) = BASIC_MODULES, 체험 끝 = 사용 불가."""
+    plan, left, until = a.get("plan"), None, None
+    if plan == "trial":
+        until = a.get("trial_until")
+    elif plan == "pro" and a.get("source") == "coupon":
+        until = a.get("pro_until")
+    if until:
+        left = _days_until(until, now)
+        if left == 0:                       # 마지막 확인 뒤에 기간이 끝남
+            plan = "expired"
+    tail = f" · {left}일 남음" if left else ""
+    st = {"state": "account", "plan": plan, "ok": plan in ("pro", "trial"), "days_left": left, "code": machine_code(),
+          "customer": a.get("name", ""), "expiry": None, "serial": "", "trial_days": TRIAL_DAYS, "modules": set()}
+    if plan == "pro":
+        st.update(edition="프로", modules={"*"}, message=f"{a.get('plan_text') or '프로'}{tail} · 전체 기능")
+    elif plan == "trial":
+        st.update(edition="베이직", modules=set(BASIC_MODULES), message=f"베이직 · 무료 체험{tail} · 현장조사와 구조검토 일부")
+    else:
+        st.update(edition="", message="무료 체험이 끝났습니다. 쿠폰을 등록하거나 관리자에게 문의하세요.")
+    return st
+
+
 def status(now: datetime | None = None) -> dict:
-    """현재 사용 가능 여부.
+    """현재 사용 가능 여부. 런처에서 로그인했으면 계정 등급 + 예전에 등록한 (기간이 남은) 키의 모듈.
+    state: account + _key_status() 의 값"""
+    if _account is None:
+        return _key_status(now)
+    st = _account_status(_account, now or datetime.now())
+    if load_key() and "*" not in st["modules"]:       # 이미 산 키는 기간이 끝날 때까지 그대로 인정
+        k = _key_status(now)
+        if k["state"] == "licensed":
+            st.update(ok=True, modules=st["modules"] | k["modules"], key_message=k["message"],
+                      message=(st["message"] if st["ok"] else "무료 체험 끝") + f"\n등록된 라이선스 키: {k['message']}")
+    return st
+
+
+def _key_status(now: datetime | None = None) -> dict:
+    """라이선스 키 · 체험판 방식 (런처 없이 실행할 때).
     state: licensed | trial | expired | trial_expired | invalid | clock
     ok: 사용 가능, days_left: 남은 일수(None=영구), modules: 허용 모듈 집합('*' 포함 가능)"""
     now = now or datetime.now()
@@ -480,12 +538,15 @@ def should_warn(st: dict) -> bool:
     dl = st.get("days_left")
     if not st.get("ok") or dl is None:
         return False
-    return dl <= (WARN_DAYS if st.get("state") == "licensed" else 3)
+    return dl <= (WARN_DAYS if st.get("state") == "licensed" or st.get("plan") == "pro" else 3)
 
 
 def short_text(st: dict) -> str:
     """헤더용 한 줄."""
     s = st.get("state")
+    if s == "account":
+        d = f" · {st['days_left']}일" if st.get("days_left") else ""
+        return {"pro": "⭐ 프로" + d, "trial": "베이직" + d}.get(st.get("plan"), "🔑 키 사용" if st.get("ok") else "⛔ 체험 끝")
     if s == "licensed":
         dl = st.get("days_left")
         return f"🔑 {st['customer']} · " + ("영구" if dl is None else f"{st['expiry']}까지 ({dl}일)")

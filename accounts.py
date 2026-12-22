@@ -1,29 +1,41 @@
 """StrCAD PC 로그인 — 어플(StrCAD 현장조사)과 같은 계정 서버(Supabase)를 씁니다.
 
-· 가입 · 비밀번호 찾기 · 내 정보 수정은 어플에서 (서버가 구글 계정으로만 가입을 받음). PC 는 로그인만.
+· 가입 · 비밀번호 찾기 = 브라우저에서 구글 계정으로 본인 확인 (google()) → 가입 정보 (signup()) / 새 비밀번호 (reset_password())
+    서버가 구글 계정으로만 가입을 받음. 이 PC 의 127.0.0.1 로 결과를 돌려받음 (PKCE — 주소에 토큰이 나오지 않음)
+· 내 정보 수정(변경 요청)은 어플에서. 쿠폰 등록은 PC 에서도 (redeem())
 · 로그인 순서 = 어플 mobile/js/account.js 의 signInPw() 와 같음
     login_lookup(아이디, 비밀번호) → 로그인 이메일 → 비밀번호 로그인(토큰) → my_status(이름 · 소속 · 등급)
 · '로그인 유지' 를 켜면 토큰을 이 PC 에 저장 (비밀번호는 저장하지 않음, Windows 는 DPAPI 로 암호화)
     → 다음 실행 때 자동 로그인. 인터넷이 없으면 마지막 확인 뒤 offline_days(서버 설정, 기본 3일)까지 허용
 · PC 는 어플의 기기 수(베이직 1대 · 프로 2대)에 넣지 않음 — license 함수 · claim_device 를 부르지 않음
 · 로그아웃은 이 PC 만 (scope=local) — 휴대폰 · 탭 로그인은 그대로
-화면 없음(계산만). 창은 launcher.py 의 LoginDlg.
+등급(베이직 · 프로)으로 열리는 프로그램은 cad_analysis/license/licensing.py 의 BASIC_MODULES.
+화면 없음(계산만). 창은 launcher.py 의 LoginDlg · SignupDlg · ResetDlg · PlanDlg.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
+import re
+import secrets
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import webbrowser
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # 어플 mobile/js/account.js 의 CFG 와 같은 값 (공개 키라 저장소에 있어도 됨)
 URL = "https://badacceioyimzjszakox.supabase.co"
 KEY = "sb_publishable_9DOM_Nvm2OK9dMz04VHKsA_F1ytla3J"
 TIMEOUT = 15
+GOOGLE_WAIT = 300                                    # 브라우저에서 구글 계정을 고를 때까지 기다리는 시간(초)
+PRIVACY = "https://cjinsteng.github.io/StrCAD/privacy.html"
 
 DIR = os.path.join(os.path.expanduser("~"), ".strcad")
 SESSION_PATH = os.path.join(DIR, "session.dat")      # 로그인 유지 (토큰 · 마지막 상태)
@@ -46,11 +58,11 @@ class ExpiredError(AccountError):
 
 
 # ------------------------------------------------------------------ 서버
-def _http(path: str, body: dict, token: str | None = None):
+def _http(path: str, body: dict, token: str | None = None, method: str = "POST"):
     h = {"apikey": KEY, "Content-Type": "application/json"}
     if token:
         h["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(URL + path, data=json.dumps(body).encode("utf-8"), headers=h, method="POST")
+    req = urllib.request.Request(URL + path, data=json.dumps(body).encode("utf-8"), headers=h, method=method)
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             txt = r.read().decode("utf-8")
@@ -90,7 +102,7 @@ def _check(st) -> dict:
     if st.get("source") == "revoked":
         raise AccountError("관리자가 이용을 정지한 계정입니다. 관리자에게 문의하세요.")
     if st.get("profile_ok") is False:
-        raise AccountError("가입 정보 입력이 끝나지 않았습니다.\n어플에서 가입 정보를 먼저 입력해 주세요.")
+        raise AccountError("가입 정보 입력이 끝나지 않았습니다.\n로그인 창의 [회원가입]에서 같은 구글 계정으로 마저 입력해 주세요.")
     return st
 
 
@@ -107,6 +119,7 @@ def public(st: dict, offline: bool = False) -> dict:
     uid = st.get("login_id") or st.get("email") or ""
     return {"id": uid, "name": st.get("name") or uid, "company": st.get("org") or "", "email": st.get("email") or "",
             "plan": st.get("plan") or "", "plan_text": plan_text(st), "is_admin": bool(st.get("is_admin")),
+            "trial_until": st.get("trial_until"), "pro_until": st.get("pro_until"), "source": st.get("source") or "",
             "offline": offline}
 
 
@@ -212,12 +225,18 @@ def login(uid: str, pw: str, keep: bool = True, canceled=lambda: False) -> dict:
     return public(s["status"])
 
 
+def _renew(s: dict):
+    """토큰(1시간)이 끝나가면 새로 받음."""
+    if s["expires_at"] - 90 < time.time():
+        s.update(_tokens(_http("/auth/v1/token?grant_type=refresh_token", {"refresh_token": s["refresh_token"]}) or {}))
+        if s is _sess:
+            _store()                                 # 옛 토큰은 못 쓰게 되므로 바로 저장
+
+
 def _refresh(s: dict):
     """토큰(1시간)이 끝나가면 새로 받고, 이름 · 소속 · 등급을 다시 확인."""
     try:
-        if s["expires_at"] - 90 < time.time():
-            s.update(_tokens(_http("/auth/v1/token?grant_type=refresh_token", {"refresh_token": s["refresh_token"]}) or {}))
-            _store()                                 # 옛 토큰은 못 쓰게 되므로 바로 저장
+        _renew(s)
         st = _http("/rest/v1/rpc/my_status", {}, s["access_token"])
     except AccountError as e:
         if getattr(e, "status", None) in (400, 401, 403):
@@ -266,6 +285,203 @@ def recheck() -> dict | None:
             _sess = None
             _forget_file()
             raise
+
+
+# ------------------------------------------------------------------ 구글로 가입 · 비밀번호 찾기
+_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8"><title>StrCAD</title>
+<body style="font-family:'Malgun Gothic',sans-serif;text-align:center;margin-top:18vh;color:#1C2433">
+<h2>%s</h2><p>이 창을 닫고 StrCAD 프로그램으로 돌아가세요.</p></body></html>"""
+
+
+def google(canceled=lambda: False) -> dict:
+    """브라우저에서 구글 계정으로 본인 확인 → 아직 로그인 처리하지 않은 세션 (status 포함).
+    이어서 signup() / reset_password() / commit(), 그만두면 discard()."""
+    got: dict = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 10
+
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            hit = "code" in q or "error" in q
+            b = (_PAGE % ("확인했습니다" if "code" in q else "확인하지 못했습니다")).encode("utf-8")
+            self.send_response(200 if hit else 404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            if hit and not got:
+                got.update({k: v[0] for k, v in q.items()})
+
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as srv:
+        srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": .1}, daemon=True).start()
+        try:
+            url = URL + "/auth/v1/authorize?" + urllib.parse.urlencode({
+                "provider": "google", "redirect_to": f"http://127.0.0.1:{srv.server_port}/", "prompt": "select_account",
+                "code_challenge": challenge, "code_challenge_method": "s256"})
+            if not webbrowser.open(url):
+                raise AccountError("인터넷 브라우저를 열 수 없습니다.")
+            end = time.time() + GOOGLE_WAIT
+            while not got:
+                if canceled():
+                    raise AccountError("취소했습니다.")
+                if time.time() > end:
+                    raise AccountError("구글 계정 확인 시간이 지났습니다. 다시 해 주세요.")
+                time.sleep(.1)
+            time.sleep(.2)                           # 브라우저에 안내 글이 다 가도록
+        finally:
+            srv.shutdown()
+    if not got.get("code"):
+        if got.get("error") == "access_denied":
+            raise AccountError("구글 계정 확인을 취소했습니다.")
+        raise AccountError("구글 계정 확인에 실패했습니다.\n" + str(got.get("error_description") or got.get("error") or ""))
+    s = _tokens(_http("/auth/v1/token?grant_type=pkce", {"auth_code": got["code"], "code_verifier": verifier}) or {})
+    try:
+        st = s["status"] = _http("/rest/v1/rpc/my_status", {}, s["access_token"])
+        if not isinstance(st, dict):
+            raise AccountError("계정 정보를 읽을 수 없습니다.")
+        if st.get("source") == "revoked":
+            _check(st)
+        if canceled():
+            raise AccountError("취소했습니다.")
+    except AccountError:
+        discard(s)
+        raise
+    return s
+
+
+def missing(s: dict) -> set:
+    """가입에서 아직 빠진 것: info(가입 정보) · login(아이디) · pw(비밀번호)"""
+    st = s["status"]
+    return {k for k, no in (("info", st.get("profile_ok") is False), ("login", not st.get("login_id")),
+                            ("pw", st.get("has_pw") is False)) if no}
+
+
+def pw_rule(pw: str, pw2: str) -> str:
+    """맞으면 '', 아니면 안내 글 (어플과 같은 규칙)."""
+    if not 8 <= len(pw) <= 64:
+        return "비밀번호는 8~64자로 넣어 주세요."
+    if not re.search(r"[A-Za-z]", pw) or not re.search(r"[0-9]", pw):
+        return "비밀번호는 영문과 숫자를 섞어 주세요."
+    return "" if pw == pw2 else "비밀번호 확인이 다릅니다."
+
+
+def check_signup(need: set, f: dict) -> str:
+    """가입 칸 확인 → '' 또는 안내 글. 맞으면 f['birth'] 를 YYYY-MM-DD 로 바꿈."""
+    if "login" in need and not re.fullmatch(r"[a-z][a-z0-9_]{3,19}", f["login"]):
+        return "아이디: 영문 소문자로 시작, 영문 소문자 · 숫자 · _ 4~20자"
+    if "pw" in need and pw_rule(f["pw"], f["pw2"]):
+        return pw_rule(f["pw"], f["pw2"])
+    if "info" in need:
+        if len(f["name"]) < 2:
+            return "성함을 넣어 주세요."
+        d = re.sub(r"\D", "", f["birth"])
+        try:
+            if len(d) != 8:
+                raise ValueError
+            b = date(int(d[:4]), int(d[4:6]), int(d[6:]))
+        except ValueError:
+            return "생년월일을 8자리로 넣어 주세요 (예: 1990-01-31)"
+        if not date(1900, 1, 1) <= b <= date.today():
+            return "생년월일을 확인해 주세요."
+        f["birth"] = b.isoformat()
+        if not re.fullmatch(r"01[016789]\d{7,8}", re.sub(r"\D", "", f["phone"])):
+            return "휴대폰 번호를 확인해 주세요 (예: 010-1234-5678)"
+        if f["org_type"] not in ("company", "personal", "student"):
+            return "소속(회사 · 개인 · 학생)을 골라 주세요."
+        if f["org_type"] != "personal" and not f["org"]:
+            return "학교 이름을 넣어 주세요." if f["org_type"] == "student" else "회사 이름을 넣어 주세요."
+        if f["org_type"] == "student" and not f["dept"]:
+            return "학과를 넣어 주세요."
+        if not f["agree"]:
+            return "개인정보 수집 · 이용에 동의해 주세요 (필수)."
+    return ""
+
+
+def _rpc(s: dict, fn: str, args: dict):
+    _renew(s)
+    r = _http(f"/rest/v1/rpc/{fn}", args, s["access_token"])
+    if isinstance(r, dict) and r.get("error"):
+        raise AccountError(r["error"])
+    return r
+
+
+def _set_password(s: dict, pw: str):
+    _renew(s)
+    try:
+        _http("/auth/v1/user", {"password": pw}, s["access_token"], "PUT")
+    except OfflineError:
+        raise
+    except AccountError as e:
+        m = str(e).lower()
+        if "different" in m:
+            raise AccountError("지금 비밀번호와 같습니다. 다른 비밀번호를 넣어 주세요.") from None
+        if "at least" in m or "short" in m or "weak" in m:
+            raise AccountError("비밀번호가 너무 짧거나 쉽습니다.") from None
+        raise AccountError(f"비밀번호를 저장하지 못했습니다: {e}") from None
+
+
+def signup(s: dict, f: dict):
+    """가입 마무리 — 빠진 것만 저장 (중간에 끊겨도 다시 누르면 남은 것부터). f 는 check_signup() 을 통과한 값."""
+    need = missing(s)
+    if "info" in need:
+        s["status"] = _rpc(s, "save_profile", {
+            "p_name": f["name"], "p_birth": f["birth"], "p_phone": f["phone"], "p_org_type": f["org_type"],
+            "p_org": "개인" if f["org_type"] == "personal" else f["org"],
+            "p_org_dept": f["dept"] if f["org_type"] == "student" else None,
+            "p_marketing": bool(f["marketing"]), "p_login": f["login"] if "login" in need else None})
+    elif "login" in need:
+        s["status"] = _rpc(s, "set_login_id", {"p_login": f["login"]})
+    if "pw" in need:
+        _set_password(s, f["pw"])
+        s["status"] = _rpc(s, "my_status", {})
+
+
+def reset_password(s: dict, pw: str):
+    _set_password(s, pw)
+
+
+def commit(s: dict, keep: bool = True) -> dict:
+    """구글로 확인한 세션을 이 PC 의 로그인으로."""
+    global _sess
+    with _lock:
+        _check(s["status"])
+        s.update(checked=time.time(), keep=bool(keep))
+        _sess = s
+        _store()
+    try:
+        _write(LAST_ID_PATH, (s["status"].get("login_id") or "").encode("utf-8"))
+    except OSError:
+        pass
+    return public(s["status"])
+
+
+def discard(s: dict):
+    threading.Thread(target=_signout, args=(s,), daemon=True).start()
+
+
+def redeem(code: str) -> tuple[dict, int]:
+    """쿠폰 등록 → (사용자 정보, 늘어난 날수)."""
+    code = (code or "").strip()
+    if not code:
+        raise AccountError("쿠폰 번호를 넣어 주세요.")
+    with _lock:
+        s = _sess
+        if s is None:
+            raise AccountError("먼저 로그인하세요.")
+        r = _rpc(s, "redeem_coupon", {"p_code": code}) or {}
+        days = int(r.get("added_days") or 0)
+        try:
+            _refresh(s)
+        except OfflineError:
+            pass                                     # 등록은 됨 → 다음 확인 때 반영
+        return public(s["status"]), days
 
 
 def _signout(s: dict):
