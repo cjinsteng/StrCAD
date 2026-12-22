@@ -1,11 +1,13 @@
 // StrCAD — 과업 목록 공유 (PC BDOI Manager ↔ 어플 현장조사 메인)
-//   같은 계정으로 로그인한 PC · 휴대폰 · 탭의 과업 · 건물 · 진행률을 서버(work_sync, server/supabase/03_work_share.sql)로 맞춤
+//   같은 회사로 확인된 회원끼리(그 밖에는 같은 계정의 PC · 휴대폰 · 탭끼리) 과업 · 건물 · 진행률을 서버(work_sync, server/supabase/03_work_share.sql)로 맞춤
 //   도면 · 사진 · 조사 기록(.strsv)은 보내지 않음 — 과업 정보와 '검측 몇 점 · 마지막 작업' 요약만
 //   화면 없음(계산 · 맞추기만). 화면은 projects.js. PC 쪽 짝은 cad_analysis/survey/task_share.py (칸 이름이 같아야 함)
 //   D(pj:index) 에 더한 칸:
 //     p.state  "" = 자동 · 작업전 · 진행중 · 완료 · 중지      p.nosync / b.nosync = 다른 기기에서 지웠지만 이 기기에 조사가 있어 남긴 것
 //     D.acts   다른 기기의 조사 요약 {id: {parent, data}}      D.progs  PC 작업자별 진행률 {id: {parent, data}}
-//     D.share  {계정: {rev, first, items: {id: [rev, 보낸 내용 표시]}}}     D.ed  {id: [내용 표시, 고친 때 ms]}     D.hidden {과업 id: 1} 이 기기에서만 지움
+//     D.space  지금 과업함: "c:…" = 회사 · 회원 번호 = 나만      D.org 회사 이름 · D.wait 회사 확인 대기
+//     D.stash  {과업함: {projects, acts, progs, hidden}} 예전 회사 · 다른 계정의 과업 — 이 기기에서 숨김, 그 회사로 돌아오면 다시 보임
+//     D.share  {과업함: {rev, first, items: {id: [rev, 보낸 내용 표시]}}}     D.ed  {id: [내용 표시, 고친 때 ms]}     D.hidden {과업 id: 1} 이 기기에서만 지움
 "use strict";
 
 const TS = (() => {
@@ -118,6 +120,7 @@ const TS = (() => {
           ch = true; continue;
         }
         if (D.hidden[it.id]) { seen(it, ""); continue; }
+        if (!p) p = unstash(D, it.id);
         if (!p) { p = { id: it.id, members: [], done: false, created: d.created || "", buildings: [], lastEdit: null }; D.projects.unshift(p); }
         delete p.nosync;
         for (const k of T_KEYS) p[k] = str(d[k]);
@@ -146,6 +149,36 @@ const TS = (() => {
     return ch;
   }
 
+  // ------------------------------------------------------------------ 회사(과업함)가 바뀜
+  // 숨긴 과업 중 하나를 꺼냄 (회사 이름만 바뀌어 같은 과업이 새 과업함으로 온 경우 — 이 기기의 조사를 잇기)
+  function unstash(D, id) {
+    for (const [sp, x] of Object.entries(D.stash || {})) {
+      const p = x.projects.find((q) => q.id === id); if (!p) continue;
+      x.projects = x.projects.filter((q) => q !== p);
+      const st = (D.share || {})[sp]; if (st) for (const k of [p.id, ...p.buildings.map((b) => b.id)]) if (st.items[k]) st.items[k][1] = "";
+      D.projects.unshift(p); return p;
+    }
+    return null;
+  }
+  const inStash = (D, id) => Object.values(D.stash || {}).some((x) => x.projects.some((p) => p.id === id));
+  // 과업함을 to 로 바꿈 → 숨긴 과업 수.  나만 보던 과업 · 아직 보낸 적 없는 과업은 새 과업함으로 가져가고, 예전 회사(다른 계정) 과업은 숨김
+  function moveTo(D, acct, to) {
+    const from = D.space || (D.share && D.share[acct] ? acct : Object.keys(D.share || {})[0]) || acct;
+    D.space = to; if (from === to) return 0;
+    D.share = D.share || {}; D.stash = D.stash || {};
+    let n = 0;
+    if (from === acct) delete D.share[from];
+    else {
+      const st = D.share[from] || { items: {} }, old = D.projects.filter((p) => st.items[p.id]);
+      n = old.length;
+      D.stash[from] = { projects: old, acts: D.acts || {}, progs: D.progs || {}, hidden: D.hidden || {} };
+      D.projects = D.projects.filter((p) => !st.items[p.id]); D.acts = {}; D.progs = {}; D.hidden = {};
+    }
+    const back = D.stash[to];
+    if (back) { D.projects.push(...back.projects.filter((p) => !D.projects.some((q) => q.id === p.id))); Object.assign(D.acts = D.acts || {}, back.acts); Object.assign(D.progs = D.progs || {}, back.progs); D.hidden = Object.assign({}, back.hidden, D.hidden); delete D.stash[to]; }
+    return n;
+  }
+
   // ------------------------------------------------------------------ 이 기기에서만 지우기 · 다시 받기
   function hide(D, p) {
     (D.hidden = D.hidden || {})[p.id] = 1;
@@ -155,38 +188,51 @@ const TS = (() => {
   const nHidden = (D) => Object.keys(D.hidden || {}).length;
   function unhide(D) { D.hidden = {}; for (const st of Object.values(D.share || {})) st.rev = 0; }
 
-  // ------------------------------------------------------------------ 맞추기 (rpc = (since, items) → 서버 결과). ok() 가 false 면 받은 것을 버리고 다음에 다시
+  // ------------------------------------------------------------------ 맞추기 (rpc = (since, items, 과업함) → 서버 결과). ok() 가 false 면 받은 것을 버리고 다음에 다시
   async function sync(D, acct, dev, rpc, blank, ok = () => true) {
+    let away = 0;
+    for (let k = 0; k < 3; k++) {
+      const r = await sync1(D, acct, dev, rpc, blank, ok);
+      if (!r.moved) return Object.assign(r, { ch: r.ch || k > 0, away });
+      away += moveTo(D, acct, r.moved);
+    }
+    return { ch: true, done: false, away };
+  }
+  async function sync1(D, acct, dev, rpc, blank, ok) {
     D.share = D.share || {};
+    const sp = D.space || (D.share[acct] ? acct : Object.keys(D.share)[0]) || "";
     const legacy = !Object.keys(D.share).length;
-    const st = D.share[acct] || { rev: 0, first: true, items: {} };
-    let ch = false;
+    const st = D.share[sp] || { rev: 0, first: true, items: {} };
+    let ch = false, moved = "";
     const pull = async (send) => {
       const got = []; let more = true, batch = send, rev = st.rev;
       while (more) {                                 // 다 받은 뒤 한 번에 반영 (건물이 과업보다 먼저 올 수 있음)
-        const r = await rpc(rev, batch.map(({ h, ...x }) => x));
+        const r = await rpc(rev, batch.map(({ h, ...x }) => x), sp);
         if (r && r.error) throw new Error(r.error);
         if (!r || !Array.isArray(r.items)) throw new Error("서버의 응답을 읽을 수 없습니다");
         if (!ok()) return false;
+        const now = r.space || acct;                 // 03_work_share.sql 이 v2.101 것이면 space 가 없음 = 나만
+        D.org = r.org || ""; D.wait = !!r.wait;
+        if (now !== sp) { moved = now; return false; }
         for (const x of batch) if (r.ok && r.ok[x.id]) st.items[x.id] = [r.ok[x.id], x.h, x.kind === "act" ? "" : x.kind];
         got.push(...r.items); rev = r.rev; batch = []; more = !!r.more;
       }
       if (apply(D, st, got, dev, blank)) ch = true;
-      st.rev = rev; D.share[acct] = st;
+      st.rev = rev; D.space = sp; D.share[sp] = st;
       return true;
     };
     note(D, dev);
     if (st.first) {                                  // 처음: 받기부터 (다른 기기에서 받은 과업을 두 번 만들지 않게)
       const mine = new Set(D.projects.map((p) => p.id));
-      if (!(await pull([]))) return { ch, done: false };
+      if (!(await pull([]))) return { ch, moved, done: false };
       if (legacy) for (const p of D.projects) if (mine.has(p.id) && !st.items[p.id]) p.pre = 1;      // 공유 전부터 있던 과업 → PC 가 이름이 같은 과업과 하나로 합침
       delete st.first;
     }
     const out = dirty(D, st, note(D, dev));
-    for (let i = 0; i < Math.max(1, out.length); i += 200) if (!(await pull(out.slice(i, i + 200)))) return { ch, done: false };
+    for (let i = 0; i < Math.max(1, out.length); i += 200) if (!(await pull(out.slice(i, i + 200)))) return { ch, moved, done: false };
     return { ch, done: true };
   }
 
-  return { STATES, ORDER, bProg, nRec, autoState, stateOf, pctOf, remoteLast, remoteWho, note, apply, sync, hide, unhide, nHidden };
+  return { STATES, ORDER, bProg, nRec, autoState, stateOf, pctOf, remoteLast, remoteWho, note, apply, sync, inStash, hide, unhide, nHidden };
 })();
 if (typeof window !== "undefined") window.TS = TS;
