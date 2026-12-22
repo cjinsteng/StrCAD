@@ -405,9 +405,12 @@
     view.innerHTML = `<div class="c-doc">
       <div class="c-doctool"><span id="pno" class="c-pno"></span><button class="c-tb" id="zo" aria-label="작게">−</button><button class="c-tb" id="zi" aria-label="크게">+</button>
         <button class="c-tb c-bmb" id="bmb" title="이 쪽 책갈피">🔖</button><span class="sp"></span>
-        <input class="m-input c-dq" id="dq" placeholder="이 원문에서 찾기"><button class="c-tb c-tocbtn" id="tocb">목차</button></div>
+        ${findBar()}<button class="c-tb c-tocbtn" id="tocb" title="쪽 미리보기 · 목차">☰ 쪽</button></div>
       ${d.kind === "builtin" && !src ? `<div class="c-linkpdf m-muted">글만 보는 중입니다. <button class="c-chip" data-import="" data-link="${esc(d.id)}">원본 PDF 가져오기 → 쪽 그림으로 보기</button></div>` : ""}
-      <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${(d.clauses || []).map((c) => `<button class="c-cl" data-p="${c.p}" style="padding-left:${8 + Math.max(0, c.no.split(".").length - 2) * 10}px"><b>${esc(c.no)}</b> ${esc(c.t)}</button>`).join("") || '<p class="m-muted">목차를 못 찾았습니다.</p>'}</aside>
+      <div class="c-docbody${KV.sideOff ? " side-off" : ""}" id="dbody"><aside class="c-doctoc" id="dtoc" data-st="${KV.sideTab === "toc" ? "toc" : "thumb"}">
+        <div class="c-stabs"><button class="c-st" data-stab="thumb">쪽 미리보기</button><button class="c-st" data-stab="toc">목차</button><button class="c-st c-shide" id="shide" title="숨기기">◀ 숨기기</button></div>
+        <div class="c-thumbs" id="thumbs"></div>
+        <div class="c-tocl">${(d.clauses || []).map((c) => `<button class="c-cl" data-p="${c.p}" style="padding-left:${8 + Math.max(0, c.no.split(".").length - 2) * 10}px"><b>${esc(c.no)}</b> ${esc(c.t)}</button>`).join("") || '<p class="m-muted">목차를 못 찾았습니다.</p>'}</div></aside>
       <div class="c-pages" id="pg" style="--fs:${KV.fontScale || 1}"></div></div></div>`;
     const pg = $("#pg");
     let pdf = null;
@@ -418,6 +421,24 @@
     const W = () => Math.max(260, pg.clientWidth - 12) * P.zoom;
     const np = pdf ? pdf.numPages : 0;   // 이어 준 PDF 쪽 수가 다르면 넘는 쪽은 글로
     pg.innerHTML = Array.from({ length: d.n }, (_, i) => `<div class="c-pw" id="pw-${i + 1}" data-p="${i + 1}"><div class="c-pl">${i + 1}쪽</div>${i < np ? `<div class="c-pc" style="height:${Math.round(W() * ratio)}px"></div>` : `<div class="c-ptext">${esc(d.pages[i] || "")}</div>`}</div>`).join("");
+    // 왼쪽 쪽 미리보기: PDF 쪽은 작은 그림(보이는 것만, 하나씩 차례로), 글 쪽은 글을 작게
+    $("#thumbs").innerHTML = Array.from({ length: d.n }, (_, i) => `<button class="c-th" id="th-${i + 1}" data-p="${i + 1}"><span class="c-thb" style="aspect-ratio:${(1 / ratio).toFixed(3)}">${i < np ? "" : `<span class="c-tht">${esc((d.pages[i] || "").slice(0, 700))}</span>`}</span><span class="c-thn">${i + 1}</span></button>`).join("");
+    let tq = Promise.resolve();
+    const tio = pdf && new IntersectionObserver((ents) => ents.forEach((en) => {
+      const b = en.target; if (!en.isIntersecting || b.dataset.done || +b.dataset.p > np) return;
+      b.dataset.done = "1"; tio.unobserve(b);
+      tq = tq.then(async () => {
+        if (S.pdf !== pdf) return;
+        try { const cv = document.createElement("canvas"); await CPDF.render(pdf, +b.dataset.p, cv, 120); const im = new Image(); im.alt = ""; im.src = cv.toDataURL("image/jpeg", 0.7); b.querySelector(".c-thb").append(im); }
+        catch (e) { console.warn(e); }
+      });
+    }), { root: $("#dtoc"), rootMargin: "600px 0px" });
+    if (tio) $("#thumbs").querySelectorAll(".c-th").forEach((b) => tio.observe(b));
+    const markThumb = () => {
+      const old = $("#thumbs .c-th.cur"); if (old) old.classList.remove("cur");
+      const t = $("#th-" + P.no); if (!t) return; t.classList.add("cur");
+      const box = $("#dtoc"); if (box.offsetParent && box.dataset.st === "thumb") { const y = t.offsetTop - box.clientHeight / 2 + t.offsetHeight / 2; if (Math.abs(box.scrollTop - y) > box.clientHeight / 3) box.scrollTop = y; }
+    };
     // 그림 그리기 (보이는 쪽 근처만)
     const drawn = new Set();
     const io = pdf && new IntersectionObserver((ents) => ents.forEach(async (en) => {
@@ -426,10 +447,10 @@
       else if (!en.isIntersecting && drawn.has(no)) { drawn.delete(no); box.style.height = box.offsetHeight + "px"; box.innerHTML = ""; }
     }), { rootMargin: "1200px 0px" });
     // 지금 쪽 표시
-    const io2 = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { P.no = +en.target.dataset.p; $("#pno").textContent = `${P.no} / ${d.n}쪽`; if (S.cur) S.cur.extra = P.no; markBm(); } }), { rootMargin: "-45% 0px -50% 0px" });
+    const io2 = new IntersectionObserver((ents) => ents.forEach((en) => { if (en.isIntersecting) { P.no = +en.target.dataset.p; $("#pno").textContent = `${P.no} / ${d.n}쪽`; if (S.cur) S.cur.extra = P.no; markBm(); markThumb(); } }), { rootMargin: "-45% 0px -50% 0px" });
     pg.querySelectorAll(".c-pw").forEach((el) => { if (io) io.observe(el); io2.observe(el); });
-    S.obs = [io, io2].filter(Boolean);
-    const jump = (no) => { const el = $("#pw-" + no); if (!el) return; $("#dtoc").classList.remove("open"); el.scrollIntoView({ block: "start" }); window.scrollBy(0, -112); };
+    S.obs = [io, io2, tio].filter(Boolean);
+    const jump = (no) => { const el = $("#pw-" + no); if (!el) return; $("#dtoc").classList.remove("open"); el.scrollIntoView({ block: "start" }); window.scrollBy(0, -112); P.no = no; markThumb(); };
     const rezoom = () => { drawn.clear(); pg.querySelectorAll(".c-pc").forEach((b) => { b.innerHTML = ""; b.style.height = Math.round(W() * ratio) + "px"; }); if (io) pg.querySelectorAll(".c-pw").forEach((el) => { io.unobserve(el); io.observe(el); }); jump(P.no); };
     // 확대 · 축소: 쪽 그림이면 그림 크기, 글이면 글자 크기
     const fz = (k) => { KV.fontScale = Math.max(0.8, Math.min(1.8, Math.round(((KV.fontScale || 1) + 0.1 * k) * 10) / 10)); CDB.save("fontScale"); pg.style.setProperty("--fs", KV.fontScale); };
@@ -438,17 +459,21 @@
     const title = d.code ? `${d.code} ${d.name}` : d.name;
     const markBm = () => $("#bmb").classList.toggle("on", CMARK.hasBm(d.id, P.no));
     $("#bmb").onclick = () => { CMARK.toggleBm(d.id, title, P.no, `${P.no}쪽`); markBm(); };
-    $("#tocb").onclick = () => $("#dtoc").classList.toggle("open");
+    sidePanel(() => { if (pdf) rezoom(); }, () => markThumb());
     $("#dtoc").addEventListener("click", (e) => { const b = e.target.closest("[data-p]"); if (b) jump(+b.dataset.p); });
-    let st = null;
-    $("#dq").addEventListener("input", (e) => {
-      clearTimeout(st); st = setTimeout(() => {
-        const q = e.target.value.trim(), h = $("#hits");
-        if (!q) { h.innerHTML = ""; return; }
-        const hs = CD.search(q, [d]).filter((x) => x.type === "doc");
-        h.innerHTML = `<div class="c-h3">찾음 ${hs.length}쪽</div>` + hs.slice(0, 60).map((x) => `<button class="c-cl" data-p="${x.page}"><b>${x.page}쪽</b> ${esc(x.sub)}</button>`).join("");
-        $("#dtoc").classList.add("open");
-      }, 250);
+    // 찾기: 다음 · 이전 으로 그 쪽으로 바로. 글 쪽은 찾은 글자에 색, 그림 쪽은 쪽으로 이동
+    finder({
+      clear: () => CFIND.clear(pg),
+      collect: (q) => {
+        const marks = CFIND.paint([...pg.querySelectorAll(".c-ptext")], q);
+        const hs = marks.map((m) => ({ unit: +m.closest(".c-pw").dataset.p, el: m }));
+        for (let i = 0; i < Math.min(np, d.n); i++) { const c = CFIND.count(d.pages[i], q); for (let k = 0; k < c; k++) hs.push({ unit: i + 1 }); }
+        return hs.sort((a, b) => a.unit - b.unit);
+      },
+      cur: () => P.no,
+      label: (h) => `${h.unit}쪽`,
+      go: (h) => { if (h.el) { h.el.scrollIntoView({ block: "center" }); P.no = h.unit; markThumb(); } else jump(h.unit); const w = $("#pw-" + h.unit); w.classList.add("c-flash"); setTimeout(() => w.classList.remove("c-flash"), 1200); },
+      hits: (set) => $("#thumbs").querySelectorAll(".c-th").forEach((t) => t.classList.toggle("hit", set.has(+t.dataset.p))),
     });
     // 글 보기일 때만 형광펜 · 메모 (그림 쪽은 책갈피만)
     const paintAll = () => { if (pdf) return; pg.querySelectorAll("mark.c-mk").forEach((m) => m.replaceWith(...m.childNodes)); for (const m of CMARK.of(d.id)) CMARK.paint(pg.querySelector(`#pw-${m.at} .c-ptext`), d.id, m.at); };
@@ -456,6 +481,49 @@
     paintAll();
     setTimeout(() => jump(P.no), 30);
   };
+
+  // ── 원문 화면 공통: 찾기 줄 · 왼쪽 칸(쪽 미리보기 · 목차) 숨기기 ─────
+  function findBar() {
+    return `<span class="c-find"><input class="m-input c-dq" id="dq" placeholder="이 원문에서 찾기" enterkeyhint="search"><span class="c-fcnt" id="fcnt"></span>
+      <button class="c-tb" id="fprev" title="이전 찾기" aria-label="이전 찾기">▲</button><button class="c-tb" id="fnext" title="다음 찾기" aria-label="다음 찾기">▼</button></span>`;
+  }
+  // o: { clear(), collect(q) → [{unit, el?}] (순서대로), cur() → 지금 위치, label(h), go(h), hits(Set) }
+  function finder(o) {
+    const inp = $("#dq"), cnt = $("#fcnt"); let list = [], k = -1, st = null, lastQ = "";
+    const show = () => { cnt.textContent = !inp.value.trim() ? "" : list.length ? `${k + 1}/${list.length} · ${o.label(list[k])}` : "없음"; };
+    const run = () => {
+      const q = inp.value.trim(); if (q === lastQ) return; lastQ = q;
+      o.clear(); list = q ? o.collect(q) : []; k = -1;
+      if (o.hits) o.hits(new Set(list.map((h) => h.unit)));
+      if (list.length) { const c = o.cur(); const i = list.findIndex((h) => h.unit >= c); step(0, i < 0 ? 0 : i); } else show();
+    };
+    const step = (dir, at) => {
+      if (!list.length) return;
+      if (list[k] && list[k].el) list[k].el.classList.remove("cur");
+      k = at !== undefined ? at : (k + dir + list.length) % list.length;
+      if (list[k].el) list[k].el.classList.add("cur");
+      o.go(list[k]); show();
+    };
+    inp.addEventListener("input", () => { clearTimeout(st); st = setTimeout(run, 300); });
+    inp.addEventListener("keydown", (e) => { if (e.key !== "Enter") return; e.preventDefault(); clearTimeout(st); if (inp.value.trim() !== lastQ) run(); else step(e.shiftKey ? -1 : 1); });
+    $("#fnext").onclick = () => { clearTimeout(st); if (inp.value.trim() !== lastQ) run(); else step(1); };
+    $("#fprev").onclick = () => { clearTimeout(st); if (inp.value.trim() !== lastQ) run(); else step(-1); };
+  }
+  // 넓은 화면: 왼쪽 칸 보이기/숨기기 (기기에 기억) · 좁은 화면: 덮는 창 열기/닫기
+  // relayout = 넓은 화면에서 칸을 숨기거나 보여서 쪽 너비가 바뀐 뒤, show = 칸이 보이게 된 뒤 (지금 쪽 표시)
+  function sidePanel(relayout, show) {
+    const body = $("#dbody"), box = $("#dtoc"), wide = () => matchMedia("(min-width: 1000px)").matches;
+    const toggle = () => {
+      if (!wide()) { box.classList.toggle("open"); if (box.classList.contains("open") && show) setTimeout(show, 0); return; }
+      KV.sideOff = !KV.sideOff; CDB.save("sideOff"); body.classList.toggle("side-off", KV.sideOff); if (relayout) relayout();
+      if (!KV.sideOff && show) setTimeout(show, 0);
+    };
+    $("#tocb").onclick = toggle; $("#shide").onclick = toggle;
+    box.addEventListener("click", (e) => {
+      const t = e.target.closest("[data-stab]"); if (!t) return;
+      box.dataset.st = KV.sideTab = t.dataset.stab; CDB.save("sideTab"); if (show) setTimeout(show, 0);
+    });
+  }
 
   // ── API 원문 보기 (조항별 HTML) ─────────────
   V.api = function (d, at) {
@@ -468,15 +536,15 @@
         ${r.v && d.ver && d.ver < r.v ? '<span class="c-badge warn">새 개정판 있음</span>' : ""}
         <button class="c-tb c-fz" data-fz="-1" aria-label="글자 작게">가−</button><button class="c-tb c-fz" data-fz="1" aria-label="글자 크게">가+</button>
         <button class="c-tb c-fz" data-site="${esc(siteFor(d.code, (CD.eds(d.code).filter(codified).filter((e) => verOf(e) === String(d.ver)).pop())))}">사이트 ↗</button><span class="sp"></span>
-        <input class="m-input c-dq" id="dq" placeholder="이 원문에서 찾기"><button class="c-tb c-tocbtn" id="tocb">목차</button></div>
-      <div class="c-docbody"><aside class="c-doctoc" id="dtoc"><div class="c-dhits" id="hits"></div>${tocOf(d)}</aside>
+        ${findBar()}<button class="c-tb c-tocbtn" id="tocb" title="목차">☰ 목차</button></div>
+      <div class="c-docbody${KV.sideOff ? " side-off" : ""}" id="dbody"><aside class="c-doctoc" id="dtoc" data-st="toc"><div class="c-stabs"><span class="c-st on">목차</span><button class="c-st c-shide" id="shide" title="숨기기">◀ 숨기기</button></div><div class="c-tocl">${tocOf(d)}</div></aside>
       <article class="c-art" id="art" style="--fs:${KV.fontScale || 1}">${d.items.map((it, i) => `<section id="it-${i}" class="c-it lv${Math.min(it.lv, 4)}" data-i="${i}">
           ${it.t ? `<div class="c-ith"><span>${esc(it.t)}</span><button class="c-ib c-bmi${CMARK.hasBm(d.id, i + 1) ? " on" : ""}" data-bm="${i}" title="책갈피">🔖</button><button class="c-ib" data-hist="${i}">과거 이력</button></div>` : ""}
           <div class="c-ibody">${it.h}</div></section>`).join("")}
       <p class="m-muted c-foot">출처: 국가건설기준센터 (kcsc.re.kr) ${esc(d.code)} : ${esc(d.ver)} · ${esc(d.fetched)} 받음 · 글을 길게 눌러 고르면 형광펜 · 메모 · 책갈피</p></article></div></div>`;
     view.querySelectorAll(".c-art img").forEach((im) => im.addEventListener("error", () => { const n = document.createElement("span"); n.className = "c-noimg"; n.textContent = "[그림 — 인터넷이 될 때 보입니다]"; im.replaceWith(n); }));
     const jump = (i) => { const el = $("#it-" + i); if (!el) return; $("#dtoc").classList.remove("open"); el.scrollIntoView({ block: "start" }); window.scrollBy(0, -120); el.classList.add("c-flash"); setTimeout(() => el.classList.remove("c-flash"), 1500); S.cur.extra = i + 1; };
-    $("#tocb").onclick = () => $("#dtoc").classList.toggle("open");
+    sidePanel();
     $("#dtoc").addEventListener("click", (e) => { const b = e.target.closest("[data-i]"); if (b) jump(+b.dataset.i); });
     const vs = $("#vsel"); if (vs) vs.onchange = () => go("doc", vs.value, { replace: true });
     $("#art").addEventListener("click", (e) => {
@@ -486,15 +554,14 @@
     const paintAll = () => { view.querySelectorAll("#art mark.c-mk").forEach((m) => m.replaceWith(...m.childNodes)); for (const m of CMARK.of(d.id)) CMARK.paint(view.querySelector(`#it-${m.at - 1} .c-ibody`), d.id, m.at); };
     CMARK.attach({ root: $("#art"), doc: d.id, title, unitOf: (n) => { const sct = (n.nodeType === 3 ? n.parentNode : n).closest(".c-it"); if (!sct) return null; const i = +sct.dataset.i; return { at: i + 1, label: d.items[i].t || `${i + 1}번째 조항` }; }, repaint: paintAll });
     paintAll();
-    let st = null;
-    $("#dq").addEventListener("input", (e) => {
-      clearTimeout(st); st = setTimeout(() => {
-        const q = e.target.value.trim(), h = $("#hits");
-        if (!q) { h.innerHTML = ""; return; }
-        const hs = CD.search(q, [d]).filter((x) => x.type === "doc");
-        h.innerHTML = `<div class="c-h3">찾음 ${hs.length}곳</div>` + hs.slice(0, 60).map((x) => `<button class="c-cl" data-i="${x.page - 1}"><b>${esc((d.items[x.page - 1].t || "").slice(0, 30))}</b> ${esc(x.sub)}</button>`).join("");
-        $("#dtoc").classList.add("open");
-      }, 250);
+    // 찾기: 다음 · 이전 으로 찾은 곳으로 바로
+    const art = $("#art"); let curI = 0;
+    finder({
+      clear: () => CFIND.clear(art),
+      collect: (q) => CFIND.paint([...art.querySelectorAll(".c-ith > span, .c-ibody")], q).map((m) => ({ unit: +m.closest(".c-it").dataset.i, el: m })),
+      cur: () => curI,
+      label: (h) => (d.items[h.unit].t || "").replace(/\s+/g, " ").slice(0, 24),
+      go: (h) => { h.el.scrollIntoView({ block: "center" }); curI = h.unit; S.cur.extra = h.unit + 1; },
     });
     if (at) setTimeout(() => jump(+at - 1), 50);
   };
