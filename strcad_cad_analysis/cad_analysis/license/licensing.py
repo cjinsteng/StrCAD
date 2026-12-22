@@ -42,10 +42,13 @@ MODULES = {                          # 런처 모듈 id → 표시 이름
     "csi": "CSI Manager",
     "spe": "SPE Manager",
 }
+FEATURES = {"basic_design_pro": "Basic Design Pro"}      # 모듈 안에서 따로 잠그는 기능 id → 표시 이름
 # 이름이 바뀐 모듈: 예전에 발급된 키(mods 에 옛 id)도 그대로 인정
 MODULE_ALIASES = {"report_design": ("detail_design",), "information": ("3d_design",),
                   # 새 관리 모듈 — CAD Analysis 키로도 사용 (현장조사 기반)
-                  "bdoi": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",)}  # 3D Design 자리 → Information
+                  "bdoi": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",),
+                  # 기능을 나누기 전에 판 키는 그 모듈의 Pro 까지 그대로 인정
+                  "basic_design_pro": ("basic_design",)}  # 3D Design 자리 → Information
 # 어플 계정 등급 → 열리는 런처 모듈. 관리자가 PC 관리자 창 › PC 권한 에서 정한 값(서버)이 먼저이고, 아직 정하지 않았으면 이 기본값
 BASIC_MODULES = {"bdoi", "basic_design", "2d_design", "information"}
 PLAN_DEFAULT = {"basic": BASIC_MODULES, "pro": {"*"}, "expired": set()}      # 베이직(무료 체험) · 프로 · 체험 끝
@@ -464,7 +467,7 @@ def _account_status(a: dict, now: datetime) -> dict:
     pro = plan_modules(a.get("pc_plan"), "pro")
     mods = {"*"} if a.get("is_admin") else plan_modules(a.get("pc_plan"), {"pro": "pro", "trial": "basic"}.get(plan, "expired"))
     n = sum(1 for m in MODULES if "*" in mods or m in mods)
-    can = "전체 기능" if n == len(MODULES) else f"프로그램 {n}개 사용"
+    can = "전체 기능" if n == len(MODULES) and ("*" in mods or mods >= set(FEATURES)) else f"프로그램 {n}개 사용"
     st = {"state": "account", "plan": plan, "ok": bool(n), "days_left": left, "code": machine_code(),
           "customer": a.get("name", ""), "expiry": None, "serial": "", "trial_days": TRIAL_DAYS, "modules": mods,
           "pro_modules": pro}
@@ -487,7 +490,7 @@ def status(now: datetime | None = None) -> dict:
     if load_key() and "*" not in st["modules"]:       # 이미 산 키는 기간이 끝날 때까지 그대로 인정
         k = _key_status(now)
         if k["state"] == "licensed":
-            st.update(ok=True, key_modules={m for m in MODULES if allows(k, m)}, key_message=k["message"],
+            st.update(ok=True, key_modules={m for m in (*MODULES, *FEATURES) if allows(k, m)}, key_message=k["message"],
                       message=(st["message"] if st["ok"] else "무료 체험 끝") + f"\n등록된 라이선스 키: {k['message']}")
     return st
 

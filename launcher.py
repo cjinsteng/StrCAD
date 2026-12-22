@@ -522,8 +522,15 @@ class Launcher(tk.Tk):
         if self._adm is not None and self._adm.winfo_exists():
             self._adm.deiconify(); self._adm.lift(); self._adm.focus_force(); return
         from admin_window import AdminWindow
-        mods = [("bdoi", "현장조사 (BDOI)")] + [(m[0], m[1]) for m in self._MODS]
-        self._adm = AdminWindow(self, self._uinfo, mods, on_plan=self._reload_plan)
+        self._adm = AdminWindow(self, self._uinfo, self._perm_list(), on_plan=self._reload_plan)
+
+    def _perm_list(self):
+        """등급별로 여닫는 것 [(id, 이름)] — PC 권한 표 · 내 등급 창"""
+        out = [("bdoi", "현장조사 (BDOI)")]
+        for m in self._MODS:
+            out.append((m[0], m[1]))
+            if m[0] == "basic_design": out.append(("basic_design_pro", "Basic Design 의 Pro 항목"))
+        return out
 
     def _close_admin(self):
         if self._adm is not None and self._adm.winfo_exists(): self._adm.destroy()
@@ -586,25 +593,26 @@ class Launcher(tk.Tk):
 
     def _plan_dialog(self):
         if not self._user: return
-        mods = [("bdoi", "현장조사 (BDOI)")] + [(m[0], m[1]) for m in self._MODS]
-        dlg = PlanDlg(self, self._uinfo, self._lic or LC.status(), mods); self.wait_window(dlg)
+        dlg = PlanDlg(self, self._uinfo, self._lic or LC.status(), self._perm_list()); self.wait_window(dlg)
         if dlg.result and self._user: self._uinfo = dlg.result; self._show_user(); self._set_plan()
 
-    def _locked(self, mid):
-        """잠긴 카드를 눌렀을 때"""
+    def _locked(self, mid, parent=None):
+        """잠긴 카드(또는 parent 창의 잠긴 항목)를 눌렀을 때"""
+        parent = parent or self
         if not self._user: self._toggle(); return
         st = self._lic or {}
         if self._why(mid) == "사용할 수 없음":
-            messagebox.showinfo("사용할 수 없음", "관리자가 이 등급에서 닫아 둔 프로그램입니다.", parent=self); return
+            messagebox.showinfo("사용할 수 없음", "관리자가 이 등급에서 닫아 둔 항목입니다.", parent=parent); return
         if st.get("ok"):
-            name = dict((m[0], m[1]) for m in self._MODS).get(mid, "현장조사")
-            if not messagebox.askyesno("프로 전용", f"{name} 은(는) 프로 등급에서 쓸 수 있습니다.\n지금 등급: {st['message']}\n\n쿠폰을 등록할까요?", parent=self): return
+            name = dict(self._perm_list()).get(mid, "현장조사")
+            if not messagebox.askyesno("프로 전용", f"{name} 은(는) 프로 등급에서 쓸 수 있습니다.\n지금 등급: {st['message']}\n\n쿠폰을 등록할까요?", parent=parent): return
         self._plan_dialog()
 
-    def _module_ok(self, mid):
+    def _module_ok(self, mid, parent=None):
+        if not self._user: self._locked(mid); return False         # 로그아웃한 뒤 남아 있던 창
         self._lic = LC.status(); self._apply_license()            # 사용 중에 기간이 끝났는지도 확인
         if LC.allows(self._lic, mid): return True
-        self._locked(mid); return False
+        self._locked(mid, parent); return False
 
     def _logout(self):
         if self._recheck_id: self.after_cancel(self._recheck_id); self._recheck_id = None
@@ -766,7 +774,8 @@ class Launcher(tk.Tk):
         try:
             from basic_design import open_basic_design
             nm = (getattr(self, "_uinfo", None) or {}).get("name") or self._user
-            open_basic_design(self, username=nm)
+            open_basic_design(self, username=nm, lock_text=lambda f: "" if LC.allows(self._lic or {}, f) else self._why(f),
+                              check=self._module_ok)
         except ImportError as e:
             messagebox.showerror("모듈 오류", f"basic_design 폴더를 찾을 수 없습니다.\n{e}", parent=self)
         except Exception as e:

@@ -277,6 +277,20 @@ class AccountsTest(unittest.TestCase):
         self.assertEqual(opened(A.recheck()), set(LC.MODULES))
         self.assertEqual(A.rpc("admin_users"), [{"id": "1"}])
 
+    def test_basic_design_pro(self):
+        """Basic Design 의 Pro 항목: 기본은 프로만, 관리자가 베이직에도 열 수 있음, 예전 키는 그대로"""
+        def ok(**kw):
+            LC.set_account(dict({"plan": "trial", "name": "홍", "trial_until": iso(5)}, **kw))
+            return LC.allows(LC.status(), "basic_design_pro")
+        self.assertFalse(ok())
+        self.assertTrue(LC.allows(LC.status(), "basic_design"))
+        self.assertTrue(ok(plan="pro", source="company"))
+        self.assertTrue(ok(pc_plan={"basic": ["basic_design", "basic_design_pro"]}))
+        self.assertFalse(ok(plan="pro", pc_plan={"pro": sorted(LC.MODULES)}))
+        self.assertNotIn("전체 기능", LC.status()["message"])
+        self.assertTrue(ok(is_admin=True, pc_plan={"pro": []}))
+        self.assertTrue(LC.allows({"state": "licensed", "ok": True, "modules": {"basic_design"}}, "basic_design_pro"))
+
     def test_admin_window_helpers(self):
         try:
             import admin_window as W

@@ -24,6 +24,7 @@ VS Code: 이 폴더를 열고 F5 → 'StrCAD 런처' / 'CAD Analysis 단독 실�
 ## 라이선스 (판매용)
 - 런처는 **어플 계정 등급**을 따름: **프로**(관리자 · 회사 명단 · 쿠폰) = 전체, **베이직**(가입 후 무료 체험) = 현장조사 · Basic Design · 2D Design · Information, 체험 끝 = 잠김
   - 위는 기본값. 등급마다 열 프로그램은 관리자가 런처 **🛠 관리자 › PC 권한** 에서 정함 (서버에 저장, 코드 수정 필요 없음). 기본값은 `licensing.py` 의 `PLAN_DEFAULT`
+  - Basic Design 의 Pro 항목(Slab Pro · Beam Pro)은 따로 잠그며 기본은 프로만
   - 어플의 '프로 잠금(enforce)' 스위치와 상관없이 PC 는 항상 등급대로 잠금
 - 예전에 등록한 라이선스 키는 기간이 끝날 때까지 그 키의 모듈을 계속 열어 줌. CAD Analysis 를 런처 없이 단독 실행할 때는 예전처럼 14일 체험판 · 키 방식
 - 발급: `python strcad_cad_analysis/tools/license_admin.py` (판매자 개인키 필요 — **저장소에 올리지 말 것**)
