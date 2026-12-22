@@ -39,7 +39,7 @@ const DEFAULT_PURPOSES = {
 //   f    = 한 번 적는 칸 [키, 이름, 단위, 고르기, {own 고르기+직접, text 글자, neg 음수, when 보일 때, calc 자동 계산, auto 비우면 자동, s 목록 앞글자, old 예전 기록에만}]
 //   legacy = 목록에서 뺀 시험 (예전 기록에 있을 때만 보임)
 const EQUIP_TYPES = [
-  { c: "DS", g: "RC", k: "부재검측", t: "부재검측", panel: true, f: [["mat", "구조", ""], ["sec", "형강", ""]] },      // 부재유무 · 부재명 · 치수 = 기록 자체
+  { c: "DS", g: "공통", k: "부재검측", t: "부재검측", panel: true, f: [["mat", "구조", ""], ["sec", "형강", ""]] },      // 부재유무 · 부재명 · 치수 = 기록 자체
   { c: "RC", g: "RC", k: "철근탐사", t: "철근탐사 시험", panel: true, f: [["cover", "피복 두께", "mm"]] },              // 부재명 · 찾기 · 철근 = 기록 자체
   { c: "SH", g: "RC", k: "반발경도", t: "반발경도 시험", f: [["r", "평균 반발경도", "R"], ["ang", "타격 각도", "°", ["0", "+90", "-90", "+45", "-45"]], ["fc", "추정 강도", "MPa"]] },
   { c: "PH", g: "RC", k: "중성화", t: "중성화 시험", f: [["d", "중성화 깊이", "mm"], ["cover", "피복 두께", "mm"]] },
@@ -269,7 +269,7 @@ function equipTable(rec, editing, ro) {
   let grp = "";
   for (const t of EQUIP_TYPES) {
     if (t.legacy && !eq[t.c]) continue;                            // (v2.97) 목록에서 뺀 시험 = 예전 기록에 있을 때만
-    if (t.g !== grp) { grp = t.g; box.append(el("div", { class: "eq-grp" }, grp === "RC" ? "RC (콘크리트)" : grp)); }
+    if (t.g !== grp) { grp = t.g; box.append(el("div", { class: "eq-grp" }, { "공통": "공통 (RC · 강구조)", RC: "RC (콘크리트)" }[grp] || grp)); }
     const e = eq[t.c] || {}, nph = (e.ph || []).length, has = !!e.no, vs = eqVals(t, e.v || {}, rec);
     const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
     cam.onchange = async (ev) => { const E = ed(); if (!E) return; const x = E[t.c] = E[t.c] || {};
