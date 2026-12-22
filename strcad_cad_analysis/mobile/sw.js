@@ -1,5 +1,5 @@
 /* offline cache for the app shell (works when served over https, e.g. GitHub Pages) */
-const CACHE = "strcad-survey-v100";
+const CACHE = "strcad-survey-v101";
 // (v2.95) 세 모듈(부재검토 · 기준확인 · 3D View) — 현장에서 인터넷 없이 열리도록 미리 캐시
 const MODS = [
   "modules/code/app.js", "modules/code/data/catalog.json", "modules/code/data/eval/example2024.json", "modules/code/data/eval/guide-comm.json",
@@ -7,7 +7,7 @@ const MODS = [
   "modules/code/data/history-EXCS.json", "modules/code/data/history-KCS.json", "modules/code/data/history-KDS.json", "modules/code/data/history-KRACS.json",
   "modules/code/data/history-KRCCS.json", "modules/code/data/history-KWCS.json", "modules/code/data/history-LHCS.json", "modules/code/data/history-NHCS.json",
   "modules/code/data/history-SMCS.json", "modules/code/data/legacy.json", "modules/code/index.html", "modules/code/js/data.js",
-  "modules/code/js/db.js", "modules/code/js/diff.js", "modules/code/js/kcsc.js", "modules/code/js/marks.js",
+  "modules/code/js/db.js", "modules/code/js/diff.js", "modules/code/js/find.js", "modules/code/js/kcsc.js", "modules/code/js/marks.js",
   "modules/code/js/pdf.js", "modules/code/js/tables.js", "modules/code/style.css", "modules/review/app.js",
   "modules/review/calc_beam.js", "modules/review/calc_bstr.js", "modules/review/calc_col.js", "modules/review/calc_deep.js",
   "modules/review/calc_found.js", "modules/review/calc_plate.js", "modules/review/calc_slab.js", "modules/review/calc_slist.js",
