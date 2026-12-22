@@ -3,6 +3,7 @@
 //  · 등급 = 서버(Supabase, server/supabase/01_strcad_account.sql)가 정하고, 이용권(license)은 서버가 Ed25519 로 서명
 //    → 앱은 공개 키로 확인해 현장 오프라인에서도 며칠(기본 3일) 등급 유지
 //  · 프로 잠금(enforce)은 관리자가 켤 때까지 꺼짐 = 모두 모든 기능 사용 (켜면 프로 기능은 프로만)
+//  · (v2.99) 회원 목록 = 등급 · 남은 기간 · 이름 · 소속(색), 회원별 [수정요청] → 회원 앱에 확인 창, 관리자 지정은 설정 › 관리자 변경
 //  · (v2.85) 가입은 구글로 → 아이디 · 비밀번호를 만들고 다음부터 아이디 · 비밀번호로 로그인. 성함 · 생년월일 · 휴대폰은 변경 요청 → 관리자 승인
 //  · (v2.84) 가입 정보(성함 · 생년월일 · 회사 · 휴대폰 · 행사 안내 동의) 필수 입력, 기기 수 제한(베이직 1대 · 프로 2대, 다른 기기 빼기는 30일 3번)
 //  · (v2.83) 가입 필수 · 가입 후 무료 체험(기본 14일, 베이직) → 끝나면 '체험 종료' = 뷰어(보기 · 저장 · 공유만), 쿠폰 · 회사 명단으로 프로
@@ -156,7 +157,9 @@ const ACC = (() => {
     try { const j = await http("/rest/v1/rpc/app_public", { auth: false, body: {} }); if (j) { pub = { enforce: String(j.enforce || "0"), offline_days: String(j.offline_days || "3"), trial_days: String(j.trial_days || "14") }; LS.set("acc_pub", pub); } }
     catch (e) { /* 오프라인 = 마지막 값 */ }
   }
+  let lastBg = 0;
   async function background() {           // 앱을 열 때 · 1시간마다: 등급 · 기기 다시 확인 (퇴사 처리 · 쿠폰 반영 · 다른 기기에서 빠짐)
+    lastBg = Date.now();
     if (loggedIn()) { try { await refreshLicense(); } catch (e) { /* 오프라인 = 저장된 이용권 */ } }
     else await fetchPublic();
     applyLock();
@@ -523,12 +526,44 @@ const ACC = (() => {
           el("button", { class: "b ok", onclick: () => answer(true) }, "네, 바꿀게요")));
     });
   }
+  // (v2.99) 관리자 수정요청 → 회원에게 확인 창. 소속 값을 제안했으면 [네, 바꿀게요], 아니면 [직접 고치기](내 정보 수정 › 변경 요청)
+  const FIELD_T = { org: "소속", name: "성함", birth: "생년월일", phone: "휴대폰" };
+  const fieldsTxt = (r) => (r.fields || []).map((k) => FIELD_T[k] || k).join(" · ");
+  function editRequestPrompt() {
+    const r = status && status.edit_request;
+    if (!r || r.status !== "pending") return;
+    const st0 = status, prop = r.new_org_type ? orgTxt(r.new_org_type, r.new_org, r.new_org_dept) : "";
+    const cur = { org: orgTxt(st0.org_type, st0.org, st0.org_dept), name: st0.name, birth: birthTxt(st0.birth), phone: st0.phone };
+    sheet((b0) => {
+      const b = el("div", { class: "acc-sheet" }); b0.append(b);
+      const answer = async (ok) => {
+        let reply = null;
+        if (!ok) { reply = prompt("그대로 두는 이유 (관리자에게 보입니다, 비워도 됩니다)", "지금 정보가 맞습니다"); if (reply == null) return; }
+        try {
+          const j = await withBusy("저장 중…", () => rpc("answer_edit_request", { p_id: r.id, p_ok: ok, p_reply: reply }));
+          if (j && j.error) { alert(j.error); return; }
+          status = j; LS.set("acc_status", status); closeModal(); paintBadge();
+          toast(ok ? `소속을 '${prop}' 로 바꿨습니다` : "지금 정보를 그대로 둡니다", 2800);
+        } catch (e) { alert(e.offline ? "인터넷 연결이 필요합니다 — 다음에 다시 물어볼게요" : e.message || e); }
+      };
+      b.append(el("h3", {}, "✏️ 회원 정보 수정요청"),
+        el("p", {}, "관리자가 아래 정보를 확인해 달라고 요청했습니다."),
+        r.msg ? el("div", { class: "acc-chg" }, "💬 " + r.msg) : "",
+        el("div", { class: "acc-sug" }, ...(r.fields || []).map((k) => el("div", {}, el("span", {}, FIELD_T[k] || k), k === "org" && prop ? el("s", {}, cur.org || "-") : el("b", {}, cur[k] || "-"))),
+          prop ? el("div", {}, el("span", {}, "바꿀 소속"), el("b", {}, prop)) : ""),
+        el("p", { class: "small" }, prop ? "[네]를 누르면 소속이 바로 바뀝니다. 다른 값으로 고치려면 [직접 고치기]를 누르세요." : "틀린 곳이 있으면 [직접 고치기]로 고쳐 주세요. 관리자가 승인하면 바뀝니다."),
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => answer(false) }, "그대로 두기"), el("span", { class: "sp" }),
+          el("button", { class: "b " + (prop ? "gray" : "ok"), onclick: editInfo }, "직접 고치기"),
+          prop ? el("button", { class: "b ok", onclick: () => answer(true) }, "네, 바꿀게요") : ""));
+    });
+  }
   function maybeSuggest() {
-    const g = status && status.org_suggest, login = $("#login");
+    const er = status && status.edit_request, isEr = !!er && er.status === "pending";
+    const g = isEr ? { id: "e" + er.id, status: er.status } : status && status.org_suggest, login = $("#login");
     if (!g || g.status !== "pending" || sugShownId === g.id || !loggedIn() || needProfile() || devBlock) return;
     if ($("#modal").classList.contains("show") || (login && !login.classList.contains("hidden"))) return;
     sugShownId = g.id;
-    setTimeout(() => { if ($("#modal").classList.contains("show")) { sugShownId = null; return; } orgSuggestPrompt(); }, 700);
+    setTimeout(() => { if ($("#modal").classList.contains("show")) { sugShownId = null; return; } if (isEr) editRequestPrompt(); else orgSuggestPrompt(); }, 700);
   }
 
   // ------------------------------------------------------------------ (v2.84) 기기 수
@@ -690,6 +725,8 @@ const ACC = (() => {
           el("small", {}, L ? `이용권 확인: ${new Date(L.iat * 1000).toLocaleString()} · 오프라인 사용 ~${new Date(L.exp * 1000).toLocaleDateString()}` : "이용권 없음 — 인터넷 연결 후 [다시 확인]"),
           enforced() ? "" : el("small", { class: "acc-note" }, "지금은 잠금이 꺼져 있어 기간과 상관없이 모든 기능을 쓸 수 있습니다")),
         chgNote(st0.change),
+        st0.edit_request && st0.edit_request.status === "pending" ? el("div", { class: "acc-chg" }, `✏️ 관리자 수정요청: ${fieldsTxt(st0.edit_request)} — `,
+          el("button", { class: "lg-link", onclick: editRequestPrompt }, "확인하기")) : "",
         st0.org_suggest && st0.org_suggest.status === "pending" ? el("div", { class: "acc-chg" }, `🏢 소속 이름 확인 요청: '${st0.org_suggest.new_org}' — `,
           el("button", { class: "lg-link", onclick: orgSuggestPrompt }, "확인하기")) : "",
         el("div", { class: "grp" }, "내 기기"), devBox,
@@ -803,7 +840,106 @@ const ACC = (() => {
       ({ users: admUsers, changes: admChanges, roster: admRoster, coupons: admCoupons, config: admConfig })[adminTab](body).catch((e) => { body.replaceChildren(el("p", { class: "acc-msg err" }, e.offline ? "관리자 기능은 인터넷이 필요합니다" : e.message || String(e))); });
     });
   }
-  let admFilter = "all", admType = "all", admView = "group";
+  let admFilter = "all", admType = "all", admPlan = "all", admView = "group";
+  // (v2.99) 등급 = 베이직 / 프로 두 가지, 남은 기간은 따로 (admin_users 한 줄 → 글 · 색)
+  const isProU = (u) => u.plan === "pro";
+  function leftOf(u) {
+    if (u.revoked && !u.is_admin) return ["정지", "end"];
+    const iso = isProU(u) ? (u.source === "coupon" ? u.pro_until : null) : u.trial_until;
+    if (isProU(u) && !iso) return ["무기한", "free"];
+    const n = iso ? daysLeft(iso) : 0;
+    return n > 0 ? [`${n}일 남음`, n <= 7 ? "soon" : ""] : ["기간 끝", "end"];
+  }
+  const typeOf = (u) => (ORG_T[u.org_type] ? u.org_type : "none");
+  const planBadges = (u) => { const [t, c] = leftOf(u); return [el("i", { class: "adm-pl " + (isProU(u) ? "pro" : "basic") }, isProU(u) ? "프로" : "베이직"), el("i", { class: "adm-left " + c }, t)]; };
+  const typeTag = (t) => el("i", { class: "adm-type t-" + t }, ORG_T[t] || "미입력");
+  const orgName = (u) => (u.org_type === "personal" ? "" : [u.org, u.org_type === "student" ? u.org_dept : ""].filter(Boolean).join(" · "));
+  const ER_T = { pending: "수정요청 보냄", accepted: "수정 수락", changed: "직접 고침", rejected: "그대로 둠" };
+  // 서버 SQL(v2.99)이 아직이면 PostgREST 가 404(PGRST202)를 돌려줌
+  const noFn = (e) => e.status === 404 || (e.data && e.data.code === "PGRST202");
+  function editRequestSheet(u, similar) {
+    sheet((b0) => {
+      const b = el("div", { class: "acc-sheet acc-prof" }); b0.append(b);
+      const back = () => admin("users");
+      const pick = new Set(["org"]);
+      const og = orgPicker(u.org_type, u.org || "", u.org_dept || "");
+      const msg = el("textarea", { class: "sk-input adm-ermsg", maxlength: "300", placeholder: "회원에게 보일 말 (예: 회사 이름을 정식 이름으로 맞춰 주세요)" });
+      const err = el("div", { class: "acc-msg" });
+      const orgBox = el("div", {}, el("div", { class: "grp" }, "바꿀 소속"), og.el,
+        similar.length ? el("div", { class: "chips adm-simpick" }, el("span", { class: "small" }, "비슷한 이름"), ...similar.map((n) => el("button", { class: "chip", onclick: () => { og.input.value = n; } }, n))) : "",
+        el("p", { class: "small" }, "지금 값 그대로 두면 바꿀 값 없이 '소속을 확인해 주세요'로 보냅니다."));
+      const chips = el("div", { class: "chips" });
+      const paint = () => {
+        chips.replaceChildren(...Object.entries(FIELD_T).map(([k, t]) => el("button", { class: "chip" + (pick.has(k) ? " on" : ""), onclick: () => { if (pick.has(k)) pick.delete(k); else pick.add(k); paint(); } }, t)));
+        orgBox.style.display = pick.has("org") ? "" : "none";
+      };
+      paint();
+      const send = async () => {
+        const fail = (t) => { err.textContent = t; err.className = "acc-msg err"; };
+        err.textContent = "";
+        if (!pick.size) return fail("수정요청할 항목을 골라 주세요");
+        let prop = null;
+        if (pick.has("org")) {
+          const oe = og.check(); if (oe) return fail(oe);
+          if (og.type !== u.org_type || og.org !== (u.org || "") || (og.dept || "") !== (u.org_dept || "")) prop = { t: og.type, o: og.org, d: og.dept };
+        }
+        const m = msg.value.trim() || null;
+        try {
+          await withBusy("보내는 중…", async () => {
+            let r;
+            try { r = await rpc("admin_edit_request", { p_id: u.id, p_fields: [...pick], p_msg: m, p_org_type: prop && prop.t, p_org: prop && prop.o, p_org_dept: prop && prop.d }); }
+            catch (e) {
+              if (!noFn(e)) throw e;
+              // 옛 서버: 같은 구분 안에서 이름만 바꾸는 요청은 예전 함수로 보낼 수 있음
+              if (!(prop && prop.t === u.org_type && prop.t !== "personal" && (prop.d || "") === (u.org_dept || "") && pick.size === 1 && !m)) throw new Error("서버 업데이트가 필요합니다 — Supabase › SQL Editor 에서 01_strcad_account.sql (v2.99) 을 실행해 주세요");
+              r = await rpc("admin_org_suggest", { p_ids: [u.id], p_org: prop.o });
+            }
+            if (r && r.error) throw new Error(r.error);
+          });
+          toast(`${u.name || u.email} 님에게 수정요청을 보냈습니다`, 2600); back();
+        } catch (e) { fail(e.offline ? "인터넷 연결이 필요합니다" : e.message || String(e)); }
+      };
+      b.append(el("h3", {}, "✏️ 수정요청"), el("p", {}, el("b", {}, u.name || "(이름 없음)"), " 님 · 지금 소속: " + (orgTxt(u.org_type, u.org, u.org_dept) || "-")),
+        el("div", { class: "grp" }, "확인할 항목"), chips, orgBox, el("div", { class: "grp" }, "전할 말 (선택)"), msg, err,
+        el("p", { class: "small" }, "회원이 앱을 열면 확인 창이 뜹니다. 회원이 수락하거나 직접 고치기 전에는 바뀌지 않습니다."),
+        el("div", { class: "btns" }, backBtn(back), el("span", { class: "sp" }), el("button", { class: "b ok", onclick: send }, "수정요청 보내기")));
+      setBack(back);
+    });
+  }
+  // (v2.99) 설정 › 관리자 변경: 이용한 회원 중에서 관리자를 지정 · 해제
+  function adminPick() {
+    sheet((b0) => {
+      const b = el("div", { class: "acc-sheet acc-admin" }); b0.append(b);
+      const back = () => admin("config");
+      const qi = el("input", { type: "search", class: "sk-input", placeholder: "성함 · 이메일 · 회사 찾기" });
+      const box = el("div", {}, el("p", { class: "small" }, "불러오는 중…"));
+      let list = [];
+      const setRole = async (u, on) => {
+        const who = `${u.name || "(이름 없음)"} (${u.email})`;
+        if (!confirm(on ? `${who} 을(를) 관리자로 지정할까요?\n회원 정보 보기 · 정지 · 쿠폰 · 설정까지 모두 할 수 있게 됩니다.` : `${who} 의 관리자 지정을 해제할까요?`)) return;
+        try { await withBusy("저장 중…", () => rpc("admin_set_user", { p_id: u.id, p_role: on ? "admin" : "user" })); toast(on ? "관리자로 지정했습니다" : "관리자를 해제했습니다"); await load(); }
+        catch (e) { alert(e.message || e); }
+      };
+      const row = (u) => el("div", { class: "adm-item t-" + typeOf(u) },
+        el("div", { class: "adm-main" }, el("b", {}, u.name || "(이름 없음)"), el("span", {}, [ORG_T[u.org_type], orgName(u)].filter(Boolean).join(" · ")), el("small", {}, u.email)),
+        !u.is_admin ? el("button", { class: "b ok", onclick: () => setRole(u, true) }, "관리자로 지정")
+          : u.role !== "admin" ? el("span", { class: "adm-badge pro" }, "대표 관리자")
+          : u.id === sess.user.id ? el("span", { class: "adm-badge pro" }, "나")
+          : el("button", { class: "b danger", onclick: () => setRole(u, false) }, "해제"));
+      const paint = () => {
+        const k = qi.value.trim().toLowerCase(), hit = (u) => !k || [u.name, u.email, u.org, u.login_id].some((v) => String(v || "").toLowerCase().includes(k));
+        const adm = list.filter((u) => u.is_admin), rest = list.filter((u) => !u.is_admin && u.profile_ok && !u.revoked && hit(u)).sort((a, c) => (a.name || "").localeCompare(c.name || "", "ko"));
+        box.replaceChildren(el("div", { class: "grp" }, `지금 관리자 ${adm.length}명`), el("div", { class: "adm-list" }, ...adm.map(row)),
+          el("div", { class: "grp" }, `회원 ${rest.length}명`), rest.length ? el("div", { class: "adm-list" }, ...rest.map(row)) : el("p", { class: "small" }, "맞는 회원이 없습니다."));
+      };
+      const load = async () => { list = await rpc("admin_users", { p_q: null }); paint(); };
+      qi.addEventListener("input", paint);
+      b.append(el("h3", {}, "👑 관리자 변경"), el("p", { class: "small" }, "가입한 회원 중에서 관리자를 지정합니다. 정지된 회원과 가입 정보를 아직 안 넣은 회원은 나오지 않습니다."), qi, box,
+        el("div", { class: "btns" }, backBtn(back), el("span", { class: "sp" })));
+      setBack(back);
+      load().catch((e) => box.replaceChildren(el("p", { class: "acc-msg err" }, e.offline ? "관리자 기능은 인터넷이 필요합니다" : e.message || String(e))));
+    });
+  }
   const admOpen = new Set(), admGrpOpen = new Set();
   async function admUsers(body, q) {
     const list = await rpc("admin_users", { p_q: q || null });
@@ -828,6 +964,10 @@ const ACC = (() => {
       };
       return { box, load };
     };
+    const erPend = (u) => u.edit_request && u.edit_request.status === "pending";
+    const similarNames = (u) => (u.org_type === "company" || u.org_type === "student" ? [...new Set(list.filter((x) => x.org_type === u.org_type).map((x) => (x.org || "").trim()))].filter((n) => n && n !== (u.org || "").trim() && orgSimilar(n, u.org)) : []);
+    const erNote = (u) => { const r = u.edit_request; if (!r) return "";
+      return el("small", { class: "adm-ernote" }, `✏️ ${ER_T[r.status] || ""} ${d10(r.decided_at || r.created_at)} · ${fieldsTxt(r)}${r.new_org_type ? " → " + orgTxt(r.new_org_type, r.new_org, r.new_org_dept) : ""}${r.reply ? ` · 답: ${r.reply}` : ""}`); };
     const item = (u) => {
       const dv = devBox(u);
       const det = el("details", { class: "adm-more" }, el("summary", {}, `📱 기기 ${u.dev_n || 0}${u.dev_limit >= 99 ? "" : "/" + u.dev_limit} · 메모`),
@@ -841,6 +981,7 @@ const ACC = (() => {
           el("span", {}, [u.org_type || u.org ? orgTxt(u.org_type, u.org, u.org_dept) : "", u.phone].filter(Boolean).join(" · ") || "가입 정보 입력 전"),
           el("span", {}, [u.login_id ? "아이디 " + u.login_id : "아이디 없음", u.email].join(" · ")),
           u.change && u.change.status === "pending" ? el("small", { class: "acc-warn" }, "⏳ 변경 요청 대기 — [변경 요청] 탭") : "",
+          erNote(u),
           el("small", {}, [u.joined_at ? "가입 " + d10(u.joined_at) : "로그인 " + d10(u.created_at), u.last_seen ? "최근 " + d10(u.last_seen) : "", u.marketing ? "행사 안내 동의 " + d10(u.marketing_at) : ""].filter(Boolean).join(" · ")),
           +u.dup > 0 ? el("small", { class: "acc-warn" }, `⚠ 같은 성함 · 생년월일의 다른 계정 ${u.dup}개`) : "",
           u.memo ? el("small", { class: "adm-memo1" }, "📝 " + u.memo) : ""),
@@ -851,24 +992,29 @@ const ACC = (() => {
             set(u, { p_pro_until: new Date(base + +v * 864e5).toISOString(), p_revoked: false }, `+${v}일`); } }, "+기간"),
           u.revoked ? el("button", { class: "b gray", onclick: () => set(u, { p_revoked: false }, "정지 해제") }, "정지 해제")
             : el("button", { class: "b danger", onclick: () => { const why = prompt(`${u.name || u.email} 을(를) 이용 정지할까요?\n체험 · 쿠폰 · 회사 명단 모두 막히고 뷰어가 됩니다.\n\n정지 이유 (메모에 남음):`, u.memo || "이상 가입"); if (why == null) return; set(u, { p_revoked: true, p_clear_pro: true, p_memo: why }, "이용 정지"); } }, "정지"),
-          u.role === "admin" ? el("button", { class: "b gray", onclick: () => { if (confirm("관리자 지정을 해제할까요?")) set(u, { p_role: "user" }, "관리자 해제"); } }, "관리자 해제")
-            : el("button", { class: "b gray", onclick: () => { if (confirm(`${u.name || u.email} 을(를) 관리자로 지정할까요?`)) set(u, { p_role: "admin" }, "관리자 지정"); } }, "관리자로")),
+          u.profile_ok ? el("button", { class: "b edit", onclick: () => editRequestSheet(u, similarNames(u)) }, "수정요청") : "",
+          erPend(u) ? el("button", { class: "b gray", onclick: async () => { try { await rpc("admin_edit_request_cancel", { p_id: u.id }); toast("수정요청 취소"); await reload(); } catch (e) { alert(e.message || e); } } }, "요청 취소") : ""),
         det);
     };
     // (v2.88) 목록은 이름 · 소속만, [정보 보기]를 눌러야 자세히 (item)
-    const sugBadge = (u) => { const g = u.org_suggest; if (!g) return ""; const t = { pending: "소속 확인 대기", accepted: "소속 맞춤 수락", rejected: "소속 맞춤 거절" }[g.status]; return t ? el("i", { class: "adm-sug " + g.status }, t) : ""; };
+    // (v2.99) 줄 = 등급 · 남은 기간 · 이름 · 소속 · 회사 이름, 왼쪽 띠 색 = 회사 / 개인 / 학생
+    const sugBadge = (u) => {
+      if (u.edit_request) return el("i", { class: "adm-sug " + u.edit_request.status }, ER_T[u.edit_request.status] || "");
+      const g = u.org_suggest; if (!g) return ""; const t = { pending: "소속 확인 대기", accepted: "소속 맞춤 수락", rejected: "소속 맞춤 거절" }[g.status]; return t ? el("i", { class: "adm-sug " + g.status }, t) : ""; };
     const urow = (u) => {
-      const d = el("details", { class: "adm-u" + (u.revoked ? " off" : ""), open: admOpen.has(u.id) ? "" : null },
-        el("summary", {}, el("b", {}, u.name || "(이름 없음)"), el("span", { class: "adm-u-org" }, u.org_type || u.org ? orgTxt(u.org_type, u.org, u.org_dept) : "가입 정보 입력 전"),
-          sugBadge(u), u.revoked ? el("i", { class: "adm-sug rejected" }, "정지") : "", el("span", { class: "sp" }), el("span", { class: "adm-see" }, "정보 보기")));
+      const d = el("details", { class: "adm-u t-" + typeOf(u) + (u.revoked ? " off" : ""), open: admOpen.has(u.id) ? "" : null },
+        el("summary", {}, ...planBadges(u), el("b", {}, u.name || "(이름 없음)"), typeTag(typeOf(u)), orgName(u) ? el("span", { class: "adm-u-org" }, orgName(u)) : "",
+          sugBadge(u), el("span", { class: "sp" }), el("span", { class: "adm-see" }, "정보 보기")));
       let built = false;
       const build = () => { if (!built) { built = true; d.append(item(u)); } };
       if (admOpen.has(u.id)) build();
       d.addEventListener("toggle", () => { if (d.open) { admOpen.add(u.id); build(); } else admOpen.delete(u.id); });
       return d;
     };
-    const T = { all: ["전체", () => true], company: ["회사", (u) => u.org_type === "company"], student: ["학생", (u) => u.org_type === "student"], personal: ["개인", (u) => u.org_type === "personal"], none: ["미입력", (u) => !u.org_type] };
-    const inType = shown.filter(T[admType] ? T[admType][1] : () => true);
+    const T = { all: ["전체", () => true], company: ["회사", (u) => u.org_type === "company"], personal: ["개인", (u) => u.org_type === "personal"], student: ["학생", (u) => u.org_type === "student"], none: ["미입력", (u) => typeOf(u) === "none"] };
+    const P = { all: ["전체", () => true], basic: ["베이직", (u) => !isProU(u)], pro: ["프로", isProU] };
+    const byPlan = shown.filter(P[admPlan][1]), byType = shown.filter(T[admType][1]);      // 숫자는 다른 쪽 구분을 고른 상태에서 센 것
+    const inType = byPlan.filter(T[admType][1]);
     let listEl;
     if (admView === "list") {
       listEl = el("div", { class: "adm-list" }, ...inType.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "ko")).map(urow));
@@ -887,50 +1033,20 @@ const ACC = (() => {
       for (const g of G0) if (!cl.has(g)) { const q = [g]; cl.set(g, cn); while (q.length) { const x = q.pop(); for (const h of simOf(x)) if (!cl.has(h)) { cl.set(h, cn); q.push(h); } } cn++; }
       const tot = new Map(); for (const g of G0) tot.set(cl.get(g), (tot.get(cl.get(g)) || 0) + g.users.length);
       const G = G0.sort((a, b) => tot.get(cl.get(b)) - tot.get(cl.get(a)) || cl.get(a) - cl.get(b) || b.users.length - a.users.length || a.nm.localeCompare(b.nm, "ko"));
-      const unify = (g, sims) => {
-        const pick = new Set([g.k, ...sims.map((h) => h.k)]);
-        const names = [g, ...sims];
-        sheet((b0) => {
-          const b = el("div", { class: "acc-sheet" }); b0.append(b);
-          let canon = names.slice().sort((a, c) => c.nm.length - a.nm.length)[0].nm;
-          const custom = el("input", { type: "text", class: "sk-input", placeholder: "직접 입력 (예: (주)정우구조엔지니어링)" });
-          const radios = el("div", { class: "adm-canon" });
-          const paintR = () => radios.replaceChildren(...names.map((h) => el("label", { class: "acc-ck" },
-            el("input", { type: "checkbox", checked: pick.has(h.k) ? "" : null, onchange: (e) => { if (e.target.checked) pick.add(h.k); else pick.delete(h.k); } }),
-            el("span", {}, `${h.nm} (${h.users.length}명)`),
-            el("button", { class: "chip" + (canon === h.nm && !custom.value.trim() ? " on" : ""), onclick: (e) => { e.preventDefault(); canon = h.nm; custom.value = ""; paintR(); } }, "이 이름으로"))));
-          custom.addEventListener("input", paintR);
-          paintR();
-          const go = async () => {
-            const target = custom.value.trim() || canon;
-            const ids = names.filter((h) => pick.has(h.k)).flatMap((h) => h.users).filter((u) => (u.org || "").trim() !== target).map((u) => u.id);
-            if (!ids.length) { toast("보낼 사람이 없습니다 (이미 같은 이름)"); return; }
-            if (!confirm(`${ids.length}명에게 '${target}' 이(가) 맞는지 확인 요청을 보낼까요?\n앱을 열 때 물어보고, [네]면 바뀌고 [아니요]면 그대로입니다.`)) return;
-            try { const r = await withBusy("보내는 중…", () => rpc("admin_org_suggest", { p_ids: ids, p_org: target })); if (r && r.error) { alert(r.error); return; } toast(`${r.sent}명에게 확인 요청을 보냈습니다`, 2600); closeModal(); admin("users"); }
-            catch (e) { alert(e.message || e); }
-          };
-          b.append(el("h3", {}, "🏢 같은 소속으로 맞추기"),
-            el("p", { class: "small" }, "같은 회사(학교)로 볼 소속을 체크하고, 맞출 이름을 고르세요. 체크한 소속의 회원에게 앱에서 '이 이름이 맞나요?' 확인 창이 뜹니다."),
-            radios, custom,
-            el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { closeModal(); admin("users"); } }, "← 뒤로"), el("span", { class: "sp" }), el("button", { class: "b ok", onclick: go }, "확인 요청 보내기")));
-          setBack(() => admin("users"));
-        });
-      };
       listEl = el("div", { class: "adm-groups" }, ...G.map((g) => {
         const sims = simOf(g);
-        const d = el("details", { class: "adm-grp", open: admGrpOpen.has(g.k) || q || G.length === 1 ? "" : null },   // 찾기 중이거나 묶음 1개면 펼침
-          el("summary", {}, el("b", {}, g.nm), el("span", { class: "adm-grp-n" }, `${ORG_T[g.t] || ""} · ${g.users.length}명`),
-            sims.length ? el("i", { class: "adm-simbadge" }, `⚠ 비슷한 소속 ${sims.length}`) : ""),
-          sims.length ? el("div", { class: "adm-sim" }, el("span", {}, "같은 곳일 수 있는 소속: ", ...sims.map((h, i) => el("b", {}, (i ? ", " : "") + `${h.nm}(${h.users.length})`))),
-            el("button", { class: "b gray", onclick: () => unify(g, sims) }, "같은 소속으로 맞추기…")) : "",
+        const d = el("details", { class: "adm-grp t-" + g.t, open: admGrpOpen.has(g.k) || q || G.length === 1 ? "" : null },   // 찾기 중이거나 묶음 1개면 펼침
+          el("summary", {}, typeTag(g.t), el("b", {}, g.nm), el("span", { class: "adm-grp-n" }, `${g.users.length}명`)),
+          sims.length ? el("p", { class: "small adm-simnote" }, `비슷한 이름의 소속: ${sims.map((h) => `${h.nm}(${h.users.length})`).join(", ")} — 고칠 회원은 정보 보기 › [수정요청]`) : "",
           el("div", { class: "adm-list" }, ...g.users.map(urow)));
         d.addEventListener("toggle", () => { if (d.open) admGrpOpen.add(g.k); else admGrpOpen.delete(g.k); });
         return d;
       }));
     }
     body.replaceChildren(qi,
-      el("div", { class: "chips" }, el("span", { class: "small" }, "구분"), ...Object.entries(T).filter(([k, [, f]]) => k === "all" || shown.some(f)).map(([k, [t, f]]) => el("button", { class: "chip" + (admType === k ? " on" : ""), onclick: () => { admType = k; reload(); } }, `${t} ${shown.filter(f).length}`))),
-      el("div", { class: "chips" }, el("span", { class: "small" }, "보기"),
+      el("div", { class: "chips adm-fl" }, el("span", { class: "small" }, "구분"), ...Object.entries(T).filter(([k, [, f]]) => k !== "none" || admType === "none" || shown.some(f)).map(([k, [t, f]]) => el("button", { class: `chip t-${k}` + (admType === k ? " on" : ""), onclick: () => { admType = k; reload(); } }, `${t} ${byPlan.filter(f).length}`))),
+      el("div", { class: "chips adm-fl" }, el("span", { class: "small" }, "등급"), ...Object.entries(P).map(([k, [t, f]]) => el("button", { class: "chip" + (admPlan === k ? " on" : ""), onclick: () => { admPlan = k; reload(); } }, `${t} ${byType.filter(f).length}`))),
+      el("div", { class: "chips adm-fl" }, el("span", { class: "small" }, "보기"),
         el("button", { class: "chip" + (admView !== "list" ? " on" : ""), onclick: () => { admView = "group"; reload(); } }, "소속별"),
         el("button", { class: "chip" + (admView === "list" ? " on" : ""), onclick: () => { admView = "list"; reload(); } }, "이름순 목록")),
       el("details", { class: "adm-morefilter", open: admFilter !== "all" ? "" : null }, el("summary", {}, `더 거르기${admFilter !== "all" ? " · " + F[admFilter][0] : ""}`),
@@ -1017,6 +1133,9 @@ const ACC = (() => {
     const set = async (k, v) => { try { const r = await rpc("admin_config_set", { p_k: k, p_v: String(v) }); pub = { enforce: String(r.enforce), offline_days: String(r.offline_days), trial_days: String(r.trial_days || 14) }; LS.set("acc_pub", pub); await refreshLicense(); toast("저장"); admConfig(body); } catch (e) { alert(e.message || e); } };
     const on = String(p.enforce) === "1";
     body.replaceChildren(
+      el("div", { class: "grp" }, "관리자"),
+      el("p", { class: "small" }, "가입한 회원 중에서 관리자를 지정하거나 해제합니다."),
+      el("button", { class: "bigbtn navy", onclick: adminPick }, "👑 관리자 변경"),
       el("div", { class: "grp" }, "잠금 (무료 체험 기간 · 프로 기능)"),
       el("p", { class: "small" }, on ? `켜짐 — 가입 후 ${p.trial_days}일 무료 체험(베이직)이 끝나면 뷰어(보기 · 저장 · 공유만). 프로 기능(실시간 협업 · 현장 공유 합치기 · 일람표 인식)은 프로만.`
         : "꺼짐 — 기간과 상관없이 모든 사람이 모든 기능을 씁니다. 회사 명단 · 쿠폰 준비가 끝나면 켜세요."),
@@ -1065,9 +1184,9 @@ const ACC = (() => {
   const ma = $("#miAdmin"); if (ma) ma.onclick = () => admin();
   setTimeout(background, 1500);
   setInterval(() => { if (document.visibilityState === "visible") background(); }, 3600 * 1000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && sess.expires_at < nowSec()) background(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && (sess.expires_at < nowSec() || Date.now() - lastBg > 10 * 60 * 1000)) background(); });
 
-  return { orgSimilar, orgCore, orgSuggestPrompt, wheelDate, couponSheet, editInfo, editForm, pwForm, signInPw, profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
+  return { orgSimilar, orgCore, orgSuggestPrompt, editRequestPrompt, adminPick, wheelDate, couponSheet, editInfo, editForm, pwForm, signInPw, profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
     get status() { return status; }, get lic() { return lic(); } };
 })();
 window.ACC = ACC;
