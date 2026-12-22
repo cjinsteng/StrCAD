@@ -80,6 +80,7 @@ class BdoiMain:
         self.user = user or os.environ.get("USERNAME") or os.environ.get("USER") or "작업자"
         self.cfg = S.load()
         self.store = BS.Store(self.cfg.get("bdoi_dir") or None)
+        self.store.acct = TS.account()
         self.on_close = on_close
         self.sort_i = 0
         self.mine = tk.BooleanVar(value=False)
@@ -509,8 +510,9 @@ class BdoiMain:
 
     def del_task(self, t):
         n = sum(1 for p in self.projs if p["task_id"] == t["id"])
+        org = self.store.company()["org"]
         if messagebox.askyesno("과업 삭제", f"과업 '{t['name']}' (프로젝트 {n}개)을 목록에서 지울까요?\n"
-                                         "(CAD Analysis 도면 DB 는 지우지 않습니다)\n어플 과업 목록에서도 지워집니다 "
+                                         "(CAD Analysis 도면 DB 는 지우지 않습니다)\n" + (f"{org} 모든 사람의 과업 목록과 " if org else "") + "어플 과업 목록에서도 지워집니다 "
                                          "(어플에서 조사한 것이 있으면 그 기기에는 남음).", parent=self.root):
             self.store.delete_task(t["id"])
             self.changed()
@@ -613,7 +615,8 @@ class BdoiMain:
         def work():
             try:
                 n = TS.sync_account(store)
-                res = ("☁ 어플과 과업 공유 · " + BS.now()[11:16], n)
+                co = store.company()
+                res = (f"☁ {co['org'] + ' · 어플' if co['org'] else '어플'}과 과업 공유 · {BS.now()[11:16]}" + (" · 회사 확인 대기" if co["wait"] else ""), n)
             except TS.NotReady as e:
                 res = (f"☁ {e}", 0)
             except Exception as e:  # noqa: BLE001  — 공유가 안 돼도 PC 과업 관리는 그대로
@@ -649,6 +652,7 @@ class BdoiMain:
         self.cfg["bdoi_dir"] = v
         S.save(self.cfg)
         self.store = BS.Store(v)
+        self.store.acct = TS.account()
         self.changed()
 
     def close(self):

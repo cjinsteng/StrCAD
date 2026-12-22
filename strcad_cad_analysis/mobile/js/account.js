@@ -997,12 +997,19 @@ const ACC = (() => {
   }
   const admOpen = new Set(), admGrpOpen = new Set();
   async function admUsers(body, q) {
-    const list = await rpc("admin_users", { p_q: q || null });
+    const [list, co] = await Promise.all([rpc("admin_users", { p_q: q || null }), rpc("admin_work_members").catch((e) => { if (e.status === 404) return {}; throw e; })]);
+    for (const u of list) u.co_ok = u.profile_ok ? (co || {})[u.id] : undefined;        // 회사 확인: true · false · undefined(회사 아님)
+    const coSet = async (u, on) => {
+      const who = u.name || u.email;
+      if (!confirm(on ? `${who} 님이 '${u.org}' 직원이 맞나요?\n\n확인하면 같은 회사로 확인된 회원끼리 과업 목록을 함께 보고 고칩니다. ${who} 님이 혼자 쓰던 과업도 회사 목록에 들어갑니다.`
+        : `${who} 님이 '${u.org}' 과업 목록을 더 못 보게 할까요?\n이 회원이 올린 과업은 회사 목록에 남습니다.`)) return;
+      try { const r = await rpc("admin_work_member_set", { p_id: u.id, p_org: u.org, p_ok: on }); if (r && r.error) { alert(r.error); return; } toast(on ? "회사 확인" : "회사 확인 취소"); await reload(); } catch (e) { alert(e.message || e); }
+    };
     const qi = el("input", { type: "search", class: "sk-input", placeholder: "성함 · 이메일 · 회사 · 휴대폰 찾기", value: q || "" });
     qi.addEventListener("keydown", (e) => { if (e.key === "Enter") admUsers(body, qi.value.trim()).catch((x) => alert(x.message)); });
     const reload = () => admUsers(body, qi.value.trim()).catch((x) => alert(x.message));
     const set = async (u, args, done) => { try { await rpc("admin_set_user", Object.assign({ p_id: u.id }, args)); toast(done); await reload(); } catch (e) { alert(e.message || e); } };
-    const F = { all: ["전체", () => true], mk: ["행사 동의", (u) => u.marketing], stop: ["정지", (u) => u.revoked], dup: ["중복 의심", (u) => +u.dup > 0], noprof: ["가입 정보 없음", (u) => !u.profile_ok], stu: ["학생", (u) => u.org_type === "student"] };
+    const F = { all: ["전체", () => true], mk: ["행사 동의", (u) => u.marketing], stop: ["정지", (u) => u.revoked], co: ["회사 확인 전", (u) => u.co_ok === false], dup: ["중복 의심", (u) => +u.dup > 0], noprof: ["가입 정보 없음", (u) => !u.profile_ok], stu: ["학생", (u) => u.org_type === "student"] };
     const shown = list.filter(F[admFilter][1]);
     const devBox = (u) => {
       const box = el("div", { class: "adm-devs" }, el("small", {}, "불러오는 중…"));
@@ -1037,6 +1044,7 @@ const ACC = (() => {
           el("span", {}, [u.login_id ? "아이디 " + u.login_id : "아이디 없음", u.email].join(" · ")),
           u.change && u.change.status === "pending" ? el("small", { class: "acc-warn" }, "⏳ 변경 요청 대기 — [변경 요청] 탭") : "",
           erNote(u),
+          u.co_ok == null ? "" : el("small", { class: u.co_ok ? "" : "acc-warn" }, u.co_ok ? "과업 공유: 회사 회원들과 같이 봄" : "과업 공유: 회사 확인 전 (혼자만 봄)"),
           el("small", {}, [u.joined_at ? "가입 " + d10(u.joined_at) : "로그인 " + d10(u.created_at), u.last_seen ? "최근 " + d10(u.last_seen) : "", u.marketing ? "행사 안내 동의 " + d10(u.marketing_at) : ""].filter(Boolean).join(" · ")),
           +u.dup > 0 ? el("small", { class: "acc-warn" }, `⚠ 같은 성함 · 생년월일의 다른 계정 ${u.dup}개`) : "",
           u.memo ? el("small", { class: "adm-memo1" }, "📝 " + u.memo) : ""),
@@ -1048,6 +1056,7 @@ const ACC = (() => {
           u.revoked ? el("button", { class: "b gray", onclick: () => set(u, { p_revoked: false }, "정지 해제") }, "정지 해제")
             : el("button", { class: "b danger", onclick: () => { const why = prompt(`${u.name || u.email} 을(를) 이용 정지할까요?\n체험 · 쿠폰 · 회사 명단 모두 막히고 뷰어가 됩니다.\n\n정지 이유 (메모에 남음):`, u.memo || "이상 가입"); if (why == null) return; set(u, { p_revoked: true, p_clear_pro: true, p_memo: why }, "이용 정지"); } }, "정지"),
           u.profile_ok ? el("button", { class: "b edit", onclick: () => editRequestSheet(u, similarNames(u)) }, "수정요청") : "",
+          u.co_ok === false ? el("button", { class: "b ok", onclick: () => coSet(u, true) }, "회사 확인") : u.co_ok && !u.is_admin ? el("button", { class: "b gray", onclick: () => coSet(u, false) }, "확인 취소") : "",
           erPend(u) ? el("button", { class: "b gray", onclick: async () => { try { await rpc("admin_edit_request_cancel", { p_id: u.id }); toast("수정요청 취소"); await reload(); } catch (e) { alert(e.message || e); } } }, "요청 취소") : ""),
         det);
     };
