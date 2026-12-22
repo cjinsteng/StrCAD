@@ -217,3 +217,29 @@ html, body { height: auto; min-height: 100%; }   /* base.css 의 height:100% 이
 .c-rstar.on { color: #f59e0b; }
 .c-favgrp { border-color: #fcd34d; background: #fffdf5; }
 .c-gid { font-variant-numeric: tabular-nums; color: var(--cc); font-weight: 800; margin-right: 4px; }
+
+/* 5차: 왼쪽 칸(쪽 미리보기 · 목차) · 찾기 줄 */
+.c-tocbtn { display: inline-block !important; font-size: 14px; }
+.c-docbody.side-off .c-doctoc { display: none; }
+@media (max-width: 999px) { .c-docbody.side-off .c-doctoc.open { display: block; } }
+.c-stabs { display: flex; gap: 4px; padding: 6px; position: sticky; top: 0; background: #fff; border-bottom: 1px solid #e2e8f0; z-index: 2; }
+.c-st { flex: 1; min-height: 44px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.c-shide { flex: 0 0 auto; padding: 0 10px; color: #475569; }
+.c-doctoc[data-st="thumb"] [data-stab="thumb"], .c-doctoc[data-st="toc"] [data-stab="toc"], .c-st.on { background: #1d3fb8; color: #fff; border-color: #1d3fb8; }
+.c-doctoc[data-st="thumb"] .c-tocl, .c-doctoc[data-st="toc"] .c-thumbs { display: none; }
+.c-thumbs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 10px; }
+@media (max-width: 999px) { .c-thumbs { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); } }
+.c-th { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px; border: 2px solid transparent; border-radius: 10px; background: none; cursor: pointer; position: relative; }
+.c-th.cur { border-color: #2563eb; background: #eff6ff; }
+.c-th.hit::after { content: ""; position: absolute; top: 6px; right: 6px; width: 12px; height: 12px; border-radius: 50%; background: #f59e0b; box-shadow: 0 0 0 2px #fff; }
+.c-th.hit .c-thb { outline: 2px solid #f59e0b; }
+.c-thb { display: block; width: 100%; background: #fff; border: 1px solid #cbd5e1; box-shadow: 0 1px 3px rgba(0,0,0,.12); overflow: hidden; position: relative; }
+.c-thb img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.c-tht { position: absolute; left: 0; top: 0; width: 400%; padding: 24px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; text-align: left; transform: scale(.25); transform-origin: 0 0; color: #334155; }
+.c-thn { font-size: 12px; color: #475569; font-weight: 700; }
+.c-find { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 260px; min-width: 0; }
+.c-find .c-dq { flex: 1 1 120px; min-width: 80px; width: auto; }
+.c-fcnt { font-size: 12px; color: #475569; white-space: nowrap; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+mark.c-hit { background: #fde047; color: inherit; border-radius: 2px; } mark.c-hit.cur { background: #f97316; color: #fff; box-shadow: 0 0 0 2px #f97316; }
+.c-pw.c-flash { box-shadow: 0 0 0 3px #f59e0b; }
+@media (max-width: 600px) { .c-find { flex-basis: 100%; order: 9; } .c-fcnt { max-width: 90px; } }
