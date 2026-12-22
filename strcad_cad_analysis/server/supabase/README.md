@@ -3,6 +3,7 @@
 | 파일 | 넣는 곳 |
 | --- | --- |
 | `01_strcad_account.sql` | Supabase › SQL Editor › New query → 붙여넣기 → 맨 위 관리자 이메일 바꾸기 → Run |
+| `02_pc_plan.sql` | 01 다음에 SQL Editor 에서 Run (고칠 것 없음, 여러 번 실행해도 됨). 등급별 PC 권한: `pc_plan()` · `admin_pc_plan_set()`, 값은 app_config 의 pc_basic · pc_pro · pc_expired |
 | `license/index.ts` | Supabase › Edge Functions › Deploy a new function › Via Editor → 이름 `license` → 붙여넣기 → Deploy. 함수 설정에서 **Verify JWT(Enforce JWT verification) 끄기** (함수가 직접 로그인 확인) |
 | `LICENSE_PRIVATE_KEY` (저장소에 없음, 따로 받은 파일) | Edge Functions › Secrets → Name `LICENSE_PRIVATE_KEY`, Value = 파일 안의 한 줄 |
 

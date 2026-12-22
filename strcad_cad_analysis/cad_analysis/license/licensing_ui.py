@@ -8,9 +8,9 @@ from cad_analysis.license import licensing as LC
 from cad_analysis import theme as TH
 
 STATE_COLOR = {"licensed": TH.OK, "trial": TH.ACCENT_D, "expired": TH.NG, "trial_expired": TH.NG,
-               "invalid": TH.NG, "clock": TH.NG}
+               "invalid": TH.NG, "clock": TH.NG, "account": TH.ACCENT_D}
 STATE_TITLE = {"licensed": "정품 라이선스", "trial": "체험판 사용 중", "expired": "사용 기간 만료",
-               "trial_expired": "체험 기간 종료", "invalid": "라이선스 확인 필요", "clock": "PC 날짜 오류"}
+               "trial_expired": "체험 기간 종료", "invalid": "라이선스 확인 필요", "clock": "PC 날짜 오류", "account": "어플 계정 등급"}
 
 
 class LicenseDialog(tk.Toplevel):
@@ -70,6 +70,16 @@ class LicenseDialog(tk.Toplevel):
         self.st_msg.pack(fill="x", padx=12, pady=(2, 4))
         self.st_rows = tk.Frame(self.card, bg=TH.SURFACE)
         self.st_rows.pack(fill="x", padx=12, pady=(0, 10))
+
+        if self.status.get("state") == "account":          # 런처에서 로그인 → 등급은 계정에서 (키 입력 없음)
+            tk.Label(body, text="등급은 어플과 같은 계정을 따릅니다. 쿠폰 등록은 런처 위쪽의 등급 버튼에서 할 수 있습니다.",
+                     bg=TH.PANEL, fg=TH.MUTED, font=TH.FONT, wraplength=470, justify="left").pack(anchor="w", pady=(12, 0))
+            foot = tk.Frame(self, bg=TH.SURFACE)
+            foot.pack(fill="x", side="bottom")
+            self.btn_close = ttk.Button(foot, style="Navy.TButton", command=self._close)
+            self.btn_close.pack(side="right", padx=16, pady=10)
+            self._show()
+            return
 
         # machine code
         tk.Label(body, text="이 PC의 기기 코드", bg=TH.PANEL, fg=TH.NAVY, font=TH.FONT_B).pack(anchor="w", pady=(14, 2))
