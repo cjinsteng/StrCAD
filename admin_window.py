@@ -238,7 +238,7 @@ class AdminWindow(tk.Toplevel):
         self.f = {}
         for key, title, vals, w in (("type", "구분", ("전체", "회사", "개인", "학생", "미입력"), 7),
                                     ("plan", "등급", ("전체", "베이직", "프로"), 7),
-                                    ("more", "더 거르기", ("전체", "관리자", "행사 동의", "정지", "기간 끝", "중복 의심", "가입 정보 없음"), 12),
+                                    ("more", "더 거르기", ("전체", "관리자", "행사 동의", "정지", "기간 끝", "회사 확인 전", "중복 의심", "가입 정보 없음"), 12),
                                     ("view", "보기", ("소속별", "이름순"), 7)):
             tk.Label(bar, text=title, bg=TH.PANEL, font=TH.FONT_B).pack(side="left")
             cb = ttk.Combobox(bar, values=vals, state="readonly", width=w)
@@ -274,18 +274,33 @@ class AdminWindow(tk.Toplevel):
         self.ut.sort_key["#0"] = lambda iid: self.ut.item(iid, "text")
         self._sort(self.ut, "#0")
 
+    @staticmethod
+    def _co_members():
+        """{회원 번호: 회사 확인했나} — 확인한 회원끼리 과업을 같이 봄. 서버에 03_work_share.sql 이 없으면 {}"""
+        try:
+            return A.rpc("admin_work_members") or {}
+        except A.OfflineError:
+            raise
+        except A.AccountError as e:
+            if getattr(e, "status", None) != 404:
+                raise
+            return {}
+
     def load_users(self):
         def ok(r):
             self.users = r[0] or []
+            for u in self.users:
+                u["co_ok"] = r[2].get(u["id"])       # True 확인 · False 확인 전 · None 회사 아님
             self._count_changes(r[1])
             self.show_users()
-        self.call(lambda: (A.rpc("admin_users", {"p_q": None}), A.rpc("admin_changes")), ok, "회원을 불러오는 중…")
+        self.call(lambda: (A.rpc("admin_users", {"p_q": None}), A.rpc("admin_changes"), self._co_members()), ok, "회원을 불러오는 중…")
 
     def _shown(self):
         q = self.q.get().strip().lower()
         ty, pl, mo = (self.f[k].get() for k in ("type", "plan", "more"))
         more = {"전체": lambda u: True, "관리자": lambda u: u.get("is_admin"), "행사 동의": lambda u: u.get("marketing"),
                 "정지": lambda u: u.get("revoked"), "기간 끝": lambda u: left_of(u)[1] == -1,
+                "회사 확인 전": lambda u: u.get("co_ok") is False and u.get("profile_ok"),
                 "중복 의심": lambda u: int(u.get("dup") or 0) > 0, "가입 정보 없음": lambda u: not u.get("profile_ok")}[mo]
 
         def hit(u):
@@ -329,6 +344,8 @@ class AdminWindow(tk.Toplevel):
         note = []
         if u.get("is_admin"):
             note.append("관리자")
+        if u.get("co_ok") is False and u.get("profile_ok"):
+            note.append("회사 확인 전")
         if (u.get("change") or {}).get("status") == "pending":
             note.append("변경 요청")
         if u.get("edit_request"):
@@ -396,6 +413,12 @@ class AdminWindow(tk.Toplevel):
             a.append(("수정요청 취소", lambda: self.rpc("admin_edit_request_cancel", {"p_id": u["id"]}, msg="수정요청을 취소했습니다"), None)
                      if er and er.get("status") == "pending" else ("수정요청", lambda: EditRequest(self, u), None))
         row(*a)
+        if u.get("co_ok") is not None and u.get("profile_ok"):
+            self.text(f, f"과업 공유: {u.get('org')} 회원들과 같이 봄" if u["co_ok"] else "과업 공유: 회사 확인 전 (혼자만 봄)",
+                      fg=TH.OK if u["co_ok"] else TH.WARN, pady=(8, 0), wrap=320)
+            if not (u.get("is_admin") and u["co_ok"]):               # 관리자는 늘 확인된 것
+                row(("회사 확인 취소", lambda: self.co_member(u, False), None) if u["co_ok"]
+                    else ("회사 확인 (과업 공유)", lambda: self.co_member(u, True), "Accent.TButton"))
         if u.get("is_admin"):
             if u.get("role") != "admin":
                 self.text(f, "대표 관리자 (해제할 수 없음)", fg=TH.MUTED, pady=(8, 0))
@@ -408,6 +431,13 @@ class AdminWindow(tk.Toplevel):
         lim = "제한 없음" if (u.get("dev_limit") or 0) >= 99 else f"{u.get('dev_limit')}대"
         self.text(self.devbox, f"어플 기기 {u.get('dev_n') or 0} / {lim}", TH.FONT_B)
         ttk.Button(self.devbox, style="Adm.TButton", text="기기 보기 · 기기 수 정하기", command=lambda: Devices(self, u)).pack(anchor="w", pady=(4, 0))
+
+    def co_member(self, u, on):
+        who = u.get("name") or u.get("email")
+        if messagebox.askyesno("회사 확인", f"{who} 님이 '{u.get('org')}' 직원이 맞나요?\n\n확인하면 같은 회사로 확인된 회원끼리 과업 목록을 함께 보고 고칩니다.\n"
+                               f"{who} 님이 혼자 쓰던 과업도 회사 목록에 들어갑니다." if on
+                               else f"{who} 님이 '{u.get('org')}' 과업 목록을 더 못 보게 할까요?\n이 회원이 올린 과업은 회사 목록에 남습니다.", parent=self):
+            self.rpc("admin_work_member_set", {"p_id": u["id"], "p_org": u.get("org"), "p_ok": on}, msg="회사를 확인했습니다" if on else "회사 확인을 취소했습니다")
 
     def add_days(self, u):
         n = simpledialog.askinteger("프로 기간 더하기", f"{u.get('name') or u.get('email')} 님에게 프로를 며칠 더할까요?", parent=self,
@@ -462,7 +492,8 @@ class AdminWindow(tk.Toplevel):
                 return
             why = None
             if ok:
-                if not messagebox.askyesno("승인", f"{c.get('name') or c.get('email')} 님의 정보를 바꿀까요?\n\n{self._change_txt(c, chr(10))}", parent=self):
+                if not messagebox.askyesno("승인", f"{c.get('name') or c.get('email')} 님의 정보를 바꿀까요?\n\n{self._change_txt(c, chr(10))}"
+                                           + ("\n\n회사 확인된 회원이면 새 회사의 과업 목록을 바로 같이 보게 됩니다." if c.get("new_org_type") == "company" else ""), parent=self):
                     return
             else:
                 why = simpledialog.askstring("거절", "거절 이유 (본인에게 보입니다)", parent=self, initialvalue="본인 확인이 필요합니다. 연락 주세요")

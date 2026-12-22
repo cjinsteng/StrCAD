@@ -20,7 +20,7 @@ class Server:
     def __init__(self):
         self.rows, self.rev = {}, 0
 
-    def rpc(self, since, items):
+    def rpc(self, since, items, space=None):
         since = since if 0 <= since <= self.rev else 0
         ok, lost, now = {}, [], int(time.time() * 1000)
         for it in items:
@@ -183,6 +183,45 @@ def test_old_db_is_upgraded(tmp_path):
         st = BS.Store(str(tmp_path))
     t, p = st.tasks()[0], st.projects()[0]
     assert t["uid"].startswith("t") and t["pre"] == 1 and p["uid"].startswith("c") and p["worked"] == "2026-02-01"
+
+
+def test_company_change(tmp_path):
+    """회사가 바뀌면 보이는 과업이 새 회사 것으로. 예전 회사 과업이 새 회사로 올라가지 않음"""
+    box, now = {}, {}
+
+    def rpc(user):
+        def f(since, items, space):
+            sp = now[user]
+            head = {"space": sp, "org": sp if sp.startswith("c:") else None, "wait": False}
+            if space != sp:
+                return dict(head, moved=True, rev=0, more=False, ok={}, items=[])
+            return dict(head, **box.setdefault(sp, Server()).rpc(since, items))
+        return f
+
+    def go2(st, user):
+        st.acct = user
+        return TS.sync(st, user, rpc(user))
+    a, b = BS.Store(str(tmp_path / "a")), BS.Store(str(tmp_path / "b"))
+    now.update(ua="ua", ub="c:B")
+    b.add_task("B 과업")
+    go2(b, "ub")
+    a.add_task("내 과업")
+    go2(a, "ua")
+    assert names(a) == ["내 과업"] and a.company()["org"] == ""
+    now["ua"] = "c:A"                                       # 회사 확인됨 → 혼자 쓰던 과업도 회사로
+    go2(a, "ua")
+    assert names(a) == ["내 과업"] and a.company()["org"] == "c:A" and [r["data"]["name"] for r in box["c:A"].rows.values()] == ["내 과업"]
+    now["ua"] = "c:B"                                       # 회사 옮김
+    a.add_task("아직 안 올린 과업")
+    assert go2(a, "ua") > 0
+    go2(b, "ub")
+    assert names(a) == names(b) == ["B 과업", "아직 안 올린 과업"]
+    assert [r["data"]["name"] for r in box["c:A"].rows.values()] == ["내 과업"]
+    now["ua"] = "ua"                                        # 확인 취소 → 회사 과업이 안 보임
+    assert go2(a, "ua") == 1 and names(a) == []
+    now["ua"] = "c:A"                                       # 돌아옴
+    go2(a, "ua")
+    assert names(a) == ["내 과업"] and not any(r["deleted"] for s in box.values() for r in s.rows.values())
 
 
 def test_state_pct_days():

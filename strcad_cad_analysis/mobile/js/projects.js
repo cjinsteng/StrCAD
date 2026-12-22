@@ -39,8 +39,14 @@ const PJ = (() => {
     shRun = true; shAgain = false;
     try {
       devC = (await ACC.myDev()).id || "";
-      const r = await TS.sync(D, id, devC, (since, items) => ACC.rpc("work_sync", { p_since: since, p_items: items }), blankB, () => !editing() && ACC.status && ACC.status.id === id);
+      const r = await TS.sync(D, id, devC, async (since, items, space) => {
+        const a = { p_since: since, p_items: items };
+        try { return await ACC.rpc("work_sync", Object.assign({ p_space: space }, a)); }
+        catch (e) { if (e.status !== 404) throw e; return ACC.rpc("work_sync", a); }       // 서버가 아직 v2.101 의 03_work_share.sql
+      }, blankB, () => !editing() && ACC.status && ACC.status.id === id);
       if (r.done) { SHST.at = Date.now(); SHST.msg = ""; if (byHand) toast("과업 목록을 맞췄습니다"); } else shareSoon(4000);
+      if (r.away) toast(`소속이 바뀌어 예전 과업 ${r.away}개를 이 기기에서 숨겼습니다`, 4000);
+      if (S.cur && !P(S.cur.pid)) S.cur = null;            // 열어 둔 조사가 예전 회사 과업
       await store();
       if (r.ch && window.HOME && HOME.isShown() && !editing()) { if (V.pid && !P(V.pid)) V.pid = null; render(); }
     } catch (e) {
@@ -52,7 +58,8 @@ const PJ = (() => {
   setInterval(() => { if (document.visibilityState === "visible" && window.HOME && HOME.isShown()) share(false); }, 60 * 1000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") shareSoon(800); });
   window.addEventListener("online", () => shareSoon(800));
-  const shareTxt = () => (!(window.ACC && ACC.loggedIn()) ? "☁ 로그인하면 PC 와 과업 공유" : SHST.msg ? `☁ PC 와 과업 공유 · ${SHST.msg}` : SHST.at ? `☁ PC 와 과업 공유 · ${rel(SHST.at)}` : "☁ PC 와 과업 공유");
+  const shareTxt = () => (!(window.ACC && ACC.loggedIn()) ? "☁ 로그인하면 PC 와 과업 공유"
+    : [D.org ? `☁ ${D.org} 과업 공유` : "☁ PC 와 과업 공유", SHST.msg || (SHST.at ? rel(SHST.at) : ""), D.wait ? "회사 확인 대기" : ""].filter(Boolean).join(" · "));
   const shareBtn = () => el("button", { class: "pj-share", onclick: () => share(true) }, shareTxt());
   function paintShare() { const h = host(); if (h) h.querySelectorAll(".pj-share").forEach((x) => { x.textContent = shareTxt(); }); }
   async function idbDel(key) { try { const db = await IDB.open(); await new Promise((res) => { const tx = db.transaction("files", "readwrite"); tx.objectStore("files").delete(key); tx.oncomplete = res; tx.onerror = res; }); } catch (e) { /* ignore */ } }
@@ -134,6 +141,7 @@ const PJ = (() => {
     if (!bid || !pid) { S.cur = null; return; }
     let info = {}; try { info = JSON.parse(m.pj_info || "{}"); } catch (e) { info = {}; }
     let p = P(pid);
+    if (!p && TS.inStash(D, pid)) { S.cur = null; return; }          // 예전 회사 과업의 조사 파일 → 지금 회사 과업으로 올리지 않음
     if (!p) {                                       // 팀원에게서 받은 조사 = 그 프로젝트를 내 목록에도 만듦
       p = { id: pid, name: info.name || m.project || "프로젝트", kind: info.kind || "", client: info.client || "", start: info.start || "", end: info.end || "",
         members: info.members || [], done: false, created: nowIso(), buildings: [], lastEdit: { who: me(), at: nowIso(), what: "팀원에게서 받음" } };
@@ -436,9 +444,9 @@ const PJ = (() => {
         opt("✏️ 과업 · 건물 수정", "과업명 · 구분 · 기간 · 참여자 · 건물", () => wizard(p)),
         stateRow(p),
         p.nosync || p.buildings.some((b) => b.nosync) ? opt("☁ 다시 공유하기", "PC 나 다른 기기에서 지운 과업 — 이 기기의 내용으로 다시 올림", () => { delete p.nosync; p.buildings.forEach((b) => { delete b.nosync; }); save(); render(); }) : "",
-        ...(p.nosync ? [false] : [false, true]).map((all) => opt(all ? "🗑 PC · 다른 기기에서도 지우기" : "🗑 이 기기에서만 지우기",
-          all ? "과업 목록에서 모두 지움 (PC 의 도면은 남음)" : "이 기기의 과업과 건물 조사를 지움 · PC 목록에는 남음 (먼저 파일로 저장 권장)", async () => {
-          if (prompt(`'${p.name}' 를 ${all ? "모든 기기의 목록" : "이 기기"}에서 지우려면 "지우기" 라고 쓰세요.\n건물 조사 ${p.buildings.filter((b) => b.hasSurvey).length}개도 이 기기에서 지워집니다.`) !== "지우기") return;
+        ...(p.nosync ? [false] : [false, true]).map((all) => opt(all ? (D.org ? "🗑 회사 과업 목록에서 지우기" : "🗑 PC · 다른 기기에서도 지우기") : "🗑 이 기기에서만 지우기",
+          all ? (D.org ? `${D.org} 모든 사람의 목록에서 지움 (PC 의 도면은 남음)` : "과업 목록에서 모두 지움 (PC 의 도면은 남음)") : "이 기기의 과업과 건물 조사를 지움 · PC 목록에는 남음 (먼저 파일로 저장 권장)", async () => {
+          if (prompt(`'${p.name}' 를 ${all ? (D.org ? "회사 모든 사람의 목록" : "모든 기기의 목록") : "이 기기"}에서 지우려면 "지우기" 라고 쓰세요.\n건물 조사 ${p.buildings.filter((b) => b.hasSurvey).length}개도 이 기기에서 지워집니다.`) !== "지우기") return;
           if (!all) TS.hide(D, p);
           for (const b of p.buildings) await idbDel("b:" + b.id);
           if (S.cur && S.cur.pid === p.id) S.cur = null;
