@@ -285,7 +285,7 @@ const FX = (() => {
       let nm = p.name;
       for (const ch of changes) {
         if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`);
-        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_" + reEsc(ch.code) + "-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), `_${ch.code}-${eqNoTxt(ch.nw)}`);
+        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([EQUIP_BY[ch.code] ? eqMark(EQUIP_BY[ch.code]) : ch.code, ch.code])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${c}-${eqNoTxt(ch.nw)}`);
         else if (ch.kind === "no") nm = nm.replace(new RegExp("_" + pad3(ch.old) + "_" + reEsc(purposeCode(r.purpose)) + "_"), `_${pad3(ch.nw)}_${purposeCode(r.purpose)}_`);
       }
       if (nm !== p.name) await renamePhoto(id, nm);
@@ -323,7 +323,7 @@ const FX = (() => {
       resolve(b, (old, L) => { const nw = ++mx;
         for (const r of L) { const e = r.fields.eq[t.c]; e.no = String(e.no).split(/[,\s]+/).filter(Boolean).map((x) => (parseInt(x) === +old ? String(nw) : x)).join(",");
           note(r, { kind: "eq", code: t.c, old, nw }); }
-        out.push({ t: `${t.c}-${eqNoTxt(old)} → ${t.c}-${eqNoTxt(nw)}`, who: authorName(L[0]) }); });
+        out.push({ t: `${eqMark(t)}-${eqNoTxt(old)} → ${eqMark(t)}-${eqNoTxt(nw)}`, who: authorName(L[0]) }); });
     }
     // ③ 그 밖의 검측 번호 (도면마다 · 조사마다)
     const ob = new Map(), omax = new Map();
@@ -622,7 +622,7 @@ window.FX = FX;
 //          메뉴 › 현장 촬영용 화면 으로 켜고 끔 (localStorage shootMode, 휴대폰 기본 켬)
 //          사진 창(📷)을 연 동안 연속으로 찍고 [완료]를 누르면 그때 한 번에 실시간 협업으로 보냄 (LV.holding)
 const SH = (() => {
-  let root = null, filt = "none", sheetF = "", back = null, main = false;
+  let root = null, filt = "none", kindF = "", testF = "", sheetF = "", back = null, main = false;
   const modeOn = () => { try { const v = localStorage.getItem("shootMode"); return v == null ? FX.isPhone() : v === "1"; } catch (e) { return false; } };
   function setMode(on) {
     try { localStorage.setItem("shootMode", on ? "1" : "0"); } catch (e) { /* ignore */ }
@@ -643,12 +643,12 @@ const SH = (() => {
       if (window.PV && PV.isPrev && PV.isPrev(r)) continue;
       if (sheetF && String(row.sheet_id) !== sheetF) continue;
       const P = S.purposes[r.purpose] || {}, color = P.color || "#64748b", sh = (S.sheets || []).find((s) => s.id === row.sheet_id);
-      const base = { r, sid: row.sheet_id, sname: sh ? sh.name : "", so: order.has(row.sheet_id) ? order.get(row.sheet_id) : 999, color };
+      const base = { r, kind: r.purpose || "기타", sid: row.sheet_id, sname: sh ? sh.name : "", so: order.has(row.sheet_id) ? order.get(row.sheet_id) : 999, color };
       const rq = r.req;
       if (P.equip) {
         const eq = ((r.fields || {}).eq) || {}; let any = false;
-        for (const t of EQUIP_TYPES) { const e = eq[t.c]; if (!e || !e.no) continue; any = true;
-          out.push(Object.assign({}, base, { eqc: t.c, lab: `${t.c}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: t.c, k3: parseInt(e.no) || 0 })); }
+        for (const [ti, t] of EQUIP_TYPES.entries()) { const e = eq[t.c]; if (!e || !e.no) continue; any = true;
+          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
         if (!any) out.push(Object.assign({}, base, { lab: `장비 ${r.no || ""}`, title: "장비조사 (시험 등록 전)", sub: r.name || "", n: (r.photos || []).length, req: rq, k1: 2, k2: "", k3: +r.no || 0 }));
         continue;
       }
@@ -672,8 +672,18 @@ const SH = (() => {
   function toProjects() { leaveView(); close(); main = false; if (typeof persistNow === "function" && S.cur) persistNow(); if (window.HOME) HOME.show(); }
   function render() {
     if (!root) return;
-    const all = items(), nNone = all.filter((i) => !i.n).length, nReq = all.filter((i) => i.req).length;
-    const list = filt === "none" ? all.filter((i) => !i.n) : filt === "req" ? all.filter((i) => i.req) : all;
+    // (v2.97) 맨 위 [전체 · 전경사진 · 균열검토 · 장비조사 …] 로 나눠 보기, 장비조사는 시험별(SH · CT …)로 한 번 더
+    const every = items(), st = (i) => filt === "all" || (filt === "none" ? !i.n : !!i.req), kinds = ["전경사진", "균열검토", "장비조사"];
+    for (const i of every) if (!kinds.includes(i.kind)) kinds.push(i.kind);
+    if (kindF && !kinds.includes(kindF)) kindF = "";
+    const inKind = kindF ? every.filter((i) => i.kind === kindF) : every;
+    const tests = kindF === "장비조사" ? EQUIP_TYPES.filter((t) => inKind.some((i) => i.eqc === t.c)) : [];
+    if (testF && !tests.some((t) => t.c === testF)) testF = "";
+    const all = testF ? inKind.filter((i) => i.eqc === testF) : inKind, nNone = all.filter((i) => !i.n).length, nReq = all.filter((i) => i.req).length;
+    const list = all.filter(st);
+    const K = (k, t) => el("button", { class: kindF === k ? "on" : "", "aria-pressed": String(kindF === k), onclick: () => { kindF = k; testF = ""; render(); } }, t, el("b", {}, String(every.filter((i) => (!k || i.kind === k) && st(i)).length)));
+    const T = (k, t) => el("button", { class: testF === k ? "on" : "", "aria-pressed": String(testF === k), onclick: () => { testF = k; render(); } }, t, el("b", {}, String(inKind.filter((i) => (!k || i.eqc === k) && st(i)).length)));
+    const oldT = root.querySelector(".sh-tests"), tx = oldT ? oldT.scrollLeft : 0, oldK = root.querySelector(".sh-kind"), kx = oldK ? oldK.scrollLeft : 0;
     const sel = el("select", { class: "sh-sel" }, el("option", { value: "" }, "모든 도면"), ...(S.sheets || []).map((s) => el("option", { value: String(s.id), ...(String(s.id) === sheetF ? { selected: "" } : {}) }, s.name)));
     sel.onchange = () => { sheetF = sel.value; render(); };
     const F = (k, t, n) => el("button", { class: filt === k ? "on" : "", onclick: () => { filt = k; render(); } }, t, el("b", {}, String(n)));
@@ -684,14 +694,17 @@ const SH = (() => {
           window.HOME ? el("button", { class: "b gray", onclick: toProjects }, "프로젝트") : "")
         : el("div", { class: "sh-top" }, el("b", {}, "📷 촬영 목록"), el("small", {}, S.meta.project || ""), el("span", { class: "sp" }),
         el("button", { class: "b gray", onclick: close }, "닫기")),
+      el("div", { class: "sh-kind" }, K("", "전체"), ...kinds.map((k) => K(k, k))),
+      tests.length > 1 ? el("div", { class: "sh-tests" }, T("", "모든 시험"), ...tests.map((t) => T(t.c, `${eqMark(t)} ${t.k}`))) : "",
       el("div", { class: "sh-filt" }, F("none", "사진 없음", nNone), F("req", "📌 요청", nReq), F("all", "전체", all.length)),
       sel,
-      el("div", { class: "sh-list" }, list.length ? list.map(rowEl) : el("p", { class: "sh-empty" }, filt === "none" ? "사진 없는 검측점이 없습니다 ✓" : filt === "req" ? "추가촬영 요청이 없습니다" : "기록이 없습니다")),
+      el("div", { class: "sh-list" }, list.length ? list.map(rowEl) : el("p", { class: "sh-empty" }, filt === "none" ? `사진 없는 ${kindF || "검측점"}${kindF ? " 기록" : ""}이 없습니다 ✓` : filt === "req" ? "추가촬영 요청이 없습니다" : "기록이 없습니다")),
       el("div", { class: "sh-bot" }, main ? el("button", { class: "b gray", onclick: () => gotoSheet() }, "📍 도면 보기") : "",
         // (v2.96) 현장 촬영용 화면(휴대폰 · 팀원 기본)에도 도면 추가 — 전에는 이 화면에 도면 추가 단추가 없어 팀원이 도면을 넣을 수 없었음
         //   넣은 도면은 실시간 협업(⚡) · 파일 보내기 · 협업 서버로 다른 팀원에게도 같이 들어감 (fieldshare collect 의 shChanged)
         main && window.NS ? el("button", { class: "b gray", onclick: addSheet }, "＋ 도면 추가") : "",
         el("button", { class: "b ok", onclick: () => FX.hub() }, window.LV && LV.active() ? "📤 파일로 보내기 · 받기" : "📤 보내기 · 📥 받기")));
+    { const a = root.querySelector(".sh-tests"), k = root.querySelector(".sh-kind"); if (a) a.scrollLeft = tx; if (k) k.scrollLeft = kx; }
   }
   function rowEl(it) {
     return el("div", { class: "sh-rowwrap" }, el("button", { class: "sh-row" + (it.n ? "" : " zero") + (it.req ? " req" : ""), onclick: () => act(it) },

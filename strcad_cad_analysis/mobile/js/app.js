@@ -22,7 +22,7 @@ const DEFAULT_PURPOSES = {
     ["rebar_l", "노출길이", "mm", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
     ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]], ["ckind", "종류", "", null],
     ["progress", "진행성", "", ["없음", "있음", "관찰필요"]], ["trace", "흔적", "", ["있음", "없음"]]] },
-  // (v2.75) 장비조사 = 시험 11종마다 번호(등록) · 입력 · 촬영 — 도면엔 'PH-10 / CO-10' 처럼 표시
+  // (v2.75) 장비조사 = 시험마다 번호(등록) · 입력 · 촬영 — 도면엔 'PH-10 / CO-10' 처럼 표시
   "장비조사": { color: "#2563eb", equip: true, size: false, length: false, rebar: false, exist: false, fields: [] },
   "하중조사": { color: "#0f766e", area: true, size: false, length: false, rebar: false, exist: false, fields: [
     ["use", "실 용도", "", null], ["fin", "바닥 마감", "", null], ["fin_t", "마감 두께", "mm", null],
@@ -31,28 +31,92 @@ const DEFAULT_PURPOSES = {
   "기타": { color: "#64748b", size: false, length: false, rebar: false, exist: false, fields: [
     ["item", "구분", "", ["외관", "마감", "설비", "누수흔적", "변형", "기타"]], ["desc", "내용", "", null]] },
 };
-// ---- 장비조사: 시험 11종 (코드 · 이름 · 입력 항목 [키, 이름, 단위, 고르기])
-const EQUIP_TYPES = [                 // (v2.78) 순서: 부재검측 DS(추가) · 철근탐사 RC · 반발경도 SH · 나머지 그대로
-  { c: "DS", k: "부재검측", t: "부재검측", panel: true, f: [["mat", "구조", ""], ["sec", "형강", ""]] },      // 부재유무 · 부재명 · 치수 = 기록 자체
-  { c: "RC", k: "철근탐사", t: "철근탐사 시험", panel: true, f: [["cover", "피복 두께", "mm"]] },              // 부재명 · 찾기 · 철근 = 기록 자체
-  { c: "SH", k: "반발경도", t: "반발경도 시험", f: [["r", "평균 반발경도", "R"], ["ang", "타격 각도", "°", ["0", "+90", "-90", "+45", "-45"]], ["fc", "추정 강도", "MPa"]] },
-  { c: "PH", k: "중성화", t: "중성화 시험", f: [["d", "중성화 깊이", "mm"], ["cover", "피복 두께", "mm"]] },
-  { c: "CO", k: "철근부식도", t: "철근부식도 조사", f: [["mv", "자연전위", "mV"], ["grade", "부식 등급", "", ["A", "B", "C", "D"]]] },
-  { c: "CD", k: "균열깊이", t: "균열깊이 조사", f: [["d", "균열 깊이", "mm"], ["w", "균열 폭", "mm"]] },
-  { c: "FP", k: "내화피복", t: "내화피복 두께조사", f: [["t", "피복 두께", "mm"], ["req", "기준 두께", "mm"]] },
-  { c: "PT", k: "침투탐상", t: "침투액탐상 시험", f: [["res", "결과", "", ["양호", "결함 있음"]], ["len", "결함 길이", "mm"]] },
-  { c: "CT", k: "도막두께", t: "도막두께 측정시험", f: [["t", "도막 두께", "㎛"], ["req", "기준 두께", "㎛"]] },
-  { c: "TM", k: "판두께", t: "판두께 측정", f: [["t", "측정 두께", "mm"], ["nom", "공칭 두께", "mm"]] },
-  { c: "CS", k: "압축강도", t: "콘크리트 압축강도 시험", f: [["fc", "압축강도", "MPa"], ["core", "코어 지름", "mm", ["75", "100", "150"]]] },
-  { c: "CG", k: "균열폭", t: "균열 폭 계측", f: [["w", "균열 폭", "mm"], ["gauge", "계측기", "", ["균열현미경", "크랙게이지", "균열계측기"]]] },
+// ---- 장비조사 시험 목록 (v2.97: '장비조사 목록.pdf' 순서 · 약어 · 측정값) — PC survey.py EQUIP_TYPES 와 같게
+//   c    = 저장 열쇠 (파일 안에서 쓰는 이름 — 예전 기록을 그대로 읽으려고 바꾸지 않음. 화면에는 나오지 않음)
+//   code = 입력표에 보이는 약어 (없으면 c)   mark = 도면 · 사진 이름 표시 'CRD-01' (없으면 code)
+//          주의: 열쇠 CT = 도막두께(DFT), 화면의 CT = 코어 압축강도(열쇠 CS)
+//   rows = 여러 번 재는 칸 {nm: 줄 이름, cols: [[키, 이름, 단위, {text 글자, neg 음수}]]} — '0.2, 0.3' 처럼 쉼표로 이어 저장 (빈 칸 = -)
+//   f    = 한 번 적는 칸 [키, 이름, 단위, 고르기, {own 고르기+직접, text 글자, neg 음수, when 보일 때, calc 자동 계산, auto 비우면 자동, s 목록 앞글자, old 예전 기록에만}]
+//   legacy = 목록에서 뺀 시험 (예전 기록에 있을 때만 보임)
+const EQUIP_TYPES = [
+  { c: "DS", g: "RC", k: "부재검측", t: "부재검측", panel: true, f: [["mat", "구조", ""], ["sec", "형강", ""]] },      // 부재유무 · 부재명 · 치수 = 기록 자체
+  { c: "RC", g: "RC", k: "철근탐사", t: "철근탐사 시험", panel: true, f: [["cover", "피복 두께", "mm"]] },              // 부재명 · 찾기 · 철근 = 기록 자체
+  { c: "SH", g: "RC", k: "반발경도", t: "반발경도 시험", f: [["r", "평균 반발경도", "R"], ["ang", "타격 각도", "°", ["0", "+90", "-90", "+45", "-45"]], ["fc", "추정 강도", "MPa"]] },
+  { c: "PH", g: "RC", k: "중성화", t: "중성화 시험", f: [["d", "중성화 깊이", "mm"], ["cover", "피복 두께", "mm"]] },
+  { c: "CS", code: "CT", g: "RC", k: "코어강도", t: "코어 압축강도시험", f: [["core", "코어 직경", "mm", ["75", "100", "150"], { own: 1, s: "Ø" }], ["h", "코어 높이", "mm", null, { s: "H" }],
+    ["fc", "압축강도", "MPa", null, { old: 1 }]] },
+  { c: "CG", code: "CW", g: "RC", k: "균열폭", t: "균열폭 측정", rows: { nm: "측점", cols: [["w", "균열폭", "mm"]] },
+    f: [["wmax", "최대 균열폭", "mm", null, { calc: (n) => eqMax(n("w")), s: "최대 " }], ["prev", "지난번 최대 균열폭 (반복 측정 시)", "mm"],
+      ["dw", "균열폭 변화량", "mm", null, { neg: 1, calc: (n) => eqDiff(eqMax(n("w")), n("prev")[0]), s: "변화 " }], ["gauge", "계측기", "", null, { old: 1 }]] },
+  { c: "CO", code: "HCP", g: "RC", k: "철근부식도", nm: "철근\u200b부식도", t: "철근 부식도 시험", rows: { nm: "측점", cols: [["mv", "측정값", "mV", { neg: 1 }]] },
+    f: [["grade", "부식 등급", "", null, { old: 1 }]], sum: ["mv"] },
+  { c: "CD", mark: "CRD", g: "RC", k: "균열깊이", t: "균열깊이 조사", rows: { nm: "측점", cols: [["d", "균열깊이", "mm"], ["gap", "탐촉자 간격", "mm"], ["us", "전달시간", "μs"]], note: "탐촉자 간격 · 전달시간은 초음파법일 때만 적습니다" },
+    f: [["w", "균열 폭", "mm", null, { old: 1 }]], sum: ["d"] },
+  { c: "MT", g: "강구조", k: "자분탐상", t: "용접부 자분탐상", rows: { nm: "지시", cols: [["pos", "위치", "", { text: 1 }], ["len", "길이", "mm"], ["wid", "폭", "mm"]] },
+    f: [["n", "지시 수", "개", null, { auto: (n, cnt) => cnt, s: "지시 " }]] },
+  { c: "PT", g: "강구조", k: "침투탐상", t: "용접부 침투탐상", rows: { nm: "지시", cols: [["pos", "위치", "", { text: 1 }], ["len", "길이", "mm"], ["wid", "폭", "mm"], ["dia", "지름", "mm"]], note: "길이 · 폭 또는 지름 중 맞는 쪽만 적습니다" },
+    f: [["n", "지시 수", "개", null, { auto: (n, cnt) => cnt, s: "지시 " }], ["res", "결과", "", null, { old: 1 }]] },
+  { c: "UT", g: "강구조", k: "초음파탐상", nm: "초음파\u200b탐상", t: "용접부 초음파탐상", rows: { nm: "지시", cols: [["bp", "빔 진행거리", "mm"], ["pos", "지시 위치", "mm"], ["dep", "깊이", "mm"], ["len", "지시길이", "mm"],
+    ["eh", "에코 높이", "%"], ["db", "기준 대비 차이", "dB", { neg: 1 }]], note: "에코 높이(화면 높이 대비 %) 또는 기준 대비 차이(dB) 중 하나만 적어도 됩니다" }, f: [], sum: ["len", "eh", "db"] },
+  { c: "VT", g: "강구조", k: "용접육안", t: "용접부 육안검사", f: [["wl", "용접길이", "mm", null, { s: "용접 " }], ["bw", "비드 폭", "mm"], ["rh", "덧살 높이", "mm"], ["uc", "언더컷 깊이", "mm"],
+    ["leg", "다리길이 (필릿용접 시)", "mm"], ["n", "관찰된 결함 수", "개", null, { s: "결함 " }]] },
+  { c: "BT", g: "강구조", k: "볼트토크", t: "볼트 토크검사", rows: { nm: "볼트", cols: [["tq", "검사 토크", "N·m"]] },
+    f: [["avg", "평균 검사 토크", "N·m", null, { calc: (n) => eqAvg(n("tq")), s: "평균 " }], ["ref", "기준 토크 (있는 경우)", "N·m"],
+      ["dt", "기준과 차이", "N·m", null, { calc: (n) => eqDiff(eqAvg(n("tq")), n("ref")[0]) }], ["dp", "편차율", "%", null, { calc: (n) => eqPct(eqAvg(n("tq")), n("ref")[0]), s: "편차 " }]] },
+  { c: "CT", code: "DFT", g: "강구조", k: "도막두께", t: "도막두께 측정", rows: { nm: "측점", cols: [["t1", "1회", "㎛"], ["t2", "2회", "㎛"], ["t3", "3회", "㎛"]], note: "측점마다 3개소를 재면 평균값이 자동으로 나옵니다" },
+    f: [["t", "측점 평균", "㎛", null, { calcRow: (r) => eqAvg([r.t1, r.t2, r.t3].map(eqNum).filter((x) => x != null)), s: "평균 " }], ["req", "기준 두께", "㎛", null, { old: 1 }]] },
+  { c: "FP", code: "FPT", g: "강구조", k: "내화피복", t: "내화피복 두께 측정", rows: { nm: "측점", cols: [["t", "피복 두께", "mm"]] },
+    f: [["avg", "평균 두께", "mm", null, { calc: (n) => eqAvg(n("t")), s: "평균 " }], ["min", "최소 두께", "mm", null, { calc: (n) => eqMin(n("t")), s: "최소 " }], ["req", "기준 두께", "mm", null, { old: 1 }]] },
+  { c: "SC", g: "강구조", k: "강재부식", t: "강재 부식 조사", rows: { nm: "측점", cols: [["t", "잔존 두께", "mm"]] },
+    f: [["cl", "부식 범위 길이", "mm"], ["cw", "부식 범위 폭", "mm"], ["ar", "부식 면적", "m²", null, { auto: (n) => { const a = n("cl")[0], b = n("cw")[0]; return a && b ? eqRnd(a * b / 1e6, 4) : null; }, s: "부식 " }],
+      ["t0", "원두께 (확인 시)", "mm"], ["dt", "두께 감소량 (최소 잔존 두께 기준)", "mm", null, { calc: (n) => eqDiff(n("t0")[0], eqMin(n("t"))) }],
+      ["dr", "감소율", "%", null, { calc: (n) => { const p = eqPct(eqMin(n("t")), n("t0")[0]); return p == null ? null : eqRnd(-p, 1); }, s: "감소 " }]] },
+  { c: "SDS", code: "DS", mark: "S-DS", g: "강구조", k: "강재규격", t: "강재 규격 조사", f: [["shape", "종류", "", ["형강", "강판", "강관"], { def: "형강" }],
+    ["H", "높이 H", "mm", null, { when: (v) => v.shape === "형강" }], ["B", "폭 B", "mm", null, { when: (v) => v.shape === "형강" }], ["tw", "웨브 두께 tw", "mm", null, { when: (v) => v.shape === "형강" }], ["tf", "플랜지 두께 tf", "mm", null, { when: (v) => v.shape === "형강" }],
+    ["pt", "강판 두께", "mm", null, { when: (v) => v.shape === "강판" }], ["od", "강관 외경", "mm", null, { when: (v) => v.shape === "강관" }], ["pth", "강관 두께", "mm", null, { when: (v) => v.shape === "강관" }]],
+    sumf: (v) => (v.shape === "강판" ? (v.pt ? `강판 ${v.pt}mm` : "") : v.shape === "강관" ? (v.od || v.pth ? `강관 ${v.od || "?"}×${v.pth || "?"}` : "") : ["H", "B", "tw", "tf"].some((k) => v[k]) ? `형강 ${["H", "B", "tw", "tf"].map((k) => v[k] || "?").join("×")}` : "") },
+  { c: "ST", g: "강구조", k: "강재강도", t: "강재 강도시험", f: [["loc", "시료 위치", "", null, { text: 1, s: "" }]] },
+  { c: "TM", g: "강구조", legacy: true, k: "판두께", t: "판두께 측정", f: [["t", "측정 두께", "mm"], ["nom", "공칭 두께", "mm"]] },
 ];
 const EQUIP_BY = Object.fromEntries(EQUIP_TYPES.map((t) => [t.c, t]));
+const eqCode = (t) => t.code || t.c, eqMark = (t) => t.mark || t.code || t.c;      // 표의 약어 · 도면 표시
+// 계산 도우미 (값이 없으면 null)
+function eqNum(x) { const s = String(x == null ? "" : x).trim(); if (!s || s === "-") return null; const n = Number(s); return Number.isFinite(n) ? n : null; }
+function eqRnd(x, d = 3) { return x == null ? null : +x.toFixed(d); }
+function eqMax(a) { return a.length ? Math.max(...a) : null; }
+function eqMin(a) { return a.length ? Math.min(...a) : null; }
+function eqAvg(a) { return a.length ? eqRnd(a.reduce((p, x) => p + x, 0) / a.length, 1) : null; }
+function eqDiff(a, b) { return a == null || b == null ? null : eqRnd(a - b); }
+function eqPct(a, b) { return a == null || !b ? null : eqRnd((a - b) / b * 100, 1); }
+// 측점 줄 ↔ 저장 글자: [{w:"0.2"},{w:"0.3"}] ↔ {w:"0.2, 0.3"} (빈 칸 = "-")
+function eqRowsOf(t, v) {
+  const L = t.rows.cols.map(([k]) => (v[k] == null || v[k] === "" ? [] : String(v[k]).split(/\s*,\s*/).map((x) => (x === "-" ? "" : x))));
+  return Array.from({ length: Math.max(0, ...L.map((a) => a.length)) }, (_, i) => Object.fromEntries(t.rows.cols.map(([k], j) => [k, L[j][i] || ""])));
+}
+function eqRowsTo(t, rows, v) {
+  const R = rows.filter((r) => t.rows.cols.some(([k]) => r[k]));
+  for (const [k] of t.rows.cols) { if (R.some((r) => r[k])) v[k] = R.map((r) => r[k] || "-").join(", "); else delete v[k]; }
+  return R;
+}
+// 자동 계산 칸 채우기: calc · calcRow = 늘 계산값, auto = 손으로 적지 않았을 때만 (own = 손으로 적은 키)
+function eqCompute(t, v, rows, typed) {
+  const n = (k) => { const c = t.rows && t.rows.cols.some((x) => x[0] === k); return (c ? rows.map((r) => r[k]) : [v[k]]).map(eqNum).filter((x) => x != null); };
+  const cnt = rows.length || null;
+  for (const [k, , , , o] of t.f) { if (!o) continue;
+    let r;
+    if (o.calcRow) { const a = rows.map((x) => o.calcRow(x)); r = a.some((x) => x != null) ? a.map((x) => (x == null ? "-" : x)).join(", ") : null; }
+    else if (o.calc) r = o.calc(n);
+    else if (o.auto && !typed.has(k)) r = o.auto(n, cnt);
+    else continue;
+    if (r == null) delete v[k]; else v[k] = String(r); }
+  return v;
+}
 // 번호 '1' → '01', '39,40' 그대로
 function eqNoTxt(no) { return String(no || "").split(/[,\s]+/).filter(Boolean).map((x) => (/^\d$/.test(x) ? "0" + x : x)).join(","); }
 // 도면 표시 글자 ['PH-10', 'CO-10' …] (등록한 시험만)
 function eqLabels(rec) {
   const eq = ((rec || {}).fields || {}).eq; if (!eq) return [];
-  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${t.c}-${eqNoTxt(eq[t.c].no)}`);
+  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}`);
 }
 // 그 시험의 다음 번호 (이 파일 모든 도면의 가장 큰 번호 + 1)
 function eqNextNo(code) {
@@ -78,12 +142,15 @@ function eqVals(t, v, rec) {
     return [v.mat, rec.name, v.mat !== "철골" ? sz : "", v.mat && v.mat !== "RC" ? v.sec : "", rec.exist && rec.exist !== "존재" ? rec.exist : ""].filter(Boolean);
   }
   if (t.c === "RC" && rec) return [v.cover ? `피복 ${v.cover}mm` : "", Object.values(rec.rebar || {}).some(Boolean) ? "철근 입력" : ""].filter(Boolean);
-  return t.f.filter(([k]) => v[k] !== undefined && v[k] !== "").map(([k, , u]) => `${v[k]}${u && !/^[A-Z]$/.test(u) ? u : ""}`);
+  if (t.sumf) { const s = t.sumf(v); return s ? [s] : []; }                 // (v2.97) 강재 규격 = '형강 400×200×8×13'
+  const all = [...(t.rows ? t.rows.cols : []), ...t.f].filter(([k]) => v[k] !== undefined && v[k] !== ""), o = (x) => (Array.isArray(x[3]) ? x[4] : x[4] || x[3]) || {};
+  const main = all.filter((x) => (t.sum || []).includes(x[0]) || o(x).s !== undefined);      // 목록 · 버튼에는 대표 값만 (없으면 있는 값 모두)
+  return (main.length ? all.filter((x) => main.includes(x) || o(x).old) : all).map((x) => `${o(x).s || ""}${v[x[0]]}${x[2] && !/^[A-Z]$/.test(x[2]) ? x[2] : ""}`);
 }
 function eqSummary(rec) {
   const eq = ((rec || {}).fields || {}).eq || {};
   return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => { const vs = eqVals(t, eq[t.c].v || {}, rec);
-    return `${t.c}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join(t.panel ? " " : "/") : ""}`; }).join(" · ");
+    return `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join(t.panel ? " " : "/") : ""}`; }).join(" · ");
 }
 // (v2.78) 장비조사 › 부재검측(DS) · 철근탐사(RC) 입력 칸 — 예전 '부재검측' 입력창의 부재유무 · 부재명 · 치수 · 찾기 · 철근을 그대로
 //   값은 기록 자체(exist · name · size_b/h · rebar)에 — 일람표 [찾기] · 지금부재로 · PC 부재 비교가 그대로 씀
@@ -199,17 +266,20 @@ function equipTable(rec, editing, ro) {
   const eq = ((rec.fields || {}).eq) || {};
   const ed = () => { if (!beginEdit()) return null; S.edit.fields = S.edit.fields || {}; S.edit.fields.eq = S.edit.fields.eq || {}; return S.edit.fields.eq; };
   const box = el("div", { class: "eq-tbl" + (ro ? " ro" : "") });
+  let grp = "";
   for (const t of EQUIP_TYPES) {
+    if (t.legacy && !eq[t.c]) continue;                            // (v2.97) 목록에서 뺀 시험 = 예전 기록에 있을 때만
+    if (t.g !== grp) { grp = t.g; box.append(el("div", { class: "eq-grp" }, grp === "RC" ? "RC (콘크리트)" : grp)); }
     const e = eq[t.c] || {}, nph = (e.ph || []).length, has = !!e.no, vs = eqVals(t, e.v || {}, rec);
     const cam = el("input", { type: "file", accept: "image/*", capture: "environment", multiple: "", style: "display:none" });
     cam.onchange = async (ev) => { const E = ed(); if (!E) return; const x = E[t.c] = E[t.c] || {};
       if (!x.no) x.no = String(eqNextNo(t.c));                      // 촬영하면 등록도 같이 (사진 이름에 번호: 장비조사_SH-01)
       const ids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
       S.edit.photos.push(...ids); x.ph = [...(x.ph || []), ...ids];
-      renderForm(); draw(); toast(`${t.c} 사진 ${ids.length}장 — 저장을 누르세요`); };
+      renderForm(); draw(); toast(`${eqMark(t)} 사진 ${ids.length}장 — 저장을 누르세요`); };
     box.append(el("div", { class: "eq-row" + (has ? " on" : "") },
-      el("div", { class: "eq-nm" }, t.k),
-      el("div", { class: "eq-code" }, t.c),
+      el("div", { class: "eq-nm" }, t.nm || t.k),
+      el("div", { class: "eq-code" }, eqCode(t)),
       el("button", { class: "eq-no" + (has ? " set" : ""), onclick: () => { if (ro) return; eqNoPick(t, e.no, (v) => { const E = ed(); if (!E) return;
         if (v) (E[t.c] = E[t.c] || {}).no = v; else if (E[t.c]) delete E[t.c].no; renderForm(); draw(); }); } }, has ? eqNoTxt(e.no) : "등록"),
       el("button", { class: "eq-in" + (vs.length ? " set" : "") + (t.panel && S.eqPanel === t.c ? " open" : ""), onclick: () => { if (ro) return;
@@ -236,10 +306,10 @@ function eqNoPick(t, cur, done) {
     const inp = el("input", { type: "text", inputmode: "numeric", value: cur || String(nx), placeholder: "번호 (여러 개 = 39,40)", class: "eq-noin" });
     // (v2.77) 번호 고르기 칩 = 지금 스타일 (누른 번호 강조, 직접 쳐도 맞으면 강조)
     const miss = eqMissing(t.c).filter((n) => String(n) !== String(cur || ""));
-    const chips = el("div", { class: "chips" }, [...miss.slice(0, 8), nx, nx + 1].map((n) => el("button", { class: "chip" + (miss.includes(n) ? " miss" : ""), "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${t.c}-${eqNoTxt(n)}`)));
+    const chips = el("div", { class: "chips" }, [...miss.slice(0, 8), nx, nx + 1].map((n) => el("button", { class: "chip" + (miss.includes(n) ? " miss" : ""), "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${eqMark(t)}-${eqNoTxt(n)}`)));
     const paint = () => chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.v === inp.value.trim()));
     inp.addEventListener("input", paint); setTimeout(paint, 0);
-    b.append(el("h3", {}, `${t.t} (${t.c}) 번호`), miss.length ? el("p", { class: "small miss-note" }, `빠진 번호 ${miss.length}개 — 주황 버튼을 누르면 그 번호로 채웁니다`) : "",
+    b.append(el("h3", {}, `${t.t} (${eqCode(t)}) 번호`), miss.length ? el("p", { class: "small miss-note" }, `빠진 번호 ${miss.length}개 — 주황 버튼을 누르면 그 번호로 채웁니다`) : "",
       chips, inp, el("p", { class: "small" }, "같은 위치에서 여러 번 시험했으면 39,40 처럼 쉼표로"),
       el("div", { class: "btns" }, cur ? el("button", { class: "b danger", onclick: () => { close(); done(""); } }, "등록 해제") : "", el("span", { class: "sp" }),
         el("button", { class: "b gray", onclick: close }, "취소"),
@@ -247,22 +317,65 @@ function eqNoPick(t, cur, done) {
     setTimeout(() => { inp.focus(); inp.select(); }, 60);
   });
 }
-// 시험 값 입력 (시험마다 항목 · 메모)
+// 시험 값 입력 (시험마다 항목 · 메모) — (v2.97) 측점 줄 [＋ 추가] · 자동 계산(최대 · 평균 · 차이 …)
 function eqInput(t, cur, done) {
   overlay((b, close) => {
-    const vals = Object.assign({}, cur);
-    const rows = t.f.map(([k, lab, u, ch]) => {
-      if (ch) return el("div", { class: "eq-f" }, el("b", {}, lab), el("div", { class: "chips" }, ch.map((c) => el("button", { class: "chip" + (vals[k] === c ? " on" : ""),
-        onclick: (ev) => { vals[k] = vals[k] === c ? "" : c; [...ev.target.parentNode.children].forEach((x) => x.classList.toggle("on", x.textContent === vals[k])); } }, c))));
-      const inp = el("input", { type: "text", inputmode: "decimal", value: vals[k] || "", placeholder: u || "" });
-      inp.oninput = () => { vals[k] = inp.value.trim(); };
-      return el("div", { class: "eq-f" }, el("b", {}, lab), el("div", { class: "eq-u" }, inp, el("span", {}, u || "")));
+    const vals = Object.assign({}, cur), typed = new Set(), outs = [], whens = [];
+    for (const [k, , , , o] of t.f) { if (o && o.def && !vals[k]) vals[k] = o.def; }
+    if (t.c === "CT" && vals.t && !vals.t1 && !vals.t2 && !vals.t3) vals.t1 = vals.t;       // 예전 도막두께(값 1개) → 1회 칸
+    let rows = t.rows ? eqRowsOf(t, vals) : [];
+    { const a = eqCompute(t, Object.assign({}, vals), rows, typed);                          // 자동값과 다르면 손으로 적은 값
+      for (const [k, , , , o] of t.f) if (o && o.auto && vals[k] && vals[k] !== a[k]) typed.add(k); }
+    const live = () => { const v = Object.assign({}, vals), R = t.rows ? eqRowsTo(t, rows, v) : []; eqCompute(t, v, R, typed); return v; };
+    const paint = () => { const v = live(); for (const f of outs) f(v); for (const [r, w] of whens) r.classList.toggle("hidden", !w(v)); };
+    const numIn = (get, set, u, o = {}) => {                       // 숫자 · 글자 칸 (음수 되는 칸은 ± 버튼 — 숫자 자판에 '-' 가 없는 기기)
+      const inp = el("input", { type: "text", inputmode: o.text ? "text" : "decimal", value: get() || "", placeholder: o.text ? "" : u || "" });
+      const put = () => { set(o.text ? inp.value.replace(/[,，]/g, " ").replace(/\s+/g, " ").trim() : inp.value.trim().replace(/[,，]/g, ".")); paint(); };
+      inp.oninput = put;
+      return el("div", { class: "eq-u" }, o.neg ? el("button", { type: "button", class: "eq-pm", "aria-label": "음수 · 양수 바꾸기", onclick: () => { const x = inp.value.trim(); inp.value = x.startsWith("-") ? x.slice(1) : "-" + x.replace(/^\+/, ""); put(); inp.focus(); } }, "±") : "", inp, u ? el("span", {}, u) : "");
+    };
+    const rowBox = el("div", { class: "eq-rows" });
+    const paintRows = (focus) => {
+      if (!rows.length) rows.push({});
+      rowBox.replaceChildren(...rows.map((r, i) => el("div", { class: "eq-rowc" },
+        el("div", { class: "eq-rh" }, el("b", {}, `${t.rows.nm} ${i + 1}`), rows.length > 1 ? el("button", { type: "button", class: "eq-rx", "aria-label": `${t.rows.nm} ${i + 1} 지우기`, onclick: () => { rows.splice(i, 1); paintRows(); paint(); } }, "✕") : ""),
+        el("div", { class: "eq-rg n" + (t.rows.cols.length > 3 ? "x" : t.rows.cols.length) }, t.rows.cols.map(([k, lab, u, o]) => el("label", {}, t.rows.cols.length > 1 ? el("small", {}, lab) : "", numIn(() => r[k], (x) => { r[k] = x; }, u, o)))))));
+      if (focus) { const c = rowBox.lastElementChild; const inp = c && c.querySelector("input"); if (inp) { inp.focus(); c.scrollIntoView({ block: "nearest" }); } }
+    };
+    if (t.rows) paintRows();
+    const top = t.rows ? el("div", { class: "eq-f" }, el("b", {}, t.rows.cols.length > 1 ? `${t.rows.nm}별 측정값` : `${t.rows.nm}별 ${t.rows.cols[0][1]}`), t.rows.note ? el("p", { class: "small" }, t.rows.note) : "", rowBox,
+      el("button", { type: "button", class: "b gray eq-add", onclick: () => { rows.push({}); paintRows(true); paint(); } }, `＋ ${t.rows.nm} 추가`)) : "";
+    const flds = t.f.map(([k, lab, u, ch, o = {}]) => {
+      if (o.old && !vals[k]) return "";                            // 예전 기록에만 있던 칸
+      let row;
+      if (o.calc || o.calcRow) {                                   // 자동 계산 = 보기만
+        const out = el("span", { class: "eq-calc" }); row = el("div", { class: "eq-f eq-auto" }, el("b", {}, lab), out);
+        outs.push((v) => { out.textContent = v[k] ? `${v[k]} ${u}` : "-"; }); return row;
+      }
+      if (ch) {
+        const chips = el("div", { class: "chips" }, ch.map((c) => el("button", { type: "button", class: "chip", "data-v": c, onclick: () => { vals[k] = vals[k] === c && !o.def ? "" : c; if (own) own.value = vals[k]; mark(); paint(); } }, c)));
+        const mark = () => [...chips.children].forEach((x) => x.classList.toggle("on", x.dataset.v === vals[k]));
+        const ownBox = o.own ? numIn(() => vals[k], (x) => { vals[k] = x; mark(); }, u) : "", own = o.own ? ownBox.querySelector("input") : null;
+        mark(); row = el("div", { class: "eq-f" }, el("b", {}, lab), chips, ownBox);
+      } else {
+        const box = numIn(() => (o.auto && !typed.has(k) ? "" : vals[k]), (x) => { vals[k] = x; if (o.auto) { if (x) typed.add(k); else typed.delete(k); } }, u, o);
+        if (o.auto) { const inp = box.querySelector("input"); outs.push((v) => { inp.placeholder = !typed.has(k) && v[k] ? `자동 ${v[k]}` : u; }); }
+        row = el("div", { class: "eq-f" }, el("b", {}, lab), box);
+      }
+      if (o.when) whens.push([row, o.when]);
+      return row;
     });
     const memo = el("textarea", { rows: 2, placeholder: "메모 (위치 · 상태 · 측정 조건 …)" }, vals.memo || "");
     memo.oninput = () => { vals.memo = memo.value; };
-    b.append(el("h3", {}, `${t.t} (${t.c})`), ...rows, el("div", { class: "eq-f" }, el("b", {}, "메모"), memo),
+    b.append(el("h3", {}, `${t.t} (${eqCode(t)})`), top, ...flds, el("div", { class: "eq-f" }, el("b", {}, "메모"), memo),
       el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
-        el("button", { class: "b ok", onclick: () => { close(); for (const k of Object.keys(vals)) if (vals[k] === "" || vals[k] == null) delete vals[k]; done(vals); } }, "입력")));
+        el("button", { class: "b ok", onclick: () => { close(); const v = live();
+          for (const [k, , , , o] of t.f) if (o && o.when && !o.when(v)) delete v[k];
+          for (const k of Object.keys(v)) if (v[k] === "" || v[k] == null) delete v[k];
+          const defs = t.f.filter((x) => x[4] && x[4].def).map((x) => x[0]);                   // 종류만 있고 값이 없으면 빈 것으로
+          if (Object.keys(v).every((k) => defs.includes(k))) for (const k of defs) delete v[k];
+          done(v); } }, "입력")));
+    paint();
   });
 }
 // 촬영본 보기 = 그 시험 사진만 (누르면 크게 · 편집 중이면 빼기)
@@ -271,7 +384,7 @@ function eqPhotoStrips(rec, can) {
   const eq = ((rec.fields || {}).eq) || {}, box = el("div", { class: "eq-strips" }), used = new Set();
   for (const t of EQUIP_TYPES) {
     const e = eq[t.c]; if (!e || !(e.ph || []).length) continue;
-    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${t.c}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
+    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${eqMark(t)}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
     const g = el("div", { class: "photos" });
     for (const id of e.ph) { used.add(id); const u = photoURL(id); g.append(el("div", { class: "ph" }, u ? el("img", { src: u, onclick: () => showPhoto(u) }) : "?")); }
     row.append(g); row.onclick = (ev) => { if (ev.target.tagName !== "IMG") eqPhotos(t, rec, can); }; box.append(row);
@@ -288,7 +401,7 @@ function eqPhotoStrips(rec, can) {
 }
 function eqPhotos(t, rec, can) {
   const e0 = (((rec.fields || {}).eq || {})[t.c]) || {}, ids = e0.ph || [];
-  if (!ids.length) { toast(`${t.c} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
+  if (!ids.length) { toast(`${eqMark(t)} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
   overlay((b, close) => {
     const g = el("div", { class: "eq-gal" });
     for (const id of ids) {
@@ -302,7 +415,7 @@ function eqPhotos(t, rec, can) {
       if (!x.no) x.no = String(eqNextNo(t.c));
       const nids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
       S.edit.photos.push(...nids); x.ph = [...(x.ph || []), ...nids]; close(); renderForm(); draw(); eqPhotos(t, S.edit, can); };
-    b.append(el("h3", {}, `${t.t} (${t.c}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
+    b.append(el("h3", {}, `${t.t} (${eqMark(t)}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
       el("div", { class: "btns" }, can ? el("button", { class: "b gray", onclick: () => gal.click() }, "🖼 앨범에서 추가") : "", gal,
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
   });
@@ -908,12 +1021,12 @@ window.withBusy = withBusy; window.busy = busy; window.paint = paint;
 // 사진 저장 폴더: StrCAD › 사진 › 프로젝트 › 용도(균열검토 · 하중조사 …) ›
 function photoSub(rec, eqc) {                      // 용도별 폴더 · (v2.76) 장비조사는 시험별 하위 폴더 (장비조사/SH_반발경도/)
   const p = rec && rec.purpose ? safeName(rec.purpose) : ""; if (!p) return "";
-  const t = eqc && EQUIP_BY[eqc]; return t ? `${p}/${safeName(t.c + "_" + t.k)}/` : p + "/";
+  const t = eqc && EQUIP_BY[eqc]; return t ? `${p}/${safeName(eqMark(t) + "_" + t.k)}/` : p + "/";
 }
 // (v2.76) 장비조사 사진 이름 = 장비조사_SH-01 (두 번째부터 장비조사_SH-01_02 …)
 function eqPhotoName(rec, eqc) {
   const e = (((rec.fields || {}).eq || {})[eqc]) || {};
-  const base = `${namePart(rec.purpose || "장비조사")}_${eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
+  const base = `${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc]) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
   const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
   if (!used.has(base)) return base;
   let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
@@ -2282,7 +2395,7 @@ function renderForm() {
     f.append(el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
   else if (P.photoOnly) { /* 전경사진: 부재명 없음 — 위치 · 사진 · 추가사항 · 조사일 */ }
-  else if (P.equip) {                                  // (v2.75) 장비조사: 시험 11종 표 (등록 · 입력 · 촬영 · 촬영본 보기)
+  else if (P.equip) {                                  // (v2.75) 장비조사: 시험 표 (등록 · 입력 · 촬영 · 촬영본 보기)
     f.append(el("div", { class: "lab8" }, "장비조사 — 시험마다 [등록] 으로 번호 · [입력] 값 · [촬영] 사진"), equipTable(rec, editing, ro));
     if (S.eqPanelFor !== rec.uid) { S.eqPanel = null; S.eqPanelFor = rec.uid; }
     if (S.eqPanel && EQUIP_BY[S.eqPanel] && EQUIP_BY[S.eqPanel].panel) f.append(eqMemberPanel(rec, S.eqPanel, editing, ro, vbtn));
