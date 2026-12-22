@@ -59,7 +59,7 @@ def connect(path=None):
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
     cols = {r[1] for r in con.execute("PRAGMA table_info(analyses)")}
-    for c, t in (("project", "TEXT DEFAULT ''"), ("seq", "INTEGER DEFAULT 0")):
+    for c, t in (("project", "TEXT DEFAULT ''"), ("seq", "INTEGER DEFAULT 0"), ("sheet_uid", "TEXT")):
         if c not in cols:
             con.execute(f"ALTER TABLE analyses ADD COLUMN {c} {t}")
     return con
@@ -163,15 +163,15 @@ def save(res: AnalysisResult, cs, name: str, analysis_id: int | None = None, pat
                 (name, res.source_file, json.dumps(res.region), now, now,
                  cnt["column"], cnt["girder"], cnt["beam"], cnt["wall"], blob))
             analysis_id = cur.lastrowid
-            con.execute("UPDATE analyses SET project=?, seq=? WHERE id=?", (project, seq, analysis_id))
         else:
             con.execute(
                 "UPDATE analyses SET name=?, dxf_path=?, region=?, updated=?, n_column=?, n_girder=?, n_beam=?,"
                 " n_wall=?, data=? WHERE id=?",
                 (name, res.source_file, json.dumps(res.region), now, cnt["column"], cnt["girder"],
                  cnt["beam"], cnt["wall"], blob, analysis_id))
-            con.execute("UPDATE analyses SET project=?, seq=? WHERE id=?", (project, seq, analysis_id))
             con.execute("DELETE FROM members WHERE analysis_id=?", (analysis_id,))
+        con.execute("UPDATE analyses SET project=?, seq=?, sheet_uid=? WHERE id=?",
+                    (project, seq, getattr(res, "sheet_uid", "") or "", analysis_id))
         rows = []
         for m in res.members:
             if m.kind == "column":
@@ -240,6 +240,26 @@ def project_sheets(project: str, path=None):
     rows = con.execute("SELECT id, name FROM analyses WHERE project=? ORDER BY seq, id", (project,)).fetchall()
     con.close()
     return rows
+
+
+def sheet_uids(project: str | None = None, path=None) -> dict:
+    """{도면 id: 고유값(sheet_uid)} — project 를 주면 그 프로젝트만. 고유값 칸이 비어 있는 예전 도면은 한 번 읽어서 채움"""
+    con = connect(path)
+    q = "SELECT id, sheet_uid FROM analyses" + (" WHERE project=?" if project else "") + " ORDER BY seq, id"
+    rows = con.execute(q, (project,) if project else ()).fetchall()
+    out = {}
+    for aid, uid in rows:
+        if uid is None:
+            try:
+                blob = con.execute("SELECT data FROM analyses WHERE id=?", (aid,)).fetchone()[0]
+                uid = json.loads(zlib.decompress(blob).decode("utf-8")).get("sheet_uid") or ""
+            except Exception:       # noqa: BLE001 — 못 읽는 도면은 고유값 없음으로
+                uid = ""
+            with con:
+                con.execute("UPDATE analyses SET sheet_uid=? WHERE id=?", (uid, aid))
+        out[aid] = uid
+    con.close()
+    return out
 
 
 def projects(path=None):

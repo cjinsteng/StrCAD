@@ -181,31 +181,101 @@ def _members_from_package(memj, ox, oy):
     return out
 
 
+def _package_ext(con, sid):
+    """조사 파일 안의 도면 부속 (그림 · 고유값) → {suid, kind, image, rect}"""
+    try:
+        r = con.execute("SELECT suid, kind, image, rect FROM sheet_ext WHERE sheet_id=?", (sid,)).fetchone()
+    except sqlite3.OperationalError:                # 예전 파일: 표가 없음
+        r = None
+    if not r:
+        return None
+    try:
+        rect = json.loads(r[3]) if r[3] else None
+    except ValueError:
+        rect = None
+    return {"suid": r[0] or "", "kind": r[1] or "", "image": r[2], "rect": rect}
+
+
+def _pdf_as_image(con, sid, origin, log):
+    """그림 없이 PDF 원본만 든 도면 → 그 쪽을 그림(JPEG bytes)으로. 없거나 못 그리면 None"""
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(sheet_pdf)")}
+        if "data" not in cols:
+            return None
+        r = con.execute(f"SELECT page, data, {'fid' if 'fid' in cols else 'NULL'} FROM sheet_pdf WHERE sheet_id=?", (sid,)).fetchone()
+        if not r:
+            return None
+        page, data, fid = r
+        if not data and fid:
+            q = con.execute("SELECT data FROM pdf_src WHERE fid=?", (fid,)).fetchone()
+            data = q[0] if q else None
+        if not data:
+            return None
+        import io
+        import pypdfium2 as pdfium
+        d = pdfium.PdfDocument(bytes(data))
+        try:
+            pg = d[int(page or 0)]
+            im = pg.render(scale=4000 / max(pg.get_size())).to_pil().convert("RGB")
+        finally:
+            d.close()
+        rot = int(json.loads(origin or "{}").get("pdfRot") or 0) % 360
+        if rot:
+            im = im.rotate(-rot, expand=True)       # 어플에서 넣을 때 오른쪽으로 돌린 각도
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=88)
+        return b.getvalue()
+    except Exception as ex:     # noqa: BLE001
+        log(f"  PDF 원본으로 바탕 그리기 실패: {ex}")
+        return None
+
+
+def _has_background(res):
+    """이 도면을 열면 바탕이 보이나"""
+    from cad_analysis.survey.sheets import image_ok
+    if getattr(res, "bg_image", ""):
+        return bool(res.bg_rect) and image_ok(res.bg_image)
+    return bool(res.background or res.members or (getattr(res, "orig", None) or {}).get("l"))
+
+
+def _fill_background(con, sid, ext, row, res, log):
+    """PC 도면에 바탕이 없으면(그림 파일이 없어짐 · 깨짐 · 처음에 그림 없이 받음) 조사 파일 안의 그림 · 선으로 채움 → 바꿨으면 True"""
+    from cad_analysis.survey.sheets import store_bytes, new_uid
+    if _has_background(res):
+        return False
+    name, origin, extents, bg, _grid, _memj = row
+    image = (ext or {}).get("image") or _pdf_as_image(con, sid, origin, log)
+    if image:
+        res.sheet_uid = res.sheet_uid or (ext or {}).get("suid") or new_uid()
+        res.bg_image = store_bytes(image, res.sheet_uid)
+        if not res.bg_rect:
+            res.bg_rect = tuple((ext or {}).get("rect") or res.extents)
+        log(f"도면 '{name}': 바탕 그림을 조사 파일에서 채웠습니다")
+        return True
+    flat = json.loads(bg or "[]")
+    if flat and not res.bg_image:
+        from cad_analysis.common.model import Segment
+        o = json.loads(origin or "{}")
+        ox, oy = o.get("ox", 0), o.get("oy", 0)
+        res.background = [Segment(flat[i] + ox, flat[i + 1] + oy, flat[i + 2] + ox, flat[i + 3] + oy, "0")
+                          for i in range(0, len(flat) - 3, 4)]
+        return True
+    return False
+
+
 def _sheet_from_package(con, sid, row, project, log):
-    """PC DB 에 없는 도면 → 패키지 안의 도면 정보로 새 분석을 만들거나, 같은 고유값/이름의 도면을 찾음. → (aid, 새로 만듦?)
+    """PC DB 에 없는 도면 → 패키지 안의 도면 정보로 새 분석을 만듦. → aid (만들 내용이 없으면 None)
     - 휴대폰에서 만든 빈 도면·사진 도면 (sheet_ext 고유값)
     - 다른 PC 에서 만든 DXF · PDF 도면 (부재 중심선 · 원본 선 · 배경 그림이 패키지에 들어 있음) — 새 PC 에 설치해 처음 불러올 때"""
     from cad_analysis.common.model import AnalysisResult, Segment
-    from cad_analysis.survey.sheets import SHEET_DIR, new_uid
-    try:
-        ext = con.execute("SELECT suid, kind, image, rect FROM sheet_ext WHERE sheet_id=?", (sid,)).fetchone()
-    except sqlite3.OperationalError:
-        ext = None
-    suid, kind, image, rect = ext if ext else ("", "", None, None)
-    if suid:
-        for r in db.list_analyses():
-            try:
-                _n, res0, _cs = db.load(r[0])
-            except Exception:  # noqa: BLE001
-                continue
-            if getattr(res0, "sheet_uid", "") == suid:
-                return r[0], False
+    from cad_analysis.survey.sheets import new_uid
+    ext = _package_ext(con, sid)
     name, origin, extents, bg, grid, memj = row
     o = json.loads(origin or '{"ox":0,"oy":0}')
     e = json.loads(extents or '{"w":30000,"h":20000}')
     ox, oy = o.get("ox", 0), o.get("oy", 0)
-    res = AnalysisResult(extents=(ox, oy, ox + e["w"], oy + e["h"]), kind=kind or ("photo" if image else "struct"),
-                         source_file="")
+    res = AnalysisResult(extents=(ox, oy, ox + e["w"], oy + e["h"]),
+                         kind=(ext and (ext["kind"] or "photo")) or "struct", source_file="")
     flat = json.loads(bg or "[]")
     res.background = [Segment(flat[i] + ox, flat[i + 1] + oy, flat[i + 2] + ox, flat[i + 3] + oy, "0")
                       for i in range(0, len(flat) - 3, 4)]
@@ -222,20 +292,18 @@ def _sheet_from_package(con, sid, row, project, log):
             build_topology(res)
         except Exception as ex:     # noqa: BLE001
             log(f"  절점 만들기 실패 (부재는 그대로): {ex}")
-    res.sheet_uid = suid or new_uid()
-    if image:
-        os.makedirs(SHEET_DIR, exist_ok=True)
-        p = os.path.join(SHEET_DIR, f"{res.sheet_uid}.jpg")
-        with open(p, "wb") as f:
-            f.write(image)
-        res.bg_image = p
-        r = json.loads(rect) if rect else [0, 0, e["w"], e["h"]]
-        res.bg_rect = tuple(r)
+    res.sheet_uid = (ext or {}).get("suid") or new_uid()
+    if ext and ext["image"]:
+        from cad_analysis.survey.sheets import store_bytes
+        res.bg_image = store_bytes(ext["image"], res.sheet_uid)
+        res.bg_rect = tuple(ext["rect"] or res.extents)
+    elif ext:
+        _fill_background(con, sid, ext, row, res, log)
     if not ext and not res.members and not res.background and not res.grid:
-        return None, False
+        return None
     aid = db.save(res, None, name, None, project=project)
     log(f"PC DB 에 없던 도면 '{name}' — 가져온 파일 안의 도면으로 새로 만듦 (id {aid}, 부재 {len(res.members)}개)")
-    return aid, True
+    return aid
 
 
 def _phone_rescale(res, aid, project, origin, extents, log):
@@ -269,17 +337,30 @@ def _phone_rescale(res, aid, project, origin, extents, log):
         return False
 
 
-def _local_sheet(aid, name, project):
-    """패키지 도면 → 이 PC 의 같은 도면 id. 다른 PC 에서 만든 파일이면 id 가 우연히 겹친 다른 도면일 수 있어
-    프로젝트가 같을 때만 id 를 믿고, 아니면 같은 프로젝트의 같은 이름 도면을 찾음. 없으면 None"""
-    if aid is not None:
-        mt = db.meta(aid)
-        if mt and (not project or mt[1] == project or mt[0] == name):     # 같은 프로젝트이거나, id 와 이름이 둘 다 같으면 같은 도면
-            return aid
-    for i, nm in db.project_sheets(project):
-        if nm == name:
-            return i
-    return None
+def _same_size(aid, extents):
+    """PC 도면과 조사 파일 도면의 크기(mm)가 같은가 (2% 안) — 이름·번호만 같은 다른 도면을 가려냄"""
+    try:
+        e = json.loads(extents or "{}")
+        x0, y0, x1, y1 = db.load(aid)[1].extents
+        return all(abs(a - b) <= max(50.0, 0.02 * max(abs(a), abs(b))) for a, b in ((x1 - x0, float(e["w"])), (y1 - y0, float(e["h"]))))
+    except Exception:       # noqa: BLE001
+        return False
+
+
+def _local_sheet(aid, name, project, suid="", extents=None):
+    """패키지 도면 → 이 PC 의 같은 도면 id, 없으면 None (→ 새로 만듦). 넣을 프로젝트 안에서만 찾음:
+    ① 고유값이 같은 도면 ② 번호와 이름이 같은 도면 ③ 번호가 같고 크기도 같은 도면 (PC 에서 이름만 바꿈) ④ 이름과 크기가 같은 도면
+    다른 PC 에서 만든 파일은 번호·이름이 우연히 겹칠 수 있어 고유값이나 크기까지 맞아야 같은 도면으로 봄"""
+    uids = db.sheet_uids(project)
+    if suid:
+        hit = next((i for i, u in uids.items() if u == suid), None)
+        if hit is not None:
+            return hit
+    differ = lambda i: bool(suid and uids.get(i) and uids[i] != suid)          # noqa: E731 — 둘 다 고유값이 있는데 다름
+    if aid in uids and not differ(aid) and ((db.meta(aid) or ("",))[0] == name or _same_size(aid, extents)):
+        return aid
+    names = db.project_sheets(project) if project else [(r[0], r[1]) for r in db.list_analyses()]
+    return next((i for i, nm in names if nm == name and not differ(i) and _same_size(i, extents)), None)
 
 
 PC_STAMP = "2000-01-01T00:00:00.000Z"          # PC 에서 보낸 그대로인 스케치 (휴대폰에서 고치면 updated 가 바뀜)
@@ -451,8 +532,9 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
                     (k, aid, mt[2] if mt else k, name, json.dumps(origin), json.dumps(ext),
                      json.dumps(mem, ensure_ascii=False, separators=(",", ":")),
                      json.dumps(bg, separators=(",", ":")), json.dumps(gr, separators=(",", ":"))))
+        uid0 = getattr(res, "sheet_uid", "")
         _write_sheet_ext(con, k, res)
-        stamped = False
+        stamped = getattr(res, "sheet_uid", "") != uid0         # 새로 붙인 고유값도 저장 (다시 받을 때 같은 도면으로 알아보게)
         for r in res.surveys:
             if "uid" not in r or "updated" not in r:
                 stamped = True
@@ -975,10 +1057,23 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
         return {"originals": r["ok"], "added": 0, "updated": 0, "deleted": 0, "photos": r["ok"], "sheets": 0, "only_originals": True}
     originals = originals_index(os.path.dirname(os.path.abspath(path)) if originals_dir == "auto" else originals_dir)
     con = sqlite3.connect(path)
-    meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+    try:
+        meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
+    except sqlite3.DatabaseError as ex:         # 다른 파일 · 덜 받은 파일
+        con.close()
+        raise ValueError("현장조사 파일(.strsv)을 읽을 수 없습니다. 덜 받은 파일이거나 다른 파일입니다.\n"
+                         "휴대폰에서 다시 내보내거나 다시 내려받아 주세요.") from ex
     if meta.get("format") != FORMAT:
         con.close()
         raise ValueError("StrCAD 현장조사 파일(.strsv)이 아닙니다.")
+    try:
+        return _import_open(con, meta, cfg, log, originals, project, on_new_sheet)
+    finally:
+        con.close()
+
+
+def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
+    """열어 둔 조사 파일(con) → PC DB. 도면 하나가 잘못돼도 나머지 도면은 계속 가져옴 (import_package 에서 부름)"""
     project = project or meta.get("project", "")
     # purposes / pick lists added on the phone → keep them on the PC too
     try:
@@ -991,7 +1086,8 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
     except ValueError:
         pass
     report = {"sheets": 0, "added": 0, "updated": 0, "deleted": 0, "kept": 0, "photos": 0, "renumbered": 0,
-              "missing": [], "originals": 0, "sketches": 0}
+              "missing": [], "originals": 0, "sketches": 0,
+              "no_image": [], "failed": []}         # 바탕 그림이 없는 도면 이름 · 못 가져온 도면 '이름: 이유'
     try:                                    # 휴대폰 일람표 '이 층에 복사 · 이 층으로 바꾸기'
         report["sched"] = apply_sched_edits(project, json.loads(meta.get("sched_edits") or "[]"), log)
     except Exception as ex:     # noqa: BLE001
@@ -1007,21 +1103,24 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
     photos = {u: (n, d) for u, n, d in con.execute("SELECT uid, name, data FROM photos")}
     rows = con.execute("SELECT id, analysis_id, name, origin, extents, background, grid, members FROM sheets ORDER BY seq").fetchall()
     sid2aid, devs = {}, []                               # (v2.75) 전개도 → 상위 도면(PC aid) 잇기
-    for sid, aid, name, origin, extents, bgj, gridj, memj in rows:
-        aid = _local_sheet(aid, name, project)
+
+    def one(sid, aid, name, origin, extents, bgj, gridj, memj):
+        """도면 하나 가져오기"""
+        ext, row = _package_ext(con, sid), (name, origin, extents, bgj, gridj, memj)
+        json.loads(extents or "{}"), json.loads(origin or "{}")          # 깨진 도면은 여기서 걸러짐
+        aid = _local_sheet(aid, name, project, (ext or {}).get("suid", ""), extents)
         if aid is None:
-            aid, created = _sheet_from_package(con, sid, (name, origin, extents, bgj, gridj, memj), project, log)
+            aid = _sheet_from_package(con, sid, row, project, log)
             if aid is None:
                 report["missing"].append(name)
-                continue
-            if created:
-                report["new_sheets"] = report.get("new_sheets", 0) + 1
-                if on_new_sheet:
-                    try:
-                        o = json.loads(origin or "{}")
-                        on_new_sheet(aid, name, o.get("cat") or "", o.get("lv") or "")
-                    except Exception as ex:     # noqa: BLE001
-                        log(f"새 도면 분류 표시 실패: {ex}")
+                return
+            report["new_sheets"] = report.get("new_sheets", 0) + 1
+            if on_new_sheet:
+                try:
+                    o = json.loads(origin or "{}")
+                    on_new_sheet(aid, name, o.get("cat") or "", o.get("lv") or "")
+                except Exception as ex:     # noqa: BLE001
+                    log(f"새 도면 분류 표시 실패: {ex}")
         elif on_new_sheet:                               # 어플 도면 LIST 에서 분류 · 층을 바꿨으면 PC Works 도 같게
             try:
                 o = json.loads(origin or "{}")
@@ -1038,6 +1137,9 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
         if isinstance(_dv, dict):
             devs.append((aid, _dv))
         report.setdefault("aids", []).append(aid)
+        filled = _fill_background(con, sid, ext, row, res, log)              # PC 에 바탕 그림이 없으면 조사 파일 것으로
+        if (res.bg_image or (ext and ext["kind"] == "photo")) and not _has_background(res):
+            report["no_image"].append(name)
         scaled = _phone_rescale(res, aid, project, origin, extents, log)      # 어플에서 축척을 맞춘 도면 → PC 도면도 같이
         mt = db.meta(aid)
         folder = SV.photo_folder(cfg, mt[1] if mt else project, lname)
@@ -1138,11 +1240,17 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
             changed = True
         if link_sketches(con, sid, aid, res, report, log=log, promote=not isinstance(_dv, dict) and not getattr(res, "dev", None)):
             changed = True
-        if changed or scaled:
+        if changed or scaled or filled:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)
         report["sheets"] += 1
-    con.close()
+
+    for r in rows:
+        try:
+            one(*r)
+        except Exception as ex:     # noqa: BLE001 — 한 장이 잘못돼도 나머지는 가져옴
+            report["failed"].append(f"{r[2]}: {ex}")
+            log(f"도면 '{r[2]}' 가져오기 실패: {ex}")
     for daid, dv in devs:                                 # 전개도: 상위 도면 = PC aid 로 (DXF 내보내기 때 도면 옆에)
         try:
             nd = {k: v for k, v in dv.items() if k != "parent"}
@@ -1163,7 +1271,9 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
         + (f", 스케치 {report['sketches']}건 반영" if report["sketches"] else "")
         + (f", 부재·축 수정 {report['linked']}건" if report.get("linked") else "")
         + (f", 스케치 → 부재·축 등록 {report['promoted']}건" if report.get("promoted") else "")
-        + (f" · DB에 없는 도면: {', '.join(report['missing'])}" if report["missing"] else ""))
+        + (f" · DB에 없는 도면: {', '.join(report['missing'])}" if report["missing"] else "")
+        + (f" · 바탕 그림이 없는 도면: {', '.join(report['no_image'])}" if report["no_image"] else "")
+        + (f" · 가져오지 못한 도면 {len(report['failed'])}장" if report["failed"] else ""))
     return report
 
 
@@ -1194,8 +1304,9 @@ def local_ip():
 class LinkServer:
     """http://<PC IP>:<port>/  → mobile app (PC에서 받기 / PC로 보내기 enabled)."""
 
-    def __init__(self, cfg, port=8765, on_imported=None, log=print):
+    def __init__(self, cfg, port=8765, on_imported=None, log=print, importer=None):
         self.cfg, self.port, self.on_imported, self.log = cfg, port, on_imported, log
+        self.importer = importer            # 받은 파일을 합치는 함수(path) → report. 없으면 import_package 그대로
         self.httpd = None
         self.lock = threading.Lock()
 
@@ -1288,7 +1399,7 @@ class LinkServer:
                     f.write(data)
                 try:
                     with outer.lock:
-                        rep = import_package(tmp, outer.cfg, log=outer.log, originals_dir=None)
+                        rep = (outer.importer or (lambda f: import_package(f, outer.cfg, log=outer.log, originals_dir=None)))(tmp)
                     if outer.on_imported:
                         outer.on_imported(rep)
                     return self._json(200, rep)
