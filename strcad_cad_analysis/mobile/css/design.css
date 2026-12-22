@@ -894,3 +894,9 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .pj-group { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 800; color: #334155; padding: 8px 4px 0; } .pj-gdot { width: 10px; height: 10px; border-radius: 3px; background: #64748b; } .pj-gdot.wait { background: #dc2626; } .pj-gdot.doing { background: #f59e0b; } .pj-gdot.done { background: #16a34a; }
 .pj-share { min-height: 44px; border: 0; background: transparent; color: #475569; font-size: 12.5px; font-weight: 700; text-align: left; padding: 0 4px; }
 .pj-stpick { border: 1px solid #e2e8f0; border-radius: 12px; padding: 10px 12px; } .pj-stpick small { color: #64748b; font-size: 12.5px; } .pj-stpick > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .pj-stpick button { min-height: 44px; padding: 0 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #334155; font-weight: 700; font-size: 14px; } .pj-stpick button.on { background: #14213d; border-color: #14213d; color: #fff; }
+
+/* v2.104 홈 아래 띠: 관리자 수정요청 (답하기 전까지) */
+#erBar { position: fixed; left: 12px; right: 12px; bottom: 14px; margin: 0 auto; max-width: 560px; z-index: 23; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 16px;
+  border: 0; border-radius: 14px; background: #f59e0b; color: #422006; font-size: 15px; box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
+#erBar span { flex: 1; text-align: left; font-size: 13.5px; } #erBar i { font-style: normal; font-weight: 800; }
+#home.hidden + #erBar { display: none; }

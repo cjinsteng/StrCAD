@@ -7,8 +7,8 @@ android {
         applicationId "kr.strcad.survey"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 106
-        versionName "2.102.0"
+        versionCode 108
+        versionName "2.104.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -63,6 +63,7 @@ dependencies {
     implementation "androidx.credentials:credentials:1.3.0"                        // (v2.82) 구글 로그인
     implementation "androidx.credentials:credentials-play-services-auth:1.3.0"
     implementation "com.google.android.libraries.identity.googleid:googleid:1.1.1"
+    implementation "androidx.work:work-runtime:2.9.1"                              // (v2.104) 앱이 꺼져 있을 때 수정요청 확인 → 알림
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
