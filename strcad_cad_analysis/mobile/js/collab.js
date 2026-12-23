@@ -132,7 +132,7 @@ const CO = (() => {
     const summary = { up: 0, down: 0, rejected: [], renum: [] };
     try {
       for (let round = 0; round < 20; round++) {
-        await PHQ.flush();                             // (v2.107)
+        await PHQ.flush();                             // (v2.109)
         const { push, taken, more } = collectPush();
         if (bz) bz.set("공유하는 중…", `올리기 ${push.records.length + push.sketches.length + push.sheets.length}건 · 사진 ${push.photos.length}장`);
         const res = await api("api/sync", { body: { project: st.project, since: st.rev, push }, timeout: 90000 });

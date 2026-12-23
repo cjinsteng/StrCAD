@@ -1,4 +1,4 @@
-// StrCAD — 사진 등록 줄 (v2.107) : 사진을 넣으면 기다리지 않고 바로 다음 작업, 무거운 일은 뒤에서
+// StrCAD — 사진 등록 줄 (v2.109) : 사진을 넣으면 기다리지 않고 바로 다음 작업, 무거운 일은 뒤에서
 //  · 등록하는 순간 = 찍은 원본을 기기 안 보관함(IndexedDB strcad-photoq)에 그대로 넣고 끝 → 그 뒤에는 앱이 꺼져도 원본이 남아 있음
 //  · 뒤에서 차례로 = ① 화면용 축소본(예전과 같은 크기 · 화질) ② 휴대폰 저장소(StrCAD › 사진)에 원본 저장 ③ 조사 보관
 //  · 셋이 모두 끝난 것을 확인한 뒤에만 보관함에서 지움. 도중에 꺼졌으면 그 조사를 다시 열 때 남은 일을 이어서 함 (recover)
@@ -139,9 +139,9 @@ const PHQ = (() => {
     const drop = [], todo = []; let back = 0, lost = 0;
     for (const m of list.sort((a, b) => a.at - b.at)) {
       const row = q("SELECT name, data IS NULL AS no FROM photos WHERE uid=?", [m.id])[0], r = q("SELECT sheet_id, deleted, rec FROM surveys WHERE uid=?", [m.survey_uid])[0];
-      if (tomb.has(m.id) || (r && r.deleted)) { drop.push(m.id); continue; }
-      if (!r) {                                               // 기록을 저장하기 전에 꺼짐 → 붙일 곳이 없으니 원본을 '복구' 폴더로
-        const mine = row || (S.cur ? m.bid === S.cur.bid : !m.bid && m.fname === S.fileName);
+      if (tomb.has(m.id) && r && !r.deleted) { drop.push(m.id); continue; }      // 사진만 지운 것
+      if (!r || r.deleted) {                                               // 기록을 저장하기 전에 꺼짐 → 붙일 곳이 없으니 원본을 '복구' 폴더로
+        const mine = row || r || (S.cur ? m.bid === S.cur.bid : !m.bid && m.fname === S.fileName);
         if (!mine && Date.now() - m.at < 30 * DAY) continue;  // 다른 조사의 사진
         if (m.orig) { drop.push(m.id); continue; }
         if (!NATIVE) continue;
@@ -179,6 +179,21 @@ const PHQ = (() => {
     persistSoon(); pump();
   }
 
-  return { add, renamed, flush, flushOrig, ready, pending, hasOrig, cancel, revive, detach, take, saved, leaving, recover, get size() { return jobs.size; } };
+  // 열려 있지 않은 건물의 조사(bytes)를 보낼 때: 그 건물에서 축소본이 아직이던 사진을 채운 bytes (보관함은 그대로 — 그 건물을 열 때 마저 함)
+  async function fill(bytes) {
+    const metas = await tx("readonly", (m) => m.getAll()).catch(() => []); if (!metas.length) return bytes;
+    await loadSQL();
+    const d = new S.SQL.Database(new Uint8Array(bytes)); let n = 0;
+    try {
+      const L = (d.exec("SELECT uid FROM photos WHERE data IS NULL")[0] || { values: [] }).values.map((v) => v[0]);
+      for (const id of L) {
+        const f = await tx("readonly", (m, fs) => fs.get(id)).catch(() => null); if (!f) continue;
+        d.run("UPDATE photos SET data=? WHERE uid=?", [new Uint8Array(await (await shrinkImage(f, 1280, 0.72)).arrayBuffer()), id]); n++;
+      }
+      return n ? d.export() : bytes;
+    } finally { d.close(); }
+  }
+
+  return { add, fill, renamed, flush, flushOrig, ready, pending, hasOrig, cancel, revive, detach, take, saved, leaving, recover, get size() { return jobs.size; } };
 })();
 window.PHQ = PHQ;

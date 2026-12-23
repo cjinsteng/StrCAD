@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS surveys (
     t0 REAL, t1 REAL, x REAL, y REAL, face TEXT, date TEXT, data TEXT, photos TEXT, memo TEXT,
     PRIMARY KEY (analysis_id, survey_id)
 );
+CREATE TABLE IF NOT EXISTS photo_uids (path TEXT PRIMARY KEY, uid TEXT);
 """
 
 _M_EXTRA = ("kind_ko", "size", "name_source_ko")
@@ -300,6 +301,37 @@ def reorder(ids, path=None):
         for k, aid in enumerate(ids, 1):
             con.execute("UPDATE analyses SET seq=? WHERE id=?", (k, aid))
     con.close()
+
+
+# ---------------------------------------------------------------- 어플 사진의 고유값
+#   어플 사진(ph_…)을 PC 폴더에 파일로 꺼내면 고유값이 사라짐 → 다시 어플로 보낼 때 같은 사진으로 알아보게 적어 둠
+def _photo_key(p):
+    return os.path.splitext(os.path.normcase(os.path.abspath(p)))[0]           # 확장자는 빼고 (원본으로 바꾸면 확장자가 달라짐)
+
+
+def set_photo_uids(pairs, path=None):
+    """pairs = {사진 파일: 어플 고유값}"""
+    if not pairs:
+        return
+    con = connect(path)
+    with con:
+        con.executemany("INSERT OR REPLACE INTO photo_uids VALUES (?,?)", [(_photo_key(p), u) for p, u in pairs.items()])
+    con.close()
+
+
+def photo_uids(paths, path=None) -> dict:
+    """→ {사진 파일: 어플 고유값} (적어 둔 것만)"""
+    paths = list(paths)
+    if not paths:
+        return {}
+    con = connect(path)
+    out = {}
+    for p in paths:
+        r = con.execute("SELECT uid FROM photo_uids WHERE path=?", (_photo_key(p),)).fetchone()
+        if r:
+            out[p] = r[0]
+    con.close()
+    return out
 
 
 # ---------------------------------------------------------------- 프로젝트 단위 정보 (층 Story · 일람표)

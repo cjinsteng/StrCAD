@@ -12,18 +12,6 @@ import strsv_util as U
 SAMPLE = os.path.join(os.path.dirname(__file__), "..", "samples", "건축평면_예제.dxf")
 
 
-@pytest.fixture(scope="module")
-def tkroot():
-    """프로그램처럼 Tk 는 하나만 (아이콘을 한 번만 읽어 같이 씀)"""
-    try:
-        r = tk.Tk()
-    except tk.TclError:
-        pytest.skip("화면(DISPLAY) 없음")
-    r.withdraw()
-    yield r
-    r.destroy()
-
-
 @pytest.fixture
 def root(home, monkeypatch, tkroot):
     r = tkroot
