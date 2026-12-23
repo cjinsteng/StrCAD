@@ -213,7 +213,7 @@ const PJ = (() => {
   // ------------------------------------------------------------------ 현장조사 열기
   async function startSurvey(pid, bid) {
     const p = P(pid), b = B(p, bid); if (!b) return;
-    if (S.db && S.cur && S.cur.bid === bid) { HOME.hide(); afterOpen(); return; }
+    if (S.db && S.cur && S.cur.bid === bid) { $("#welcome").classList.remove("show"); HOME.hide(); afterOpen(); return; }
     let v = null; try { v = await IDB.get("b:" + bid); } catch (e) { v = null; }
     if (!v || !v.bytes) { startOptions(p, b); return; }
     if (S.db && !S.cur && !(await askSaveBefore(`${b.name} 조사`))) return;
@@ -222,7 +222,8 @@ const PJ = (() => {
     restoreView(v.name);
     afterOpen();
   }
-  function afterOpen() { if (window.SH && SH.autoShoot) SH.autoShoot(); }
+  // (v2.112) 현장조사 이어서 = 바로 도면. 촬영 목록이 먼저 나오는 것은 현장 촬영용 화면을 직접 켰거나 팀원 방에 참가한 휴대폰(join)만
+  function afterOpen(join) { if (window.SH && SH.autoShoot) SH.autoShoot(join); }
   function startOptions(p, b) {
     const bind = () => { S.bindTo = { pid: p.id, bid: b.id, at: Date.now() }; };
     sheet((b0) => {
@@ -645,7 +646,7 @@ const PJ = (() => {
     }
     persistSoon(); S.changed = false; summarySoon(500);
     if (window.HOME) HOME.hide();
-    afterOpen();
+    afterOpen(true);
   }
   // 이 기기에 있는 그 건물 조사로 바꾸기
   async function openLocal(pid, bid) {
@@ -654,14 +655,15 @@ const PJ = (() => {
     if (S.cur) await persistNow();
     await openBytes(v.bytes, v.name, { pid, bid });
     if (window.HOME) HOME.hide();
-    afterOpen();
+    afterOpen(true);
     return true;
   }
+  const toList = () => { if (!wide()) { V.pid = null; keepV(); } };      // 휴대폰: 프로젝트 목록부터
   function focus(cur) { if (cur) { V.pid = cur.pid; V.bid = cur.bid; keepV(); } }
   function back() { if (document.querySelector(".pj-wiz")) { document.querySelector(".pj-wiz").remove(); return true; } if (!wide() && V.pid) { V.pid = null; keepV(); render(); return true; } return false; }
 
   load();
-  return { render, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, back, wizard,
+  return { render, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, toList, back, wizard,
     share, blankB, saveNow: () => { save(); clearTimeout(saveT); return store(); }, get data() { return D; }, get view() { return V; }, period, dday, orgSafe: null };
 })();
 window.PJ = PJ;

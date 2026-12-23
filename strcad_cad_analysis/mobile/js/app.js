@@ -722,6 +722,8 @@ const IDB = {
     tx.objectStore("files").put(val, key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
   async get(key) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction("files", "readonly");
     const r = tx.objectStore("files").get(key); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async del(key) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction("files", "readwrite");
+    tx.objectStore("files").delete(key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
 };
 function persistSoon() {
   if (!S.opening) S.changed = true;                    // (v2.93) 저장(내보내기) 뒤 바뀐 것 있음 → 새 조사 열 때 '저장할까요?'
@@ -729,10 +731,9 @@ function persistSoon() {
   S.dirtyPersist = setTimeout(async () => {
     if (!S.db) return;
     try {
-      const ph = PHQ.take(), v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
-      await IDB.put("current", v);
-      if (S.cur && S.cur.bid) { await IDB.put("b:" + S.cur.bid, v); if (window.PJ) PJ.summarySoon(); }   // (v2.93) 프로젝트 · 건물마다 따로 보관
-      await PHQ.saved(ph);                             // (v2.109) 조사에 보관된 사진만 사진 보관함에서 지움
+      const w = LEAVE.write();                         // (v2.93) 프로젝트 · 건물마다 따로 보관 · (v2.109) 보관된 사진만 사진 보관함에서 지움 · (v2.112) leave.js
+      if (S.cur && window.PJ) PJ.summarySoon();
+      await w;
     } catch (e) { console.warn(e); }
   }, 600);
 }
@@ -740,8 +741,7 @@ function persistSoon() {
 async function persistNow() {
   clearTimeout(S.dirtyPersist);
   if (!S.db) return;
-  const ph = PHQ.take(), bid = S.cur && S.cur.bid, v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
-  try { await IDB.put("current", v); if (bid) await IDB.put("b:" + bid, v); await PHQ.saved(ph); } catch (e) { console.warn(e); }
+  try { await LEAVE.write(); } catch (e) { console.warn(e); }
 }
 // (v2.93) 새 조사를 열기 전에: 저장(내보내기) 안 한 내용이 있으면 [저장하고 열기] [저장 안 하고 열기] [취소] → true = 계속
 function askSaveBefore(what) {
@@ -811,10 +811,11 @@ async function openBytes(bytes, name, bind) {
   if (window.PJ) { try { PJ.onOpen(bt); } catch (e) { console.warn("프로젝트 묶기", e); } }
   persistSoon();
   S.opening = false; S.changed = false;
+  LEAVE.mark(bytes);                                  // (v2.112) 나갈 때 '고친 것 있음' 을 견줄 처음 모습
   toast(`${meta.project || ""} — 도면 ${S.sheets.length}장`);
   if (window.CO) CO.onOpen();
   if (window.FX) FX.onOpen();                         // (v2.80) 현장 공유: 바뀐 것 기록(트리거)
-  try { await PHQ.recover(); } catch (e) { console.warn("사진 이어서 하기", e); }      // (v2.109) 등록하는 중에 앱이 꺼졌던 사진
+  try { await PHQ.recover(); if (LEAVE.changed()) await LEAVE.commit(); } catch (e) { console.warn("사진 이어서 하기", e); }      // (v2.109) 등록하는 중에 앱이 꺼졌던 사진
 }
 
 // ---- DXF 없이 만든 도면(빈 도면·사진): 배경 이미지
@@ -1191,7 +1192,7 @@ async function saveFile(opt) {
   if (NATIVE) {
     try {
       const r = await withBusy("저장하는 중…", () => saveToDevice(`StrCAD/${fname}`, bytes), fname);
-      if (!opt || !opt.keys) S.changed = false;
+      if (!opt || !opt.keys) { S.changed = false; LEAVE.commit(); }
       const no = q("SELECT COUNT(*) AS n FROM orig")[0].n;
       savedSheet(r, fname, no ? `원본 사진 ${no}장: ${r.where.split(" › StrCAD")[0]} › StrCAD › 사진 › ${safeName(S.meta.project)} — PC로 옮길 때 이 '사진' 폴더도 함께 옮기면 PC가 원본으로 바꿉니다. (Wi-Fi 'PC로 보내기'는 원본을 자동 전송)` : "");
     } catch (e) { alert("저장 실패: " + (e.message || e)); }
@@ -1204,7 +1205,7 @@ async function saveFile(opt) {
   }
   const a = el("a", { href: URL.createObjectURL(file), download: fname });
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-  if (!opt || !opt.keys) S.changed = false;
+  if (!opt || !opt.keys) { S.changed = false; LEAVE.commit(); }
   toast(`저장: ${fname}`);
 }
 
@@ -4061,8 +4062,7 @@ function backStep() {
   if (window.PO && PO.clearOp()) return true;                                        // (v2.105) 검측점 영역선택 · 지우기 끄기
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }
-  if (S.db && S.cur && window.HOME && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; persistNow(); HOME.show(); return true; }   // (v2.93) 프로젝트 조사 → 프로젝트 화면
-  if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; $("#welcome").classList.add("show"); return true; }   // 작업 화면 → 시작 화면
+  if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { LEAVE.go(); return true; }   // (v2.112) 도면 → 고친 것이 있으면 묻고 → 프로젝트 화면 (파일로만 연 조사는 시작 화면)
   if (window.HOME && $("#login").classList.contains("hidden")) { HOME.show(); return true; }   // 현장조사 시작 화면 → 홈
   return false;
 }

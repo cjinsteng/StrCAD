@@ -41,8 +41,8 @@ const HOME = (() => {
         el("span", { class: "hm-ic" }, svgIc(a.svg)), el("b", {}, a.name), el("small", {}, a.sub)))),
       el("p", { class: "hm-foot" }, `© 2026 StrCAD${window.APP_VERSION ? " · v" + window.APP_VERSION : ""}`));
   }
-  // show(v): v 없으면 현장조사 메인(프로젝트) — 조사 화면에서 돌아올 때. "apps" = 메인
-  function show(v) { const h = $h(); if (!h) return; view = v === "apps" ? "apps" : "pj"; if (window.SH && SH.exit) SH.exit(); if (window.PJ && typeof S !== "undefined" && S.cur) { PJ.focus(S.cur); PJ.summarize(); } paint(); h.classList.remove("hidden"); cur = null; }
+  // show(v, list): list = 목록부터 (휴대폰). v 없으면 현장조사 메인(프로젝트) — 조사 화면에서 돌아올 때. "apps" = 메인
+  function show(v, list) { const h = $h(); if (!h) return; view = v === "apps" ? "apps" : "pj"; if (window.SH && SH.exit) SH.exit(); if (window.PJ && typeof S !== "undefined" && S.cur) { PJ.focus(S.cur); PJ.summarize(); } if (list && window.PJ) PJ.toList(); paint(); h.classList.remove("hidden"); cur = null; }
   function hide() { const h = $h(); if (h) h.classList.add("hidden"); }
   const isShown = () => { const h = $h(); return !!h && !h.classList.contains("hidden"); };
 
@@ -51,7 +51,7 @@ const HOME = (() => {
   function open(id, hash) {
     const a = APPS.find((x) => x.id === id); if (!a) return;
     try { localStorage.setItem("home_last", id); } catch (e) { /* ignore */ }
-    if (id === "survey") { show("pj"); return; }                       // (v2.94) 현장조사 → 현장조사 메인(프로젝트)
+    if (id === "survey") { show("pj", true); return; }                 // (v2.94) 현장조사 → 현장조사 메인 · (v2.112) 항상 프로젝트 목록부터
     closeModule(true);
     frame = el("iframe", { id: "modFrame", src: a.src + "?v=" + encodeURIComponent(window.APP_VERSION || "") + (hash ? (hash[0] === "#" ? hash : "#" + hash) : ""), title: a.name, allow: "fullscreen" });
     document.body.append(frame);
@@ -125,7 +125,7 @@ const HOME = (() => {
   try { const A = window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.App; if (A && A.getInfo) A.getInfo().then((i) => { window.APP_VERSION = i.version; paint(); }).catch(() => {}); } catch (e) { /* ignore */ }
   // 메뉴에 '홈' 항목
   const mh = document.getElementById("miHome");
-  if (mh) mh.onclick = () => { document.getElementById("menu").classList.remove("show"); if (typeof persistNow === "function" && S.cur) persistNow(); show(); };
+  if (mh) mh.onclick = () => { document.getElementById("menu").classList.remove("show"); if (S.db && S.cur) LEAVE.go(); else show(); };
   paint();
   return { show, hide, open, back, backInside, closeModule, isShown, paint, get current() { return cur; }, get view() { return view; }, APPS };
 })();

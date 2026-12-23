@@ -535,6 +535,7 @@ const FX = (() => {
           hist({ t: nowIso(), dir: "받음", txt: `${rep.from} — ${repTxt(rep)}` });
         }
       });
+      LEAVE.team();
     } catch (e) { console.error(e); alert("합치기 실패: " + (e.message || e)); }
     finally { for (const p of pkgs) { try { p.close(); } catch (e) { /* ignore */ } } }
     persistSoon(); refreshUI(sheetsChanged);
@@ -568,7 +569,7 @@ const FX = (() => {
     try {
       if (p.meta.project && S.meta.project && p.meta.project !== S.meta.project) throw new Error(`다른 프로젝트(${p.meta.project})`);
       const { rep, sheetsChanged } = await merge(p, null);
-      rep.fromId = p.meta.from_id || ""; rep.until = p.meta.until || "";
+      LEAVE.team(); rep.fromId = p.meta.from_id || ""; rep.until = p.meta.until || "";
       persistSoon(); refreshUI(sheetsChanged);
       return rep;
     } finally { try { p.close(); } catch (e) { /* ignore */ } }
@@ -644,11 +645,11 @@ window.FX = FX;
 // ======================================================================= 📷 촬영 모드 (휴대폰)
 //  탭에서 기록 → 휴대폰은 목록에서 골라 촬영 (사진 유무 · 추가촬영 요청 표시) → [보내기] 로 탭에 합침
 //  (v2.93) 휴대폰 '현장 촬영용' 화면: 조사를 열면 촬영 목록이 첫 화면(main) — 촬영 목록 · 📍 위치(도면 보기만)만
-//          메뉴 › 현장 촬영용 화면 으로 켜고 끔 (localStorage shootMode, 휴대폰 기본 켬)
+//          메뉴 › 현장 촬영용 화면 으로 켜고 끔 (localStorage shootMode, v2.112: 기본 끔 = 도면부터)
 //          사진 창(📷)을 연 동안 연속으로 찍고 [완료]를 누르면 그때 한 번에 실시간 협업으로 보냄 (LV.holding)
 const SH = (() => {
   let root = null, filt = "none", kindF = "", testF = "", sheetF = "", back = null, main = false;
-  const modeOn = () => { try { const v = localStorage.getItem("shootMode"); return v == null ? FX.isPhone() : v === "1"; } catch (e) { return false; } };
+  const modeOn = () => { try { const v = localStorage.getItem("shootMode"); return main || v === "1"; } catch (e) { return false; } };
   function setMode(on) {
     try { localStorage.setItem("shootMode", on ? "1" : "0"); } catch (e) { /* ignore */ }
     paintMenu();
@@ -659,7 +660,8 @@ const SH = (() => {
   // 도면 보기(위치) 동안: 입력 막기 (뷰어) · 편집 · 펜 단추 숨김
   function enterView() { if (!document.body.classList.contains("shootview")) { S._vo = S.viewOnly; S.viewOnly = true; document.body.classList.add("shootview"); if (typeof syncInputBtns === "function") syncInputBtns(); } }
   function leaveView() { if (document.body.classList.contains("shootview")) { document.body.classList.remove("shootview"); S.viewOnly = !!S._vo; if (typeof syncInputBtns === "function") syncInputBtns(); draw(); } if (back) { back.remove(); back = null; } }
-  function autoShoot() { if (S.db && modeOn()) open(true); }
+  // (v2.112) join = 팀원 방에 참가: 휴대폰은 끄지 않았으면 촬영 목록부터. 그 밖에는 직접 켰을 때만 (기본 = 도면)
+  function autoShoot(join) { let v = null; try { v = localStorage.getItem("shootMode"); } catch (e) { /* ignore */ } if (S.db && (v === "1" || (join && v == null && FX.isPhone()))) open(true); else { main = false; paintMenu(); } }
   const isOpen = () => !!(root && root.isConnected);
   function items() {
     const out = [], order = new Map((S.sheets || []).map((s, i) => [s.id, i]));
@@ -688,13 +690,14 @@ const SH = (() => {
     if (!S.db) { alert("먼저 조사 파일을 여세요."); return; }
     $("#menu").classList.remove("show");
     if (asMain === true) main = true; else if (asMain === false) main = false;
+    paintMenu();
     leaveView();
     if (!root) { root = el("div", { id: "shoot", class: "shoot" }); }
     root.classList.toggle("main", main); document.body.classList.toggle("shooting", main);
     document.body.append(root); render();
   }
   function close() { if (root) root.remove(); document.body.classList.remove("shooting"); }
-  function toProjects() { leaveView(); close(); main = false; if (typeof persistNow === "function" && S.cur) persistNow(); if (window.HOME) HOME.show(); }
+  function toProjects() { LEAVE.go(); }                // (v2.112) 고친 것이 있으면 묻고 나감 (닫기는 HOME.show → exit)
   function render() {
     if (!root) return;
     // (v2.97) 맨 위 [전체 · 전경사진 · 균열검토 · 장비조사 …] 로 나눠 보기, 장비조사는 시험별(SH · CT …)로 한 번 더
@@ -815,7 +818,7 @@ const SH = (() => {
   }
   function backKey() { if (back && main) { open(); return true; } if (isOpen() && main) { toProjects(); return true; } if (isOpen()) { close(); return true; } return false; }
   paintMenu();
-  return { open, close, render, isOpen, items, autoShoot, exit: () => { leaveView(); close(); }, setMode, modeOn, backKey, get main() { return main; } };
+  return { open, close, render, isOpen, items, autoShoot, exit: () => { leaveView(); close(); main = false; paintMenu(); }, setMode, modeOn, backKey, get main() { return main; } };
 })();
 window.SH = SH;
 
