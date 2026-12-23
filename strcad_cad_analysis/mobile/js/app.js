@@ -134,13 +134,28 @@ function eqLabels(rec) {
   const eq = ((rec || {}).fields || {}).eq; if (!eq) return [];
   return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}`);
 }
-// (v2.113) 번호는 도면마다 1번부터 — 지금 도면(촬영 목록에서는 그 기록의 도면)의 기록들
+// (v2.113) 번호는 도면마다 1번부터 — 지금 도면(촬영 목록에서는 그 기록의 도면)과 그 도면에 딸린 전개도의 기록들
 function numSheet() { return S.photoSheet || S.sheet; }
+// 전개도는 평면도 번호를 이어서 씀: Map(도면 id → 번호를 같이 쓰는 묶음 = 평면도 id)
+function numGroups() {
+  const L = q("SELECT id, origin FROM sheets"), dv = new Map(), out = new Map();
+  for (const s of L) { try { const d = (JSON.parse(s.origin || "{}") || {}).dev; if (d) dv.set(s.id, d); } catch (e) { /* 보통 도면으로 */ } }
+  for (const s of L) {
+    const d = dv.get(s.id); let p = null;
+    if (d) {                                           // 구간 표시(mk)를 그린 도면이 평면도 — 팀원 파일은 도면 번호(parent)가 다를 수 있음
+      const m = (d.mk || [])[0], r = m && q("SELECT sheet_id FROM sketches WHERE uid=?", [m])[0]; p = r ? r.sheet_id : d.parent;
+      if (dv.has(p) || !L.some((x) => x.id === p)) p = null;
+    }
+    out.set(s.id, p == null ? s.id : p);
+  }
+  return out;
+}
+function numIds() { const sh = numSheet(); if (!sh) return []; const G = numGroups(), g = G.get(sh.id); return [...G].filter(([, v]) => v === g).map(([id]) => id); }
 function numRecs() {
   const sh = numSheet(); if (!sh) return S.recs;
-  const m = new Map();
-  try { for (const r of q("SELECT uid, rec FROM surveys WHERE deleted=0 AND sheet_id=?", [sh.id])) m.set(r.uid, JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  if (S.sheet && sh.id === S.sheet.id) for (const r of S.recs) m.set(r.uid, r);
+  const m = new Map(), ids = numIds();
+  try { for (const r of q(`SELECT uid, rec FROM surveys WHERE deleted=0 AND sheet_id IN (${ids.map(() => "?").join(",")})`, ids)) m.set(r.uid, JSON.parse(r.rec)); } catch (e) { /* ignore */ }
+  if (S.sheet && ids.includes(S.sheet.id)) for (const r of S.recs) m.set(r.uid, r);
   return [...m.values()];
 }
 function eqNums(recs, code) {
@@ -1015,14 +1030,18 @@ function namePart(t) { return String(t || "").replace(/[\\/:*?"<>|\r\n\t]/g, "_"
 function ymd(d) { return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`; }
 function photoBase(rec, f) {
   const taken = new Date(f && f.lastModified ? f.lastModified : Date.now());
-  const shp = S.photoSheet || S.sheet;               // (v2.80) 촬영 목록에서는 그 기록의 도면
-  return [namePart(S.meta.project || "프로젝트"), namePart(shp ? shp.name : "도면"), ymd(taken),
+  return [namePart(S.meta.project || "프로젝트"), sheetTag(numSheet()), ymd(taken),
     String(rec.no).padStart(3, "0"), purposeCode(rec.purpose)].join("_");
 }
 // (v2.105) 균열 사진 이름 = No.01 · 두 장 이상이면 No.01-01, No.01-02 … (번호는 같은 균열번호 전체에서 이어짐)
 function crackStem(label) { const t = String(label || ""); return "No." + (/^\d+$/.test(t) ? t.padStart(2, "0") : namePart(t)); }
-// (v2.113) 번호가 도면마다 1번부터라서 앞에 도면 이름: 1F_No.01 · 1F_No.01-02
-function sheetPart() { const sh = numSheet(); return sh ? namePart(sh.name) + "_" : ""; }
+// (v2.113) 번호가 도면마다 1번부터라서 앞에 도면 이름: 1F_No.01 · 1F_No.01-02 · 이름이 같은 도면은 먼저 넣은 순서로 1F, 1F(2), 1F(3)
+function sheetTag(sh) {
+  if (!sh) return "도면";
+  const nm = namePart(sh.name), k = q("SELECT id, name FROM sheets ORDER BY id").filter((s) => namePart(s.name) === nm).findIndex((s) => s.id === sh.id);
+  return k > 0 ? `${nm}(${k + 1})` : nm;
+}
+function sheetPart() { const sh = numSheet(); return sh ? sheetTag(sh) + "_" : ""; }
 function crackPhotoName(rec, moving) {                 // moving = 지금 이름을 바꾸는 중인 사진 (세지 않음)
   const stem = sheetPart() + crackStem(rec.label), sufs = new Set(), skip = new Set(moving || []); let single = null, old = 0;
   const mine = new Set([rec.uid, ...(rec.label ? crackSiblings(rec.label, rec.owner).map((r) => r.uid) : [])]);
@@ -1289,7 +1308,7 @@ function locate(x, y, only) {     // sheet-relative point → {m, t, dxy, p, sk}
 function memberName(m) { if (!m) return ""; return m.n ? `${KIND_KO[m.k]} ${m.n}` : KIND_KO[m.k]; }
 function memberSize(m) { return m ? m.s : ""; }
 function nextNo(purpose) {
-  const own = window.CO && CO.active() ? S.recs.filter((r) => CO.mine(r)) : S.recs, g = noGroup(purpose || S.purpose);
+  const all = numRecs(), own = window.CO && CO.active() ? all.filter((r) => CO.mine(r)) : all, g = noGroup(purpose || S.purpose);
   return own.filter((r) => noGroup(r.purpose) === g).reduce((a, r) => Math.max(a, +r.no || 0), 0) + 1;
 }
 
@@ -1892,7 +1911,7 @@ function placeRec0(x, y, lead, quiet) {
     if (window.CO) CO.stamp(rec);
   }
   S.placingAdd = false;
-  if (rec.label && (S.purposes[rec.purpose] || {}).crack && !S.recs.some((r) => r.uid === src.uid)) {      // (v2.113) 다른 도면의 균열 → 이 도면의 새 번호
+  if (rec.label && (S.purposes[rec.purpose] || {}).crack && !numRecs().some((r) => r.uid === src.uid)) {      // (v2.113) 다른 도면의 균열 → 이 도면의 새 번호
     const old = JSON.parse(JSON.stringify(rec)), m = /^([A-Z]+)\d+$/.exec(rec.label);
     rec.label = m ? m[1] + crackNextNo(m[1]) : crackNew(); if (!m) rec.no = +rec.label;
     renameCrackLabel(old, rec);
@@ -1909,11 +1928,11 @@ function placeRec0(x, y, lead, quiet) {
   if (added) { selectRec(rec.uid); toast(`${rec.label} 위치 추가 — 지금 ${crackCount(rec.label, rec.owner)}곳 · 이 위치 사진을 찍으세요`, 3000); return; }
   toast(rec.label ? `${rec.label} 배치 — 지금 ${crackCount(rec.label, rec.owner)}곳` : `#${rec.no} 배치 완료`);
 }
-// 같은 균열번호(같은 검토자)의 모든 위치 — (v2.113) 이 도면 안에서만 (다른 도면의 같은 번호는 다른 균열)
+// 같은 균열번호(같은 검토자)의 모든 위치 — (v2.113) 이 도면과 딸린 전개도 안에서만 (다른 도면의 같은 번호는 다른 균열)
 function crackSiblings(label, owner) {
   const out = [];
-  const sh = numSheet(); if (!sh) return out;
-  for (const r of q("SELECT sheet_id, rec FROM surveys WHERE deleted=0 AND sheet_id=?", [sh.id])) {
+  const ids = numIds();
+  for (const r of q(`SELECT sheet_id, rec FROM surveys WHERE deleted=0 AND sheet_id IN (${ids.map(() => "?").join(",")})`, ids)) {
     let o; try { o = JSON.parse(r.rec); } catch (e) { continue; }
     if (o.label === label && String(o.owner || "") === String(owner || "")) { o._sheet = r.sheet_id; out.push(o); }
   }
@@ -1952,7 +1971,7 @@ function crackNextNo(code) {                          // 전차 손상 번호 (O
 function crackNoRow(rec, can) {
   const miss = crackMissing(), cur = String(rec.label || "");
   const set = (v) => { v = String(v).replace(/[^0-9]/g, ""); if (!v || !beginEdit()) return;
-    const e = S.edit, dup = S.recs.some((r) => r.uid !== e.uid && (S.purposes[r.purpose] || {}).crack && String(r.label) === v);
+    const e = S.edit, dup = numRecs().some((r) => r.uid !== e.uid && (S.purposes[r.purpose] || {}).crack && String(r.label) === v);
     e.label = v; e.no = +v; e._splitOk = true; renderForm(); draw();
     toast(dup ? `${v}번은 이미 있습니다 — 같은 번호(같은 균열의 다른 위치)로 묶입니다` : `균열번호 ${v}번 — 저장을 누르세요`, 2600); };
   const inp = el("input", { type: "number", class: "nu-num ck-noin", inputmode: "numeric", value: cur, ...(can ? {} : { disabled: "" }) });
@@ -2285,7 +2304,7 @@ function saveEdit() {
 function crackSplitAsk() {
   const e = S.edit; if (!e || !(S.purposes[e.purpose] || {}).crack || !e.label || e._splitOk) { if (e) delete e._splitOk; return false; }
   const orig = S.recs.find((r) => r.uid === e.uid); if (!orig) return false;
-  const sibs = S.recs.filter((r) => r.uid !== e.uid && r.label === e.label && (r.owner || "") === (e.owner || "") && (S.purposes[r.purpose] || {}).crack);
+  const sibs = numRecs().filter((r) => r.uid !== e.uid && r.label === e.label && (r.owner || "") === (e.owner || "") && (S.purposes[r.purpose] || {}).crack);
   const pick = (f) => JSON.stringify(Object.fromEntries(Object.entries(f || {}).filter(([k, v]) => k !== "trace" && v !== "" && v != null).sort()));
   if (!sibs.length || pick(orig.fields) === pick(e.fields)) return false;
   const t = CRACK_BY[(e.fields || {}).ctype] || CRACK_BY[(orig.fields || {}).ctype], code = t ? t.code : (e.label.match(/^[A-Z]+/) || ["CR"])[0];

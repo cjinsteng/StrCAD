@@ -70,6 +70,32 @@ def test_numbers_per_sheet(app):
     assert sorted(pg.evaluate("S.recs.map((r) => r.label)")) == ["1", "2"]
 
 
+MAKE_DEV = """async () => { setMode('dev'); DV.dialog(null, [3000, 3000, 8000, 3000]); document.querySelector('.ov2 .b.ok').click(); await new Promise((r) => setTimeout(r, 600)); }"""
+
+
+def test_devview_continues_plan_numbers(app):
+    """전개도의 번호 = 그 평면도의 다음 번호부터, 평면도도 전개도 다음 번호로"""
+    pg = app
+    pg.evaluate(MAKE_DEV)
+    assert pg.evaluate("S.sheet.name") == "1F 전개도 A" and pg.evaluate("S.recs.length") == 0
+    assert pg.evaluate("[crackNew(), crackMissing(), eqNextNo('SH'), eqNextNo('DS'), nextNo('균열검토')]") == ["5", [3], 2, 4, 5]
+    pg.evaluate("saveRec({uid: 'v1', id: 1, no: 5, label: '5', purpose: '균열검토', x: 4000, y: 4000, photos: [], fields: {ctype: '균열'}})")
+    pg.evaluate(GO, "1F")
+    assert pg.evaluate("[crackNew(), nextNo('균열검토')]") == ["6", 6]
+    pg.evaluate(GO, "2F")
+    assert pg.evaluate("[crackNew(), eqNextNo('SH')]") == ["2", 1]
+    # 받은 파일이라 평면도의 도면 번호가 달라도 구간 표시로 찾음
+    pg.evaluate("() => { const r = DV.rows()[0], o = r.origin; o.dev.parent = S.sheet.id; run('UPDATE sheets SET origin=? WHERE id=?', [JSON.stringify(o), r.id]); }")
+    assert pg.evaluate("crackNew()") == "2"
+
+
+def test_same_sheet_name_gets_number_in_photo(app):
+    pg = app
+    pg.evaluate("() => { for (const s of S.sheets) setSheetMeta(s.id, {name: '1F'}); }")
+    got = pg.evaluate("""() => S.sheets.map((s) => { S.photoSheet = s; const r = crackPhotoName({uid: 'n', label: '9'}); const b = photoBase({no: 1, purpose: '전경사진'}); S.photoSheet = null; return [r, b.split('_')[1]]; })""")
+    assert got == [["1F_No.09", "1F"], ["1F(2)_No.09", "1F(2)"]]
+
+
 def test_photo_names_do_not_clash(app):
     pg = app
     add = """async ([uid, eqc]) => { const c = document.createElement('canvas'); c.width = c.height = 20; const b = await new Promise((r) => c.toBlob(r, 'image/jpeg'));

@@ -315,7 +315,7 @@ const FX = (() => {
 
   // 번호 겹침: 같은 번호를 서로 다른 사람(기기)이 만들었으면 먼저 만든 쪽이 그 번호, 나중 쪽은 다음 번호로
   async function renumber(touched) {
-    const rows = q("SELECT uid, sheet_id, rec FROM surveys WHERE deleted=0").map((x) => { const r = JSON.parse(x.rec); r._sid = x.sheet_id; return r; });
+    const grp = numGroups(), rows = q("SELECT uid, sheet_id, rec FROM surveys WHERE deleted=0").map((x) => { const r = JSON.parse(x.rec); r._sid = x.sheet_id; r._g = grp.get(x.sheet_id) ?? x.sheet_id; return r; });      // _g = 번호를 같이 쓰는 묶음 (평면도 + 전개도)
     const isPrev = (r) => !!(window.PV && PV.isPrev && PV.isPrev(r));
     const changed = new Map(), out = [];
     const note = (r, ch) => { if (!changed.has(r.uid)) changed.set(r.uid, { r, ch: [] }); changed.get(r.uid).ch.push(ch); };
@@ -331,19 +331,19 @@ const FX = (() => {
     // ① 균열번호 (v2.113: 도면마다 1번부터)
     const crack = rows.filter((r) => (S.purposes[r.purpose] || {}).crack && !isPrev(r) && /^\d+$/.test(String(r.label || "")));
     const cb = new Map();
-    for (const r of crack) { const k = `${r._sid}|${+r.label}`; if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
-    const cmax = new Map(); for (const r of crack) cmax.set(r._sid, Math.max(cmax.get(r._sid) || 0, +r.label));
-    resolve(cb, (key, L) => { const sid = L[0]._sid, old = key.split("|")[1], nw = cmax.get(sid) + 1; cmax.set(sid, nw);
+    for (const r of crack) { const k = `${r._g}|${+r.label}`; if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
+    const cmax = new Map(); for (const r of crack) cmax.set(r._g, Math.max(cmax.get(r._g) || 0, +r.label));
+    resolve(cb, (key, L) => { const sid = L[0]._g, old = key.split("|")[1], nw = cmax.get(sid) + 1; cmax.set(sid, nw);
       for (const r of L) { r.label = String(nw); if (!r.no || +r.no === +old) r.no = nw; note(r, { kind: "label", old: String(old), nw: String(nw) }); }
       out.push({ t: `균열 ${old} → ${nw}${shName(sid)}`, who: authorName(L[0]) }); });
     // ② 장비조사 번호 (시험마다 · 도면마다)
     for (const t of EQUIP_TYPES) {
       const b = new Map(), mk = eqMark(t), mxs = new Map(), up = (sid, n) => mxs.set(sid, Math.max(mxs.get(sid) || 0, n));
-      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (t.c === "DS") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) up(r._sid, parseInt(x) || 0);
+      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (t.c === "DS") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) up(r._g, parseInt(x) || 0);
         if (!e || !e.no) continue;
-        for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; up(r._sid, n);
-          const k = `${r._sid}|${n}`; if (!b.has(k)) b.set(k, new Map()); const m = b.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
-      resolve(b, (key, L) => { const sid = L[0]._sid, old = +key.split("|")[1], nw = mxs.get(sid) + 1; mxs.set(sid, nw);
+        for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; up(r._g, n);
+          const k = `${r._g}|${n}`; if (!b.has(k)) b.set(k, new Map()); const m = b.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
+      resolve(b, (key, L) => { const sid = L[0]._g, old = +key.split("|")[1], nw = mxs.get(sid) + 1; mxs.set(sid, nw);
         for (const r of L) { const e = r.fields.eq[t.c]; e.no = String(e.no).split(/[,\s]+/).filter(Boolean).map((x) => (parseInt(x) === +old ? String(nw) : x)).join(",");
           note(r, { kind: "eq", code: t.c, mark: mk, old, nw }); }
         out.push({ t: `${mk}-${eqNoTxt(old)} → ${mk}-${eqNoTxt(nw)}${shName(sid)}`, who: authorName(L[0]) }); });
@@ -352,19 +352,19 @@ const FX = (() => {
     const ob = new Map(), omax = new Map();
     for (const r of rows) {
       if ((S.purposes[r.purpose] || {}).crack || isPrev(r) || !(+r.no > 0)) continue;
-      const g = `${r._sid}|${noGroup(r.purpose)}`, k = `${g}|${+r.no}`;
+      const g = `${r._g}|${noGroup(r.purpose)}`, k = `${g}|${+r.no}`;
       omax.set(g, Math.max(omax.get(g) || 0, +r.no));
       if (!ob.has(k)) ob.set(k, new Map()); const m = ob.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r);
     }
     resolve(ob, (k, L) => { const g = k.split("|").slice(0, 2).join("|"), old = +k.split("|")[2], nw = (omax.get(g) || 0) + 1; omax.set(g, nw);
       for (const r of L) { r.no = nw; note(r, { kind: "no", old, nw }); }
-      out.push({ t: `${L[0].purpose} ${old} → ${nw}${shName(L[0]._sid)}`, who: authorName(L[0]) }); });
+      out.push({ t: `${L[0].purpose} ${old} → ${nw}${shName(L[0]._g)}`, who: authorName(L[0]) }); });
     // 쓰기 + 사진 이름
     for (const { r, ch } of changed.values()) {
-      const sid = r._sid; delete r._sid; r.updated = nowIso();
+      const sid = r._sid, g = r._g; delete r._sid; delete r._g; r.updated = nowIso();
       run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(r), r.updated, r.uid]);
       await renamePhotosFor(r, ch);
-      r._sid = sid;
+      r._sid = sid; r._g = g;
     }
     return out;
   }
