@@ -25,7 +25,7 @@ class DamageMixin:
             return
         w = tk.Toplevel(self.root)
         w.title("손상물량표 · 현황조사 사진첩")
-        w.geometry("1360x760")
+        w.geometry("1360x800")
         w.minsize(1060, 600)
         w.transient(self.root)
         pw = ttk.PanedWindow(w, orient="horizontal")
@@ -34,6 +34,8 @@ class DamageMixin:
         right = ttk.Frame(pw, padding=(6, 12, 12, 12))
         pw.add(f, weight=0)
         pw.add(right, weight=1)
+        foot = ttk.Frame(f)                                     # [만들기] 는 창이 낮아도 늘 보이게 맨 아래 고정
+        foot.pack(side="bottom", fill="x")
         ON, OFF = (TH.SEL_BG, TH.SEL_INK), (TH.CHIP, TH.INK)
 
         def tbtn(parent, text, var, cmd=None, width=10):
@@ -58,7 +60,7 @@ class DamageMixin:
         pvars = {}
         names = list(self.P) + [RO.PREV_PURPOSE]
         for k, name in enumerate(names):
-            v = tk.BooleanVar(value=name in ("균열검토", "기타", RO.PREV_PURPOSE) or self.P.get(name, {}).get("crack", False))
+            v = tk.BooleanVar(value=name in ("균열검토", "기타", RO.PREV_PURPOSE) + RO.XL_SKIP or self.P.get(name, {}).get("crack", False))
             pvars[name] = v
             tbtn(pf, name, v, lambda: reload(), width=9).grid(row=k // 3, column=k % 3, padx=2, pady=2, sticky="ew")
         # ---- 넣을 범위 : 도면 목록 → (→) → 넣을 도면 → [보기]
@@ -68,8 +70,8 @@ class DamageMixin:
         sheets = list(db.project_sheets(self.project)) if self.project else []
         if not sheets or not any(a == self.db_id for a, _n in sheets):
             sheets = [(self.db_id, self.db_name or "도면")] + sheets
-        lb_l = tk.Listbox(rf, selectmode="extended", height=8, width=18, exportselection=False, font=TH.FONT)
-        lb_r = tk.Listbox(rf, selectmode="extended", height=8, width=18, exportselection=False, font=TH.FONT)
+        lb_l = tk.Listbox(rf, selectmode="extended", height=6, width=18, exportselection=False, font=TH.FONT)
+        lb_r = tk.Listbox(rf, selectmode="extended", height=6, width=18, exportselection=False, font=TH.FONT)
         mid = ttk.Frame(rf)
         lb_l.grid(row=0, column=0, sticky="nsew")
         mid.grid(row=0, column=1, padx=6)
@@ -118,19 +120,26 @@ class DamageMixin:
         ttk.Button(tf, text="…", width=3, command=lambda: tpl.set(filedialog.askopenfilename(
             parent=w, filetypes=[("엑셀", "*.xlsx")]) or tpl.get())).pack(side="left")
         tbtn(f, "현황조사 사진첩(한글) 뽑기", do_h, width=24).pack(anchor="w", pady=(6, 2))
-        ttk.Label(f, text="  한 쪽 6칸 · 칸마다 사진·위치·내용 · 넘치면 쪽 추가", foreground="#666", font=(TH.FAM, 8)).pack(anchor="w")
+        ttk.Label(f, text="  한 쪽 6칸 · 외부전경 → 내부전경 → 손상현황 → 장비조사 순서", foreground="#666", font=(TH.FAM, 8)).pack(anchor="w")
         hf = ttk.Frame(f)
         hf.pack(fill="x", pady=2)
         task = (getattr(self, "bd_task", None) or {}).get("name") if isinstance(getattr(self, "bd_task", None), dict) else None
         title = tk.StringVar(value=task or self.cfg.get("album_title") or f"{self.project or ''} 정밀안전진단 용역".strip())
         header = tk.StringVar(value=self.cfg.get("album_header") or "현황조사 사진첩")
-        sect = tk.StringVar(value=self.cfg.get("album_section") or "손상현황")
+        old = {"damage": self.cfg.get("album_section")} | (self.cfg.get("album_sections") or {})      # (v2.114) 구분 = 4가지 따로
+        sects = {k: tk.StringVar(value=old.get(k) or t) for k, t in RO.SECTIONS}
         nophoto = tk.BooleanVar(value=False)
-        for i, (lab, var) in enumerate((("제목(●)", title), ("머리말", header), ("구 분", sect))):
+        for i, (lab, var) in enumerate((("제목(●)", title), ("머리말", header))):
             ttk.Label(hf, text=lab).grid(row=i, column=0, sticky="w", pady=1)
             ttk.Entry(hf, textvariable=var, width=30).grid(row=i, column=1, sticky="ew", pady=1)
+        sf = ttk.Frame(hf)
+        ttk.Label(hf, text="구 분").grid(row=2, column=0, sticky="nw", pady=3)
+        sf.grid(row=2, column=1, sticky="ew")
+        for i, ((k, _t), lab) in enumerate(zip(RO.SECTIONS, ("전경 외부", "전경 내부", "균열검토", "장비조사"))):
+            ttk.Label(sf, text=lab).grid(row=i // 2, column=i % 2 * 2, sticky="w", pady=1, padx=(8 if i % 2 else 0, 4))
+            ttk.Entry(sf, textvariable=sects[k], width=11).grid(row=i // 2, column=i % 2 * 2 + 1, sticky="ew", pady=1)
         ttk.Checkbutton(hf, text="사진 없는 항목도 칸 넣기", variable=nophoto).grid(row=3, column=1, sticky="w")
-        msg = ttk.Label(f, text="", foreground=TH.NAVY_L, wraplength=330)
+        msg = ttk.Label(foot, text="", foreground=TH.NAVY_L, wraplength=330)
 
         st = {"rows": [], "off": set(), "ph_off": set(), "cache": {}, "imgs": [],
               "sort": list(self.cfg.get("damage_sort") or ["도면", "용도", "번호"])}
@@ -252,6 +261,15 @@ class DamageMixin:
             nph = sum(len(ph_on(it)) for it in on)
             cnt.config(text=f"고른 항목 {len(on)} / {len(st['rows'])}  ·  사진 {nph}장")
 
+        def floor_of(aid, nm, res):
+            """사진첩에 적을 층 — 도면 이름 · Works 층에서. 전개도는 평면도의 층"""
+            par = (getattr(res, "dev", None) or {}).get("parent_aid")
+            tags = _pi.get("bdoi_sheets") or {}
+            names = []
+            for a, n in ((aid, nm), (par, next((n for x, n in sheets if x == par), ""))):
+                names += [n, (tags.get(str(a)) or {}).get("story")] if a is not None else []
+            return RO.floor_text(*names)
+
         def load_groups():
             purposes = [k for k, v in pvars.items() if v.get()]
             out = []
@@ -270,7 +288,7 @@ class DamageMixin:
                     if not st["cache"][aid]:
                         continue
                     nm, res = st["cache"][aid]
-                its = RO.items(res, self.P, purposes, sheet=nm, group=g)
+                its = RO.items(res, self.P, purposes, sheet=nm, group=g, floor=floor_of(aid, nm, res))
                 for it in its:
                     it["_aid"] = aid
                 if its:
@@ -636,20 +654,26 @@ class DamageMixin:
             if not folder:
                 return
             self.cfg.update(damage_xlsx_template=tpl.get().strip(), album_title=title.get(), album_header=header.get(),
-                            album_section=sect.get(), damage_group=bool(group.get()))
+                            album_sections={k: v.get().strip() for k, v in sects.items()}, damage_group=bool(group.get()))
             S.save(self.cfg)
             base = os.path.join(folder, f"{self.project or self.db_name or '현장조사'}")
             done, n = [], sum(len(g[1]) for g in groups)
+            RO.number_photos(groups)                             # 손상 사진번호 NO.01 … (엑셀 · 사진첩 같은 번호)
+            lost = sum(not os.path.isfile(str(p)) for _nm, its in groups for it in its for p in it["photos"])
             try:
                 if do_x.get():
-                    path = base + "_손상물량표.xlsx"
-                    RO.write_excel(path, groups, template=tpl.get().strip() or None, log=self.log)
-                    done.append(path)
+                    dg = RO.damage_groups(groups)
+                    if dg:
+                        path = base + "_손상물량표.xlsx"
+                        RO.write_excel(path, dg, template=tpl.get().strip() or None, log=self.log)
+                        done.append(path)
+                    else:
+                        done.append("손상물량표: 넣을 손상이 없어 만들지 않음")
                 if do_h.get():
-                    blocks = RO.album_blocks(groups, with_nophoto=nophoto.get())
+                    secs = RO.album_sections(groups, project=self.project or "", site=title.get().strip(),
+                                             titles={k: v.get().strip() for k, v in sects.items()}, with_nophoto=nophoto.get())
                     dx = base + "_현황조사사진첩.docx"
-                    pages = RO.write_album_docx(dx, blocks, title=title.get().strip(), header=header.get().strip(),
-                                                section=sect.get().strip(), log=self.log)
+                    pages = RO.write_album_docx(dx, secs, title=title.get().strip(), header=header.get().strip(), log=self.log)
                     hw = base + "_현황조사사진첩.hwp"
                     msg.config(text="한글로 변환 중…")
                     w.update()
@@ -661,11 +685,13 @@ class DamageMixin:
                             pass
                     else:
                         done.append(dx + "  (한글 자동화를 쓸 수 없어 Word 파일로 저장 — 한글에서 열어 '다른 이름으로 저장 → 한글 문서')")
-                    self.log(f"사진첩: 사진 {len(blocks)}칸 · {pages}쪽")
+                    self.log("사진첩: " + " · ".join(f"{t} {len(b)}칸" for t, b in secs) + f" · {pages}쪽")
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("손상물량표·사진첩", str(e), parent=w)
                 return
             msg.config(text="")
+            if lost:
+                done.append(f"사진 파일을 찾지 못한 {lost}장은 사진첩에서 빠졌습니다 (번호도 매기지 않음)")
             self.log(f"손상물량표·사진첩: 항목 {n}개 → " + " / ".join(done))
             messagebox.showinfo("손상물량표·사진첩", f"항목 {n}개 (도면 {len(groups)}장)\n\n" + "\n".join(done), parent=w)
             try:
@@ -673,14 +699,16 @@ class DamageMixin:
             except Exception:  # noqa: BLE001
                 pass
 
-        ttk.Button(f, text="만들기", style="Accent.TButton", command=go).pack(anchor="e", pady=(12, 4))
+        ttk.Button(foot, text="만들기", style="Accent.TButton", command=go).pack(anchor="e", pady=(8, 4))
         msg.pack(anchor="w")
-        ttk.Label(f, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만, 목록 순서대로 들어갑니다\n"
+        ttk.Label(foot, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만, 목록 순서대로 들어갑니다\n"
+                          "· 전경사진 · 장비조사는 사진첩에만 들어갑니다 (손상물량표에는 안 들어감)\n"
+                          "· 손상 사진번호는 사진첩 순서대로 NO.01 부터, 손상물량표 사진 칸도 같은 번호\n"
                           "· '같은 균열 묶기'를 켜면 같은 균열번호(CR1 등)는 한 줄, 개소 = 위치 수",
                   foreground="#666", font=(TH.FAM, 8), justify="left").pack(anchor="w", pady=(6, 0))
         reload()
         if tv.get_children():
             tv.selection_set(tv.get_children()[0])
         w._dr = {"tv": tv, "st": st, "reload": reload, "sorting": sorting, "move": move_rows, "move_sheet": move,
-                 "lb_l": lb_l, "lb_r": lb_r, "chosen": chosen, "pvars": pvars, "go": go, "title": title}      # (시험용)
+                 "lb_l": lb_l, "lb_r": lb_r, "chosen": chosen, "pvars": pvars, "go": go, "title": title, "sects": sects}      # (시험용)
         return w

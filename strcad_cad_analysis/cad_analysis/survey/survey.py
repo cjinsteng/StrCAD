@@ -28,7 +28,8 @@ FONT = (TH.FAM, 9)
 DEFAULT_PURPOSES = {
     # 전경사진 = 위치 · 사진 · 추가사항 · 조사일만 (어플 v2.70 과 같음)
     "전경사진": {"color": "#7c3aed", "photo_only": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
-        ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]]]},
+        ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]],
+        ["side", "구분", "", ["외부", "내부"]], ["room", "실 용도", "", None]]},      # (v2.114) 외부 = 위치, 내부 = 실 용도
     # 부재검측 비파괴: 슈미트(타격 횟수) · 탄산화(피복 · 중성화 깊이) — 어플은 철근 아래 ＋/－ · 두 칸
     "부재검측": {"color": "#d62828", "size": True, "length": True, "rebar": True, "exist": True, "fields": [
         ["schmidt", "슈미트 (타격 횟수)", "회", None], ["carb_cover", "탄산화 피복", "mm", None], ["carb_depth", "탄산화 깊이", "mm", None]]},
@@ -343,12 +344,34 @@ def rebar_filled(rec):
     return any(v for v in rec.get("rebar", {}).values())
 
 
+def view_side(rec):
+    """전경사진 구분 — '외부' | '내부' (구분이 없던 예전 기록 = 외부)"""
+    return "내부" if ((rec or {}).get("fields") or {}).get("side") == "내부" else "외부"
+
+
+def view_place(rec):
+    """전경사진 위치 — 외부 = 정면 · 배면 …, 내부 = 실 용도"""
+    fl = (rec or {}).get("fields") or {}
+    return str(fl.get("room" if view_side(rec) == "내부" else "loc") or "")
+
+
+def view_text(rec):
+    return " · ".join(x for x in (view_side(rec), view_place(rec)) if x)
+
+
+def room_choices(cfg):
+    """전경사진 '내부' 목록 = 하중조사 실 용도와 같음 (어플 ROOM_USES) — 하중조사에서 '내 목록' 에 넣은 것도 같이"""
+    return list(dict.fromkeys(list(FIELD_CHOICES["use"]) + list((cfg.get("picklists") or {}).get("하중조사.use", []))))
+
+
 def summary(rec, P):
     p = P.get(rec["purpose"], {})
     parts = []
     fl = rec.get("fields") or {}
     if p.get("equip"):                                    # (v2.75) 장비조사 = 'SH-01 42R · PH-10 12mm'
         return eq_summary(rec) or "시험 등록 전"
+    if p.get("photo_only"):
+        return view_text(rec)
     if p.get("crack") and fl.get("ctype"):
         parts += [f"{fl.get('cmem', '') + ' ' if fl.get('cmem') else ''}{fl['ctype']} {crack_size(fl)}",
                   " 및 ".join(x for x in str(fl.get("shape") or "").split(",") if x),

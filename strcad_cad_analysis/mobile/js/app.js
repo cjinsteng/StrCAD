@@ -12,8 +12,10 @@ const KIND_COL = { c: "#d62828", g: "#1d4ed8", b: "#15803d", w: "#374151" };
 const EXIST = ["존재", "없음", "상이(도면과 다름)"];
 const DEFAULT_PURPOSES = {
   // (v2.70) 전경사진 = 위치 · 사진 · 추가사항 · 조사일만 (부재명 없음)
+  // (v2.114) 구분 = 외부(위치: 정면 …) / 내부(실 용도). side 가 없는 예전 기록 = 외부. PC survey.py 와 같게
   "전경사진": { color: "#7c3aed", photoOnly: true, size: false, length: false, rebar: false, exist: false, fields: [
-    ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]]] },
+    ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]],
+    ["side", "구분", "", ["외부", "내부"]], ["room", "실 용도", "", null]] },
   "부재검측": { color: "#d62828", size: true, length: true, rebar: true, exist: true, ndt: true, fields: [] },
   "균열검토": { color: "#dc2626", crack: true, size: false, length: false, rebar: false, exist: false, fields: [
     ["ctype", "손상종류", "", null], ["cmem", "부재", "", null], ["crack_w", "균열폭", "mm", null], ["crack_l", "균열길이", "m", null],
@@ -659,6 +661,11 @@ const LL_KDS = {
   "경공업 공장": 6.0, "중공업 공장": 12.0, "기계실·전기실·공조실": 5.0, "로비·1층 복도": 5.0, "복도(1층 외)": 4.0,
   "계단": 5.0, "계단(단독주택)": 2.0, "옥외광장": 12.0, "지붕(점유 안 함)": 1.0, "지붕(산책로)": 3.0, "지붕(정원·집회)": 5.0,
 };
+// (v2.114) 전경사진 '내부' 의 기본 목록 — 지금은 하중조사 실 용도와 같음 (목록을 바꿀 때 여기만 고치면 됨)
+const ROOM_USES = Object.keys(LL_KDS);
+const viewSide = (r) => (((r || {}).fields || {}).side === "내부" ? "내부" : "외부");
+function viewPlace(r) { const fl = (r || {}).fields || {}; return (viewSide(r) === "내부" ? fl.room : fl.loc) || ""; }      // 정면 / 일반 사무실
+const viewText = (r) => [viewSide(r), viewPlace(r)].filter(Boolean).join(" · ");
 // 마감 단위중량 (kN/m³) · 천장 (kN/m²) — 일반 설계 참고값, 현장 확인 후 조정
 const FIN_GAMMA = { "시멘트 모르타르": 20.0, "타일+모르타르": 21.0, "석재(화강석)": 26.0, "무근콘크리트(누름)": 23.0,
   "경량기포콘크리트(온돌층)": 5.0, "온돌(기포+모르타르)": 13.0, "목재 마루": 8.0, "아스팔트 방수+보호콘크리트": 22.0,
@@ -2444,6 +2451,7 @@ function summary(r) {
     if (fl.ea && +fl.ea > 1) parts.push(`${fl.ea}개소`); if (fl.progress) parts.push(`진행성 ${fl.progress}`);
     if (!isPlaced(r)) parts.push("📍미배치"); return parts.join(" · ");
   }
+  if (p.photoOnly) return viewText(r);
   if (p.size && (r.size_b || r.size_h)) parts.push(memSizeTxt(r));
   if (p.length && r.length) parts.push(`L=${r.length}m`);
   if (p.rebar && Object.values(r.rebar || {}).some(Boolean)) parts.push("철근 입력");
@@ -2515,7 +2523,13 @@ function renderForm() {
     }
     f.append(el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
-  else if (P.photoOnly) { /* 전경사진: 부재명 없음 — 위치 · 사진 · 추가사항 · 조사일 */ }
+  else if (P.photoOnly) {                              // 전경사진: 부재명 없음 — 구분 · 위치 · 사진 · 추가사항 · 조사일
+    const side = viewSide(rec), inner = side === "내부";
+    row("구분", el("div", { class: "side2" }, ["외부", "내부"].map((t) => el("button", { class: (side === t ? "on" : "") + (editing ? "" : " dim"),
+      onclick: () => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields.side = t; renderForm(); draw(); } }, t))));
+    row("위치", inner ? vbtn("room", { field: true, choices: [...new Set([...ROOM_USES, ...(S.picklists["하중조사.use"] || [])])] })      // 하중조사에서 '목록에 추가' 한 것도 같이
+      : vbtn("loc", { field: true, choices: DEFAULT_PURPOSES["전경사진"].fields[0][3] }));
+  }
   else if (P.equip) {                                  // (v2.75) 장비조사: 시험 표 (등록 · 입력 · 촬영 · 촬영본 보기)
     f.append(el("div", { class: "lab8" }, "장비조사 — 시험마다 [등록] 으로 번호 · [입력] 값 · [촬영] 사진"), equipTable(rec, editing, ro));
     if (S.eqPanelFor !== rec.uid) { S.eqPanel = null; S.eqPanelFor = rec.uid; }
@@ -2549,7 +2563,7 @@ function renderForm() {
     `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
   if (P.exist && (P.crack || P.area || P.photoOnly)) row("부재\n유무", vbtn("exist"));
   const ctT0 = P.crack && !isPrev ? CRACK_BY[(rec.fields || {}).ctype] : null, ctT = ctT0 && ctT0.custom ? Object.assign({}, ctT0, { f: crackF(rec.fields) }) : ctT0;
-  for (const [k, lab, unit, ch] of isPrev ? [] : P.fields || []) {
+  for (const [k, lab, unit, ch] of isPrev || P.photoOnly ? [] : P.fields || []) {
     if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
     if (newUI() && P.crack && !ro && (CRACK_CHIPS[k] || (ch && ch.length <= 5))) {

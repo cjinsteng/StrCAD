@@ -75,6 +75,11 @@ body.viewonly #btnEditMode { background: #24345A; color: #C4CCDD; border: 1px so
 .btn8 { gap: 5px; }
 .btn8 button { border-radius: 9px; border: 1px solid var(--line); background: var(--nu-chip); color: var(--ink); font-weight: 400; min-height: 42px; }
 .btn8 button.on { background: var(--nu-on); border-color: var(--nu-online); color: var(--nu-onink); font-weight: 700; }
+/* (v2.114) 전경사진 구분 — 외부 / 내부 */
+.side2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.side2 button { border-radius: 9px; border: 1px solid var(--line); background: var(--nu-chip); color: var(--ink); font-size: 15px; min-height: 44px; }
+.side2 button.on { background: var(--nu-on); border-color: var(--nu-online); color: var(--nu-onink); font-weight: 700; }
+.side2 button.dim:not(.on) { opacity: .75; }
 .sk-chips button, .ck-scroll button { border-radius: 9px; border: 1px solid var(--line); background: var(--nu-chip); min-height: 40px; padding: 0 12px; }
 .sk-chips button.on, .ck-scroll button.on { background: var(--nu-on); border-color: var(--nu-online); color: var(--nu-onink); font-weight: 700; }
 .ea-pm { border-color: var(--line); border-radius: 8px; color: var(--ink); background: var(--nu-chip); min-width: 40px; height: 40px; }

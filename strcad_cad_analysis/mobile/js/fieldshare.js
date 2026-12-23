@@ -682,7 +682,7 @@ const SH = (() => {
       }
       if (P.crack) out.push(Object.assign({}, base, { lab: String(r.label || r.no || "?"), title: ((r.fields || {}).ctype || "균열"), sub: [r.name, typeof crackSize === "function" ? crackSize(r.fields || {}) : ""].filter((x) => x && !String(x).includes("?")).join(" · "),
         n: (r.photos || []).length, req: rq, k1: 1, k2: "", k3: parseInt(r.label) || 0 }));
-      else out.push(Object.assign({}, base, { lab: `${r.no || "?"}`, title: r.purpose || "", sub: r.name || "", n: (r.photos || []).length, req: rq, k1: 0, k2: r.purpose || "", k3: +r.no || 0 }));
+      else out.push(Object.assign({}, base, { lab: `${r.no || "?"}`, title: r.purpose || "", sub: P.photoOnly ? viewText(r) : r.name || "", n: (r.photos || []).length, req: rq, k1: 0, k2: r.purpose || "", k3: +r.no || 0 }));
     }
     out.sort((a, b) => a.so - b.so || a.k1 - b.k1 || String(a.k2).localeCompare(String(b.k2)) || a.k3 - b.k3);
     return out;

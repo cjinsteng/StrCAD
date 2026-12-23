@@ -891,7 +891,18 @@ class SurveyMixin:
             r = CF.build(self, f, rec, editing, r)
         if P.get("equip"):                                   # (v2.75) 장비조사 — 어플에서 입력한 시험 · 번호 · 값 · 사진 수
             r = self._sv_equip_view(f, rec, r)
-        for key, lab, unit, choices in ([] if P.get("crack") else P.get("fields", [])):
+        fields = [] if P.get("crack") else P.get("fields", [])
+        if P.get("photo_only"):                              # (v2.114) 전경사진 — 구분(외부 / 내부) → 위치 (어플과 같게)
+            side = SV.view_side(rec)
+            self._pill(f, "구분", r)
+            for col, t in ((1, "외부"), (3, "내부")):
+                on = t == side
+                tk.Button(f, text=t, relief="flat", cursor="hand2", font=(TH.FAM, 11, "bold" if on else "normal"),
+                          bg=SV_BLUE if on else "white", fg="white" if on else "#374151",
+                          command=lambda v=t: self._sv_side(v)).grid(row=r, column=col, sticky="nsew", pady=3)
+            r += 1
+            fields = [("room", "위치", "", SV.room_choices(self.cfg)) if side == "내부" else next(x for x in SV.DEFAULT_PURPOSES["전경사진"]["fields"] if x[0] == "loc")]
+        for key, lab, unit, choices in fields:
             self._pill(f, lab, r, lambda k=key, c=choices: self._sv_pick(k, True, c))
             v = rec.get("fields", {}).get(key, "")
             b = self._sv_button(f, f"{v}{unit if v and unit else ''}" if v else "선택",
@@ -1005,6 +1016,13 @@ class SurveyMixin:
         else:
             self._sv_edit = None
         return True
+
+    def _sv_side(self, side):
+        """전경사진 구분 바꾸기 — 외부 · 내부에 적은 위치는 따로 기억"""
+        if not self._sv_begin_edit():
+            return
+        self._sv_edit.setdefault("fields", {})["side"] = side
+        self._sv_fill_form()
 
     def _sv_pick(self, key, field=False, choices=None):
         if not self._sv_begin_edit():

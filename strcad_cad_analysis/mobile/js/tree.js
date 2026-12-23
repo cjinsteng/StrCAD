@@ -340,7 +340,7 @@
         its.sort((a, b) => (+a.no || 0) - (+b.no || 0)).forEach((r) => {
           const cur = curRec(), sel = cur && cur.uid === r.uid;
           row(`tr-rec${sel ? " sel" : ""}${isPlaced(r) ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
-            [isPlaced(r) ? listNo(r) : "📍" + listNo(r), p.photoOnly ? ((r.fields || {}).loc || "전경") : r.name || (p.area ? "구역" : "-"),
+            [isPlaced(r) ? listNo(r) : "📍" + listNo(r), p.photoOnly ? viewText(r) : r.name || (p.area ? "구역" : "-"),
               p.photoOnly ? `사진 ${(r.photos || []).length}장` : p.area ? areaTxt(r) : shortSum(r) || "-", ""],
             () => (isPlaced(r) || !isMine(r) ? openRec(r.uid) : placeOrOpen(r)),
             () => { openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });

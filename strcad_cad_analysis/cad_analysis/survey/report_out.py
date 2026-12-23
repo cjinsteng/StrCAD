@@ -3,7 +3,8 @@
 엑셀: 양식(손상물량표_양식.xlsx 또는 회사 양식)의 첫 시트를 도면마다 복사해
       D~K 조사 내용 · O열부터 사진 이름(사진 수만큼) · L 손상물량 = 식 · G 단위 = 식 · M·N 보수방안·발생요인(손상 종류별 분류)
       + '물량집계' 탭: 보수방안별 구조체 / 비구조체 / 합계 × 부위(도면) — 손상물량 · 소계.
-사진첩: 한 쪽에 6칸(2열×3행) — 칸마다 사진 · 위치 · 내용. 6개가 넘으면 같은 틀로 쪽 추가.
+사진첩: 한 쪽에 6칸(2열×3행) — 외부전경 · 내부전경 · 손상현황 · 장비조사 순서로 나눔 (구분이 바뀌면 새 쪽). 6개가 넘으면 같은 틀로 쪽 추가.
+       손상현황 사진번호 = 사진첩에 들어가는 순서대로 NO.01 부터, 엑셀 사진 칸에도 같은 번호.
        Word(.docx)로 만들고, 한글이 설치된 PC면 한글 자동화로 .hwp 로 저장 (없으면 .docx — 한글에서 열어 저장).
 """
 from __future__ import annotations
@@ -116,12 +117,72 @@ def rec_point(rec, byid):
     return g[1]
 
 
+# --------------------------------------------------------------------------- 사진첩 구분 (v2.114)
+SECTIONS = (("out", "외부전경"), ("in", "내부전경"), ("damage", "손상현황"), ("equip", "장비조사"))     # 순서 · 기본 '구 분' 글자
+XL_SKIP = ("전경사진", "장비조사")                                 # 사진첩에만 (손상물량표에는 안 넣음)
+
+
+def section_of(purpose, p):
+    """용도 → 사진첩 구분 (전경사진의 외부 · 내부는 기록을 보고 정함)"""
+    if p.get("photo_only"):
+        return "out"
+    if p.get("area"):                                      # 하중조사 = 층 + 실 용도 → 내부전경
+        return "in"
+    return "equip" if p.get("equip") or purpose == "부재검측" else "damage"
+
+
 # --------------------------------------------------------------------------- 조사 → 항목
-def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=False, group=True):
+def floor_text(*names):
+    """층 글자 — 먼저 층을 알 수 있는 이름으로: '1F 구조평면도' → '1층', 'B1' → '지하1층', '2~5F' → '2~5층'. 모르면 앞 이름 그대로"""
+    from cad_analysis.sched.schedlist import story_from_name
+    for nm in names:
+        nm = str(nm or "").strip()
+        m = re.search(r"(지하\s*|B)?(\d+)\s*(?:F|층)?\s*[~∼]\s*(\d+)\s*(?:F|층)", nm, re.I)
+        if m:
+            return f"{'지하' if m.group(1) else ''}{m.group(2)}~{m.group(3)}층"
+        k = story_from_name(nm)
+        if k == "R":
+            return "지붕층"
+        if k.startswith("PH"):
+            return f"옥탑{k[2:]}층"
+        if k:
+            return f"지하{k[1:]}층" if k.startswith("B") else f"{k}층"
+    return next((str(n).strip() for n in names if str(n or "").strip()), "")
+
+
+def photo_tests(rec):
+    """장비조사 기록의 사진 → {사진 파일: 시험 열쇠(SH …)} — 어플 고유값으로 찾고, 없으면 시험별 폴더(SH_반발경도) · 파일 이름(…_SH-01)으로"""
+    from cad_analysis.common import db
+    eq = (rec.get("fields") or {}).get("eq")
+    eq = {c: e for c, e in eq.items() if isinstance(e, dict)} if isinstance(eq, dict) else {}
+    by = {u: c for c, e in eq.items() for u in e.get("ph") or []}
+    paths = [p for p in rec.get("photos") or []]
+    try:
+        uids = db.photo_uids(paths) if by else {}
+    except Exception:       # noqa: BLE001
+        uids = {}
+    out = {}
+    for p in paths:
+        c = by.get(uids.get(p)) or by.get(p)
+        if not c:
+            d = os.path.basename(os.path.dirname(str(p)))
+            m = re.search(r"장비조사_([A-Z]+)-", photo_stem(p))
+            c = next((k for k, sh in SV.EQUIP_SHORT.items() if d == f"{SV.eq_mark(k)}_{sh}"), None) or \
+                next((k for k in eq if m and SV.eq_mark(k) == m.group(1)), None)
+        if not c and len(eq) == 1:
+            c = next(iter(eq))
+        if c:
+            out[p] = c
+    return out
+
+
+def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=False, group=True, floor=None):
     """검측위치 → 손상 항목 목록.
     group=True: 같은 균열번호(같은 검토자)는 한 줄로 묶고 개소 = 위치 수.
     group=False: 위치마다 한 줄 (개소 1, 사진·위치도 그 위치 것).
+    floor = 사진첩에 적을 층 글자 (없으면 도면 이름에서).
     항목마다 key(고르기 기억용)·uids(묶인 검측위치) 포함."""
+    floor = floor or floor_text(sheet)
     out, groups = [], {}
     byid = res.by_id()
     def eff(r):                                            # 실제 고르는 용도 (전차검토 = 균열검토 중 전차보고서 손상)
@@ -149,6 +210,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         it = {"no": r.get("label") or SV.no_text(r), "seq": 0, "member": "", "desc": "", "E": None, "F": None, "H": None, "I": None,
               "J": "m", "count": sum(_ea(x) for x in pl_) if pl_ else ea, "ea": ea, "kind": "", "photos": [], "memo": r.get("memo", ""),
               "sheet": sheet, "inspector": r.get("inspector", ""), "purpose": eff(r), "cmp": "",
+              "floor": floor, "date": r.get("date") or "", "sec": section_of(eff(r), p),
               "uids": [x["uid"] for x in lst], "key": f"{sheet}|" + "|".join(str(v) for v in (gkey if isinstance(gkey, tuple) else (gkey,)))}
         m = byid.get(r.get("member"))
         placed = next((x for x in lst if SV.is_placed(x)), None)
@@ -197,6 +259,13 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
             it["repair"], it["cause"] = classify(ct, it["member"], _num(fl.get("crack_w")), kinds)
             if fl.get("progress") and fl["progress"] != "없음":
                 it["desc"] += f" 진행성 {fl['progress']}"
+        elif p.get("photo_only"):                          # (v2.114) 전경사진: 외부 = 정면 …, 내부 = 실 용도
+            it["sec"] = "in" if SV.view_side(r) == "내부" else "out"
+            it.update(member="", desc=SV.view_place(r), J=None, kind="etc")
+        elif p.get("area"):                                # 하중조사 = 구역의 실 용도
+            it["use"] = fl.get("use") or r.get("name") or ""
+            it["desc"] = SV.summary(r, P) or r.get("purpose", "")
+            it.update(J=None, kind="etc")
         elif p.get("size"):                                # 부재검측: '사이즈, 철근조사완료' (철근 없으면 사이즈만)
             sz = SV.mem_size_txt(r)
             rb = "철근조사완료" if p.get("rebar") and SV.rebar_filled(r) else ""
@@ -216,6 +285,8 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
                             ax = axis_loc(res, *rec_point(x, byid))
                         ph_loc[ph] = ax
         it["photos"] = seen
+        if p.get("equip"):
+            it["tests"] = photo_tests(r)
         it["photo_axis"] = ph_loc
         it.setdefault("repair", "")
         it.setdefault("cause", "")
@@ -271,6 +342,24 @@ def size_text(it):
         return f"{it['F'] if it['F'] is not None else '?'}m×{it['I'] if it['I'] is not None else '?'}m"
     if it["kind"] == "length":
         return f"L={it['F'] if it['F'] is not None else '?'}m"
+    return ""
+
+
+def _dec(v):
+    """2 → '2.0', 0.25 → '0.25'"""
+    return f"{float(v):.1f}" if round(float(v), 1) == round(float(v), 4) else f"{float(v):g}"
+
+
+def scale_text(it):
+    """사진첩 '내용' 의 규모 — 적은 것만: '2.0m X 2.0m' · 'cw=0.3mm, L=1.5m'. 안 적었으면 ''"""
+    t = lambda v, u: f"{_dec(v)}{u}" if isinstance(v, (int, float)) else ""        # noqa: E731
+    a, b = it.get("F"), it.get("I")
+    if it["kind"] == "crack":
+        return ", ".join(x for x in (t(a, "mm") and "cw=" + t(a, "mm"), t(b, "m") and "L=" + t(b, "m")) if x)
+    if it["kind"] == "area":
+        return " X ".join(x for x in (t(a, "m"), t(b, "m")) if x)
+    if it["kind"] == "length":
+        return t(a, "m") and "L=" + t(a, "m")
     return ""
 
 
@@ -405,7 +494,7 @@ def write_excel(path, groups, template=None, log=print):
             for col, v in vals.items():
                 ws.cell(row=r, column=col).value = v
             for k, ph in enumerate(it["photos"]):
-                ws.cell(row=r, column=XL_PH + k).value = photo_stem(ph)
+                ws.cell(row=r, column=XL_PH + k).value = (it.get("photo_no") or {}).get(ph) or photo_stem(ph)
         ws.print_area = f"A1:{CL(last)}{max(2, len(its) + 1)}"
         ws.freeze_panes = "A2"
         total += len(its)
@@ -505,25 +594,65 @@ def write_summary(wb, groups, title="물량집계"):
 
 
 # --------------------------------------------------------------------------- 사진첩 (Word → 한글)
-def album_blocks(groups, with_nophoto=False):
-    """칸 목록: 사진마다 한 칸 (같은 항목 사진이 여러 장이면 내용 뒤에 -1, -2)."""
+def damage_groups(groups):
+    """손상물량표에 들어갈 것만 (전경사진 · 장비조사는 사진첩에만). 줄 번호는 다시 1번부터"""
     out = []
     for name, its in groups:
-        for it in its:
-            body = " ".join(x for x in (f"[{it['no']}]", it["member"], it["desc"], size_text(it),
-                                        f"({it['count']}개소)" if it["count"] > 1 else "") if x)
-            loc = " ".join(x for x in (name, it.get("axis"), it["member"]) if x)
-            phs = [p for p in it["photos"] if os.path.isfile(str(p))]
-            if not phs:
-                if with_nophoto:
-                    out.append({"photo": None, "loc": loc, "body": body, "name": ""})
-                continue
-            pax = it.get("photo_axis") or {}
-            for k, p in enumerate(phs):
-                if p in pax:
-                    loc = " ".join(x for x in (name, pax[p] or it.get("axis"), it["member"]) if x)
-                out.append({"photo": p, "loc": loc, "body": body + (f"-{k + 1}" if len(phs) > 1 else ""), "name": photo_stem(p)})
+        keep = [it for it in its if it.get("purpose") not in XL_SKIP]
+        for k, it in enumerate(keep, 1):
+            it["seq"] = k
+        if keep:
+            out.append((name, keep))
     return out
+
+
+def number_photos(groups):
+    """손상현황 사진번호: 사진첩에 들어가는 순서대로 NO.01, NO.02 … → 항목마다 photo_no = {사진: 번호} (엑셀 · 사진첩이 같이 씀). → 사진 수
+    파일이 없는 사진은 사진첩에 못 들어가므로 세지 않음"""
+    n = 0
+    for _name, its in groups:
+        for it in its:
+            it["photo_no"] = {}
+            for p in it["photos"] if it.get("sec") == "damage" else ():
+                if os.path.isfile(str(p)):
+                    n += 1
+                    it["photo_no"][p] = f"NO.{n:02d}"
+    return n
+
+
+def album_sections(groups, project="", site="", titles=None, with_nophoto=False):
+    """→ [(구분 글자, 칸 목록)] — 외부전경 · 내부전경 · 손상현황 · 장비조사 (빈 구분은 뺌). number_photos 를 먼저 부를 것.
+    칸 = {photo, lab(왼쪽 위 글자: '위 치' 또는 사진번호), loc, body, name, board(장비조사 사진 속 표)}
+    project = 프로젝트명 (외부 '내용'), site = 과업명 (장비조사 '현장명')"""
+    m = re.search(r"\(([^()]+)\)\s*$", project or "")
+    part = f"({m.group(1).strip()})" if m else ""              # '동대구역사(최초 신축부)' → 층 뒤에도 '4층(최초 신축부)'
+    titles = titles or {}
+    sec = {k: [] for k, _t in SECTIONS}
+    for name, its in groups:
+        for it in its:
+            k, ed = it.get("sec") or "damage", it.get("_edited") or ()
+            fl = it.get("floor") or floor_text(name)
+            own = it.get("axis") if "axis" in ed else ""         # 목록에서 위치를 직접 고쳤으면 그대로
+            phs = [p for p in it["photos"] if os.path.isfile(str(p))]
+            for p in phs or ([None] if with_nophoto else []):
+                c = {"photo": p, "lab": "위 치", "loc": own or fl + part, "body": "", "name": photo_stem(p) if p else ""}
+                if k == "out":
+                    v = str(it["desc"] or "").strip()
+                    v = v if v.endswith("전경") else f"{v} 전경".strip()
+                    c.update(loc=own or "외부", body=f"{project} {v}".strip())
+                elif k == "in":
+                    c.update(loc=own or "내부", body=f"{fl} {it['desc'] if 'use' not in it or 'desc' in ed else it['use']}".strip())
+                elif k == "damage":
+                    c.update(lab=(it.get("photo_no") or {}).get(p) or "-", body=" ".join(x for x in (it["desc"], scale_text(it)) if x))
+                else:
+                    t = SV.EQUIP_SHORT.get((it.get("tests") or {}).get(p), "부재검측" if it.get("purpose") == "부재검측" else "")
+                    t = f"{t} 조사" if t else "장비조사"
+                    d = str(it.get("date") or "")
+                    c.update(body=it["desc"] if "desc" in ed else f"{t} 현황",
+                             board=[("현 장 명", site or project), ("조사일시", d[2:10].replace("-", ".") if re.match(r"\d{4}-\d\d-\d\d", d) else d),
+                                    ("조사항목", t), ("위    치", own or fl)])
+                sec[k].append(c)
+    return [(titles.get(k, t), sec[k]) for k, t in SECTIONS if sec[k]]
 
 
 def _cell_border(cell, sz=4):
@@ -547,23 +676,73 @@ def _vcenter(cell):
     cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
 
 
-def _fit_image(path, wmm, hmm):
-    """칸에 맞춘 JPEG (가로세로 비율 유지, 회전 정보 반영) → (BytesIO, w_mm, h_mm)"""
+def _wrap(draw, text, font, width):
+    """칸 너비에 맞춰 줄 나누기 (띄어쓰기 먼저, 한 낱말이 길면 글자에서)"""
+    out, cur = [], ""
+    for w in str(text or "").split():
+        if cur and draw.textlength(f"{cur} {w}", font=font) <= width:
+            cur = f"{cur} {w}"
+            continue
+        if cur:
+            out.append(cur)
+        cur = ""
+        for ch in w:
+            if cur and draw.textlength(cur + ch, font=font) > width:
+                out.append(cur)
+                cur = ""
+            cur += ch
+    return out + [cur] if cur or not out else out
+
+
+def draw_board(im, rows, wmm, log=print):
+    """장비조사 사진 왼쪽 아래에 표(현장명 · 조사일시 · 조사항목 · 위치)를 그림. wmm = 종이에서 사진의 너비 (글자 크기를 늘 같게)"""
+    from PIL import ImageDraw, ImageFont
+    from cad_analysis.recog.orig_dwg import _font_path
+    fp = _font_path()
+    if not fp:
+        log("  한글 글꼴을 찾지 못해 장비조사 사진에 표를 넣지 못했습니다.")
+        return im
+    mm = im.width / wmm
+    d = ImageDraw.Draw(im)
+    f = ImageFont.truetype(fp, max(8, round(2.7 * mm)))
+    pad, lh, lw = 0.8 * mm, 3.3 * mm, max(1, round(0.2 * mm))
+    c1 = max(d.textlength(k, font=f) for k, _v in rows) + pad * 2
+    W = min(40 * mm, im.width - 2 * mm)
+    cells = [(k, _wrap(d, v, f, W - c1 - pad * 2)[:3]) for k, v in rows]
+    hs = [max(4.6 * mm, len(v) * lh + 1.2 * mm) for _k, v in cells]
+    x, y = 1 * mm, im.height - 1 * mm - sum(hs)
+    d.rectangle((x, y, x + W, y + sum(hs)), fill="white", outline="black", width=lw)
+    for i, ((k, v), h) in enumerate(zip(cells, hs)):
+        if i:
+            d.line((x, y, x + W, y), fill="black", width=lw)
+        d.text((x + c1 / 2, y + h / 2), k, font=f, fill="black", anchor="mm")
+        for j, t in enumerate(v):
+            d.text((x + c1 + pad, y + h / 2 + (j - (len(v) - 1) / 2) * lh), t, font=f, fill="black", anchor="lm")
+        y += h
+    d.line((x + c1, y - sum(hs), x + c1, y), fill="black", width=lw)
+    return im
+
+
+def _fit_image(path, wmm, hmm, board=None, log=print):
+    """칸에 맞춘 JPEG (가로세로 비율 유지, 회전 정보 반영) → (BytesIO, w_mm, h_mm). board = 사진 속에 넣을 표"""
     from PIL import Image, ImageOps
     im = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     iw, ih = im.size
     k = min(wmm / iw, hmm / ih)
     w, h = iw * k, ih * k
     px = 1400 / max(iw, ih)
-    if px < 1:
+    if px < 1 or board:                                    # 표를 넣을 때는 작은 사진도 키워서 글자가 또렷하게
         im = im.resize((max(1, int(iw * px)), max(1, int(ih * px))), Image.LANCZOS)
+    if board:
+        im = draw_board(im, board, w, log)
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=85)
     buf.seek(0)
     return buf, w, h
 
 
-def write_album_docx(path, blocks, title="", header="", section="", log=print):
+def write_album_docx(path, sections, title="", header="", log=print):
+    """sections = album_sections() — 구분마다 새 쪽, 오른쪽 위에 <구분>. → 쪽 수"""
     from docx import Document
     from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ROW_HEIGHT_RULE
     from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
@@ -590,9 +769,8 @@ def write_album_docx(path, blocks, title="", header="", section="", log=print):
             r.font.size = Pt(9)
     W_LAB, W_VAL = 14.0, 71.0            # 칸 하나 = 85 mm (위치·내용 머리 14 + 값 71)
     PH_H = 62.0
-    pages = [blocks[i:i + 6] for i in range(0, len(blocks), 6)] or [[]]
-    body = doc.element.body
-    for pi, page in enumerate(pages):
+    pages = [(sec_t, blocks[i:i + 6]) for sec_t, blocks in sections for i in range(0, len(blocks), 6)] or [("", [])]
+    for pi, (section, page) in enumerate(pages):
         p = doc.add_paragraph() if pi else doc.paragraphs[0] if doc.paragraphs else doc.add_paragraph()
         if pi:
             p.paragraph_format.page_break_before = True
@@ -612,6 +790,13 @@ def write_album_docx(path, blocks, title="", header="", section="", log=print):
         lay = OxmlElement("w:tblLayout")
         lay.set(qn("w:type"), "fixed")
         tblPr.append(lay)
+        mar = OxmlElement("w:tblCellMar")                      # 칸 안 여백 0.5mm — 사진이 가운데 오고 'NO.100' 도 한 줄에
+        for side_ in ("left", "right"):
+            m_ = OxmlElement(f"w:{side_}")
+            m_.set(qn("w:w"), "28")
+            m_.set(qn("w:type"), "dxa")
+            mar.append(m_)
+        tblPr.append(mar)
         widths = [W_LAB, W_VAL, W_LAB, W_VAL]
         for row in t.rows:
             for ci, c in enumerate(row.cells):
@@ -633,17 +818,18 @@ def write_album_docx(path, blocks, title="", header="", section="", log=print):
                 pp.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 if blk and blk.get("photo"):
                     try:
-                        buf, w, h = _fit_image(blk["photo"], W_LAB + W_VAL - 2, PH_H - 2)
+                        buf, w, h = _fit_image(blk["photo"], W_LAB + W_VAL - 2, PH_H - 2, blk.get("board"), log)
                         pp.add_run().add_picture(buf, width=Mm(w), height=Mm(h))
                     except Exception as e:  # noqa: BLE001
                         pp.add_run(f"(사진을 열 수 없음: {os.path.basename(str(blk['photo']))})")
                         log(f"  사진 오류: {blk['photo']} — {e}")
-                for rr, lab, key in ((lr, "위 치", "loc"), (cr, "내 용", "body")):
+                for rr, lab, key in ((lr, (blk or {}).get("lab") or "위 치", "loc"), (cr, "내 용", "body")):
                     lc, vc = rr.cells[side * 2], rr.cells[side * 2 + 1]
                     for c in (lc, vc):
                         _vcenter(c)
                         c.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-                    lc.paragraphs[0].add_run(lab).font.size = Pt(9.5)
+                    lr_ = lc.paragraphs[0].add_run(lab)
+                    lr_.font.size, lr_.bold = Pt(9.5), True
                     v = (blk or {}).get(key) or ("-" if blk is None else "")
                     run = vc.paragraphs[0].add_run(v)
                     run.font.size = Pt(9 if len(v) < 34 else 8)
