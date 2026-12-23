@@ -932,3 +932,9 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .lv-btns { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
 .lv-btns .b { min-height: 50px; font-size: 16px; width: 100%; }
 .lv-btns .b[disabled] { opacity: .45; }
+/* (v2.113) 도면 분류 추가 · 삭제 */
+.cat-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 50vh; overflow-y: auto; }
+.cat-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 2px 4px 2px 12px; border: 1px solid var(--line); border-radius: 9px; }
+.cat-row small { color: var(--muted); padding-right: 8px; }
+.cat-row .b { min-height: 44px; }
+.sk-chips button.cat-add { border-style: dashed; }

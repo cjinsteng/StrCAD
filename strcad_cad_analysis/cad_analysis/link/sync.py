@@ -555,6 +555,8 @@ def export_package(path, project, cfg, sheet_ids=None, log=print, photo_side=0):
         levels["구조평면도"] = sts + [x for x in levels.get("구조평면도", []) if x not in sts]
         meta["sheet_cats"] = json.dumps(types, ensure_ascii=False)
         meta["sheet_levels"] = json.dumps(levels, ensure_ascii=False)
+    if pinfo2.get("sheet_cats_m"):          # 어플에서 추가 · 삭제한 분류
+        meta["sheet_cats_m"] = json.dumps(pinfo2["sheet_cats_m"], ensure_ascii=False)
     n_prev = _prev_export(con, pinfo2, meta)
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
@@ -1178,6 +1180,26 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
         con.close()
 
 
+def _merge_sheet_cats(meta, cfg, project):
+    """(v2.113) 어플 도면 LIST 에서 추가 · 삭제한 분류 → 추가한 것은 PC 도면 종류에도, 추가 · 삭제 목록은 다음에 내보낼 때 다시 어플로"""
+    try:
+        d = json.loads(meta.get("sheet_cats_m") or "null")
+    except ValueError:
+        return
+    if not isinstance(d, dict):
+        return
+    lst = cfg.setdefault("bdoi_types", [])
+    for c in d.get("add") or []:
+        t = ST.norm(c) if isinstance(c, str) else ST.UNSET
+        if t != ST.UNSET and t not in lst and t not in ST.SHEET_TYPES:
+            lst.append(t)
+    if project:
+        info = db.project_info(project)
+        if info.get("sheet_cats_m") != d:
+            info["sheet_cats_m"] = d
+            db.save_project_info(project, info)
+
+
 def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=False, skip=frozenset(), trash=True):
     """열어 둔 조사 파일(con) → PC DB. 도면 하나가 잘못돼도 나머지 도면은 계속 가져옴 (import_package 에서 부름)"""
     project = project or meta.get("project", "")
@@ -1191,6 +1213,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
                 SV.add_pick(cfg, k, v)
     except ValueError:
         pass
+    _merge_sheet_cats(meta, cfg, project)
     report = {"sheets": 0, "added": 0, "updated": 0, "deleted": 0, "kept": 0, "photos": 0, "renumbered": 0,
               "missing": [], "originals": 0, "sketches": 0,
               "no_image": [], "failed": []}         # 바탕 그림이 없는 도면 이름 · 못 가져온 도면 '이름: 이유'
@@ -1230,7 +1253,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
         elif on_new_sheet:                               # 어플 도면 LIST 에서 분류 · 층을 바꿨으면 PC Works 도 같게
             try:
                 o = json.loads(origin or "{}")
-                if o.get("cat") and o["cat"] != "미정":
+                if o.get("cat") and (o["cat"] != ST.UNSET or o.get("catm")):      # catm = 어플에서 일부러 '미정' 으로 (분류 삭제 …)
                     on_new_sheet(aid, name, o["cat"], o.get("lv") or "", existing=True)
             except Exception as ex:     # noqa: BLE001
                 log(f"도면 분류 맞추기 실패: {ex}")

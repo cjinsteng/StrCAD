@@ -141,7 +141,7 @@ const FX = (() => {
     }
     for (const t of c.dels) put("phdel", t.uid, t);
     const metaOut = { format: FMT, ver: "1", project: S.meta.project || "", from_id: me(), from_name: who(), created: nowIso(), since: c.since, until: c.until, full: full ? "1" : "",
-      purposes: S.meta.purposes || "", crack_types: S.meta.crack_types || "", crack_kinds: S.meta.crack_kinds || "" };
+      purposes: S.meta.purposes || "", crack_types: S.meta.crack_types || "", crack_kinds: S.meta.crack_kinds || "", sheet_cats_m: S.meta.sheet_cats_m || "" };
     for (const [kk, v] of Object.entries(metaOut)) D.run("INSERT INTO meta (key, value) VALUES (?,?)", [kk, String(v)]);
     const bytes = D.export(); D.close();
     return { bytes, c };
@@ -264,7 +264,7 @@ const FX = (() => {
     catch (e) { console.warn("원본 이름 변경 실패", e); }
   }
   function freeName(name, selfUid) {                 // 같은 이름이 있으면 _02, _03 …
-    const ck = /^(No\.[^-_.]+)(?:-\d+)?(\.[A-Za-z0-9]+)$/.exec(name);                 // (v2.105) 균열 사진 No.01 → No.01-02 …
+    const ck = /^((?:.*_)?No\.[^-_.]+)(?:-\d+)?(\.[A-Za-z0-9]+)$/.exec(name);                 // (v2.105) 균열 사진 No.01 → No.01-02 …
     if (ck) for (let k = 2; k < 999; k++) { const nm = `${ck[1]}-${pad2(k)}${ck[2]}`; if (!q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, selfUid || ""]).length) return nm; }
     const ext = (name.match(/\.[^.]+$/) || [""])[0], base = name.slice(0, name.length - ext.length).replace(/_\d{2}$/, "");
     for (let k = 2; k < 999; k++) { const nm = `${base}_${pad2(k)}${ext}`; if (!q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, selfUid || ""]).length) return nm; }
@@ -292,7 +292,7 @@ const FX = (() => {
       const p = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (!p) continue;
       let nm = p.name;
       for (const ch of changes) {
-        if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`).replace(new RegExp("^" + reEsc(crackStem(ch.old)) + "(?=[-_.])"), crackStem(ch.nw));
+        if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`).replace(new RegExp("(^|_)" + reEsc(crackStem(ch.old)) + "(?=[-_.])"), (_, a) => a + crackStem(ch.nw));
         else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code, ...(ch.code === "DS" ? ["RC-DS", "S-DS", "SRC-DS"] : [])])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${ch.code === "DS" ? "DS" : c}-${eqNoTxt(ch.nw)}`);
         else if (ch.kind === "no") nm = nm.replace(new RegExp("_" + pad3(ch.old) + "_" + reEsc(purposeCode(r.purpose)) + "_"), `_${pad3(ch.nw)}_${purposeCode(r.purpose)}_`);
       }
@@ -327,25 +327,26 @@ const FX = (() => {
         for (const g of groups.slice(1)) onLoser(key, g.L);
       }
     };
-    // ① 균열번호 (조사 전체에서 숫자 하나)
+    const shName = (sid) => { const sh = (S.sheets || []).find((s) => s.id === sid); return sh ? ` (${sh.name})` : ""; };
+    // ① 균열번호 (v2.113: 도면마다 1번부터)
     const crack = rows.filter((r) => (S.purposes[r.purpose] || {}).crack && !isPrev(r) && /^\d+$/.test(String(r.label || "")));
     const cb = new Map();
-    for (const r of crack) { const k = String(+r.label); if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
-    let cmax = crack.reduce((a, r) => Math.max(a, +r.label), 0);
-    resolve(cb, (old, L) => { const nw = ++cmax;
+    for (const r of crack) { const k = `${r._sid}|${+r.label}`; if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
+    const cmax = new Map(); for (const r of crack) cmax.set(r._sid, Math.max(cmax.get(r._sid) || 0, +r.label));
+    resolve(cb, (key, L) => { const sid = L[0]._sid, old = key.split("|")[1], nw = cmax.get(sid) + 1; cmax.set(sid, nw);
       for (const r of L) { r.label = String(nw); if (!r.no || +r.no === +old) r.no = nw; note(r, { kind: "label", old: String(old), nw: String(nw) }); }
-      out.push({ t: `균열 ${old} → ${nw}`, who: authorName(L[0]) }); });
-    // ② 장비조사 번호 (시험마다 조사 전체)
+      out.push({ t: `균열 ${old} → ${nw}${shName(sid)}`, who: authorName(L[0]) }); });
+    // ② 장비조사 번호 (시험마다 · 도면마다)
     for (const t of EQUIP_TYPES) {
-      const b = new Map(), mk = eqMark(t); let mx = 0;
-      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (t.c === "DS") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0);
+      const b = new Map(), mk = eqMark(t), mxs = new Map(), up = (sid, n) => mxs.set(sid, Math.max(mxs.get(sid) || 0, n));
+      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (t.c === "DS") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) up(r._sid, parseInt(x) || 0);
         if (!e || !e.no) continue;
-        for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; mx = Math.max(mx, n);
-          if (!b.has(n)) b.set(n, new Map()); const m = b.get(n), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
-      resolve(b, (old, L) => { const nw = ++mx;
+        for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; up(r._sid, n);
+          const k = `${r._sid}|${n}`; if (!b.has(k)) b.set(k, new Map()); const m = b.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
+      resolve(b, (key, L) => { const sid = L[0]._sid, old = +key.split("|")[1], nw = mxs.get(sid) + 1; mxs.set(sid, nw);
         for (const r of L) { const e = r.fields.eq[t.c]; e.no = String(e.no).split(/[,\s]+/).filter(Boolean).map((x) => (parseInt(x) === +old ? String(nw) : x)).join(",");
           note(r, { kind: "eq", code: t.c, mark: mk, old, nw }); }
-        out.push({ t: `${mk}-${eqNoTxt(old)} → ${mk}-${eqNoTxt(nw)}`, who: authorName(L[0]) }); });
+        out.push({ t: `${mk}-${eqNoTxt(old)} → ${mk}-${eqNoTxt(nw)}${shName(sid)}`, who: authorName(L[0]) }); });
     }
     // ③ 그 밖의 검측 번호 (도면마다 · 조사마다)
     const ob = new Map(), omax = new Map();
@@ -357,8 +358,7 @@ const FX = (() => {
     }
     resolve(ob, (k, L) => { const g = k.split("|").slice(0, 2).join("|"), old = +k.split("|")[2], nw = (omax.get(g) || 0) + 1; omax.set(g, nw);
       for (const r of L) { r.no = nw; note(r, { kind: "no", old, nw }); }
-      const sh = (S.sheets || []).find((s) => s.id === L[0]._sid);
-      out.push({ t: `${L[0].purpose} ${old} → ${nw}${sh ? ` (${sh.name})` : ""}`, who: authorName(L[0]) }); });
+      out.push({ t: `${L[0].purpose} ${old} → ${nw}${shName(L[0]._sid)}`, who: authorName(L[0]) }); });
     // 쓰기 + 사진 이름
     for (const { r, ch } of changed.values()) {
       const sid = r._sid; delete r._sid; r.updated = nowIso();
@@ -371,6 +371,7 @@ const FX = (() => {
 
   function mergeMeta(meta) {
     let ch = false;
+    mergeSheetCats(meta.sheet_cats_m);                 // (v2.113) 추가한 도면 분류
     try { const P = JSON.parse(meta.purposes || "{}"); for (const k of Object.keys(P)) if (!S.purposes[k]) { S.purposes[k] = P[k]; ch = true; }
       if (ch) { saveMeta("purposes", JSON.stringify(S.purposes)); buildPurposeSeg(); buildFilters(); } } catch (e) { /* ignore */ }
     try { const a = JSON.parse(meta.crack_types || "[]"), cur = customTypes(); let c2 = false;

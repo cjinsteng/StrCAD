@@ -134,22 +134,26 @@ function eqLabels(rec) {
   const eq = ((rec || {}).fields || {}).eq; if (!eq) return [];
   return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}`);
 }
-// 그 시험의 다음 번호 (이 파일 모든 도면의 가장 큰 번호 + 1)
-function eqNextNo(code) {
-  let mx = 0;
-  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code)) for (const x of String(no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0); };
-  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  for (const r of S.recs) take(r);
-  if (S.edit) take(S.edit);
-  return mx + 1;
+// (v2.113) 번호는 도면마다 1번부터 — 지금 도면(촬영 목록에서는 그 기록의 도면)의 기록들
+function numSheet() { return S.photoSheet || S.sheet; }
+function numRecs() {
+  const sh = numSheet(); if (!sh) return S.recs;
+  const m = new Map();
+  try { for (const r of q("SELECT uid, rec FROM surveys WHERE deleted=0 AND sheet_id=?", [sh.id])) m.set(r.uid, JSON.parse(r.rec)); } catch (e) { /* ignore */ }
+  if (S.sheet && sh.id === S.sheet.id) for (const r of S.recs) m.set(r.uid, r);
+  return [...m.values()];
 }
+function eqNums(recs, code) {
+  const out = new Set();
+  for (const r of recs) for (const no of eqNosIn((r.fields || {}).eq, code)) for (const x of String(no || "").split(/[,\s]+/)) { const n = parseInt(x); if (n > 0) out.add(n); }
+  return out;
+}
+// 그 시험의 다음 번호 (이 도면의 가장 큰 번호 + 1)
+function eqNextNo(code) { return Math.max(0, ...eqNums(S.edit ? [...numRecs(), S.edit] : numRecs(), code)) + 1; }
 // (v2.78) 그 시험에서 쓰지 않은 번호 (1 ~ 가장 큰 번호 사이, 지워서 빠진 번호)
 function eqMissing(code) {
-  const used = new Set(); let mx = 0;
-  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code)) for (const x of String(no || "").split(/[,\s]+/)) { const n = parseInt(x); if (n > 0) { used.add(n); mx = Math.max(mx, n); } } };
-  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  for (const r of S.recs) take(r);
-  const out = []; for (let n = 1; n < mx; n++) if (!used.has(n)) out.push(n);
+  const used = eqNums(numRecs(), code), mx = Math.max(0, ...used), out = [];
+  for (let n = 1; n < mx; n++) if (!used.has(n)) out.push(n);
   return out;
 }
 function eqVals(t, v, rec) {
@@ -413,7 +417,7 @@ function eqPhotoStrips(rec, can) {
     for (const id of rest) g.append(photoCell(rec, id, can, getT, renderForm));
     box.append(el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, "기타"), el("span", {}, `시험 없는 사진 ${rest.length}장`)), g));
   }
-  if (!box.children.length) box.append(el("p", { class: "small" }, "사진은 시험마다 [촬영] — 이름 장비조사_SH-01, 폴더 장비조사/SH_반발경도/"));
+  if (!box.children.length) box.append(el("p", { class: "small" }, "사진은 시험마다 [촬영] — 이름 도면_장비조사_SH-01, 폴더 장비조사/SH_반발경도/"));
   return box;
 }
 function eqPhotos(t, rec, can) {
@@ -1017,13 +1021,17 @@ function photoBase(rec, f) {
 }
 // (v2.105) 균열 사진 이름 = No.01 · 두 장 이상이면 No.01-01, No.01-02 … (번호는 같은 균열번호 전체에서 이어짐)
 function crackStem(label) { const t = String(label || ""); return "No." + (/^\d+$/.test(t) ? t.padStart(2, "0") : namePart(t)); }
-function crackPhotoName(rec) {
-  const stem = crackStem(rec.label), sufs = new Set(); let single = null, old = 0;
-  for (const r of q("SELECT uid, name FROM photos WHERE name LIKE ? OR name LIKE ?", [stem + "%", `NO.${namePart(rec.label)}_%`])) {
+// (v2.113) 번호가 도면마다 1번부터라서 앞에 도면 이름: 1F_No.01 · 1F_No.01-02
+function sheetPart() { const sh = numSheet(); return sh ? namePart(sh.name) + "_" : ""; }
+function crackPhotoName(rec, moving) {                 // moving = 지금 이름을 바꾸는 중인 사진 (세지 않음)
+  const stem = sheetPart() + crackStem(rec.label), sufs = new Set(), skip = new Set(moving || []); let single = null, old = 0;
+  const mine = new Set([rec.uid, ...(rec.label ? crackSiblings(rec.label, rec.owner).map((r) => r.uid) : [])]);
+  for (const r of q("SELECT uid, survey_uid, name FROM photos")) {
+    if (skip.has(r.uid)) continue;
     const nm = String(r.name).replace(/\.[A-Za-z0-9]+$/, "");
     if (nm === stem) single = r.uid;
     else if (nm.startsWith(stem + "-") && /^\d+$/.test(nm.slice(stem.length + 1))) sufs.add(+nm.slice(stem.length + 1));
-    else if (nm.startsWith(`NO.${namePart(rec.label)}_`) && !nm.endsWith("_스케치")) old++;                       // 예전 이름 NO.1_CR_날짜 — 이름은 그대로 두고 장수만 셈
+    else if (mine.has(r.survey_uid) && !nm.endsWith("_스케치")) old++;                       // 예전 이름(No.01 · NO.1_CR_날짜) — 이름은 그대로 두고 장수만 셈
   }
   if (!single && !sufs.size && !old) return stem;
   const free = (k) => { while (sufs.has(k)) k++; sufs.add(k); return `${stem}-${String(k).padStart(2, "0")}`; };
@@ -1074,10 +1082,10 @@ function photoSub(rec, eqc) {                      // 용도별 폴더 · (v2.76
   const p = rec && rec.purpose ? safeName(rec.purpose) : ""; if (!p) return "";
   const t = eqc && EQUIP_BY[eqc]; return t ? `${p}/${safeName(eqMark(t) + "_" + t.k)}/` : p + "/";
 }
-// (v2.76) 장비조사 사진 이름 = 장비조사_SH-01 (두 번째부터 장비조사_SH-01_02 …)
+// (v2.76) 장비조사 사진 이름 = 1F_장비조사_SH-01 (두 번째부터 …_SH-01_02 …) — (v2.113) 앞에 도면 이름
 function eqPhotoName(rec, eqc) {
   const e = (((rec.fields || {}).eq || {})[eqc]) || {};
-  const base = `${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc]) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
+  const base = `${sheetPart()}${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc]) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
   const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
   if (!used.has(base)) return base;
   let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
@@ -1884,6 +1892,11 @@ function placeRec0(x, y, lead, quiet) {
     if (window.CO) CO.stamp(rec);
   }
   S.placingAdd = false;
+  if (rec.label && (S.purposes[rec.purpose] || {}).crack && !S.recs.some((r) => r.uid === src.uid)) {      // (v2.113) 다른 도면의 균열 → 이 도면의 새 번호
+    const old = JSON.parse(JSON.stringify(rec)), m = /^([A-Z]+)\d+$/.exec(rec.label);
+    rec.label = m ? m[1] + crackNextNo(m[1]) : crackNew(); if (!m) rec.no = +rec.label;
+    renameCrackLabel(old, rec);
+  }
   const L = locate(x, y), [ax, ay] = A(...L.p);
   Object.assign(rec, { member: L.m ? L.m.i : null, t0: L.t ?? null, t1: null, x: ax, y: ay, bx: 26 / S.view.s, by: 30 / S.view.s });
   if (L.dxy) { rec.dx = L.dxy[0]; rec.dy = L.dxy[1]; } else { delete rec.dx; delete rec.dy; }
@@ -1896,10 +1909,11 @@ function placeRec0(x, y, lead, quiet) {
   if (added) { selectRec(rec.uid); toast(`${rec.label} 위치 추가 — 지금 ${crackCount(rec.label, rec.owner)}곳 · 이 위치 사진을 찍으세요`, 3000); return; }
   toast(rec.label ? `${rec.label} 배치 — 지금 ${crackCount(rec.label, rec.owner)}곳` : `#${rec.no} 배치 완료`);
 }
-// 같은 균열번호(같은 검토자)의 모든 위치 — 도면 전체
+// 같은 균열번호(같은 검토자)의 모든 위치 — (v2.113) 이 도면 안에서만 (다른 도면의 같은 번호는 다른 균열)
 function crackSiblings(label, owner) {
   const out = [];
-  for (const r of q("SELECT sheet_id, rec FROM surveys WHERE deleted=0")) {
+  const sh = numSheet(); if (!sh) return out;
+  for (const r of q("SELECT sheet_id, rec FROM surveys WHERE deleted=0 AND sheet_id=?", [sh.id])) {
     let o; try { o = JSON.parse(r.rec); } catch (e) { continue; }
     if (o.label === label && String(o.owner || "") === String(owner || "")) { o._sheet = r.sheet_id; out.push(o); }
   }
@@ -1929,13 +1943,12 @@ function startPlacing(rec, add) {
   if (add && rec.label) { hint(`${rec.label} 위치 추가: 점을 누른 채 끌어서 번호 위치에 놓으세요 (지금 ${crackCount(rec.label, rec.owner)}곳)`); return; }
   hint(`${rec.label || "#" + rec.no} 위치: 점을 누른 채 끌어서 번호 위치에 놓으세요 (그냥 누르면 점만)`);
 }
-function crackNextNo(code) {
-  let mx = 0;
-  for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) { try { const o = JSON.parse(r.rec); const m = new RegExp("^" + code + "(\\d+)$").exec(o.label || ""); if (m) mx = Math.max(mx, +m[1]); } catch (e) { /* ignore */ } }
-  for (const r of S.recs) { const m = new RegExp("^" + code + "(\\d+)$").exec(r.label || ""); if (m) mx = Math.max(mx, +m[1]); }
+function crackNextNo(code) {                          // 전차 손상 번호 (OCR1 …) — 이 도면에서 다음
+  const re = new RegExp("^" + code + "(\\d+)$"); let mx = 0;
+  for (const r of numRecs()) { const m = re.exec(r.label || ""); if (m) mx = Math.max(mx, +m[1]); }
   return mx + 1;
 }
-// (v2.78) 균열검토 번호 = 숫자만 (1, 2, 3 … 종류와 상관없이 한 줄) · 지워서 빠진 번호는 다음 조사에서 골라 채울 수 있게
+// (v2.78) 균열검토 번호 = 숫자만 (도면마다 1, 2, 3 … 종류와 상관없이 한 줄) · 지워서 빠진 번호는 다음 조사에서 골라 채울 수 있게
 function crackNoRow(rec, can) {
   const miss = crackMissing(), cur = String(rec.label || "");
   const set = (v) => { v = String(v).replace(/[^0-9]/g, ""); if (!v || !beginEdit()) return;
@@ -1949,11 +1962,9 @@ function crackNoRow(rec, can) {
       can && miss.length ? el("div", { class: "nu-chips" }, el("small", { class: "miss-lab" }, "빠진 번호"), miss.slice(0, 12).map((n) =>
         el("button", { class: "miss", onclick: () => set(n) }, `${n}`))) : ""));
 }
-function crackNums() {
+function crackNums() {                              // (v2.113) 이 도면에서 쓴 균열번호
   const nums = new Set();
-  const take = (o) => { if (o && (S.purposes[o.purpose] || {}).crack && /^\d+$/.test(String(o.label || ""))) nums.add(+o.label); };
-  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  for (const r of S.recs) take(r);
+  for (const o of numRecs()) if ((S.purposes[o.purpose] || {}).crack && /^\d+$/.test(String(o.label || ""))) nums.add(+o.label);
   return nums;
 }
 function crackNextNum() { let mx = 0; for (const n of crackNums()) mx = Math.max(mx, n); return mx + 1; }
@@ -2045,7 +2056,7 @@ function crackAdd(at, opt) {
         const s2 = b.querySelector(".ck-scroll"); if (s2) s2.scrollLeft = x; }));      // 종류 — 모든 종류 공통
       b.append(el("div", { class: "row two" }, el("div", { class: "lab" }, `사진 ${rec.photos.length}장`),
         el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
-        el("p", { class: "small" }, `사진 이름: ${crackStem(rec.label)} · 두 장부터 ${crackStem(rec.label)}-01, ${crackStem(rec.label)}-02 …`), cam, gal, ph, notesBox(rec, true, () => rec, render));
+        el("p", { class: "small" }, `사진 이름: ${sheetPart()}${crackStem(rec.label)} · 두 장부터 …-01, …-02`), cam, gal, ph, notesBox(rec, true, () => rec, render));
       b.append(el("div", { class: "btns" },
         el("button", { class: "b gray", onclick: () => { page2 = !!type.custom; type = null; delete rec.label; render(); } }, "‹ 종류"),
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { drop(); close(); } }, "취소"),
@@ -2383,8 +2394,9 @@ function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.
   saveRec(S.edit); syncCrackSiblings(S.edit); dropRemovedPhotos(old, S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
 function renameCrackLabel(old, r) {      // (v2.105) 균열번호를 고치면 그 위치 사진 이름도 새 번호로
   if (!old || !old.label || !r.label || old.label === r.label || !(S.purposes[r.purpose] || {}).crack) return;
-  const was = crackStem(old.label);
-  for (const id of r.photos || []) { const nm = photoName(id).replace(/\.[^.]+$/, ""); if (nm === was || (nm.startsWith(was + "-") && /^\d+$/.test(nm.slice(was.length + 1)))) renameCrackPhoto(id, crackPhotoName(r), r); }
+  const re = new RegExp("(^|_)" + crackStem(old.label).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(-\\d+)?$");
+  const ids = (r.photos || []).filter((id) => re.test(photoName(id).replace(/\.[^.]+$/, "")));
+  ids.forEach((id, i) => renameCrackPhoto(id, crackPhotoName(r, ids.slice(i)), r));
 }
 function cancelEdit() { dropEdit(); renderForm(); draw(); }
 
@@ -3684,19 +3696,60 @@ function exportCsv() {
 // ======================================================================= sheets / menu / PC link
 $("#pgPrev").onclick = () => S.db && loadSheet(S.sheetIdx - 1);
 $("#pgNext").onclick = () => S.db && loadSheet(S.sheetIdx + 1);
-// ---- 도면 LIST — 분류(미정·평면도(건축)·평면도(구조)·입면도·기타) 탭, 이름 변경·분류 지정
-const SHEET_CATS0 = ["미정", "평면도(건축)", "평면도(구조)", "입면도", "기타"];
+// ---- 도면 LIST — 분류(대분류) 탭, 이름 변경 · 분류 지정 · (v2.113) 분류 추가/삭제
+const SHEET_CATS0 = ["평면도(건축)", "평면도(구조)", "입면도", "기타"];
+const metaJson = (k) => { try { return JSON.parse((S.meta || {})[k] || "null"); } catch (e) { return null; } };
 // PC Works 와 같은 분류 (PC 가 보낸 meta sheet_cats = 구조평면도 · 건축평면도 · 일람표 · 입면도 … / sheet_levels = 층·종류 순서)
-function sheetCats() { try { const a = JSON.parse((S.meta || {}).sheet_cats || "null"); if (Array.isArray(a) && a.length) return [...a, "미정"]; } catch (e) { /* ignore */ } return SHEET_CATS0; }
+function pcCats() { const a = metaJson("sheet_cats"); return Array.isArray(a) && a.length ? a : null; }
+// 어플에서 추가 · 삭제한 분류 (meta sheet_cats_m = {add:[…], del:[…]}) — PC 가 보낸 목록은 그대로 두고 따로 적음
+function catEdits() { const o = metaJson("sheet_cats_m") || {}, L = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string" && x) : []); return { add: L(o.add), del: L(o.del) }; }
+function sheetCats() {                            // 고를 수 있는 분류 (맨 뒤 = 미정)
+  const { add, del } = catEdits();
+  return [...new Set([...(pcCats() || SHEET_CATS0).filter((c) => !del.includes(c)), ...add])].filter((c) => c !== "미정").concat("미정");
+}
+// 도면 LIST 위쪽 탭과 '분류' 고르기가 같이 쓰는 목록: 도면이 있는 분류 먼저, 빈 분류는 뒤
+function catTabs() { return [...new Set([...S.sheets.map((s) => s.cat || "미정"), ...sheetCats()])]; }
+function addSheetCat(name) {                      // → 잘못된 이름이면 까닭, 됐으면 ""
+  const v = String(name || "").trim(); if (!v) return "분류 이름을 넣으세요";
+  if (v === "전체" || catTabs().includes(v)) return `'${v}' 분류는 이미 있습니다`;
+  const e = catEdits(); e.del = e.del.filter((c) => c !== v); if (!(pcCats() || SHEET_CATS0).includes(v)) e.add.push(v);
+  saveMeta("sheet_cats_m", JSON.stringify(e)); S.sheets = sheetList(); persistSoon(); return "";
+}
+function delSheetCat(name) {                      // 그 분류의 도면은 지우지 않고 '미정' 으로
+  for (const s of S.sheets.filter((x) => x.cat === name)) setSheetMeta(s.id, { cat: "미정" });
+  const e = catEdits(); e.add = e.add.filter((c) => c !== name); if (!e.del.includes(name)) e.del.push(name);
+  saveMeta("sheet_cats_m", JSON.stringify(e)); S.sheets = sheetList(); persistSoon();
+}
+// 받은 파일의 추가한 분류를 합침 (내가 지운 분류는 되살리지 않음, 받은 쪽에서 지운 것은 내 목록에 그대로)
+function mergeSheetCats(txt) {
+  let o = null; try { o = JSON.parse(txt || "null"); } catch (e) { o = null; } if (!o || !Array.isArray(o.add)) return;
+  const e = catEdits(), have = new Set([...(pcCats() || SHEET_CATS0), ...e.add, ...e.del, "미정"]), nw = o.add.filter((c) => typeof c === "string" && c && !have.has(c));
+  if (nw.length) { e.add.push(...nw); saveMeta("sheet_cats_m", JSON.stringify(e)); }
+}
+function catDialog(after) {
+  overlay((b, close) => {
+    const inp = el("input", { type: "text", class: "sk-input", placeholder: "새 분류 이름 (예: 단면도)", maxlength: "20" }), box = el("div", { class: "cat-list" });
+    const add = () => { const err = addSheetCat(inp.value); if (err) { toast(err); return; } toast(`분류 추가: ${inp.value.trim()}`); inp.value = ""; paintL(); after(); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    const paintL = () => box.replaceChildren(...catTabs().map((c) => {
+      const n = S.sheets.filter((s) => (s.cat || "미정") === c).length, fixed = c === "미정" || (n && (c === "전개도" || c === "전차도면"));      // 어플이 스스로 쓰는 분류
+      return el("div", { class: "cat-row" }, el("span", {}, c, el("small", {}, ` 도면 ${n}장`)),
+        fixed ? el("small", {}, c === "미정" ? "기본" : "사용 중") : el("button", { class: "b danger", "aria-label": `${c} 분류 삭제`, onclick: () => {
+          if (n && !confirm(`'${c}' 분류를 지울까요?\n이 분류의 도면 ${n}장은 지워지지 않고 '미정' 으로 옮깁니다.`)) return;
+          delSheetCat(c); toast(`분류 삭제: ${c}`); paintL(); after(); } }, "삭제"));
+    }));
+    paintL();
+    b.append(el("h3", {}, "도면 분류 추가 · 삭제"), el("div", { class: "sk-numrow" }, inp, el("button", { class: "b ok", onclick: add }, "＋ 추가")), box,
+      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
+  });
+}
 function sheetOrigin(id) { try { return JSON.parse(q("SELECT origin FROM sheets WHERE id=?", [id])[0].origin) || {}; } catch (e) { return {}; } }
 function sheetCat(id) { return sheetOrigin(id).cat || "미정"; }
 function sheetList() {                            // 도면 목록 = 분류 순 → 층/종류 순 → 원래 순서 (PC 분류가 있을 때)
   const L = q("SELECT id, analysis_id, seq, name, origin FROM sheets ORDER BY seq, id");
-  let cats = null, lvs = {};
-  try { cats = JSON.parse((S.meta || {}).sheet_cats || "null"); lvs = JSON.parse((S.meta || {}).sheet_levels || "{}") || {}; } catch (e) { cats = null; }
+  const cats = sheetCats().slice(0, -1), lvs = metaJson("sheet_levels") || {};
   for (const s of L) { try { const o = JSON.parse(s.origin || "{}") || {}; s.cat = o.cat || "미정"; s.lv = o.lv || ""; s.devDel = !!(o.dev && o.dev.del); } catch (e) { s.cat = "미정"; s.lv = ""; } delete s.origin; }
   for (let i = L.length - 1; i >= 0; i--) if (L[i].devDel) L.splice(i, 1);      // (v2.75) 지운 전개도
-  if (!Array.isArray(cats) || !cats.length) cats = SHEET_CATS0.filter((c) => c !== "미정");
   // (v2.73) 어플에서 '↕ 순서' 로 바꾼 순서가 먼저 (분류 순서 · 도면 순서), 없으면 PC 분류 → 층/종류 → 원래 순서
   let ord = {}; try { ord = JSON.parse((S.meta || {}).sheet_order_m || "{}") || {}; } catch (e) { ord = {}; }
   const co = Array.isArray(ord.cats) ? ord.cats : [], io = Array.isArray(ord.ids) ? ord.ids : [];
@@ -3725,7 +3778,7 @@ function moveSheetOrder(kind, key, d) {
 function setSheetMeta(id, { name, cat }) {
   const row = q("SELECT name, origin FROM sheets WHERE id=?", [id])[0]; if (!row) return;
   let o; try { o = JSON.parse(row.origin) || {}; } catch (e) { o = { ox: 0, oy: 0 }; }
-  if (cat != null) { if (cat === "미정") delete o.cat; else o.cat = cat; }
+  if (cat != null) { o.cat = cat; if (cat === "미정") o.catm = 1; else delete o.catm; }      // catm = 어플에서 일부러 미정으로 (PC 도 같게)
   run("UPDATE sheets SET name=?, origin=? WHERE id=?", [name != null ? name : row.name, JSON.stringify(o), id]);
   if (window.CO) CO.mark("sheet", id);
   S.sheets = sheetList();
@@ -3742,10 +3795,10 @@ function showSheets() {
   const close = sheet((b) => {
     const render = () => {
       b.innerHTML = "";
-      const SHEET_CATS = sheetCats(), works = SHEET_CATS !== SHEET_CATS0;
+      const works = !!pcCats();
       const cats = S.sheets.map((s) => sheetCat(s.id));
-      const has = (t) => cats.includes(t);                // 도면이 있는 분류 먼저, 빈 분류는 뒤
-      const tabOrder = [...new Set(cats), ...SHEET_CATS.filter((t) => !has(t))];
+      const has = (t) => cats.includes(t), tabOrder = catTabs();
+      if (tab !== "전체" && !tabOrder.includes(tab)) tab = "전체";      // 지운 분류를 보고 있었으면
       const tabs = el("div", { class: "sh-tabs" }, ["전체", ...tabOrder].map((t) => {
         const n = t === "전체" ? S.sheets.length : cats.filter((c) => c === t).length;
         return el("button", { class: (tab === t ? "on" : "") + (n ? "" : " empty"), onclick: () => { tab = t; try { localStorage.setItem("sheetTab", t); } catch (e) { /* ignore */ } menuFor = null; render(); } }, t, el("small", {}, String(n)));
@@ -3784,16 +3837,18 @@ function showSheets() {
             el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "이름"), inp,
               el("button", { class: "b ok", onclick: () => { const v = inp.value.trim(); if (!v) return; setSheetMeta(s.id, { name: v }); toast(`도면 이름: ${v}`); render(); } }, "변경")),
             el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "분류"),
-              el("div", { class: "sk-chips" }, SHEET_CATS.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); toast(`${s.name} → ${t}`); render(); } }, t)))),
+              el("div", { class: "sk-chips" }, tabOrder.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); open.add(t); if (tab !== "전체") tab = t; toast(`${s.name} → ${t}`); render(); } }, t)),
+                el("button", { class: "cat-add", onclick: () => catDialog(render) }, "＋ 분류"))),
             NS.turnRow(s.id, () => { cur0(); render(); })));
         }
       });
-      if (tab === "전체") for (const t of SHEET_CATS.filter((x) => !has(x) && x !== "미정")) l.append(el("div", { class: "sh-grp empty" }, t, el("small", {}, " 0")));   // 빈 분류는 맨 뒤
+      if (tab === "전체") for (const t of tabOrder.filter((x) => !has(x) && x !== "미정")) l.append(el("div", { class: "sh-grp empty" }, t, el("small", {}, " 0")));   // 빈 분류는 맨 뒤
       if (!l.children.length) l.append(el("p", { class: "small" }, `'${tab}' 도면이 없습니다. 다른 도면의 ⋯ 에서 분류를 지정하세요.`));
       b.append(el("div", { class: "sh-head" }, el("h3", {}, "도면 LIST"),
+        el("button", { class: "b gray sh-ordbtn", onclick: () => catDialog(render) }, "분류 ＋/－"),
         el("button", { class: "b gray sh-ordbtn" + (ordMode ? " on" : ""), onclick: () => { ordMode = !ordMode; if (ordMode) { tab = "전체"; } menuFor = null; render(); } }, ordMode ? "✓ 순서 끝" : "↕ 순서")),
         tabs, l,
-        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꾸고 도면을 돌릴 수 있습니다." : "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정하고 도면을 돌립니다. PDF로 여러 장 올리면 처음엔 '미정'."),
+        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꾸고 도면을 돌릴 수 있습니다." : "⋯ 를 눌러 도면 이름·분류를 정하고 도면을 돌립니다. 분류는 [분류 ＋/－] 로 추가 · 삭제합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
         el("div", { class: "btns" }, el("button", { class: "b edit", onclick: () => { close(); NS.dialog(false); } }, "＋ 도면 추가 (PDF 여러 장 가능)"),
           el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => close() }, "닫기")));
     };
