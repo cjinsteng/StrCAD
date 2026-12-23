@@ -145,9 +145,9 @@ def diff(inc, loc, known, side):
                 if not _sk_same(i["d"], m["d"]):
                     out.append(("them", "mod", uid, False))
                 continue
-            if i and m and i["u"] == sync.PC_STAMP:          # 이 어플에서 고친 부재
+            if i and m and i["u"] == sync.PC_STAMP:          # 이 어플에서 고친 부재 — PC 로 보낸 뒤(known)에도 다르면 PC 가 다시 바꾼 것
                 if m["del"] or not _sk_same(i["d"], m["d"]):
-                    out.append(("me", "del" if m["del"] else "mod", uid, False))
+                    out.append(("them", "add" if m["del"] else "mod", uid, False) if kn == m["u"] else ("me", "del" if m["del"] else "mod", uid, False))
                 continue
             if m and not i:
                 if m["u"] == sync.PC_STAMP and not m["del"]:
@@ -622,9 +622,7 @@ def apply(store, pl, acts, cfg, opened=None, progress=None, log=lambda m: None):
                 rep = sync.import_package(pb["f"], cfg, log=log, project=proj, on_new_sheet=lambda *a, **kw: tag_sheet(proj, cfg, *a, **kw), **opt)
             warn += [f"{pb['name']}: {x}" for x in rep.get("failed") or []] + [f"{pb['name']}: 바탕 그림 없음 — {x}" for x in rep.get("no_image") or []]
             inc, _s = file_items(pb["f"])
-            loc, _n = local_items(proj)
             with _con() as c:
-                _remember(c, p["uid"], loc)
                 _remember(c, p["uid"], inc)
             if kind == "app":                              # 로그인으로 맞추지 않아도 PC 메인에 '검측 n점' 이 보이게
                 s = pb["sum"]

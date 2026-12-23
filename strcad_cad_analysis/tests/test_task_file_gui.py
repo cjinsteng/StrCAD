@@ -7,7 +7,7 @@ import pytest
 from cad_analysis.survey import task_file as TF
 from cad_analysis.survey import task_file_ui as TU
 from cad_analysis.survey import task_share as TS
-from test_apps_gui import pump, root, tkroot, wait  # noqa: F401
+from test_apps_gui import pump, root, wait  # noqa: F401
 from test_task_file import app_edit, edit_app, pc, recs, set_pc, T1  # noqa: F401
 
 SHOT = os.environ.get("STRCAD_SHOT")                 # 폴더를 주면 창 그림을 저장

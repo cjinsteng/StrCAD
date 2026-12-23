@@ -348,6 +348,8 @@ class TaskFileMixin:
                     + ([f"이 PC 에만 있는 도면 {len(b['only'])}장은 그대로 둡니다"] if b["only"] else [])
                 if x:
                     note(f"{b['name']}: " + " · ".join(x), TH.MUTED)
+            if ko == "PC":
+                note("다른 PC 의 부재 분석(CAD Analysis) 결과는 비교하지 않고 이 PC 것을 그대로 둡니다.", TH.MUTED)
             if pt["extra"]:
                 note(f"이 PC 에만 있는 건물은 그대로 둡니다: {', '.join(pt['extra'][:5])}", TH.MUTED)
             if lines:

@@ -3904,6 +3904,7 @@ $("#btnPrevOv").onclick = () => { if (window.PV) PV.toggleOverlay(); };
 $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.toggleHidden(); };
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;
+  if (/\.strtask$/i.test(f.name || "")) { S.bindTo = null; TF.open(f); return; }              // (v2.108) 과업 파일 = 과업째 받기
   if (S.db && window.FX && await FX.isDeltaFile(f)) { FX.receiveFiles([f]); return; }      // (v2.80) 현장 공유 파일(.strsx) = 지금 조사에 합치기
   if (!(await askSaveBefore("새 조사 파일"))) { S.bindTo = null; return; }          // (v2.93) 저장하시겠습니까?
   if (S.cur) await persistNow();

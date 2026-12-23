@@ -199,6 +199,10 @@ const FX = (() => {
         const d = { key, id: s.id, name: s.name, seq: s.seq, row: s, t: sheetT(db, s.id) };
         let ex = null; try { ex = qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect FROM sheet_ext WHERE sheet_id=?", [s.id])[0]; } catch (e) { ex = null; }
         if (ex) { const sid = s.id; d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect, image: () => { const r = qOn(db, "SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; return r ? r.image : null; } }; }
+        if (has(db, "sheet_pdf")) { try { const sid = s.id, pr = qOn(db, "SELECT * FROM sheet_pdf WHERE sheet_id=?", [sid])[0], fid = (pr && pr.fid) || "";      // (v2.108) PDF 도면 원본도 같이
+          if (pr) { const src = fid && has(db, "pdf_src") ? qOn(db, "SELECT name FROM pdf_src WHERE fid=?", [fid])[0] : null;
+            d.pdf = { page: pr.page, fid, name: (src && src.name) || "", data: pr.data ? () => (qOn(db, "SELECT data FROM sheet_pdf WHERE sheet_id=?", [sid])[0] || {}).data : null,
+              srcData: src ? () => (qOn(db, "SELECT data FROM pdf_src WHERE fid=?", [fid])[0] || {}).data : null }; } } catch (e) { console.warn("PDF 원본 읽기", e); } }
         pkg.sheets.push(d);
       }
       for (const r of qOn(db, "SELECT uid, sheet_id, updated, deleted, rec FROM surveys")) pkg.recs.push({ uid: r.uid, skey: keyOf.get(r.sheet_id), updated: r.updated, deleted: r.deleted, rec: r.rec });
@@ -628,7 +632,7 @@ const FX = (() => {
           const v = prompt("휴대폰 촬영 목록에 보일 요청 (예: 균열 끝부분 근접, 반대면)", ""); if (v == null) return; set({ note: v.trim() || "추가 촬영", by: inspector(), t: nowIso() }); } }, "요청하기"));
   }
 
-  return { renameOrig, mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
+  return { renameOrig, mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, sheetKey, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
 })();
 window.FX = FX;
 

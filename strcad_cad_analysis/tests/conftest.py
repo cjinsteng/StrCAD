@@ -22,3 +22,16 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PATH", str(tmp_path / "pc" / "cad_analysis.json"))
     monkeypatch.setattr(sheets, "SHEET_DIR", str(tmp_path / "pc" / "sheets"))
     return tmp_path
+
+
+@pytest.fixture(scope="session")
+def tkroot():
+    """프로그램처럼 Tk 는 하나만 (아이콘을 한 번만 읽어 같이 씀)"""
+    tk = pytest.importorskip("tkinter")
+    try:
+        r = tk.Tk()
+    except tk.TclError:
+        pytest.skip("화면(DISPLAY) 없음")
+    r.withdraw()
+    yield r
+    r.destroy()
