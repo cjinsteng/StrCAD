@@ -1,3 +1,10 @@
+// (v2.105) Maven Central 이 429(요청 많음)로 막을 때가 있어, 구글이 운영하는 Maven Central 복사본에서 먼저 받음 (없는 것만 원래 서버)
+gradle.beforeProject { p ->
+    def mirror = { url = uri('https://maven-central.storage-download.googleapis.com/maven2/') }
+    p.buildscript.repositories { google(); maven mirror }
+    p.repositories { google(); maven mirror }
+}
+
 include ':app'
 include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
