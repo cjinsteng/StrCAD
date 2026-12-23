@@ -915,7 +915,7 @@ EQUIP_SHORT = {"DS": "부재검측", "RC": "철근탐사", "SH": "반발경도",
                "CD": "균열깊이", "MT": "자분탐상", "PT": "침투탐상", "UT": "초음파탐상", "VT": "용접육안", "BT": "볼트토크", "CT": "도막두께",
                "FP": "내화피복", "SC": "강재부식", "SDS": "강재규격", "ST": "강재강도", "TM": "판두께"}   # 어플 EQUIP_TYPES.k 와 같게 (사진 폴더 이름)
 # 도면 · 사진 이름에 쓰는 글자가 저장 열쇠와 다른 시험 (어플 eqMark)
-EQUIP_MARK = {"CS": "CT", "CG": "CW", "CO": "HCP", "CD": "CRD", "CT": "DFT", "FP": "FPT", "SDS": "S-DS"}
+EQUIP_MARK = {"CS": "CT", "CG": "CW", "CO": "HCP", "CD": "CRD", "CT": "DFT", "FP": "FPT", "SDS": "DS"}
 # 목록에 보일 대표 값 (키, 앞글자) — 어플 EQUIP_TYPES 의 s · sum 과 같게. 없으면 있는 값 모두
 EQUIP_SUM = {"UPV": [("fc", "추정 ")], "CL": [("loc", "")], "CS": [("core", "Ø"), ("h", "H")], "CG": [("wmax", "최대 "), ("dw", "변화 ")], "CO": [("mv", "")], "CD": [("d", "")], "MT": [("n", "지시 ")],
              "PT": [("n", "지시 ")], "UT": [("len", ""), ("eh", ""), ("db", "")], "VT": [("wl", "용접 "), ("n", "결함 ")],
@@ -924,14 +924,8 @@ EQUIP_SUM = {"UPV": [("fc", "추정 ")], "CL": [("loc", "")], "CS": [("core", "�
 EQUIP_OLD = {"CS": ("fc",), "CG": ("gauge",), "CO": ("grade",), "CD": ("w",), "PT": ("res",), "CT": ("req",), "FP": ("req",)}   # 예전 기록에만 있는 칸
 
 
-DS_MARK = {"RC": "RC-DS", "철골": "S-DS", "SRC": "SRC-DS"}      # (v2.102) 부재검측 = 구조별 표시 (구조를 안 고른 예전 기록 = RC)
-
-
-def eq_mark(code, rec=None):
-    """저장 열쇠 → 도면 표시 글자 (CS → CT, CT → DFT, CD → CRD …)"""
-    if code == "DS" and rec is not None:
-        e = ((rec.get("fields") or {}).get("eq") or {}).get("DS") or {}
-        return DS_MARK.get((e.get("v") or {}).get("mat"), "RC-DS")
+def eq_mark(code):
+    """저장 열쇠 → 도면 표시 글자 (CS → CT, CT → DFT, CD → CRD …) — (v2.111) 부재검측은 구조와 상관없이 DS"""
     return EQUIP_MARK.get(code, code)
 
 
@@ -945,7 +939,7 @@ def eq_labels(rec):
     eq = ((rec or {}).get("fields") or {}).get("eq") or {}
     if not isinstance(eq, dict):
         return []
-    return [f"{eq_mark(c, rec)}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
+    return [f"{eq_mark(c)}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
 
 
 # (v2.79) 부재 치수 글자: 슬래브 · 바닥 · 내력벽 · 벽체 = 두께만 (THK200), 조적벽 = 0.5B THK90, 나머지 = B×H
@@ -987,7 +981,7 @@ def eq_summary(rec):
                               rec.get("exist") if rec.get("exist") and rec.get("exist") != "존재" else "") if x]
         elif c == "RC":
             vs = ([f"피복 {v['cover']}mm"] if v.get("cover") else []) + (["철근 입력"] if rebar_filled(rec) else [])
-        out.append(f"{eq_mark(c, rec)}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
+        out.append(f"{eq_mark(c)}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
     return " · ".join(out)
 
 

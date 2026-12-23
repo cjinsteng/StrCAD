@@ -146,11 +146,12 @@ const TF = (() => {
 
   // ------------------------------------------------------------------ 도면 모양 (축척 · 원점 · 부재 · 바탕선 · 도면 종류 · 층)
   function norm(x) { if (typeof x === "number") return Math.round(x); if (Array.isArray(x)) return x.map(norm); if (x && typeof x === "object") return Object.keys(x).sort().map((k) => [k, norm(x[k])]); return x == null ? "" : x; }
+  const noTurn = (o) => { o = Object.assign({}, o); for (const k of ["turn", "pdfRot", "pdfAxes"]) delete o[k]; return o; };      // (v2.111) 돌린 각도 · 축 위치는 받은 도면 것으로 (없으면 = 안 돌린 도면)
   function geom(db) {
     const out = {};
     for (const s of rowsOf(db, "SELECT * FROM sheets")) {
       let rect = ""; try { rect = (rowsOf(db, "SELECT rect FROM sheet_ext WHERE sheet_id=?", [s.id])[0] || {}).rect || ""; } catch (e) { rect = ""; }
-      const o = js(s.origin), t = JSON.stringify([norm(js(s.extents)), norm([o.ox, o.oy, o.cat, o.lv]), norm(js(s.members)), norm(js(s.background)), norm(js(s.grid)), norm(rect ? JSON.parse(rect) : [])]);
+      const o = js(s.origin), t = JSON.stringify([norm(js(s.extents)), norm([o.ox, o.oy, o.cat, o.lv].concat(o.turn ? [o.turn] : [])), norm(js(s.members)), norm(js(s.background)), norm(js(s.grid)), norm(rect ? JSON.parse(rect) : [])]);
       out[FX.sheetKey(db, s.id)] = { id: s.id, name: s.name, h: crc32(new TextEncoder().encode(t)) };
     }
     return out;
@@ -309,7 +310,7 @@ const TF = (() => {
       for (const g of pb.geo) {
         if (!(g.take || over)) continue;
         const s = pkg.sheets.find((x) => x.key === g.k); if (!s) continue; const lo = js((q("SELECT origin FROM sheets WHERE id=?", [g.id])[0] || {}).origin);
-        run("UPDATE sheets SET origin=?, extents=?, members=?, background=?, grid=? WHERE id=?", [JSON.stringify(Object.assign({}, lo, js(s.row.origin))), s.row.extents, s.row.members, s.row.background, s.row.grid, g.id]);
+        run("UPDATE sheets SET origin=?, extents=?, members=?, background=?, grid=? WHERE id=?", [JSON.stringify(Object.assign(noTurn(lo), js(s.row.origin))), s.row.extents, s.row.members, s.row.background, s.row.grid, g.id]);
         if (s.ext) { const im = s.ext.image && s.ext.image(); run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [s.ext.rect, s.ext.iw, s.ext.ih, g.id]); if (im) run("UPDATE sheet_ext SET image=?, mime=? WHERE sheet_id=?", [im, s.ext.mime, g.id]); }
         took.add(g.k);
       }

@@ -480,6 +480,44 @@ def link_photos(items, photos):
 
 
 # --------------------------------------------------------------------------- 축척 맞추기 → 전차 위치도 같이
+def turn(pr, aid, deg, extents):
+    """(v2.111) 도면을 돌리면(시계 방향 deg) 전차보고서 위치도 똑같이. extents = 돌리기 전 도면 범위 → 돌린 손상 점 수"""
+    from cad_analysis.survey import sheets as SH
+    F = SH.turn_fn(extents, deg)[0]
+    P = lambda x, y: tuple(round(v, 1) for v in F(x, y))        # noqa: E731
+    R = {90: -1j, 180: -1 + 0j, 270: 1j}[deg]                   # 시계 방향 회전 (복소수)
+    S = complex(*F(0, 0))                                       # F(z) = R·z + S
+    n = 0
+    for it in pr.get("items", []):
+        for q in it.get("pts", []):
+            if q[4] == aid:
+                q[0], q[1] = P(q[0], q[1])
+                q[2], q[3] = P(q[2], q[3])
+                n += 1
+    for ph in pr.get("photos", []):
+        pos = ph.get("pos")
+        if pos and len(pos) >= 3 and pos[2] == aid:
+            pos[0], pos[1] = P(pos[0], pos[1])
+            if len(pos) >= 5:
+                pos[3], pos[4] = P(pos[3], pos[4])
+    for o in pr.get("overlays", []):
+        T = [complex(*o["T"][:2]), complex(*o["T"][2:4])] if o.get("T") else None
+        if o.get("dst") == aid and o.get("rect"):               # 이 평면도에 겹친 그림 → 그림도 돌림
+            if SH.image_ok(o.get("file")):
+                o["file"] = SH._turn_png(o["file"], deg)
+            (ax, ay), (bx, by) = P(*o["rect"][:2]), P(*o["rect"][2:4])
+            o["rect"] = [min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)]
+            o["ref_dst"] = [list(P(*p)) for p in o.get("ref_dst", [])]
+            if T:
+                T = [R * T[0], R * T[1] + S]
+        if o.get("src") == aid and T:                           # 이 전차도면을 겹친 것 → 변환식만
+            T = [T[0] / R, T[1] - T[0] * S / R]
+            o["ref_src"] = [list(P(*p)) for p in o.get("ref_src", [])]
+        if T:
+            o["T"] = [T[0].real, T[0].imag, T[1].real, T[1].imag]
+    return n
+
+
 def xform(pr, aid, pend):
     """전차보고서 위치(손상 점 · 외관사진 · 겹친 그림)를 축척 맞추기와 똑같이 옮김 → 옮긴 손상 점 수"""
     n = 0

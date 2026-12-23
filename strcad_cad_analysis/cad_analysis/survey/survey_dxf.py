@@ -201,11 +201,22 @@ def _add_image(doc, msp, png, rect, dxf_path, layer, tag):
     return True
 
 
+def _moved_rec(rec, dx, dy):
+    """검측점을 (dx, dy) 만큼 옮긴 사본 (번호 자리 bx · by 는 점 기준이라 그대로)"""
+    r = dict(rec)
+    if r.get("x") is not None and r.get("y") is not None:
+        r["x"], r["y"] = r["x"] + dx, r["y"] + dy
+    for k in ("area", "poly"):
+        if r.get(k):
+            r[k] = [v + (dx if i % 2 == 0 else dy) for i, v in enumerate(r[k])]
+    return r
+
+
 def export(path, res, P, include_base=True, extra_images=(), devs=()):
     """res: AnalysisResult (surveys · sketches · members), P: 용도 정의. → 저장한 레이어 수
     include_base: 바탕 = 원본 DXF 선·글자(BASE-ORIG) · PDF/사진 그림(BASE-IMAGE, DXF 옆에 PNG) · 분석 부재 · 격자
     extra_images: [(png, (x0,y0,x1,y1), 레이어, 파일 꼬리말)] — 예: 겹친 전차도면
-    devs: [(dev dict, 전개도 스케치 [..], 도면 이름)] — 어플 전개도 → 도면 오른쪽에 캐드 선으로"""
+    devs: [(dev dict, 전개도 스케치 [..], 도면 이름, 검측점 [..])] — 어플 전개도 → 도면 오른쪽에 캐드 선 · 검측점으로 (검측점은 없어도 됨)"""
     import ezdxf
     from ezdxf.enums import TextEntityAlignment as TA
     doc = ezdxf.new("R2004")                                    # (v2.77.1) 보내주신 AutoCAD 도면과 같은 판 (가림막 호환)
@@ -292,8 +303,6 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
     #   번호 = 가림막(WIPEOUT) + 굵은 원 + 맑은 고딕 굵은 글자 / 점 = 채운 원 / 지시선 = 굵은 폴리선 (점과 겹치면 밀어서라도 선을 그림)
     byid = res.by_id()
     custom = {}
-    Rb = H * 1.1
-    WL = Rb * 0.12                                          # 지시선 굵기 (폴리선 폭)
     rows = []                                               # 표: (용도, 번호, 부재·위치, 내용, 사진 수, 색)
 
     def solid_dot(L, c, r):
@@ -325,73 +334,96 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
     def wipe_rect(L, c, hw, hh):
         _wipe(L, c, 2 * hw, 2 * hh, [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)])
 
-    for rec in res.surveys:
-        if not SV.is_placed(rec):
-            continue
+    def rec_style(rec):
+        """검측점 → (용도 설정, 레이어 이름, 색 번호)"""
         p = P.get(rec.get("purpose"), {})
         code = SV_CODE.get(rec.get("purpose")) or custom.setdefault(rec.get("purpose"), f"U{len(custom) + 1}")
         ct = (rec.get("fields") or {}).get("ctype")
         if p.get("crack") and ct in SV.CRACK_CODE:
             code += "-" + SV.CRACK_CODE[ct]
-        col = _aci(p.get("color"))
-        L = lay("SV-" + code, col)
-        g = SV.geometry(rec, byid)
-        eql = SV.eq_labels(rec) if p.get("equip") else []
-        hw, hh = SV.bubble_half(rec, P, Rb)
-        an, bb = SV.anchor(rec, byid), SV.bubble(rec, byid)
-        if g[0] == "area":
-            pl = SV.poly_pts(rec)
-            r = g[1]
-            msp.add_lwpolyline(pl or [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])], close=True,
-                               dxfattribs={**L, "lineweight": 35})
-        elif g[0] == "span":
-            msp.add_lwpolyline([g[1], g[2]], dxfattribs={**L, "const_width": WL * 1.8})
-            for q in (g[1], g[2]):
-                solid_dot(L, q, Rb * 0.22)
-        elif rec.get("mark") != "arrow":
-            solid_dot(L, g[1], Rb * 0.32)
-        if not SV.leader_free(rec):                        # 지시선 — 번호가 점에 겹쳐도 밀어서 선을 보이게
-            d = math.hypot(bb[0] - an[0], bb[1] - an[1])
-            need = math.hypot(hw, hh) * 0.75 + Rb * 0.9
-            if d < need:
-                ux, uy = ((bb[0] - an[0]) / d, (bb[1] - an[1]) / d) if d > Rb * 0.05 else (math.sqrt(0.5), math.sqrt(0.5))
-                bb = (an[0] + ux * need, an[1] + uy * need)
-                d = need
-            ux, uy = (bb[0] - an[0]) / d, (bb[1] - an[1]) / d
-            if eql:                                        # 상자 가장자리까지
-                tt = min(hw / abs(ux) if abs(ux) > 1e-9 else 1e18, hh / abs(uy) if abs(uy) > 1e-9 else 1e18)
+        return p, "SV-" + code, _aci(p.get("color"))
+
+    def draw_records(recs, byid, H):
+        """검측점 그리기. H = 글자 높이 (평면도 · 전개도마다 다름)"""
+        Rb = H * 1.1
+        WL = Rb * 0.12                                          # 지시선 굵기 (폴리선 폭)
+        for rec in recs:
+            if not SV.is_placed(rec):
+                continue
+            p, name, col = rec_style(rec)
+            L = lay(name, col)
+            g = SV.geometry(rec, byid)
+            eql = SV.eq_labels(rec) if p.get("equip") else []
+            hw, hh = SV.bubble_half(rec, P, Rb)
+            an, bb = SV.anchor(rec, byid), SV.bubble(rec, byid)
+            if g[0] == "area":
+                pl = SV.poly_pts(rec)
+                r = g[1]
+                msp.add_lwpolyline(pl or [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])], close=True,
+                                   dxfattribs={**L, "lineweight": 35})
+            elif g[0] == "span":
+                msp.add_lwpolyline([g[1], g[2]], dxfattribs={**L, "const_width": WL * 1.8})
+                for q in (g[1], g[2]):
+                    solid_dot(L, q, Rb * 0.22)
+            elif rec.get("mark") != "arrow":
+                solid_dot(L, g[1], Rb * 0.32)
+            if not SV.leader_free(rec):                        # 지시선 — 번호가 점에 겹쳐도 밀어서 선을 보이게
+                d = math.hypot(bb[0] - an[0], bb[1] - an[1])
+                need = math.hypot(hw, hh) * 0.75 + Rb * 0.9
+                if d < need:
+                    ux, uy = ((bb[0] - an[0]) / d, (bb[1] - an[1]) / d) if d > Rb * 0.05 else (math.sqrt(0.5), math.sqrt(0.5))
+                    bb = (an[0] + ux * need, an[1] + uy * need)
+                    d = need
+                ux, uy = (bb[0] - an[0]) / d, (bb[1] - an[1]) / d
+                if eql:                                        # 상자 가장자리까지
+                    tt = min(hw / abs(ux) if abs(ux) > 1e-9 else 1e18, hh / abs(uy) if abs(uy) > 1e-9 else 1e18)
+                else:
+                    tt = Rb
+                end = (bb[0] - ux * tt, bb[1] - uy * tt)
+                st0 = an
+                if rec.get("mark") == "arrow":                 # 열린 화살촉 (>) — 끝 = 점
+                    al, aw = Rb * 0.85, Rb * 0.42
+                    b0 = (an[0] + ux * al, an[1] + uy * al)
+                    msp.add_lwpolyline([(b0[0] - uy * aw, b0[1] + ux * aw), an, (b0[0] + uy * aw, b0[1] - ux * aw)],
+                                       dxfattribs={**L, "const_width": WL * 1.2})
+                elif g[0] == "point":
+                    st0 = (an[0] + ux * Rb * 0.2, an[1] + uy * Rb * 0.2)
+                msp.add_lwpolyline([st0, end], dxfattribs={**L, "const_width": WL})
+            if eql:                                            # 장비조사 = 빨간 상자에 SH-01 / PH-10 …
+                th = Rb * 0.62
+                wipe_rect(L, bb, hw, hh)
+                msp.add_lwpolyline([(bb[0] - hw, bb[1] - hh), (bb[0] + hw, bb[1] - hh), (bb[0] + hw, bb[1] + hh), (bb[0] - hw, bb[1] + hh)],
+                                   close=True, dxfattribs={**L, "const_width": WL * 0.7})
+                for i, t in enumerate(eql):
+                    text(L, (bb[0], bb[1] + hh - Rb * 0.15 - th * 0.75 - i * th * 1.5), th, t, style="STR_B")
             else:
-                tt = Rb
-            end = (bb[0] - ux * tt, bb[1] - uy * tt)
-            st0 = an
-            if rec.get("mark") == "arrow":                 # 열린 화살촉 (>) — 끝 = 점
-                al, aw = Rb * 0.85, Rb * 0.42
-                b0 = (an[0] + ux * al, an[1] + uy * al)
-                msp.add_lwpolyline([(b0[0] - uy * aw, b0[1] + ux * aw), an, (b0[0] + uy * aw, b0[1] - ux * aw)],
-                                   dxfattribs={**L, "const_width": WL * 1.2})
-            elif g[0] == "point":
-                st0 = (an[0] + ux * Rb * 0.2, an[1] + uy * Rb * 0.2)
-            msp.add_lwpolyline([st0, end], dxfattribs={**L, "const_width": WL})
-        if eql:                                            # 장비조사 = 빨간 상자에 SH-01 / PH-10 …
-            th = Rb * 0.62
-            wipe_rect(L, bb, hw, hh)
-            msp.add_lwpolyline([(bb[0] - hw, bb[1] - hh), (bb[0] + hw, bb[1] - hh), (bb[0] + hw, bb[1] + hh), (bb[0] - hw, bb[1] + hh)],
-                               close=True, dxfattribs={**L, "const_width": WL * 0.7})
-            for i, t in enumerate(eql):
-                text(L, (bb[0], bb[1] + hh - Rb * 0.15 - th * 0.75 - i * th * 1.5), th, t, style="STR_B")
-        else:
-            wipe_circle(L, bb, Rb)
-            msp.add_circle(bb, Rb, dxfattribs={**L, "lineweight": 50})
-            lab = str(rec.get("label") or rec.get("no", ""))
-            text(L, bb, Rb * (0.88 if len(lab) <= 2 else 0.7 if len(lab) == 3 else 0.55), lab, style="STR_B")
-        m = byid.get(rec.get("member"))
-        where = " ".join(x for x in (rec.get("name") or "", (m.display_name() if m is not None and not rec.get("name") else "")) if x)
-        cont = SV.summary(rec, P).replace("미배치", "").strip(" ·")
-        memo = str(rec.get("memo") or "").strip().replace("\n", " ")
-        if memo:
-            cont = (cont + " · " if cont else "") + memo
-        lab = " / ".join(eql) if eql else str(rec.get("label") or rec.get("no", ""))
-        rows.append((rec.get("purpose") or "기타", lab, where, cont, len(rec.get("photos") or []), col, rec.get("no", 0)))
+                wipe_circle(L, bb, Rb)
+                msp.add_circle(bb, Rb, dxfattribs={**L, "lineweight": 50})
+                lab = str(rec.get("label") or rec.get("no", ""))
+                text(L, bb, Rb * (0.88 if len(lab) <= 2 else 0.7 if len(lab) == 3 else 0.55), lab, style="STR_B")
+
+    def add_rows(recs, byid, dev=""):
+        """검측 조사 목록 표에 넣을 줄. dev = 전개도 이름 (평면도면 "")"""
+        for rec in recs:
+            if not SV.is_placed(rec):
+                continue
+            p, _name, col = rec_style(rec)
+            eql = SV.eq_labels(rec) if p.get("equip") else []
+            m = byid.get(rec.get("member"))
+            where = " ".join(x for x in (rec.get("name") or "", (m.display_name() if m is not None and not rec.get("name") else "")) if x)
+            if dev:
+                where = f"전개도 {dev}" + (f" · {where}" if where else "")
+            cont = SV.summary(rec, P).replace("미배치", "").strip(" ·")
+            memo = str(rec.get("memo") or "").strip().replace("\n", " ")
+            if memo:
+                cont = (cont + " · " if cont else "") + memo
+            lab = " / ".join(eql) if eql else str(rec.get("label") or rec.get("no", ""))
+            rows.append((rec.get("purpose") or "기타", lab, where, cont, len(rec.get("photos") or []), col, rec.get("no", 0)))
+
+    draw_records(res.surveys, byid, H)
+    add_rows(res.surveys, byid)
+    for d in devs:                                           # (v2.111) 전개도에 찍은 검측점도 표에 ('전개도 A · …')
+        add_rows(d[3] if len(d) > 3 else [], {}, str(d[0].get("label") or ""))
     # ---- 검측 조사 목록 표 (도면 오른쪽 · 길면 여러 줄로)
     table_right = x1
     if rows:
@@ -504,14 +536,17 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         gap = max(x1 - x0, y1 - y0, 1000) * 0.06
         cx, cy, colw = table_right + gap * 2, y1, 0.0
         Lt = lay("DEV-TITLE", 7)
-        for dv, dsks, dname in devs:
+        for dv, dsks, _dname, *more in devs:
+            drecs = [r for r in (more[0] if more else []) if SV.is_placed(r)]
             pts = [v for sk in dsks for v in (sk.get("pts") or [])]
+            for r in drecs:                                 # 검측점 · 번호 자리도 전개도 크기에 넣음 (옆 전개도와 겹치지 않게)
+                pts += [*SV.anchor(r, {}), *SV.bubble(r, {}), *(r.get("poly") or []), *(r.get("area") or [])]
             bx, by = (dv.get("base") or [3000, 3000])[:2]
             X, Y = float(dv.get("X") or 0), float(dv.get("Y") or 0)
             xs = [pts[i] for i in range(0, len(pts) - 1, 2)] + [bx - 2000, bx + X + 2000]
             ys = [pts[i] for i in range(1, len(pts), 2)] + [by - 2000, by + Y + 2000]
             fx0, fx1, fy0, fy1 = min(xs), max(xs), min(ys), max(ys)
-            fw, fh = fx1 - fx0, fy1 - fy0 + H * 2
+            fw, fh = fx1 - fx0, fy1 - fy0 + H * 3.5
             if cy - fh < y0 - (y1 - y0) * 0.5 and colw:     # 아래로 너무 길면 옆 줄로
                 cx, cy, colw = cx + colw + gap, y1, 0.0
             dx, dy = cx - fx0, cy - fy1
@@ -522,8 +557,9 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                 moved.append(q)
             Hd = min(H, max(120.0, max(fw, fh) / 45))      # 전개도 글자 · 버블 = 전개도 크기에 맞게
             draw_sketches(moved, Hd)
+            draw_records([_moved_rec(r, dx, dy) for r in drecs], {}, Hd)      # (v2.111) 전개도에 찍은 검측점
             ttl = f"{dv.get('label', '')} 전개도" + (f"  ({X:,.0f} × {Y:,.0f})" if X and Y else "")
-            text(Lt, (cx + fw / 2, cy - (fy1 - fy0) - Hd * 2.2), Hd * 1.6, ttl)
+            text(Lt, (cx + fw / 2, cy - (fy1 - fy0) - Hd * 3.6), Hd * 1.6, ttl)
             cy -= fh + gap
             colw = max(colw, fw)
     doc.saveas(path)

@@ -45,18 +45,33 @@ const DV = (() => {
       { kind: "free", color: RED, pts: [bx, by, bx + X, by, bx + X, by + Y, bx, by + Y, bx, by] },
     ].map((s) => Object.assign(s, { gen: 1, dev: d.label }));
   }
-  // 끝점 가까운 축 이름 (평면 축 · PC 축 스케치)
-  function axisNear(p, line) {
-    if (!window.SK) return "";
-    const L = Math.hypot(line[2] - line[0], line[3] - line[1]) || 1, ux = (line[2] - line[0]) / L, uy = (line[3] - line[1]) / L;
-    const tol = Math.max(400, 24 / S.view.s); let best = null, bd = tol;
-    for (const sk of SK.list) {
-      if (sk.kind !== "axis" || !sk.text) continue;
-      const a = sk.pts, la = Math.hypot(a[2] - a[0], a[3] - a[1]) || 1, vx = (a[2] - a[0]) / la, vy = (a[3] - a[1]) / la;
-      if (Math.abs(ux * vx + uy * vy) > 0.5) continue;          // 구간과 나란한 축은 빼고
-      const d = Math.abs((p[0] - a[0]) * vy - (p[1] - a[1]) * vx); if (d < bd) { bd = d; best = sk.text; }
+  // (v2.111) 전개도 X축 이름 = 평면도의 축 이름. 구간의 시작 · 끝을 감싸는 두 축 (구간이 4와 5 사이면 4 ~ 5)
+  //   · 세로 · 가로 축만 봄 (가로 구간 → 세로축, 세로 구간 → 가로축)  · 바깥쪽에 축이 없으면 다음 번호 (5 다음 = 6)  · 축이 없으면 X1 · X2
+  function axisStep(t, d) {                          // 이름 다음(d=1) · 앞(d=-1): 5 → 6 · X2 → X3 · C → D
+    const m = /^(.*?)(\d+|[A-Za-z])('*)$/.exec(String(t || "")); if (!m) return `${t}'`;
+    if (/\d/.test(m[2])) { const n = +m[2] + d; return n < 0 ? `${t}'` : m[1] + n; }
+    const up = m[2].toUpperCase(); if (up === "Z" && d > 0) return m[1] + "AA"; if (up === "A" && d < 0) return `${t}'`;
+    return m[1] + String.fromCharCode(m[2].charCodeAt(0) + d);
+  }
+  function axisRank(t) { const m = /(\d+|[A-Za-z])'*$/.exec(String(t || "")); return m ? (/\d/.test(m[1]) ? +m[1] : m[1].toUpperCase().charCodeAt(0)) : NaN; }
+  function axisNames(sid, line) {                    // line = 도면 절대좌표 [x0,y0,x1,y1] → [시작 축, 끝 축] 또는 null
+    const flat = Math.abs(line[2] - line[0]) >= Math.abs(line[3] - line[1]), i = flat ? 0 : 1, a0 = line[i], a1 = line[i + 2], sg = a1 >= a0 ? 1 : -1, len = Math.abs(a1 - a0);
+    const ax = [];
+    for (const sk of sketchesOf(sid)) {
+      const p = sk.pts || []; if (sk.kind !== "axis" || !sk.text || sk.dev || p.length < 4) continue;
+      const along = Math.abs(p[2 + i] - p[i]), across = Math.abs(p[3 - i] - p[1 - i]); if (across < 1 || along > across * 0.035) continue;     // 세로 · 가로(2° 안)만
+      ax.push({ t: String(sk.text), s: ((p[i] + p[i + 2]) / 2 - a0) * sg });           // s = 구간 시작에서 구간 방향으로 잰 거리
     }
-    return best || "";
+    if (!ax.length) return null;
+    ax.sort((a, b) => a.s - b.s);
+    const tol = Math.min(Math.max(400, 24 / S.view.s), len * 0.25), first = ax[0], last = ax[ax.length - 1];      // 축에서 조금 벗어난 끝점 = 그 축
+    const dir = ax.length > 1 && axisRank(first.t) > axisRank(last.t) ? -1 : ax.length > 1 ? 1 : sg;             // 구간 방향으로 번호가 커지나 작아지나
+    const k = ax.filter((x) => x.s <= tol).length - 1, e = ax.findIndex((x, n) => x.s >= len - tol && n !== k);
+    return [k >= 0 ? ax[k].t : axisStep(first.t, -dir), e >= 0 ? ax[e].t : axisStep(last.t, dir)];
+  }
+  function planLine(dev) {                           // 평면도에 그려 둔 구간 치수의 지금 자리 (축척 · 회전을 따라감)
+    for (const u of dev.mk || []) { const r = q("SELECT data FROM sketches WHERE uid=? AND deleted=0", [u])[0], sk = r && parse(r.data, null); if (sk && sk.kind === "dim" && sk.pts.length >= 4) return sk.pts; }
+    return null;
   }
 
   // ---- 도면에서 구간 끌기 (app.js 포인터 → DV.down/move/up)
@@ -95,7 +110,8 @@ const DV = (() => {
     const d0 = row ? row.dev : null;
     const len = line ? Math.round(Math.hypot(line[2] - line[0], line[3] - line[1]) / 10) * 10 : d0.X;
     const v = { label: d0 ? d0.label : nextLabel(parent), X: d0 ? d0.X : len, Y: d0 ? d0.Y : 3000,
-      names: d0 ? [...d0.names] : [line && axisNear(line.slice(0, 2), line) || "X1", line && axisNear(line.slice(2), line) || "X2", "Y1", "Y2"] };
+      names: d0 ? [...d0.names] : [...(axisNames(parent, line.map((c, k) => c + ((k % 2 ? S.sheet.origin.oy : S.sheet.origin.ox) || 0))) || ["X1", "X2"]), "Y1", "Y2"] };
+    const pl = row && planLine(d0), fromPlan = pl && axisNames(parent, pl);        // 이미 만든 전개도: 평면도 축이름으로 바꾸기
     overlay((b, close) => {
       const num = (k, step) => { const i = el("input", { type: "number", inputmode: "numeric", step: String(step), value: String(v[k]), class: "dv-in" });
         i.oninput = () => { v[k] = Math.max(0, Math.round(+i.value || 0)); }; return i; };
@@ -108,7 +124,8 @@ const DV = (() => {
           el("label", {}, "X 길이 (mm)"), num("X", 100),
           el("label", {}, "Y 높이 (mm)"), num("Y", 100),
           el("label", {}, "X 축 이름"), el("div", { class: "dv-pair" }, nm(0), el("span", {}, "~"), nm(1)),
-          el("label", {}, "Y 축 이름"), el("div", { class: "dv-pair" }, nm(2), el("span", {}, "~"), nm(3))),
+          el("label", {}, "Y 축 이름"), el("div", { class: "dv-pair" }, nm(2), el("span", {}, "~"), nm(3)),
+          fromPlan && (fromPlan[0] !== d0.names[0] || fromPlan[1] !== d0.names[1]) ? el("button", { class: "b edit dv-axbtn", onclick: () => { [v.names[0], v.names[1]] = fromPlan; b.querySelectorAll(".dv-nm").forEach((x, k) => { x.value = v.names[k]; }); } }, `X 축 이름을 평면도 축으로: ${fromPlan[0]} ~ ${fromPlan[1]}`) : ""),
         el("div", { class: "dv-quick" }, ...[2700, 3000, 3300, 3600, 4000].map((h) => el("button", { class: "b gray", onclick: () => { v.Y = h; b.querySelectorAll(".dv-in")[2].value = h; } }, `Y ${fmt(h)}`))),
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"),
           el("button", { class: "b ok", onclick: async () => {
@@ -259,6 +276,6 @@ const DV = (() => {
       }
     }
   }
-  return { rows, isDev, down, move, up, drawDraft, dialog, open, back, onSheet, render, preview, nextLabel, get drafting() { return !!st.draft; } };
+  return { rows, isDev, down, move, up, drawDraft, dialog, open, back, onSheet, render, preview, nextLabel, axisNames, get drafting() { return !!st.draft; } };
 })();
 window.DV = DV;

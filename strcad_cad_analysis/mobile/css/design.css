@@ -919,3 +919,10 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .tf-opts { display: flex; flex-direction: column; gap: 6px; } .tf-opts button { min-height: 46px; padding: 6px 12px 6px 40px; position: relative; text-align: left; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: inherit; } .tf-opts b { font-size: 15px; } .tf-opts small { color: #64748b; font-size: 12.5px; margin-left: 8px; }
 .tf-opts button::before { content: ""; position: absolute; left: 12px; top: calc(50% - 9px); width: 18px; height: 18px; box-sizing: border-box; border: 2px solid #94a3b8; border-radius: 50%; background: #fff; } .tf-opts button.on { border-color: #2563eb; background: #eff6ff; } .tf-opts button.on::before { border: 6px solid #2563eb; } .tf-opts button.over.on { border-color: #dc2626; background: #fef2f2; } .tf-opts button.over.on::before { border-color: #dc2626; }
 .tf-dh { font-weight: 800; font-size: 14px; color: #14213d; padding-top: 6px; } .tf-line { display: flex; gap: 10px; align-items: flex-start; border-bottom: 1px solid #f1f5f9; padding: 6px 0; } .tf-line b { font-size: 14px; } .tf-line .tf-tag { font-size: 12px; } .tf-line p { margin: 2px 0 0; font-size: 13px; color: #475569; word-break: break-word; }
+/* (v2.111) 도면 회전 · 도면 복사 · 축으로 축척 맞추기 */
+.sh-turn .b { min-height: 44px; } .sh-turn-pv { max-width: 110px; max-height: 80px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.cal-h { font-weight: 700; margin: 12px 0 0; } .cal-ax { max-height: 34vh; overflow: auto; }
+.cal-pick { flex-wrap: wrap; } .cal-pick select { width: auto; min-width: 84px; flex: 1; }
+.cp-list { max-height: 44vh; overflow: auto; } .cp-list .sh-main { width: 100%; margin-bottom: 4px; }
+.cp-sk { display: flex; align-items: center; gap: 8px; min-height: 44px; } .cp-sk input { width: 20px; height: 20px; } .cp-to { margin: 0 0 8px; }
+.dv-axbtn { grid-column: 1 / -1; min-height: 44px; }

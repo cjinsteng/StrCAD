@@ -59,6 +59,7 @@ const FX = (() => {
   }
   // (v2.94) 도면 모양(축척 · 원점 · 크기 · 그림 위치)을 마지막으로 바꾼 때 — 받은 쪽이 더 새것이면 덮어씀
   function sheetT(db, sid) { try { const r = qOn(db, "SELECT t FROM fx_log WHERE kind='sheet' AND uid=?", [String(sid)])[0]; return r ? r.t : ""; } catch (e) { return ""; } }
+  const turnOf = (origin) => { try { return +(JSON.parse(origin || "{}").turn) || 0; } catch (e) { return 0; } };
   const GEOM_COLS = ["origin", "extents", "members", "background", "grid"];
   function sheetRow(db, sid) { const r = qOn(db, "SELECT * FROM sheets WHERE id=?", [sid])[0]; return r || null; }
   function extRow(db, sid) { try { return qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect, image IS NOT NULL AS has_img FROM sheet_ext WHERE sheet_id=?", [sid])[0] || null; } catch (e) { return null; } }
@@ -292,17 +293,17 @@ const FX = (() => {
       let nm = p.name;
       for (const ch of changes) {
         if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`).replace(new RegExp("^" + reEsc(crackStem(ch.old)) + "(?=[-_.])"), crackStem(ch.nw));
-        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${c}-${eqNoTxt(ch.nw)}`);
+        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code, ...(ch.code === "DS" ? ["RC-DS", "S-DS", "SRC-DS"] : [])])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${ch.code === "DS" ? "DS" : c}-${eqNoTxt(ch.nw)}`);
         else if (ch.kind === "no") nm = nm.replace(new RegExp("_" + pad3(ch.old) + "_" + reEsc(purposeCode(r.purpose)) + "_"), `_${pad3(ch.nw)}_${purposeCode(r.purpose)}_`);
       }
       if (nm !== p.name) await renamePhoto(id, nm);
     }
   }
 
-  // (v2.102) 부재검측 사진 이름을 지금 구조 · 번호로: 장비조사_RC-DS-01 → 장비조사_S-DS-01 (예전 장비조사_DS-01 도). r = 저장하기 직전의 기록
+  // (v2.102) 부재검측 사진 이름을 지금 구조 · 번호로: 장비조사_RC-DS-01 → 장비조사_DS-01 (v2.111 부터 구조 글자 없음). r = 저장하기 직전의 기록
   function renameDs(r) {
     const eq = ((r.fields || {}).eq) || {}, e = eq.DS; if (!e || !e.no) return;
-    const to = `_${DS_MARK[dsMat(eq)]}-${namePart(eqNoTxt(e.no))}`;
+    const to = `_DS-${namePart(eqNoTxt(e.no))}`;
     for (const id of e.ph || []) {
       const p = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (!p) continue;
       let nm = p.name.replace(/_(?:(?:RC|S|SRC)-)?DS-[^_.]+(?=[_.]|$)/, to); if (nm === p.name) continue;
@@ -335,10 +336,10 @@ const FX = (() => {
       for (const r of L) { r.label = String(nw); if (!r.no || +r.no === +old) r.no = nw; note(r, { kind: "label", old: String(old), nw: String(nw) }); }
       out.push({ t: `균열 ${old} → ${nw}`, who: authorName(L[0]) }); });
     // ② 장비조사 번호 (시험마다 조사 전체)
-    for (const [t, mat] of EQUIP_TYPES.flatMap((t) => (t.c === "DS" ? Object.keys(DS_MARK).map((m) => [t, m]) : [[t, ""]]))) {      // (v2.102) 부재검측은 구조(RC · 철골 · SRC)마다
-      const b = new Map(), mk = mat ? DS_MARK[mat] : eqMark(t); let mx = 0;
-      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (mat === "철골") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0);
-        if (!e || !e.no || (mat && dsMat(eq) !== mat)) continue;
+    for (const t of EQUIP_TYPES) {
+      const b = new Map(), mk = eqMark(t); let mx = 0;
+      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (t.c === "DS") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0);
+        if (!e || !e.no) continue;
         for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; mx = Math.max(mx, n);
           if (!b.has(n)) b.set(n, new Map()); const m = b.get(n), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
       resolve(b, (old, L) => { const nw = ++mx;
@@ -413,9 +414,12 @@ const FX = (() => {
           const diff = loc ? GEOM_COLS.filter((c) => c in s.row && cols.includes(c) && String(s.row[c] ?? "") !== String(loc[c] ?? "")) : [];
           const exL = extRow(S.db, sid);
           const exDiff = !!(s.ext && exL && (String(s.ext.rect ?? "") !== String(exL.rect ?? "") || s.ext.iw !== exL.iw || s.ext.ih !== exL.ih));
+          const turned = diff.includes("origin") && turnOf(s.row.origin) !== turnOf(loc.origin);          // (v2.111) 돌린 도면 = 그림도 같이 받음
           if ((diff.length || exDiff) && (!lt || s.t > lt)) {
             if (diff.length) run(`UPDATE sheets SET ${diff.map((c) => c + "=?").join(", ")} WHERE id=?`, [...diff.map((c) => s.row[c]), sid]);
             if (exDiff) run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [s.ext.rect, s.ext.iw, s.ext.ih, sid]);
+            if (turned && s.ext && s.ext.image) { const img = s.ext.image(); if (img) run("UPDATE sheet_ext SET image=?, mime=? WHERE sheet_id=?", [img, s.ext.mime, sid]); }
+            sheetBgCache.delete(sid);
             run("UPDATE fx_log SET t=?, recv=1 WHERE kind='sheet' AND uid=?", [s.t, String(sid)]);   // 바꾼 때 = 보낸 쪽 시각 (다음 비교용)
             rep.sheetsUpd = (rep.sheetsUpd || 0) + 1; sheetsChanged = true;
           }
@@ -669,7 +673,7 @@ const SH = (() => {
       if (P.equip) {
         const eq = ((r.fields || {}).eq) || {}; let any = false;
         for (const [ti, t] of EQUIP_TYPES.entries()) { const e = eq[t.c]; if (!e || !e.no) continue; any = true;
-          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t, r)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
+          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
         if (!any) out.push(Object.assign({}, base, { lab: `장비 ${r.no || ""}`, title: "장비조사 (시험 등록 전)", sub: r.name || "", n: (r.photos || []).length, req: rq, k1: 2, k2: "", k3: +r.no || 0 }));
         continue;
       }

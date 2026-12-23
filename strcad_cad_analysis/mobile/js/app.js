@@ -78,7 +78,7 @@ const EQUIP_TYPES = [
     f: [["cl", "부식 범위 길이", "mm"], ["cw", "부식 범위 폭", "mm"], ["ar", "부식 면적", "m²", null, { auto: (n) => { const a = n("cl")[0], b = n("cw")[0]; return a && b ? eqRnd(a * b / 1e6, 4) : null; }, s: "부식 " }],
       ["t0", "원두께 (확인 시)", "mm"], ["dt", "두께 감소량 (최소 잔존 두께 기준)", "mm", null, { calc: (n) => eqDiff(n("t0")[0], eqMin(n("t"))) }],
       ["dr", "감소율", "%", null, { calc: (n) => { const p = eqPct(eqMin(n("t")), n("t0")[0]); return p == null ? null : eqRnd(-p, 1); }, s: "감소 " }]] },
-  { c: "SDS", code: "DS", mark: "S-DS", g: "강구조", legacy: true, k: "강재규격", t: "강재 규격 조사", f: [["shape", "종류", "", ["형강", "강판", "강관"], { def: "형강" }],
+  { c: "SDS", code: "DS", g: "강구조", legacy: true, k: "강재규격", t: "강재 규격 조사", f: [["shape", "종류", "", ["형강", "강판", "강관"], { def: "형강" }],
     ["H", "높이 H", "mm", null, { when: (v) => v.shape === "형강" }], ["B", "폭 B", "mm", null, { when: (v) => v.shape === "형강" }], ["tw", "웨브 두께 tw", "mm", null, { when: (v) => v.shape === "형강" }], ["tf", "플랜지 두께 tf", "mm", null, { when: (v) => v.shape === "형강" }],
     ["pt", "강판 두께", "mm", null, { when: (v) => v.shape === "강판" }], ["od", "강관 외경", "mm", null, { when: (v) => v.shape === "강관" }], ["pth", "강관 두께", "mm", null, { when: (v) => v.shape === "강관" }]],
     sumf: (v) => (v.shape === "강판" ? (v.pt ? `강판 ${v.pt}mm` : "") : v.shape === "강관" ? (v.od || v.pth ? `강관 ${v.od || "?"}×${v.pth || "?"}` : "") : ["H", "B", "tw", "tf"].some((k) => v[k]) ? `형강 ${["H", "B", "tw", "tf"].map((k) => v[k] || "?").join("×")}` : "") },
@@ -86,14 +86,11 @@ const EQUIP_TYPES = [
   { c: "TM", g: "강구조", legacy: true, k: "판두께", t: "판두께 측정", f: [["t", "측정 두께", "mm"], ["nom", "공칭 두께", "mm"]] },
 ];
 const EQUIP_BY = Object.fromEntries(EQUIP_TYPES.map((t) => [t.c, t]));
-const eqCode = (t) => t.code || t.c, eqMark = (t, rec) => (t.c === "DS" && rec ? DS_MARK[dsMat((rec.fields || {}).eq)] : t.mark || t.code || t.c);      // 표의 약어 · 도면 표시
-// (v2.102) 부재검측 도면 표시 = 구조별 RC-DS-01 · S-DS-01 · SRC-DS-01 (번호도 구조마다 1번부터, 구조를 안 고른 예전 기록 = RC)
-const DS_MARK = { RC: "RC-DS", "철골": "S-DS", SRC: "SRC-DS" };
-function dsMat(eq) { const m = (((eq || {}).DS || {}).v || {}).mat; return DS_MARK[m] ? m : "RC"; }
-// 그 시험(부재검측이면 그 구조)의 번호 글자들
-function eqNosIn(eq, code, mat) {
-  if (!eq) return []; if (code !== "DS") return [(eq[code] || {}).no];
-  return [dsMat(eq) === mat ? (eq.DS || {}).no : "", mat === "철골" ? (eq.SDS || {}).no : ""];      // 예전 '강재규격'(S-DS)도 같은 번호 묶음
+const eqCode = (t) => t.code || t.c, eqMark = (t) => t.mark || t.code || t.c;      // 표의 약어 · 도면 표시
+// (v2.111) 부재검측 도면 표시 = 구조(RC · 철골 · SRC)와 상관없이 DS-01, 번호도 하나로 이어서 (v2.102 의 RC-DS · S-DS · SRC-DS 를 없앰)
+// 그 시험의 번호 글자들 (부재검측은 예전 '강재규격'(SDS)도 같은 번호 묶음)
+function eqNosIn(eq, code) {
+  if (!eq) return []; return code === "DS" || code === "SDS" ? [(eq.DS || {}).no, (eq.SDS || {}).no] : [(eq[code] || {}).no];
 }
 // 초음파: 전달속도 km/s = mm ÷ μs · 추정 강도 MPa (평균 속도, 0 이하면 없음)
 function eqVel(r) { const L = eqNum(r.L), T = eqNum(r.T); return L > 0 && T > 0 ? L / T : null; }
@@ -135,21 +132,21 @@ function eqNoTxt(no) { return String(no || "").split(/[,\s]+/).filter(Boolean).m
 // 도면 표시 글자 ['PH-10', 'CO-10' …] (등록한 시험만)
 function eqLabels(rec) {
   const eq = ((rec || {}).fields || {}).eq; if (!eq) return [];
-  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t, rec)}-${eqNoTxt(eq[t.c].no)}`);
+  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}`);
 }
 // 그 시험의 다음 번호 (이 파일 모든 도면의 가장 큰 번호 + 1)
-function eqNextNo(code, mat = dsMat(((S.edit || S.sel || {}).fields || {}).eq)) {
+function eqNextNo(code) {
   let mx = 0;
-  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code, mat)) for (const x of String(no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0); };
+  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code)) for (const x of String(no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0); };
   try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
   for (const r of S.recs) take(r);
   if (S.edit) take(S.edit);
   return mx + 1;
 }
 // (v2.78) 그 시험에서 쓰지 않은 번호 (1 ~ 가장 큰 번호 사이, 지워서 빠진 번호)
-function eqMissing(code, mat = dsMat(((S.edit || S.sel || {}).fields || {}).eq)) {
+function eqMissing(code) {
   const used = new Set(); let mx = 0;
-  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code, mat)) for (const x of String(no || "").split(/[,\s]+/)) { const n = parseInt(x); if (n > 0) { used.add(n); mx = Math.max(mx, n); } } };
+  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code)) for (const x of String(no || "").split(/[,\s]+/)) { const n = parseInt(x); if (n > 0) { used.add(n); mx = Math.max(mx, n); } } };
   try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
   for (const r of S.recs) take(r);
   const out = []; for (let n = 1; n < mx; n++) if (!used.has(n)) out.push(n);
@@ -169,7 +166,7 @@ function eqVals(t, v, rec) {
 function eqSummary(rec) {
   const eq = ((rec || {}).fields || {}).eq || {};
   return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => { const vs = eqVals(t, eq[t.c].v || {}, rec);
-    return `${eqMark(t, rec)}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join(t.panel ? " " : "/") : ""}`; }).join(" · ");
+    return `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join(t.panel ? " " : "/") : ""}`; }).join(" · ");
 }
 // (v2.78) 장비조사 › 부재검측(DS) · 철근탐사(RC) 입력 칸 — 예전 '부재검측' 입력창의 부재유무 · 부재명 · 치수 · 찾기 · 철근을 그대로
 //   값은 기록 자체(exist · name · size_b/h · rebar)에 — 일람표 [찾기] · 지금부재로 · PC 부재 비교가 그대로 씀
@@ -246,14 +243,10 @@ function eqMemberPanel(rec, code, editing, ro, vbtn) {
   const t = EQUIP_BY[code], ev = ((((rec.fields || {}).eq || {})[code]) || {}).v || {}, can = editing && !ro;
   const setV = (k, v) => { if (!beginEdit()) return; const E = (S.edit.fields = S.edit.fields || {}).eq = S.edit.fields.eq || {}; const x = E[code] = E[code] || {};
     x.v = x.v || {}; if (v === "" || v == null) delete x.v[k]; else x.v[k] = v; if (!x.no) x.no = String(eqNextNo(code)); renderForm(); draw(); };
-  // (v2.102) 구조를 바꾸면 그 구조의 번호로 (저장된 기록과 같은 구조로 되돌리면 원래 번호)
-  const setMat = (m) => { if (!beginEdit()) return; const E = (S.edit.fields = S.edit.fields || {}).eq = S.edit.fields.eq || {}, x = E[code] = E[code] || {}, was = dsMat(E);
-    x.v = x.v || {}; x.v.mat = m;
-    if (was !== m || !x.no) { const k = String(x.no || "1").split(/[,\s]+/).filter(Boolean).length, old = ((S.recs.find((r) => r.uid === S.edit.uid) || {}).fields || {}).eq;
-      x.no = ""; const n0 = eqNextNo(code, m); x.no = old && old.DS && old.DS.no && dsMat(old) === m ? old.DS.no : Array.from({ length: k }, (_, i) => n0 + i).join(","); }
-    renderForm(); draw(); };
+  // (v2.111) 구조를 바꿔도 번호는 그대로
+  const setMat = (m) => setV("mat", m);
   const no = ((((rec.fields || {}).eq || {})[code]) || {}).no;
-  const pan = el("div", { class: "eq-panel" }, el("div", { class: "eq-ph" }, el("b", {}, `${eqMark(t, rec)}${no ? "-" + eqNoTxt(no) : ""}`), el("span", {}, t.t),
+  const pan = el("div", { class: "eq-panel" }, el("div", { class: "eq-ph" }, el("b", {}, `${eqMark(t)}${no ? "-" + eqNoTxt(no) : ""}`), el("span", {}, t.t),
     el("button", { class: "eq-pclose", onclick: () => { S.eqPanel = null; renderForm(); } }, "닫기 ▲")));
   const prow = (label, ...vals) => pan.append(el("div", { class: vals.length > 1 ? "row two" : "row" }, el("div", { class: "lab" }, label), ...vals));
   const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");
@@ -301,7 +294,7 @@ function equipTable(rec, editing, ro) {
       if (!x.no) x.no = String(eqNextNo(t.c));                      // 촬영하면 등록도 같이 (사진 이름에 번호: 장비조사_SH-01)
       const ids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
       S.edit.photos.push(...ids); x.ph = [...(x.ph || []), ...ids];
-      renderForm(); draw(); toast(`${eqMark(t, S.edit)} 사진 ${ids.length}장 — 저장을 누르세요`); };
+      renderForm(); draw(); toast(`${eqMark(t)} 사진 ${ids.length}장 — 저장을 누르세요`); };
     box.append(el("div", { class: "eq-row" + (has ? " on" : "") },
       el("div", { class: "eq-nm" }, t.nm || t.k),
       el("div", { class: "eq-code" }, eqCode(t)),
@@ -331,7 +324,7 @@ function eqNoPick(t, cur, done) {
     const inp = el("input", { type: "text", inputmode: "numeric", value: cur || String(nx), placeholder: "번호 (여러 개 = 39,40)", class: "eq-noin" });
     // (v2.77) 번호 고르기 칩 = 지금 스타일 (누른 번호 강조, 직접 쳐도 맞으면 강조)
     const miss = eqMissing(t.c).filter((n) => String(n) !== String(cur || ""));
-    const chips = el("div", { class: "chips" }, [...miss.slice(0, 8), nx, nx + 1].map((n) => el("button", { class: "chip" + (miss.includes(n) ? " miss" : ""), "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${eqMark(t, S.edit || S.sel)}-${eqNoTxt(n)}`)));
+    const chips = el("div", { class: "chips" }, [...miss.slice(0, 8), nx, nx + 1].map((n) => el("button", { class: "chip" + (miss.includes(n) ? " miss" : ""), "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${eqMark(t)}-${eqNoTxt(n)}`)));
     const paint = () => chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.v === inp.value.trim()));
     inp.addEventListener("input", paint); setTimeout(paint, 0);
     b.append(el("h3", {}, `${t.t} (${eqCode(t)}) 번호`), miss.length ? el("p", { class: "small miss-note" }, `빠진 번호 ${miss.length}개 — 주황 버튼을 누르면 그 번호로 채웁니다`) : "",
@@ -409,7 +402,7 @@ function eqPhotoStrips(rec, can) {
   const eq = ((rec.fields || {}).eq) || {}, box = el("div", { class: "eq-strips" }), used = new Set(), getT = () => (beginEdit() ? S.edit : null);
   for (const t of EQUIP_TYPES) {
     const e = eq[t.c]; if (!e || !(e.ph || []).length) continue;
-    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${eqMark(t, rec)}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
+    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${eqMark(t)}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
     const g = el("div", { class: "photos" });
     for (const id of e.ph) { used.add(id); g.append(photoCell(rec, id, can, getT, renderForm)); }
     row.append(g); row.onclick = (ev) => { if (!ev.target.closest(".ph")) eqPhotos(t, rec, can); }; box.append(row);
@@ -425,7 +418,7 @@ function eqPhotoStrips(rec, can) {
 }
 function eqPhotos(t, rec, can) {
   const e0 = (((rec.fields || {}).eq || {})[t.c]) || {}, ids = e0.ph || [];
-  if (!ids.length) { toast(`${eqMark(t, rec)} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
+  if (!ids.length) { toast(`${eqMark(t)} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
   overlay((b, close) => {
     const g = el("div", { class: "eq-gal" });
     for (const id of ids) g.append(photoCell(rec, id, can, () => (beginEdit() ? S.edit : null),
@@ -435,7 +428,7 @@ function eqPhotos(t, rec, can) {
       if (!x.no) x.no = String(eqNextNo(t.c));
       const nids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
       S.edit.photos.push(...nids); x.ph = [...(x.ph || []), ...nids]; close(); renderForm(); draw(); eqPhotos(t, S.edit, can); };
-    b.append(el("h3", {}, `${t.t} (${eqMark(t, rec)}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
+    b.append(el("h3", {}, `${t.t} (${eqMark(t)}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
       el("div", { class: "btns" }, can ? el("button", { class: "b gray", onclick: () => gal.click() }, "🖼 앨범에서 추가") : "", gal,
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
   });
@@ -1083,7 +1076,7 @@ function photoSub(rec, eqc) {                      // 용도별 폴더 · (v2.76
 // (v2.76) 장비조사 사진 이름 = 장비조사_SH-01 (두 번째부터 장비조사_SH-01_02 …)
 function eqPhotoName(rec, eqc) {
   const e = (((rec.fields || {}).eq || {})[eqc]) || {};
-  const base = `${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc], rec) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
+  const base = `${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc]) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
   const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
   if (!used.has(base)) return base;
   let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
@@ -3744,6 +3737,7 @@ function showSheets() {
   let open; try { open = new Set(JSON.parse(localStorage.getItem("sheetOpen") || "null") || []); } catch (e) { open = new Set(); }
   const cur = S.sheets[S.sheetIdx]; if (cur) open.add(cur.cat || sheetCat(cur.id));          // 지금 도면의 분류는 펼쳐서
   const saveOpen = () => { try { localStorage.setItem("sheetOpen", JSON.stringify([...open])); } catch (e) { /* ignore */ } };
+  const cur0 = () => { if (window.SH && SH.isOpen && SH.isOpen()) SH.render(); };
   const close = sheet((b) => {
     const render = () => {
       b.innerHTML = "";
@@ -3789,7 +3783,8 @@ function showSheets() {
             el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "이름"), inp,
               el("button", { class: "b ok", onclick: () => { const v = inp.value.trim(); if (!v) return; setSheetMeta(s.id, { name: v }); toast(`도면 이름: ${v}`); render(); } }, "변경")),
             el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "분류"),
-              el("div", { class: "sk-chips" }, SHEET_CATS.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); toast(`${s.name} → ${t}`); render(); } }, t))))));
+              el("div", { class: "sk-chips" }, SHEET_CATS.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); toast(`${s.name} → ${t}`); render(); } }, t)))),
+            NS.turnRow(s.id, () => { cur0(); render(); })));
         }
       });
       if (tab === "전체") for (const t of SHEET_CATS.filter((x) => !has(x) && x !== "미정")) l.append(el("div", { class: "sh-grp empty" }, t, el("small", {}, " 0")));   // 빈 분류는 맨 뒤
@@ -3797,7 +3792,7 @@ function showSheets() {
       b.append(el("div", { class: "sh-head" }, el("h3", {}, "도면 LIST"),
         el("button", { class: "b gray sh-ordbtn" + (ordMode ? " on" : ""), onclick: () => { ordMode = !ordMode; if (ordMode) { tab = "전체"; } menuFor = null; render(); } }, ordMode ? "✓ 순서 끝" : "↕ 순서")),
         tabs, l,
-        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꿀 수 있습니다." : "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
+        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꾸고 도면을 돌릴 수 있습니다." : "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정하고 도면을 돌립니다. PDF로 여러 장 올리면 처음엔 '미정'."),
         el("div", { class: "btns" }, el("button", { class: "b edit", onclick: () => { close(); NS.dialog(false); } }, "＋ 도면 추가 (PDF 여러 장 가능)"),
           el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => close() }, "닫기")));
     };

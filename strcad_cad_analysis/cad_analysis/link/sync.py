@@ -302,9 +302,35 @@ def _sheet_from_package(con, sid, row, project, log):
         _fill_background(con, sid, ext, row, res, log)
     if not ext and not res.members and not res.background and not res.grid:
         return None
+    res.turn = int(o.get("turn") or 0) % 360           # (v2.111) 이미 돌려서 온 도면
     aid = db.save(res, None, name, None, project=project)
     log(f"PC DB 에 없던 도면 '{name}' — 가져온 파일 안의 도면으로 새로 만듦 (id {aid}, 부재 {len(res.members)}개)")
     return aid
+
+
+def _phone_turn(res, aid, project, origin, log):
+    """(v2.111) 어플 도면 LIST '현재도면 회전' — 조사 파일의 돌린 각도(origin.turn)와 PC 도면이 다르면 PC 도면 · 전차 위치도 같은 만큼 돌림
+    (그다음 기록 · 스케치를 합쳐야 자리가 맞음). → 돌렸으면 True"""
+    if not (getattr(res, "bg_image", "") or getattr(res, "kind", "") in ("photo", "blank")):
+        return False
+    try:
+        want = int(json.loads(origin or "{}").get("turn") or 0)
+    except (ValueError, TypeError):
+        return False
+    deg = (want - int(getattr(res, "turn", 0) or 0)) % 360
+    if deg not in (90, 180, 270):
+        return False
+    from cad_analysis.survey import prev_report as PR
+    from cad_analysis.survey import sheets as SH
+    old = tuple(res.extents)
+    SH.turn(res, deg)
+    info = db.project_info(project) if project else {}
+    if info.get("prev_report"):
+        n = PR.turn(info["prev_report"], aid, deg, old)
+        db.save_project_info(project, info)
+        log(f"  전차보고서 위치 {n}곳도 같이 돌림")
+    log(f"어플에서 돌린 도면 — PC 도면도 시계 방향 {deg}°")
+    return True
 
 
 def _phone_rescale(res, aid, project, origin, extents, log):
@@ -537,6 +563,8 @@ def export_package(path, project, cfg, sheet_ids=None, log=print, photo_side=0):
         name, res, cs = db.load(aid)
         mt = db.meta(aid)
         origin, ext, mem, bg, gr = _sheet_geometry(res)
+        if getattr(res, "turn", 0):
+            origin["turn"] = res.turn
         tg = tags.get(str(aid)) if tags else None
         if tg and ST.norm(tg.get("type")) != ST.UNSET:
             origin["cat"], origin["lv"] = tg["type"], tg.get("story", "")
@@ -823,6 +851,8 @@ def merge_sketches(con, sid, res, report, over=False, skip=()):
         sk["updated"] = updated
         if deleted:
             sk["deleted"] = 1
+        if i is not None and not deleted:
+            _keep_link(res, res.sketches[i], sk)
         if i is None:
             have[uid] = len(res.sketches)
             res.sketches.append(sk)
@@ -838,6 +868,42 @@ def merge_sketches(con, sid, res, report, over=False, skip=()):
                 report["sketches"] += 1
                 changed = True
     return changed
+
+
+def _same_axis(a, b, tol=100.0):
+    """이름 · 방향이 같고 같은 자리(가운데가 tol mm 안)에 있는 축인가"""
+    if a.get("name") != b["name"] or a.get("grp") != b["grp"] or not (a.get("p1") and a.get("p2")):
+        return False
+    i = 0 if b["grp"] == "v" else 1
+    return abs(a["p1"][i] + a["p2"][i] - b["p1"][i] - b["p2"][i]) / 2 < tol
+
+
+def _keep_link(res, old, sk):
+    """(v2.111) 이미 PC 축 · 부재로 등록한 스케치가 어플에서 바뀌어(축척 · 회전 · 이름) 다시 왔을 때:
+    또 등록하면 같은 축 · 부재가 두 개가 되므로, 전에 등록한 축 · 부재를 고치고 '등록됨' 표시를 이어 감"""
+    p, q = old.get("pts") or [], sk.get("pts") or []
+    if len(p) < 4 or len(q) < 4:
+        return
+    if old.get("pc_ax"):
+        ax = next((a for a in getattr(res, "axes", None) or [] if a.get("name") == old.get("text") and a.get("p1") and a.get("p2")
+                   and math.dist((*a["p1"], *a["p2"]), p[:4]) < 20), None)
+        if ax is None:                                # PC 에서 지웠거나 옮긴 축 → 예전처럼 새로 등록
+            return
+        ang = math.degrees(math.atan2(q[3] - q[1], q[2] - q[0])) % 180.0
+        ax.update(name=sk.get("text") or ax["name"], p1=(q[0], q[1]), p2=(q[2], q[3]), ang=round(ang, 2), grp="v" if 45 <= ang < 135 else "h")
+        sk["pc_ax"], sk["deleted"] = 1, 1
+    elif old.get("pc_mid"):
+        m = next((m for m in res.members if m.id == old["pc_mid"]), None)
+        if m is None:
+            return
+        keys = ("name", "b", "h", "w", "t")
+        if math.dist(p[:4], q[:4]) > 5 or any((old.get(k) or "") != (sk.get(k) or "") for k in keys):
+            d = dict(sk)
+            if m.kind == "column" and sk.get("b") and sk.get("h"):
+                d["b"], d["h"] = max(sk["b"], sk["h"]), min(sk["b"], sk["h"])
+                m.angle = 0.0 if sk["b"] >= sk["h"] else 90.0
+            _apply_sk(res, m, d)
+        sk["pc_mid"], sk["deleted"] = m.id, 1
 
 
 def link_sketches(con, sid, aid, res, report, log=print, promote=True, skip=()):
@@ -893,7 +959,8 @@ def link_sketches(con, sid, aid, res, report, log=print, promote=True, skip=()):
     for i in sorted(set(ax_del), reverse=True):
         del res.axes[i]
     # 휴대폰에서 새로 그린 부재·축 → PC 로 등록
-    new_map = {}
+    alive = {m.id for m in res.members}
+    new_map = {s.get("uid"): s["pc_mid"] for s in getattr(res, "sketches", []) or [] if s.get("pc_mid") in alive}      # 전에 등록한 부재에 단 기록도
     for sk in (list(getattr(res, "sketches", []) or []) if promote else []):     # (v2.75) 전개도 도면은 그림 그대로 (부재 등록 안 함)
         if sk.get("deleted") or sk.get("pc_mid") or sk.get("pc_ax") or sk.get("dev"):
             continue                                 # (v2.75) 전개도 축 · 구간 표시는 스케치 그대로 (어플에서 크기 고치면 다시 그림)
@@ -902,8 +969,13 @@ def link_sketches(con, sid, aid, res, report, log=print, promote=True, skip=()):
         if k == "axis" and len(p) >= 4:
             res.axes = list(getattr(res, "axes", []) or [])
             ang = math.degrees(math.atan2(p[3] - p[1], p[2] - p[0])) % 180.0
-            res.axes.append({"name": sk.get("text") or f"S{len(res.axes) + 1}", "p1": (p[0], p[1]), "p2": (p[2], p[3]),
-                             "ang": round(ang, 2), "grp": "v" if 45 <= ang < 135 else "h"})
+            ax = {"name": sk.get("text") or f"S{len(res.axes) + 1}", "p1": (p[0], p[1]), "p2": (p[2], p[3]),
+                  "ang": round(ang, 2), "grp": "v" if 45 <= ang < 135 else "h"}
+            same = next((a for a in res.axes if _same_axis(a, ax)), None)
+            if same is not None:                      # (v2.111) 어플에서 축을 다시 인식함 → 두 개로 만들지 않고 고침
+                same.update(ax)
+            else:
+                res.axes.append(ax)
             sk["pc_ax"], sk["deleted"] = 1, 1
             report["promoted"] = report.get("promoted", 0) + 1
             changed = True
@@ -1171,6 +1243,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
         if isinstance(_dv, dict):
             devs.append((aid, _dv))
         report.setdefault("aids", []).append(aid)
+        turned = _phone_turn(res, aid, project, origin, log)                 # 어플에서 돌린 도면 → PC 도면도 같이 (맨 먼저)
         filled = _fill_background(con, sid, ext, row, res, log)              # PC 에 바탕 그림이 없으면 조사 파일 것으로
         if (res.bg_image or (ext and ext["kind"] == "photo")) and not _has_background(res):
             report["no_image"].append(name)
@@ -1291,7 +1364,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
             changed = True
         if link_sketches(con, sid, aid, res, report, log=log, skip=skip, promote=not isinstance(_dv, dict) and not getattr(res, "dev", None)):
             changed = True
-        if changed or scaled or filled:
+        if changed or scaled or filled or turned:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)
         report["sheets"] += 1

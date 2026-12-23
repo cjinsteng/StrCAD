@@ -783,7 +783,7 @@ class SurveyMixin:
                 vs = sm.split(" ", 1)[1] if " " in sm else ""
             if v.get("memo"):
                 vs = (vs + "  · " if vs else "") + str(v["memo"])
-            tk.Label(box, text=f"{SV.eq_mark(c, rec)}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
+            tk.Label(box, text=f"{SV.eq_mark(c)}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
                      font=(TH.FAM, 10, "bold")).grid(row=k, column=0, sticky="w", padx=(0, 6))
             tk.Label(box, text=t, bg="#fef2f2", font=(TH.FAM, 9)).grid(row=k, column=1, sticky="w")
             tk.Label(box, text=vs or "-", bg="#fef2f2", font=(TH.FAM, 9), wraplength=220, justify="left").grid(
@@ -1171,7 +1171,7 @@ class SurveyMixin:
         self._after_edit(select=self.sel)
 
     def _dev_sheets(self):
-        """(v2.75) 이 도면의 어플 전개도 → [(dev, 스케치, 이름)] (라벨 순)"""
+        """(v2.75) 이 도면의 어플 전개도 → [(dev, 스케치, 이름, 검측점)] (라벨 순)"""
         if not self.db_id:
             return []
         out = []
@@ -1185,7 +1185,7 @@ class SurveyMixin:
                     continue
                 dv = getattr(rs, "dev", None) or {}
                 if dv and not dv.get("del") and dv.get("parent_aid") == self.db_id:
-                    out.append((dv, list(getattr(rs, "sketches", []) or []), nm))
+                    out.append((dv, list(getattr(rs, "sketches", []) or []), nm, list(rs.surveys or [])))
         except Exception:       # noqa: BLE001
             return []
         return sorted(out, key=lambda t: str(t[0].get("label") or ""))
