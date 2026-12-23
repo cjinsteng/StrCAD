@@ -1,5 +1,5 @@
 /* offline cache for the app shell (works when served over https, e.g. GitHub Pages) */
-const CACHE = "strcad-survey-v105";
+const CACHE = "strcad-survey-v107";
 // (v2.95) 세 모듈(부재검토 · 기준확인 · 3D View) — 현장에서 인터넷 없이 열리도록 미리 캐시
 const MODS = [
   "modules/code/app.js", "modules/code/data/catalog.json", "modules/code/data/eval/example2024.json", "modules/code/data/eval/guide-comm.json",
@@ -19,7 +19,7 @@ const MODS = [
   "modules/view3d/style.css", "modules/view3d/vendor/three.min.js"];
 const FILES = ["./", "index.html", "manifest.webmanifest",
   "css/theme.css", "css/app.css", "css/design.css",
-  "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/pointops.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/home.js", "js/taskshare.js", "js/projects.js", "js/camera.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",
+  "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/pointops.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/home.js", "js/taskshare.js", "js/projects.js", "js/camera.js", "js/photoq.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",
   "img/icon-192.png", "img/icon-512.png", "img/logo.png",
   "vendor/sql-wasm.js", "vendor/sql-wasm.wasm", "vendor/pdfjs/pdf.min.js", "vendor/pdfjs/pdf.worker.min.js", ...MODS];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));

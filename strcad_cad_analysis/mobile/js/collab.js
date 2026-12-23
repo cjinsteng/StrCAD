@@ -103,7 +103,7 @@ const CO = (() => {
         taken.push([d, r.updated]);
       } else if (d.kind === "ph") {
         if (nph >= limitPhotos) continue;
-        const r = q("SELECT * FROM photos WHERE uid=?", [d.uid])[0]; if (!r) { taken.push([d, null]); continue; }
+        const r = q("SELECT * FROM photos WHERE uid=?", [d.uid])[0]; if (!r) { taken.push([d, null]); continue; } if (!r.data) continue;
         push.photos.push({ uid: r.uid, survey_uid: r.survey_uid, name: r.name, mime: r.mime, created: r.created, data_b64: b64(r.data) }); nph++;
         taken.push([d, "ph"]);
       }
@@ -132,6 +132,7 @@ const CO = (() => {
     const summary = { up: 0, down: 0, rejected: [], renum: [] };
     try {
       for (let round = 0; round < 20; round++) {
+        await PHQ.flush();                             // (v2.107)
         const { push, taken, more } = collectPush();
         if (bz) bz.set("공유하는 중…", `올리기 ${push.records.length + push.sketches.length + push.sheets.length}건 · 사진 ${push.photos.length}장`);
         const res = await api("api/sync", { body: { project: st.project, since: st.rev, push }, timeout: 90000 });
@@ -432,7 +433,7 @@ const CO = (() => {
     closeModal();
     try {
       await withBusy("서버에 올리는 중…", async (bz) => {
-        saveMeta("mobile_saved", nowIso());
+        await PHQ.flush(); saveMeta("mobile_saved", nowIso());
         const r = await api(`api/projects?name=${encodeURIComponent(name)}`, { body: S.db.export(), headers: { "Content-Type": "application/octet-stream" }, timeout: 300000 });
         bz.set("서버에 올리는 중…", "협업 프로젝트로 다시 여는 중");
         const bytes = await api(`api/package?project=${r.id}`, { binary: true, timeout: 180000 });

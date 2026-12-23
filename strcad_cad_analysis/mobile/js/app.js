@@ -736,9 +736,10 @@ function persistSoon() {
   S.dirtyPersist = setTimeout(async () => {
     if (!S.db) return;
     try {
-      const v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
+      const ph = PHQ.take(), v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
       await IDB.put("current", v);
       if (S.cur && S.cur.bid) { await IDB.put("b:" + S.cur.bid, v); if (window.PJ) PJ.summarySoon(); }   // (v2.93) 프로젝트 · 건물마다 따로 보관
+      await PHQ.saved(ph);                             // (v2.107) 조사에 보관된 사진만 사진 보관함에서 지움
     } catch (e) { console.warn(e); }
   }, 600);
 }
@@ -746,8 +747,8 @@ function persistSoon() {
 async function persistNow() {
   clearTimeout(S.dirtyPersist);
   if (!S.db) return;
-  const v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
-  try { await IDB.put("current", v); if (S.cur && S.cur.bid) await IDB.put("b:" + S.cur.bid, v); } catch (e) { console.warn(e); }
+  const ph = PHQ.take(), bid = S.cur && S.cur.bid, v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
+  try { await IDB.put("current", v); if (bid) await IDB.put("b:" + bid, v); await PHQ.saved(ph); } catch (e) { console.warn(e); }
 }
 // (v2.93) 새 조사를 열기 전에: 저장(내보내기) 안 한 내용이 있으면 [저장하고 열기] [저장 안 하고 열기] [취소] → true = 계속
 function askSaveBefore(what) {
@@ -782,7 +783,7 @@ async function openBytes(bytes, name, bind) {
   let meta;
   try { meta = Object.fromEntries(db.exec("SELECT key, value FROM meta")[0].values); } catch (e) { meta = {}; }
   if (meta.format !== FORMAT) { db.close(); throw new Error("StrCAD 현장조사 파일(.strsv)이 아닙니다."); }
-  if (S.db) S.db.close();
+  if (S.db) { PHQ.leaving(); S.db.close(); }
   S.db = db; S.meta = meta; S.fileName = name || meta.project + ".strsv";
   S.purposes = Object.assign({}, DEFAULT_PURPOSES, JSON.parse(meta.purposes || "{}"));
   const OLD_COLOR = { "균열검토": "#ea580c", "장비조사": "#dc2626" };     // (v2.78) 균열검토 = 빨강 · 장비조사 = 파랑 (예전 기본색이면 바꿈)
@@ -820,6 +821,7 @@ async function openBytes(bytes, name, bind) {
   toast(`${meta.project || ""} — 도면 ${S.sheets.length}장`);
   if (window.CO) CO.onOpen();
   if (window.FX) FX.onOpen();                         // (v2.80) 현장 공유: 바뀐 것 기록(트리거)
+  try { await PHQ.recover(); } catch (e) { console.warn("사진 이어서 하기", e); }      // (v2.107) 등록하는 중에 앱이 꺼졌던 사진
 }
 
 // ---- DXF 없이 만든 도면(빈 도면·사진): 배경 이미지
@@ -991,7 +993,7 @@ function dropPhotos(rec, keepOrig) {      // keepOrig = 되돌리기용으로 �
   const ids = new Set([...(rec.photos || []), ...q("SELECT uid FROM photos WHERE survey_uid=?", [rec.uid]).map((r) => r.uid)]);
   for (const id of ids) {
     if (S.recs.some((r) => r.uid !== rec.uid && (r.photos || []).includes(id))) continue;     // 다른 기록이 같이 쓰는 사진은 남김
-    run("DELETE FROM photos WHERE uid=?", [id]);
+    run("DELETE FROM photos WHERE uid=?", [id]); if (!keepOrig) PHQ.cancel(id);
     try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE && !keepOrig) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
     const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
   }
@@ -1003,7 +1005,7 @@ function saveMeta(key, value) { run("INSERT OR REPLACE INTO meta (key, value) VA
 function photoURL(id) {
   if (S.photoURL.has(id)) return S.photoURL.get(id);
   const r = q("SELECT data, mime FROM photos WHERE uid=?", [id])[0];
-  if (!r) return null;
+  if (!r || !r.data) return null;
   const u = URL.createObjectURL(new Blob([r.data], { type: r.mime || "image/jpeg" }));
   S.photoURL.set(id, u); return u;
 }
@@ -1087,62 +1089,35 @@ function eqPhotoName(rec, eqc) {
   let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
   return `${base}_${String(k).padStart(2, "0")}`;
 }
+// (v2.107) 사진 등록 = 원본을 기기 안 보관함에 넣는 데까지만 기다림. 축소본 · 원본 파일 저장은 뒤에서 (js/photoq.js)
 async function addPhotoFiles(files, rec, eqc) {
   const imgs = [...files].filter((f) => f.type.startsWith("image/"));
   if (!imgs.length) return [];
-  return withBusy("사진 올리는 중…", async (b) => {
-  const ids = [];
-  for (const [i, f] of imgs.entries()) {
-    b.set("사진 올리는 중…", `${i + 1} / ${imgs.length}장`, i / imgs.length); await paint();
-    const id = "ph_" + uid().slice(0, 16);
-    const no3 = String(rec.no).padStart(3, "0");
+  return withBusy("사진 등록 중…", async (b) => {
+  const list = [];
+  for (const f of imgs) {
+    const id = "ph_" + uid().slice(0, 16), created = nowIso();
     const ext = ((f.name || "").match(/\.([A-Za-z0-9]{2,5})$/) || [, f.type === "image/png" ? "png" : "jpg"])[1].toLowerCase();
     const nm = eqc ? eqPhotoName(rec, eqc) : rec.label && (S.purposes[rec.purpose] || {}).crack ? crackPhotoName(rec) : nextPhotoName(photoBase(rec, f));     // 장비조사_SH-01 / No.01 · No.01-02 / 프로젝트_도면_날짜_번호_용도_순번
-    // 원본은 휴대폰 저장소에 그대로, DB에는 화면 표시용 축소본 (원본은 PC로 보낼 때 따로 전송)
-    // (v2.93) 빨리: 축소본(긴 변 1280px · 탭에서 보기 충분)을 먼저 넣고, 원본 저장은 뒤에서 차례로 (사진 찍는 동안 안 기다림)
-    let origOk = false;
-    if (NATIVE) { origQueue({ id, rel: `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}${nm}.${ext}`, f, db: S.db }); origOk = true; }
-    const blob = await shrinkImage(f, 1280, 0.72);
-    const data = new Uint8Array(await blob.arrayBuffer());
-    run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [id, rec.uid, `${nm}.jpg`, "image/jpeg", data, nowIso()]);
+    run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,NULL,?)", [id, rec.uid, `${nm}.jpg`, "image/jpeg", created]);      // 축소본(data)은 뒤에서 채움
     if (window.CO) CO.mark("ph", id);
-    if (origOk) S.origSaved = (S.origSaved || 0) + 1;
-    ids.push(id);
+    list.push({ id, file: f, survey_uid: rec.uid, nm, dir: `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}`, ext, eqc, created });
   }
-  b.set("사진 올리는 중…", `${imgs.length} / ${imgs.length}장`, 1);
+  if (!(await PHQ.add(list))) {                              // 보관함에 못 넣음(공간 부족 등) → 예전처럼 축소본까지 기다림
+    b.set("사진 등록 중…", `${imgs.length}장 — 저장 공간을 확인하세요`); await PHQ.flush();
+  }
   persistSoon();
-  return ids;
+  return list.map((x) => x.id);
   });
 }
-
-// (v2.93) 원본 사진 저장 줄 — 사진을 찍는 흐름을 막지 않고 뒤에서 하나씩 (휴대폰 저장소 › StrCAD › 사진)
-const ORIGQ = { q: [], busy: false, cur: null };
-// (v2.105) 원본 파일 이름 바꾸기 — 아직 저장을 기다리는 원본은 새 이름으로 저장, 저장하는 중이면 끝난 뒤 바꿈
-function origRename(id, nm) {
-  const j = ORIGQ.q.find((x) => x.id === id);
-  if (j) j.rel = j.rel.replace(/[^/]*(\.[^./]+)$/, (_, e) => nm + e);
-  else if (ORIGQ.cur && ORIGQ.cur.id === id) ORIGQ.cur.after = nm;
-  else if (window.FX && FX.renameOrig) FX.renameOrig(id, nm + ".jpg");
-}
-function origQueue(job) { ORIGQ.q.push(job); origPump(); }
-async function origPump() {
-  if (ORIGQ.busy) return; ORIGQ.busy = true;
-  try {
-    while (ORIGQ.q.length) {
-      const j = ORIGQ.cur = ORIGQ.q.shift();
-      try {
-        const r = await saveToDevice(j.rel, new Uint8Array(await j.f.arrayBuffer()));
-        if (S.db === j.db) { run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [j.id, r.rel || j.rel, r.dir, j.f.size]); persistSoon(); ORIGQ.cur = null; if (j.after && window.FX) await FX.renameOrig(j.id, j.after + ".jpg"); }
-        else { try { j.db.run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [j.id, r.rel || j.rel, r.dir, j.f.size]); } catch (e) { /* 이미 닫힌 조사 */ } }
-      } catch (e) { toast("원본 사진 저장 실패 — 축소본은 있음: " + (e.message || e), 4000); }
-    }
-  } finally { ORIGQ.busy = false; ORIGQ.cur = null; }
-}
+// (v2.105) 원본 파일 이름 바꾸기 — 아직 저장을 기다리거나 저장하는 중이면 PHQ 가 새 이름으로 저장
+function origRename(id, nm) { PHQ.renamed(id, nm); if (!PHQ.hasOrig(id) && window.FX && FX.renameOrig) FX.renameOrig(id, nm + ".jpg"); }
 function shrinkImage(file, maxSide, quality) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
+      try { await img.decode(); } catch (e) { /* 그릴 때 풀림 */ }      // (v2.107) 사진 푸는 동안 화면이 멈추지 않게
       const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
       const c = document.createElement("canvas");
       c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
@@ -1216,6 +1191,7 @@ async function nativeShare(bytes, fname, title) {
 async function saveFile(opt) {
   if (!S.db) return;
   if (!guardEdit()) return;
+  if (PHQ.size) await withBusy("사진 정리 중…", () => PHQ.flushOrig());      // (v2.107)
   saveMeta("mobile_saved", nowIso());
   const bytes = opt && opt.keys ? filteredBytes(opt.keys) : S.db.export();
   const fname = `${(S.meta.project || "현장조사").replace(/[\\/:*?"<>|]/g, "_")}_현장조사${opt && opt.suffix ? "_" + opt.suffix.replace(/[\\/:*?"<>|\s]/g, "_") : ""}_${today()}.strsv`;
@@ -2273,9 +2249,11 @@ function guardEdit() {
   const orig = S.recs.find((r) => r.uid === S.edit.uid);
   if (orig && JSON.stringify(orig) === JSON.stringify(S.edit)) { S.edit = null; return true; }
   if (confirm(`#${S.edit.no} 편집 내용을 저장할까요?\n(취소 = 저장하지 않음)`)) { saveEdit(); return !S.edit; }   // 스케치 크기 확인 창이 뜨면 대기
-  S.edit = null;
+  dropEdit();
   return true;
 }
+// 저장하지 않고 편집을 버림 (v2.107: 새로 찍은 사진은 다시 열 때 기록에 붙이지 않게)
+function dropEdit() { const e = S.edit; S.edit = null; if (!e) return; const o = recPhotoIds(S.recs.find((r) => r.uid === e.uid)); PHQ.detach([...recPhotoIds(e)].filter((id) => !o.has(id))); }
 function isMine(r) { return !window.CO || CO.mine(r); }
 function notMineToast(r) { toast(`👁 ${window.CO ? CO.ownerName(r) : ""} 님 기록 — 보기만 가능합니다`); }
 function beginEdit() { if (!S.sel) return false; if (window.ACC && !ACC.canWork()) { ACC.lockedPrompt(); return false; } if (!isMine(S.sel)) { notMineToast(S.sel); return false; } if (!S.edit || S.edit.uid !== S.sel.uid) S.edit = JSON.parse(JSON.stringify(S.sel)); return true; }
@@ -2375,7 +2353,7 @@ function dropRemovedPhotos(oldRec, newRec) {
 }
 function dropPhoto(id, recUid) {                   // 사진 한 장을 조사 파일 · 기기에서 지움
   if (q("SELECT 1 FROM surveys WHERE deleted=0 AND uid<>? AND rec LIKE ? LIMIT 1", [recUid, `%${id}%`]).length) return false;   // 다른 기록이 같이 쓰는 사진은 남김
-  run("DELETE FROM photos WHERE uid=?", [id]);
+  run("DELETE FROM photos WHERE uid=?", [id]); PHQ.cancel(id);
   try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
   const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
   return true;
@@ -2414,7 +2392,7 @@ function renameCrackLabel(old, r) {      // (v2.105) 균열번호를 고치면 �
   const was = crackStem(old.label);
   for (const id of r.photos || []) { const nm = photoName(id).replace(/\.[^.]+$/, ""); if (nm === was || (nm.startsWith(was + "-") && /^\d+$/.test(nm.slice(was.length + 1)))) renameCrackPhoto(id, crackPhotoName(r), r); }
 }
-function cancelEdit() { S.edit = null; renderForm(); draw(); }
+function cancelEdit() { dropEdit(); renderForm(); draw(); }
 
 function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) — 줄을 누르면 전체 입력 내용
   const p = S.purposes[r.purpose] || {}, fl = r.fields || {};
@@ -2910,6 +2888,7 @@ function viewPhotoSketch(r, n, canEdit, onEdit, onDel) {
 }
 // 사진 위 그리기 판: 펜(색·굵기) · 글자 · 지우개(획 단위) · 되돌리기 — [저장] = 사진 크기 그대로 합쳐서 '원본이름_스케치.jpg'
 function photoSketchPad(t, phId, idx, after) {
+  if (PHQ.pending(phId)) { withBusy("사진 준비 중…", () => PHQ.ready([phId])).then(() => photoSketchPad(t, phId, idx, after)); return; }      // (v2.107) 축소본이 끝난 뒤에 그림
   const url = photoURL(phId); if (!url) { toast("사진을 열 수 없습니다"); return; }
   const old = idx != null ? notesOf(t)[idx] : null;
   const img = new Image();
@@ -3965,6 +3944,7 @@ async function pcPut() {
   try {
     saveMeta("mobile_saved", nowIso());
     const j = await withBusy("PC로 올리는 중…", async () => {
+      await PHQ.flushOrig();                           // (v2.107) 뒤에서 하던 사진을 마치고
       const r = await fetch(pcBase() + "api/upload", { method: "POST", body: S.db.export(), headers: { "Content-Type": "application/octet-stream" } });
       const jj = await r.json(); if (!r.ok) throw new Error(jj.error || r.status); return jj; }, "조사 내용 · 사진 축소본");
     toast(`PC 반영: 추가 ${j.added}, 수정 ${j.updated}, 삭제 ${j.deleted}, 사진 ${j.photos}`, 4000);
@@ -3975,6 +3955,7 @@ async function pcPut() {
 async function exportOriginals() {
   if (!S.db) return;
   if (!NATIVE) { alert("원본 사진은 설치한 어플에서만 따로 저장됩니다 (웹에서는 축소본만 있습니다)."); return; }
+  if (PHQ.size) await withBusy("원본 사진 저장 중…", () => PHQ.flushOrig());      // (v2.107)
   const all = q("SELECT uid, path, dir, sent FROM orig");
   if (!all.length) { toast("원본 사진이 없습니다"); return; }
   const unsent = all.filter((r) => !r.sent);

@@ -628,7 +628,7 @@ const PJ = (() => {
   // ------------------------------------------------------------------ 실시간 협업에서 받은 '방장 조사 통째' 열기
   async function receiveFull(bytes, hostMe, wm) {
     if (S.cur) await persistNow();
-    else if (S.db && S.changed) { try { await IDB.put("backup:" + Date.now(), { bytes: S.db.export(), name: S.fileName, saved: nowIso() }); } catch (e) { /* ignore */ } }
+    else if (S.db && S.changed) { try { await PHQ.flush(); await IDB.put("backup:" + Date.now(), { bytes: S.db.export(), name: S.fileName, saved: nowIso() }); } catch (e) { /* ignore */ } }
     await openBytes(bytes, null);
     if (window.FX) {
       FX.ensure && FX.ensure();

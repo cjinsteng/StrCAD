@@ -42,7 +42,7 @@ const PO = (() => {
     return { rows: ph.rows.filter(gone), orig: ph.orig.filter(gone) };
   }
   function revive(rec, ph) {
-    for (const p of (ph && ph.rows) || []) { run("INSERT OR IGNORE INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [p.uid, p.survey_uid, p.name, p.mime, p.data, p.created]); if (window.CO) CO.mark("ph", p.uid); }
+    for (const p of (ph && ph.rows) || []) { run("INSERT OR IGNORE INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [p.uid, p.survey_uid, p.name, p.mime, p.data, p.created]); if (window.CO) CO.mark("ph", p.uid); PHQ.revive(p.uid); }
     for (const o of (ph && ph.orig) || []) run("INSERT OR IGNORE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,?)", [o.uid, o.path, o.dir, o.size, o.sent]);
     saveRec(clone(rec));
   }

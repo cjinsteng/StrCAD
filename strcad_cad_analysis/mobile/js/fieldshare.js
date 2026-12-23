@@ -96,6 +96,7 @@ const FX = (() => {
   }
 
   async function build(full, withOrig, bz, relay, sinceAt) {
+    await (withOrig ? PHQ.flushOrig() : PHQ.flush());        // (v2.107) 뒤에서 하던 사진을 마치고
     const c = collect(full, relay, sinceAt);
     await loadSQL();
     const D = new S.SQL.Database();
@@ -127,7 +128,7 @@ const FX = (() => {
       put("sk", r.uid, { uid: x.uid, skey: keyOf.get(x.sheet_id), updated: x.updated, deleted: x.deleted, data: x.data }); }
     let k = 0;
     for (const p of c.phs) {
-      const x = q("SELECT uid, survey_uid, name, mime, data, created FROM photos WHERE uid=?", [p.uid])[0]; if (!x) continue;
+      const x = q("SELECT uid, survey_uid, name, mime, data, created FROM photos WHERE uid=?", [p.uid])[0]; if (!x || !x.data) continue;
       const d = { uid: x.uid, survey_uid: x.survey_uid, name: x.name, mime: x.mime, created: x.created };
       blob("ph:" + x.uid, x.data);
       if (withOrig) {
