@@ -224,6 +224,7 @@ class SurveyMixin:
     def _draw_sketches(self):
         """휴대폰 현장 스케치 표시 (절점 연동 없음, 도면 좌표 그대로)."""
         cv = self.cv
+        devs = {sk.get("dev") for sk in self.res.sketches if sk.get("kind") == "dim" and sk.get("dev") and not sk.get("deleted")}
         for sk in self.res.sketches:
             if sk.get("deleted"):
                 continue
@@ -280,6 +281,9 @@ class SurveyMixin:
                     val = sk.get("val") or math.hypot(p[2] - p[0], p[3] - p[1])
                     cv.create_text((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 9,
                                    text=f"{float(val):,.0f}", angle=ang, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
+                    if sk.get("dev"):                           # (v2.110) 전개도 이름 'A' = 치수 글자 위 네모 (어플 sketch.js 와 같은 자리)
+                        up = math.radians(-ang)
+                        self._draw_dev_name(sk["dev"], (a[0] + b[0]) / 2 + 36 * math.sin(up), (a[1] + b[1]) / 2 - 36 * math.cos(up), col, tag)
                 elif kind == "free" and len(p) >= 6 and sk.get("fill"):     # 휴대폰 사각형·다각형·자유형: 채움 (솔리드 / 해치)
                     spts = [c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])]
                     if sk.get("hatch") == "none":                       # (v2.76) 채움 없음 = 테두리만
@@ -292,7 +296,7 @@ class SurveyMixin:
                         cv.create_polygon(*spts, fill=col, stipple="gray25", outline=col, width=2, tags=tag)
                 elif kind == "free" and len(p) >= 4:
                     cv.create_line(*[c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])],
-                                   fill=col, width=2.5, capstyle="round", joinstyle="round", smooth=True, tags=tag)
+                                   fill=col, width=2.5, capstyle="round", joinstyle="round", tags=tag)     # (v2.110) 어플처럼 꺾인 선 그대로 — smooth 면 네모가 둥글어짐
                 elif kind == "axis" and len(p) >= 4:          # X·Y 축(그리드) + 양 끝 버블
                     a, b = self.w2s(p[0], p[1]), self.w2s(p[2], p[3])
                     cv.create_line(*a, *b, fill=col, width=1.5, dash=(12, 4, 2, 4), tags=tag)
@@ -302,17 +306,26 @@ class SurveyMixin:
                         cx, cy = q[0] + ux * R * sg, q[1] + uy * R * sg
                         cv.create_oval(cx - R, cy - R, cx + R, cy + R, outline=col, fill="white", width=2, tags=tag)
                         cv.create_text(cx, cy, text=sk.get("text", ""), fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
+                elif kind == "text" and sk.get("dev") and len(p) >= 2:     # 예전(v2.75) 전개도 이름 글자 — 치수가 있으면 치수가 대신 그림
+                    if sk["dev"] not in devs:
+                        self._draw_dev_name(sk.get("text") or sk["dev"], *self.w2s(p[0], p[1]), col, tag)
                 elif kind == "text" and len(p) >= 2:
                     x, y = self.w2s(p[0], p[1])
                     fpx = -int(max(9, min(300, float(sk.get("h") or 0) * self.s))) if sk.get("h") else 10      # (v2.76) 손글씨 글자 = 높이(mm)
                     cv.create_text(x, y, text=sk.get("text", ""), fill=col, font=(TH.FAM, fpx, "bold"), tags=tag)
-                if sk.get("inspector") and kind not in ("axis", "dim") and len(p) >= 2:        # 작성자 서명
+                if sk.get("inspector") and kind not in ("axis", "dim") and not sk.get("dev") and len(p) >= 2:        # 작성자 서명
                     ex, ey = self.w2s(p[-2], p[-1]) if kind != "column" else self.w2s((p[0] + p[2]) / 2, min(p[1], p[3]))
                     sx0, sy0 = self.w2s(p[0], p[1])
                     if kind in ("column", "text") or math.hypot(ex - sx0, ey - sy0) > 40:
                         cv.create_text(ex, ey + 11, text="✍ " + sk["inspector"], fill="#64748b", font=(TH.FAM, 7, "italic"), tags=tag)
             except tk.TclError:
                 pass
+
+    def _draw_dev_name(self, name, x, y, col, tag):
+        """(v2.110) 전개도 이름(A, B …) — 흰 바탕 네모 안 글자, 화면 기준 똑바로."""
+        w = max(28, len(str(name)) * 13 + 14) / 2
+        self.cv.create_rectangle(x - w, y - 14, x + w, y + 14, fill="white", outline=col, width=2, tags=tag)
+        self.cv.create_text(x, y, text=str(name), fill=col, font=(TH.FAM, 12, "bold"), tags=tag)
 
     def _draw_survey(self, rec, byid, hl=False):
         cv = self.cv
