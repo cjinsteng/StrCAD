@@ -506,6 +506,14 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                                 pass
                     except Exception:       # noqa: BLE001
                         pass
+            elif kind == "dim" and sk.get("dev"):              # (v2.116) 전개도 구간 = 굵은 선 + 선을 바라보는 삼각형 (첫 점 → 둘째 점의 왼편, 어플 devMark 와 같은 모양)
+                ux, uy, t = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, str(sk["dev"])
+                msp.add_lwpolyline([P0, P1], dxfattribs={**L, "const_width": H * 0.5})
+
+                def at(n, u=0.0):                          # n = 선에서 왼편으로 · u = 선 방향으로
+                    return mid[0] + nx * n + ux * u, mid[1] + ny * n + uy * u
+                msp.add_lwpolyline([at(H * 0.7), at(H * 5.7, H * 3), at(H * 5.7, -H * 3)], close=True, dxfattribs=L)
+                text(L, at(H * 4.05), H * (1.1 if len(t) > 2 else 1.5 if len(t) > 1 else 2), t)
             elif kind == "dim":
                 msp.add_line(P0, P1, dxfattribs=L)
                 ux, uy, k = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 0.4
@@ -514,13 +522,8 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                     msp.add_line((v[0] + nx * k * 1.5, v[1] + ny * k * 1.5), (v[0] - nx * k * 1.5, v[1] - ny * k * 1.5), dxfattribs=L)
                 sg = 1 if _up(ang) == ang else -1
                 text(L, (mid[0] + nx * H * 0.7 * sg, mid[1] + ny * H * 0.7 * sg), H * 0.8, f"{float(sk.get('val') or Lx):,.0f}", _up(ang))
-                if sk.get("dev"):                          # (v2.76) 전개도 이름 'A' = 치수 글자 위 네모
-                    c = (mid[0] + nx * H * 2.3 * sg, mid[1] + ny * H * 2.3 * sg)
-                    w2, h2 = max(H * 1.4, len(str(sk["dev"])) * H * 0.9 + H * 0.6) / 2, H * 0.9
-                    text(L, c, H, str(sk["dev"]))
-                    msp.add_lwpolyline([(c[0] - w2, c[1] - h2), (c[0] + w2, c[1] - h2), (c[0] + w2, c[1] + h2), (c[0] - w2, c[1] + h2)], close=True, dxfattribs=L)
             elif kind == "text" and sk.get("dev") and any(d.get("kind") == "dim" and d.get("dev") == sk.get("dev") for d in sks):
-                pass                                       # 예전(v2.75) 'A' 글자 — 치수가 대신 그림
+                pass                                       # 예전(v2.75) 'A' 글자 — 구간 표시가 대신 그림
             elif kind == "text":
                 text(L, P0, float(sk.get("h") or 0) or H, sk.get("text", ""))     # (v2.76) 손글씨 글자 = 쓴 높이(mm)
                 if sk.get("dev"):                          # (v2.75) 전개도 이름 'A' = 네모
