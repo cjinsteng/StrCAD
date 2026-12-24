@@ -220,6 +220,7 @@ _IMGS = {}
 def _thumb(path_or_bytes, size):
     from PIL import Image, ImageTk
     im = Image.open(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, (bytes, bytearray)) else path_or_bytes)
+    im.draft("RGB", size)                                   # 큰 JPG 는 작게 읽어서 빠르게
     im = im.convert("RGB")
     im.thumbnail(size)
     return ImageTk.PhotoImage(im)
@@ -314,7 +315,7 @@ def notes_view(app, f, rec, r):
     sks = [n for n in notes if n.get("t") == "sketch" and n.get("img")]
     pss = [n for n in notes if n.get("t") == "photo"]
     for n in texts:
-        tk.Label(f, text="✍ " + n["text"][:300], bg=TH.INPUT, fg=TH.INK, font=(TH.FAM, 10), wraplength=340, justify="left",
+        tk.Label(f, text="✍ " + n["text"], bg=TH.INPUT, fg=TH.INK, font=(TH.FAM, 10), wraplength=340, justify="left",
                  anchor="w", padx=6, pady=3).grid(row=r, column=0, columnspan=4, sticky="ew", pady=1)
         r += 1
     if sks:

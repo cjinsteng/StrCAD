@@ -235,6 +235,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self._big(g, "📥\n어플 자료\n불러오기", self.mobile_import, 9)
         self._big(g, "📷\n원본 사진\n불러오기", self.originals_import, 9)
         self.wifi_btn = self._big(g, "📶\nWi-Fi\n연결", self.mobile_wifi, 7)     # 연결 중 표시도 이 버튼에
+        g = self._grp(p, "조사 내용")                         # (v2.119) 어플 장비조사 내용 전부 (survey/equip_ui.py)
+        self._big(g, "📋\n장비조사\n보기", self.equip_view, 8)
         # ── 현장조사 후 : 수정 · 내보내기
         p = T["post"]
         # ⑤ 수정 (휴대폰 앱과 같은 방식)
@@ -299,6 +301,11 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         ttk.Button(g, text="정보", width=7, command=self.help_about).grid(row=1, column=1, sticky="ew", padx=1, pady=1)
         ttk.Button(g, text="모바일로", width=7, command=self.mobile_export).grid(row=2, column=0, sticky="ew", padx=1, pady=1)
         ttk.Button(g, text="저장", width=7, command=lambda: self._ctrl_s()).grid(row=2, column=1, sticky="ew", padx=1, pady=1)
+
+    def equip_view(self):
+        """장비조사 보기 — 건물의 모든 도면에서 어플로 적은 시험 · 값 · 메모 · 사진"""
+        from cad_analysis.survey import equip_ui as EU
+        return EU.open_window(self)
 
     def _bd_menu(self, btn, items):
         mn = tk.Menu(self.root, tearoff=0)
@@ -2229,6 +2236,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
 
     def _bd_rows_sv(self, add):
         """현장조사 = 지금 도면의 검측(용도별) · 스케치"""
+        from cad_analysis.survey import equip_ui as EU
         res = self.res if self.mode == "result" else None
         recs = [r for r in (res.surveys if res else []) if not r.get("deleted")]
         byp = {}
@@ -2250,6 +2258,14 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     for i, (sz, sl) in enumerate(sorted(bysz.items()), 1):
                         add(f"R:{pur}:{ct}", f"R:{pur}:{ct}:{sz}", f"{code}{i}", SWATCH, sz.replace("×", " × "), len(sl),
                             {"svs": [r["id"] for r in sl]})
+            elif (self.P.get(pur) or {}).get("equip"):          # (v2.119) 장비조사 = 시험별 (한 검측점에 시험이 여럿이면 여러 줄에)
+                byt = {}
+                for r in lst:
+                    for k in [t["code"] for t in EU.tests(r) if t["code"]] or [""]:
+                        byt.setdefault(k, []).append(r)
+                for c in [c for c, _t, _f in SV.EQUIP_TYPES if c in byt] + [c for c in byt if c not in SV.EQUIP_SHORT]:
+                    add(f"R:{pur}", f"R:{pur}:{c}", SV.eq_mark(c) if c else "시험 등록 전", SWATCH, SV.EQUIP_SHORT.get(c, ""), len(byt[c]),
+                        {"svs": [r["id"] for r in byt[c]]})
             else:
                 byn = {}
                 for r in lst:
