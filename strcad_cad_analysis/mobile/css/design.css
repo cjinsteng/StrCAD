@@ -893,6 +893,10 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .cam-left { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
 .cam-ratio { display: flex; border-radius: 22px; overflow: hidden; background: rgba(255, 255, 255, .16); }
 .cam-ratio button { min-width: 54px; min-height: 44px; border: 0; background: transparent; color: #fff; font-size: 16px; font-weight: 800; } .cam-ratio button.on { background: #fbbf24; color: #111; }
+/* (v2.120) 비율 단추 3개 [1:1] [3:4] [사진첩] — 휴대폰 세로에서도 셔터가 가운데 오게 좁게, 아주 좁으면 [사진첩] 을 아랫줄로 */
+.cam-ratio button { white-space: nowrap; }
+@media (max-width: 480px) { .cam-ratio button { min-width: 44px; padding: 0 3px; font-size: 14px; } }
+@media (max-width: 400px) { .cam-ratio { flex-wrap: wrap; width: 92px; } .cam-ratio button { flex: 1 0 44px; } .cam-left .cam-hint { display: none; } }
 /* 과업 상태 (작업전 · 진행중 · 완료 · 중지) · PC 와 과업 공유 */
 .pj-tabs.st { gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 0 2px; } .pj-tabs.st::-webkit-scrollbar { display: none; } .pj-tabs.st button { flex: 1 0 auto; min-height: 44px; padding: 0 9px; font-size: 13.5px; white-space: nowrap; }
 .pj-state { font-size: 12px; font-weight: 800; border-radius: 6px; padding: 3px 8px; white-space: nowrap; } .pj-state.wait { background: #fee2e2; color: #b91c1c; } .pj-state.doing { background: #fef3c7; color: #92400e; } .pj-state.done { background: #dcfce7; color: #166534; } .pj-state.stop { background: #e2e8f0; color: #475569; }
