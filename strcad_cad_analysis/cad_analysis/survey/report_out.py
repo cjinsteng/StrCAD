@@ -554,8 +554,10 @@ def summary_table(groups):
 
 
 def write_summary(wb, groups, title="물량집계"):
-    """보수방안별 물량집계 — [구조체 | 비구조체 | 합계] × (보수방안 · 부위 · 손상물량 · 소계)"""
+    """보수방안별 물량집계 — [구조체 | 비구조체 | 합계] × (보수방안 · 부위 · 손상물량 · 소계)
+    소계 = 왼쪽 손상물량을 더하는 식, 합계의 손상물량 = 같은 부위의 구조체 · 비구조체 손상물량을 더하는 식 (화면에 보이는 둘째 자리 값끼리 더함)"""
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter as CL
     floors, tab = summary_table(groups)
     if not floors:
         return None
@@ -580,17 +582,16 @@ def write_summary(wb, groups, title="물량집계"):
             ws.merge_cells(start_row=r, start_column=col, end_row=r + n - 1, end_column=col)
             mc = ws.cell(row=r, column=col, value=m)
             mc.fill, mc.alignment, mc.font = fill, C, Font(bold=True)
-            tot = 0.0
             for i, fl in enumerate(floors):
                 ws.cell(row=r + i, column=col + 1, value=fl).alignment = C
-                v = round(vals.get(fl, 0.0), 2)
+                v = vals.get(fl, 0.0)
+                v = v if isinstance(v, str) else round(v, 2)       # 글자 = 식
                 q = ws.cell(row=r + i, column=col + 2, value=v)
                 q.number_format, q.alignment = "0.00", R
-                tot += v
                 for k in range(4):
                     ws.cell(row=r + i, column=col + k).border = D if k in (1, 2) else B
             ws.merge_cells(start_row=r, start_column=col + 3, end_row=r + n - 1, end_column=col + 3)
-            sc = ws.cell(row=r, column=col + 3, value=round(tot, 2))
+            sc = ws.cell(row=r, column=col + 3, value=f"=SUM({CL(col + 2)}{r}:{CL(col + 2)}{r + n - 1})")
             sc.number_format, sc.alignment = "0.00", C
             r += n
         return r
@@ -598,13 +599,13 @@ def write_summary(wb, groups, title="물량집계"):
     order = lambda d: sorted(d.items(), key=lambda kv: -sum(kv[1].values()))       # noqa: E731
     st = order(tab["구조체"]) or [("-", {})]
     ns = order(tab["비구조체"]) or [("-", {})]
-    block(1, "구조체", st, yel)
-    block(6, "비구조체", ns, yel)
+    e1, e2 = block(1, "구조체", st, yel), block(6, "비구조체", ns, yel)          # 끝 줄 + 1
     allv = {}
-    for cat in tab.values():
-        for vals in cat.values():
-            for fl, v in vals.items():
-                allv[fl] = allv.get(fl, 0.0) + v
+    for i, fl in enumerate(floors):
+        if n == 1:
+            allv[fl] = f"=SUM(C3:C{e1 - 1})+SUM(H3:H{e2 - 1})"
+        else:                                                  # 도면이 여럿: 같은 부위 줄만 골라서
+            allv[fl] = "=" + "+".join(f"{c}{r}" for c, e in (("C", e1), ("H", e2)) for r in range(3 + i, e, n))
     block(11, "합계", [("구조체\n+비구조체", allv)], blu)
     for col, w in zip("ABCDEFGHIJKLMN", (16, 12, 12, 10, 3, 16, 12, 12, 10, 3, 16, 12, 12, 10)):
         ws.column_dimensions[col].width = w

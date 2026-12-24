@@ -192,6 +192,34 @@ def test_window_exports_both(home, tkroot, monkeypatch):
     app.root.destroy() if app.root is not tkroot else None
 
 
+def test_summary_formulas(tmp_path):
+    """물량집계: 소계 · 합계는 식 — 엑셀(LibreOffice)로 계산한 값 = 보이는 물량의 합"""
+    import shutil
+    import subprocess
+    import openpyxl
+    it = lambda rp, st, q: {"repair": rp, "struct": st, "kind": "length", "F": q, "I": None, "count": 1}      # noqa: E731
+    one = [("남동구청-1", [it("표면", 1, 27.704), it("주입", 1, 12.0), it("도장", 1, .234), it("표면", 0, 41.504), it("충전", 0, 31.704)])]
+    two = [("1F", [it("표면", 1, 10), it("주입", 1, 2), it("도장", 0, 5)]), ("2F", [it("표면", 1, 1), it("충전", 0, .5)])]
+    want = []
+    for k, g in enumerate((one, two, [("1F", [it("도장", 0, 3)])])):
+        wb = openpyxl.Workbook()
+        RO.write_summary(wb, g)
+        wb.remove(wb.worksheets[0])
+        wb.save(tmp_path / f"s{k}.xlsx")
+        want.append(wb.worksheets[0])
+    a, b, c = want
+    assert (a["D3"].value, a["I4"].value, a["M3"].value, a["N3"].value) == ("=SUM(C3:C3)", "=SUM(H4:H4)", "=SUM(C3:C5)+SUM(H3:H4)", "=SUM(M3:M3)")
+    assert (b["D3"].value, b["M3"].value, b["M4"].value, b["N3"].value) == ("=SUM(C3:C4)", "=C3+C5+H3+H5", "=C4+C6+H4+H6", "=SUM(M3:M4)")
+    if not shutil.which("soffice"):
+        return
+    subprocess.run(["soffice", f"-env:UserInstallation=file://{tmp_path}/lo", "--headless", "--convert-to", "xlsx", "--outdir", str(tmp_path / "o"),
+                    *[str(tmp_path / f"s{k}.xlsx") for k in range(3)]], check=True, capture_output=True, timeout=100)
+    v = [openpyxl.load_workbook(tmp_path / "o" / f"s{k}.xlsx", data_only=True).worksheets[0] for k in range(3)]
+    assert round(v[0]["N3"].value, 6) == 113.13 and round(v[0]["D3"].value, 6) == 27.70                      # 보이는 값끼리 더한 값 (원래 값은 113.146)
+    assert (v[1]["D3"].value, v[1]["M3"].value, v[1]["M4"].value, v[1]["N3"].value) == (11, 17, 1.5, 18.5)
+    assert (v[2]["D3"].value, v[2]["N3"].value) == (0, 3)
+
+
 def test_building_name():
     f = RO.building_name
     assert f(f"[{SITE}] {PRJ}", SITE) == f(f"[{SITE}] {PRJ}") == f(f"{SITE} {PRJ}", SITE) == f(PRJ, SITE) == PRJ
