@@ -2182,9 +2182,12 @@ function showLayers() {
           on ? hid.add(p) : hid.delete(p); try { localStorage.setItem("hidePurposes", JSON.stringify([...hid])); } catch (e) { /* ignore */ }
           render(); draw(); } }, el("i"), `${p}`, el("small", {}, `${n}건`)));
       }
+      if (window.SK) { const don = !SK.devHidden();           // (v2.116) 평면도의 전개도 표시 (굵은 선 + 삼각형) — 스케치와 따로 켜고 끔
+        box.append(el("button", { class: "lay" + (don ? " on" : ""), style: `--c:${SK.DEV_COL}`, onclick: () => { SK.setDevHidden(don); render(); } },
+          el("i"), "전개도", el("small", {}, `${SK.list.filter((x) => x.kind === "dim" && SK.isDevMark(x)).length}건`))); }
       if (window.SK) { const on = !SK.hidden(), npc = SK.list.filter((x) => x.src === "pc" && !x.deleted).length;
         box.append(el("button", { class: "lay" + (on ? " on" : ""), style: "--c:#e11d48", onclick: () => { SK.setHidden(on); render(); } },
-          el("i"), "✎ 스케치 전체 (휴대폰)", el("small", {}, `${SK.list.length - npc}개`)));
+          el("i"), "✎ 스케치 전체 (휴대폰)", el("small", {}, `${SK.list.filter((x) => !SK.isDevMark(x)).length - npc}개`)));
         if (npc) { const pon = !SK.pcHidden();                  // PC 인식부재 (회색조) — 따로 켜고 끔
           box.append(el("button", { class: "lay" + (pon ? " on" : ""), style: "--c:#475569", onclick: () => { SK.setPcHidden(pon); render(); } },
             el("i"), "🖥 PC 인식부재", el("small", {}, `${npc}개`))); }
@@ -2201,7 +2204,7 @@ function showLayers() {
     const box = el("div", { class: "lay-box" });
     b.append(el("h3", {}, "도면에 표시할 조사"), box,
       el("div", { class: "btns" },
-        el("button", { class: "b gray", onclick: () => { hid.clear(); try { localStorage.setItem("hidePurposes", "[]"); } catch (e) { /* ignore */ } if (window.SK) { SK.setHidden(false); SK.setPcHidden(false); SK.showAllLayers(); } render(); draw(); } }, "모두 보기"),
+        el("button", { class: "b gray", onclick: () => { hid.clear(); try { localStorage.setItem("hidePurposes", "[]"); } catch (e) { /* ignore */ } if (window.SK) { SK.setHidden(false); SK.setPcHidden(false); SK.setDevHidden(false); SK.showAllLayers(); } render(); draw(); } }, "모두 보기"),
         el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => $("#modal").classList.remove("show") }, "닫기")));
     render();
   });
@@ -3305,7 +3308,7 @@ function setMode(m) {
   if (m === "dev") {                                // (v2.75) 전개도 = 끌어서 구간 → A, B …
     S.leadAct = null; S.areaPending = null;
     if (window.DV && DV.isDev(S.sheet)) toast("지금은 전개도 안입니다 — 평면도로 돌아가서 구간을 그리세요", 2600);
-    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (그리는 방향의 왼편에 삼각형)"); setTimeout(() => hint(""), 2600); }
+    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (그리는 방향의 오른편에 삼각형)"); setTimeout(() => hint(""), 2600); }
   }
   const top = m === "sketch" ? "sketch" : m === "load" ? "load" : m === "dev" ? "dev" : "point";
   for (const b of $("#modeSeg").children) b.classList.toggle("on", b.dataset.mode === top);

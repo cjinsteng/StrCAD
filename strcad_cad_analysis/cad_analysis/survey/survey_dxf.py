@@ -453,8 +453,9 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             if len(p) < 2:
                 continue
             kind = sk.get("kind")
-            cn = _cname(sk.get("color"))
-            col = COLOR_ACI.get(cn) or _aci(sk.get("color"))
+            hexc = SV.dev_color(sk) if kind == "dim" and sk.get("dev") else sk.get("color")
+            cn = _cname(hexc)
+            col = COLOR_ACI.get(cn) or _aci(hexc)
             L = lay(f"SK-{SK_KIND.get(kind, 'ETC')}-{cn}", col, "CENTER" if kind == "axis" else "CONTINUOUS")
             P0 = (p[0], p[1])
             P1 = (p[2], p[3]) if len(p) >= 4 else P0
@@ -506,12 +507,12 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                                 pass
                     except Exception:       # noqa: BLE001
                         pass
-            elif kind == "dim" and sk.get("dev"):              # (v2.116) 전개도 구간 = 굵은 선 + 선을 바라보는 삼각형 (첫 점 → 둘째 점의 왼편, 어플 devMark 와 같은 모양)
+            elif kind == "dim" and sk.get("dev"):              # (v2.116) 전개도 구간 = 굵은 선 + 선을 바라보는 삼각형 (첫 점 → 둘째 점의 오른편, 어플 devMark 와 같은 모양)
                 ux, uy, t = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, str(sk["dev"])
                 msp.add_lwpolyline([P0, P1], dxfattribs={**L, "const_width": H * 0.5})
 
-                def at(n, u=0.0):                          # n = 선에서 왼편으로 · u = 선 방향으로
-                    return mid[0] + nx * n + ux * u, mid[1] + ny * n + uy * u
+                def at(n, u=0.0):                          # n = 선에서 오른편으로 · u = 선 방향으로
+                    return mid[0] - nx * n + ux * u, mid[1] - ny * n + uy * u
                 msp.add_lwpolyline([at(H * 0.7), at(H * 5.7, H * 3), at(H * 5.7, -H * 3)], close=True, dxfattribs=L)
                 text(L, at(H * 4.05), H * (1.1 if len(t) > 2 else 1.5 if len(t) > 1 else 2), t)
             elif kind == "dim":

@@ -1,4 +1,4 @@
-"""(v2.116) 평면도의 전개도 표시 = 굵은 선 + 선을 바라보는 삼각형 (첫 점 → 둘째 점의 왼편) — DXF · PC 화면"""
+"""(v2.116) 평면도의 전개도 표시 = 굵은 선 + 선을 바라보는 삼각형 (첫 점 → 둘째 점의 오른편) — DXF · PC 화면"""
 import math
 from types import SimpleNamespace
 
@@ -10,7 +10,7 @@ from cad_analysis.survey import survey_dxf
 from cad_analysis.survey.survey_app import SurveyMixin
 
 # 구간 (첫 점 → 둘째 점) · 삼각형이 놓일 쪽 (도면 좌표, 위가 +y)
-CASES = [((0, 0, 6000, 0), (0, 1)), ((6000, 0, 0, 0), (0, -1)), ((0, 0, 0, 6000), (-1, 0)), ((0, 6000, 0, 0), (1, 0))]
+CASES = [((0, 0, 6000, 0), (0, -1)), ((6000, 0, 0, 0), (0, 1)), ((0, 0, 0, 6000), (1, 0)), ((0, 6000, 0, 0), (-1, 0))]
 
 
 def _side(tri, line, up=1):
@@ -27,7 +27,7 @@ def _dim(pts, **kw):
 
 
 @pytest.mark.parametrize("line,side", CASES)
-def test_dxf_triangle_on_left(tmp_path, line, side):
+def test_dxf_triangle_on_right(tmp_path, line, side):
     res = AnalysisResult()
     res.extents, res.sketches = (-10000, -10000, 20000, 20000), [_dim(line, dev="A")]
     f = str(tmp_path / "a.dxf")
@@ -39,6 +39,7 @@ def test_dxf_triangle_on_left(tmp_path, line, side):
     tri = [[tuple(p[:2]) for p in e] for e in pl if e.closed]
     assert len(tri) == 1 and len(tri[0]) == 3 and _side(tri[0], line) == (True, side)
     assert [e.dxf.text for e in E if e.dxftype() == "TEXT"] == ["A"]              # 치수 글자는 없음
+    assert {e.dxf.layer for e in E} == {"SK-DIM-GREEN"}                           # 예전 빨강으로 저장돼 있어도 초록
 
 
 def test_plain_dim_unchanged(tmp_path):
@@ -50,7 +51,7 @@ def test_plain_dim_unchanged(tmp_path):
 
 
 @pytest.mark.parametrize("line,side", CASES)
-def test_pc_triangle_on_left(line, side):
+def test_pc_triangle_on_right(line, side):
     got = {}
     cv = SimpleNamespace(create_line=lambda *a, **k: got.update(line=(a, k)), create_text=lambda *a, **k: got.update(text=k["text"]),
                          create_polygon=lambda *a, **k: got.update(tri=list(zip(a[::2], a[1::2]))))

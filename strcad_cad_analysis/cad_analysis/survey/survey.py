@@ -1022,6 +1022,12 @@ def eq_summary(rec):
 
 
 # ---- (v2.77) 검측점 번호 동그라미 크기 · 자동 정리 (DXF 와 같은 실제 크기 기준)
+def dev_color(sk):
+    """(v2.116) 평면도의 전개도 표시 색 = 초록. 예전에 빨강으로 저장된 것도 초록 (어플 sketch.js DEV_COL 과 같음)"""
+    c = (sk.get("color") or "").lower()
+    return "#16a34a" if c in ("", "#dc2626") else c
+
+
 def unit_h(res):
     """DXF 글자 · 번호 동그라미 기준 높이 (도면 크기 / 180, 최소 120mm)"""
     x0, y0, x1, y1 = res.extents

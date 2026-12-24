@@ -267,7 +267,7 @@ class SurveyMixin:
                                        text=(f"{sk['name']} " if sk.get("name") else "") + f"{w:.0f}×{h:.0f}",
                                        fill=col, font=(TH.FAM, 8, "bold"), tags=tag)
                 elif kind == "dim" and sk.get("dev") and len(p) >= 4:     # (v2.116) 전개도 구간 = 굵은 선 + 삼각형
-                    self._draw_dev_mark(sk["dev"], self.w2s(p[0], p[1]), self.w2s(p[2], p[3]), col, tag)
+                    self._draw_dev_mark(sk["dev"], self.w2s(p[0], p[1]), self.w2s(p[2], p[3]), SV.dev_color(sk), tag)
                 elif kind == "dim" and len(p) >= 4:             # 치수 (값은 그릴 때 저장한 mm)
                     a, b = self.w2s(p[0], p[1]), self.w2s(p[2], p[3])
                     L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
@@ -321,13 +321,13 @@ class SurveyMixin:
                 pass
 
     def _draw_dev_mark(self, name, a, b, col, tag):
-        """(v2.116) 전개도 구간: 굵은 선 + 선을 바라보는 삼각형(안에 이름). 삼각형은 첫 점 → 둘째 점 방향의 왼편 (어플 sketch.js devMark 와 같은 모양)."""
+        """(v2.116) 전개도 구간: 굵은 선 + 선을 바라보는 삼각형(안에 이름). 삼각형은 첫 점 → 둘째 점 방향의 오른편 (어플 sketch.js devMark 와 같은 모양)."""
         L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
         ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
         mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
 
-        def at(n, u=0):                                 # n = 선에서 왼편으로 · u = 선 방향으로 (화면 px, 아래가 +y)
-            return mx + uy * n + ux * u, my - ux * n + uy * u
+        def at(n, u=0):                                 # n = 선에서 오른편으로 · u = 선 방향으로 (화면 px, 아래가 +y)
+            return mx - uy * n + ux * u, my + ux * n + uy * u
         self.cv.create_line(*a, *b, fill=col, width=7, capstyle="butt", tags=tag)
         self.cv.create_polygon(*at(7), *at(49, 25), *at(49, -25), fill="", outline=col, width=2.5, joinstyle="miter", tags=tag)
         t = str(name)
