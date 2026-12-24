@@ -3305,7 +3305,7 @@ function setMode(m) {
   if (m === "dev") {                                // (v2.75) 전개도 = 끌어서 구간 → A, B …
     S.leadAct = null; S.areaPending = null;
     if (window.DV && DV.isDev(S.sheet)) toast("지금은 전개도 안입니다 — 평면도로 돌아가서 구간을 그리세요", 2600);
-    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (치수가 같이 나옵니다)"); setTimeout(() => hint(""), 2600); }
+    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (그리는 방향의 왼편에 삼각형)"); setTimeout(() => hint(""), 2600); }
   }
   const top = m === "sketch" ? "sketch" : m === "load" ? "load" : m === "dev" ? "dev" : "point";
   for (const b of $("#modeSeg").children) b.classList.toggle("on", b.dataset.mode === top);

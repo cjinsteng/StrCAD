@@ -999,6 +999,18 @@ const SK = (() => {
     const t = "✍ " + sk.inspector; ctx.lineWidth = 3; ctx.strokeStyle = "#fff"; ctx.strokeText(t, at[0], at[1]); ctx.fillStyle = "#475569"; ctx.fillText(t, at[0], at[1]);
     ctx.restore();
   }
+  // (v2.116) 평면도의 전개도 표시: 굵은 선 + 선을 바라보는 삼각형(안에 이름). 삼각형은 첫 점 → 둘째 점 방향의 왼편. a · b = 화면 좌표
+  //   PC 화면(survey_app.py _draw_dev_mark) · DXF(survey_dxf.py) 와 같은 모양
+  const DEV_W = 7, DEV_GAP = 7, DEV_H = 42, DEV_HALF = 25;      // 선 굵기 · 선과 꼭짓점 사이 · 삼각형 높이 · 밑변 절반 (화면 px)
+  function devMark(a, b, name, col) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, nx = uy, ny = -ux;     // n = 왼편 (화면은 아래가 +y)
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, at = (n, u) => [mx + nx * n + ux * u, my + ny * n + uy * u], far = DEV_GAP + DEV_H;
+    ctx.save(); ctx.setLineDash([]); ctx.strokeStyle = col; ctx.lineCap = "butt"; ctx.lineJoin = "miter";
+    ctx.lineWidth = DEV_W; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
+    ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(...at(DEV_GAP, 0)); ctx.lineTo(...at(far, DEV_HALF)); ctx.lineTo(...at(far, -DEV_HALF)); ctx.closePath(); ctx.stroke();
+    const t = String(name || ""); if (t) label(t, ...at(DEV_GAP + DEV_H * 0.67, 0), col, t.length > 2 ? 11 : t.length > 1 ? 14 : 18);
+    ctx.restore();
+  }
   function showSign() { try { return localStorage.getItem("skSign") !== "0"; } catch (e) { return true; } }
   function drawOne(sk, live, sel) {
     const p = sk.pts, col = colorOf(sk);
@@ -1073,6 +1085,10 @@ const SK = (() => {
         ctx.fillStyle = col; ctx.font = `bold ${(sk.text || "").length > 2 ? 10 : 12}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText(sk.text || "?", cx, cy + 0.5);
       }
+    } else if (sk.kind === "dim" && sk.dev) {            // (v2.116) 전개도 구간 = 굵은 선 + 삼각형 (치수 글자 없음)
+      const a = scr(p[0], p[1]), b = scr(p[2], p[3]);
+      halo(() => { ctx.lineWidth = DEV_W + 8; ctx.beginPath(); segTo(a, b); ctx.stroke(); });
+      devMark(a, b, sk.dev, col);
     } else if (sk.kind === "dim") {
       const a = scr(p[0], p[1]), b = scr(p[2], p[3]), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
@@ -1085,13 +1101,8 @@ const SK = (() => {
       const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), up = ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang;
       ctx.save(); ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(up);
       label(Math.round(val).toLocaleString(), 0, -10, col, 12); ctx.restore();
-      if (sk.dev) {                                    // (v2.76) 전개도 이름 = 치수 글자 위 네모 (화면 기준 똑바로)
-        const m = [(a[0] + b[0]) / 2 + 36 * Math.sin(up), (a[1] + b[1]) / 2 - 36 * Math.cos(up)], w = Math.max(28, String(sk.dev).length * 13 + 14);
-        ctx.save(); ctx.fillStyle = "#fff"; ctx.fillRect(m[0] - w / 2, m[1] - 14, w, 28); ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.strokeRect(m[0] - w / 2, m[1] - 14, w, 28);
-        ctx.restore(); label(String(sk.dev), m[0], m[1], col, 16);
-      }
     } else if (sk.kind === "text" && sk.dev && st.list.some((d) => d.kind === "dim" && d.dev === sk.dev && !d.deleted)) {
-      /* 예전(v2.75) 'A' 글자 — 치수가 대신 그림 */
+      /* 예전(v2.75) 'A' 글자 — 구간 표시(devMark)가 대신 그림 */
     } else if (sk.kind === "text") {
       const v = scr(p[0], p[1]), fs = textPx(sk);
       ctx.font = `bold ${fs}px sans-serif`; const tw = ctx.measureText(sk.text).width;
@@ -1736,7 +1747,7 @@ const SK = (() => {
   function clearSel() { if (st.sel || st.selSet) { st.sel = null; st.selSet = null; draw(); } }
   function addAxis(text, pts) { return add({ kind: "axis", color: colorFor("axis"), text, pts, pdfax: 1 }); }      // PDF 축 인식 (다시 인식할 때 지울 표시)
   function selectSet(uids) { st.sel = null; st.selSet = uids && uids.length ? new Set(uids) : null; draw(); }     // 목록 단면 → 도면에 같은 부재 모두 표시
-  return { freeName, addAxis, colorOf, pcHidden, setPcHidden, selectSet, get selSet() { return st.selSet; }, editItem, remove, mineSk, sizeText, KIND_NM, colKey, preOf, useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, redo, renderList, dimAt, calibrateWith, snapPoint,
+  return { freeName, addAxis, colorOf, pcHidden, setPcHidden, selectSet, get selSet() { return st.selSet; }, editItem, remove, mineSk, sizeText, KIND_NM, colKey, preOf, useSection, hasPc, clearSel, centerOf, focusUid, selected: () => st.sel, memberAt, memberInfo, sameName, setMemberSize, nextMemberName, get: (u) => st.list.find((o) => o.uid === u), settings, shown, setLayer, layerStats, showAllLayers, load, draw: drawAll, axisGaps, toggleHidden, setHidden, hidden, down, move, up, cancel, mode, undo, redo, renderList, dimAt, calibrateWith, snapPoint, devMark,
     get list() { return st.list; }, get busy() { return !!(st.pend || st.cur); }, COLORS };
 })();
 window.SK = SK;
