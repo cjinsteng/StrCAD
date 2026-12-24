@@ -947,3 +947,9 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .cat-row small { color: var(--muted); padding-right: 8px; }
 .cat-row .b { min-height: 44px; }
 .sk-chips button.cat-add { border-style: dashed; }
+/* (v2.118) 건물별로 골라 보내기 */
+.tf-task { display: grid; grid-template-columns: 1fr auto; gap: 6px; } .tf-task > .tf-pick:only-child { grid-column: 1 / -1; }
+.tf-more { min-width: 92px; min-height: 58px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 12px; background: #fff; color: #1d4ed8; font-weight: 800; font-size: 13.5px; }
+.tf-blds { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-left: 18px; padding-left: 12px; border-left: 2px solid #dbeafe; } .tf-blds.hidden { display: none; } .tf-blds .tf-pick { min-height: 48px; padding: 6px 12px; }
+.tf-pick.some { border-color: #93c5fd; } .some > .tf-chk { border-color: #2563eb; } .some > .tf-chk::after { content: ""; width: 12px; height: 3px; border-radius: 2px; background: #2563eb; }
+.tf-card > small.tf-part { color: #1d4ed8; font-weight: 700; }

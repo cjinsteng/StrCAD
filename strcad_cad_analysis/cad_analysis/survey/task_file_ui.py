@@ -166,7 +166,7 @@ class TaskFileMixin:
             return
         cur = self._sel_task()
         d = _win(self.root, "과업 보내기", 620, 560)
-        tk.Label(d, text="보낼 과업을 고르세요 (여러 개 가능)", bg=TH.SURFACE, fg=TH.INK, font=TH.FONT_L).pack(anchor="w", padx=16, pady=(14, 0))
+        tk.Label(d, text="보낼 과업 · 건물을 고르세요 (여러 개 가능)", bg=TH.SURFACE, fg=TH.INK, font=TH.FONT_L).pack(anchor="w", padx=16, pady=(14, 0))
         tk.Label(d, text="도면 · 검측 기록 · 스케치 · 사진이 모두 들어가서 받는 쪽에서 바로 이어서 조사할 수 있습니다.\n"
                          + ("완료 · 중지 과업은 빼 두었습니다. 필요하면 체크하세요." if every else "사진은 줄여서 보내고, 원본은 이 PC 에 그대로 있습니다."),
                  bg=TH.SURFACE, fg=TH.MUTED, font=TH.FONT, justify="left").pack(anchor="w", padx=16, pady=(2, 8))
@@ -175,32 +175,68 @@ class TaskFileMixin:
         mid = tk.Frame(d, bg=TH.SURFACE)
         mid.pack(fill="both", expand=True, padx=16)
         box = _scroll(mid)
-        vs = {}
+        vs, bs, subs = {}, {}, {}                            # 과업 · 건물 체크 · 과업마다 (건물 줄 상자, 펴기 단추)
         for t in self._sort(self.tasks, lambda t: BS.norm_date(t.get("due")), self._worked, lambda t: t["name"]):
             st = self.tst[t["id"]]
             v = tk.BooleanVar(value=st not in ("완료", "중지") if every else bool(cur and cur["id"] == t["id"]))
             vs[t["id"]] = v
-            ps = self._sums(t)
-            row = tk.Frame(box, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
-            row.pack(fill="x", pady=2)
+            ps = [p for p in self.projs if p["task_id"] == t["id"]]
+            bs[t["id"]] = {p["id"]: tk.BooleanVar(value=v.get()) for p in ps}
+            card = tk.Frame(box, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
+            card.pack(fill="x", pady=2)
+            row = tk.Frame(card, bg=CARD)
+            row.pack(fill="x")
             tk.Checkbutton(row, text=t["name"] if len(t["name"]) < 40 else t["name"][:39] + "…", variable=v, bg=CARD, activebackground=CARD, fg=TH.INK,
-                           font=TH.FONT_M, anchor="w", pady=5, highlightthickness=0, command=lambda: count()).pack(side="left", padx=6, fill="x", expand=True)
-            tk.Label(row, text=f"건물 {len(ps)}동", bg=CARD, fg=TH.MUTED, font=TH.FONT).pack(side="right", padx=10)
+                           font=TH.FONT_M, anchor="w", pady=5, highlightthickness=0, command=lambda k=t["id"]: whole(k)).pack(side="left", padx=6, fill="x", expand=True)
+            if len(ps) > 1:                                  # 건물마다 고르기
+                more = tk.Label(row, bg=CARD, fg=TH.ACCENT, font=TH.FONT_B, cursor="hand2", width=13, anchor="e")
+                more.pack(side="right", padx=10)
+                more.bind("<Button-1>", lambda e, k=t["id"]: fold(k))
+                sub = tk.Frame(card, bg=CARD)
+                for p in ps:
+                    n = self.psum[p["id"]]["n"]
+                    tk.Checkbutton(sub, text=p["name"] + (f"   (검측 {n}점)" if n else ""), variable=bs[t["id"]][p["id"]], bg=CARD, activebackground=CARD, fg=TH.INK,
+                                   font=TH.FONT, anchor="w", highlightthickness=0, command=lambda k=t["id"]: one(k)).pack(fill="x", padx=(34, 6), pady=1)
+                subs[t["id"]] = (sub, more)
+            else:
+                tk.Label(row, text=f"건물 {len(ps)}동", bg=CARD, fg=TH.MUTED, font=TH.FONT, width=13, anchor="e").pack(side="right", padx=10)
             tk.Label(row, text=st, bg=CARD, fg=BS.STATE_COL[st], font=TH.FONT_B).pack(side="right")
 
+        def whole(k):                                        # 과업 체크 → 건물 모두
+            for b in bs[k].values():
+                b.set(vs[k].get())
+            count()
+
+        def one(k):                                          # 건물 체크 → 하나라도 있으면 과업도
+            vs[k].set(any(b.get() for b in bs[k].values()))
+            count()
+
+        def fold(k):
+            sub = subs[k][0]
+            if sub.winfo_manager():
+                sub.pack_forget()
+            else:
+                sub.pack(fill="x", pady=(0, 6))
+            count()
+
         def pick(on):
-            for v in vs.values():
+            for v in [*vs.values(), *(b for x in bs.values() for b in x.values())]:
                 v.set(on)
             count()
 
         def count():
             n = sum(v.get() for v in vs.values())
-            ok.config(text=f"{n}건 보내기" if n else "과업을 고르세요", state="normal" if n else "disabled")
+            nb = sum(b.get() for x in bs.values() for b in x.values())
+            for k, (sub, more) in subs.items():
+                q = sum(b.get() for b in bs[k].values())
+                more.config(text=(f"{len(bs[k])}동 중 {q}동" if 0 < q < len(bs[k]) else f"건물 {len(bs[k])}동") + (" ▴" if sub.winfo_manager() else " ▾"))
+            ok.config(text=f"과업 {n}건 · 건물 {nb}동 보내기" if n else "보낼 것을 고르세요", state="normal" if n else "disabled")
 
         def go():
             ids = [k for k, v in vs.items() if v.get()]
+            blds = {p for k in ids for p, b in bs[k].items() if b.get()}
             d.destroy()
-            self._tf_export(ids)
+            self._tf_export(ids, blds)
         ttk.Button(bot, text="모두 고르기", command=lambda: pick(True)).pack(side="left")
         ttk.Button(bot, text="모두 빼기", command=lambda: pick(False)).pack(side="left", padx=6)
         ok = _big(bot, "보내기", go)
@@ -209,17 +245,21 @@ class TaskFileMixin:
         count()
         d.grab_set()
         self._tf_dlg = d
-        d.vars, d.go = vs, go
+        d.vars, d.bvars, d.one, d.fold, d.go = vs, bs, one, fold, go
 
-    def _tf_export(self, ids):
+    def _tf_export(self, ids, blds):
         dirty = [w for w in self.wins.values() if getattr(w, "dirty", False)]
         if dirty and not messagebox.askyesno("과업 보내기", "열어 둔 프로젝트에 저장하지 않은 내용이 있습니다.\n저장한 것까지만 보냅니다. 계속할까요?", parent=self.root):
             return
         os.makedirs(OUT_DIR, exist_ok=True)
-        names = [t["name"] for t in self.tasks if t["id"] in ids]
+        names = []
+        for t in self.tasks:
+            if t["id"] in ids:
+                ps = [p for p in self.projs if p["task_id"] == t["id"]]
+                names.append(TF.file_label(t["name"], [p["name"] for p in ps if p["id"] in blds], len(ps)))
         path = os.path.join(OUT_DIR, TF.file_name(names))
         cfg = S.load()
-        self.tf_run("과업 파일 만드는 중", lambda pr: TF.export(self.store, ids, path, cfg, self.user, progress=pr), lambda r: self._tf_sent(path, r))
+        self.tf_run("과업 파일 만드는 중", lambda pr: TF.export(self.store, ids, path, cfg, self.user, progress=pr, blds=blds), lambda r: self._tf_sent(path, r))
 
     def _tf_sent(self, path, r):
         TF.mark_seen(path)
@@ -227,7 +267,7 @@ class TaskFileMixin:
         d = _win(self.root, "과업 보내기", 560, 330)
         tk.Label(d, text="✔ 보낼 파일을 만들었습니다", bg=TH.SURFACE, fg=TH.INK, font=TH.FONT_L).pack(anchor="w", padx=18, pady=(16, 2))
         tk.Label(d, text=os.path.basename(path), bg=TH.SURFACE, fg=TH.ACCENT, font=TH.FONT_B, wraplength=520, justify="left").pack(anchor="w", padx=18)
-        tk.Label(d, text=f"과업 {r['tasks']}건 · 검측 {r['rec']}점 · 사진 {r['ph']}장 · {r['size'] / 1048576:.1f} MB", bg=TH.SURFACE, fg=TH.MUTED, font=TH.FONT).pack(anchor="w", padx=18, pady=(0, 10))
+        tk.Label(d, text=f"과업 {r['tasks']}건 · 건물 {r['bld']}동 · 검측 {r['rec']}점 · 사진 {r['ph']}장 · {r['size'] / 1048576:.1f} MB", bg=TH.SURFACE, fg=TH.MUTED, font=TH.FONT).pack(anchor="w", padx=18, pady=(0, 10))
         tk.Label(d, text="퀵 쉐어로 보내기\n"
                          "1. 방금 열린 폴더에서 골라진 파일을 마우스 오른쪽 단추로 누르기\n"
                          "2. [Quick Share로 보내기] → 받을 휴대폰 · 탭 · PC 고르기\n"
@@ -326,6 +366,8 @@ class TaskFileMixin:
             note(pt["blocked"], TH.NG)
             tk.Frame(c, bg=CARD, height=8).pack()
             return v
+        if pt["total"]:
+            note(TF.part_text(pt), TH.ACCENT, TH.FONT_B)
         if not pt["local"] or nothing:
             n = sum(int(b["sum"].get("rec") or 0) for b in pt["blds"])
             note(f"건물 {len(pt['blds'])}동 · 검측 {n}점" + (" · 받은 날짜만 적습니다" if nothing else ""), TH.MUTED)
@@ -351,7 +393,7 @@ class TaskFileMixin:
             if ko == "PC":
                 note("다른 PC 의 부재 분석(CAD Analysis) 결과는 비교하지 않고 이 PC 것을 그대로 둡니다.", TH.MUTED)
             if pt["extra"]:
-                note(f"이 PC 에만 있는 건물은 그대로 둡니다: {', '.join(pt['extra'][:5])}", TH.MUTED)
+                note(f"{'보내지 않은' if pt['total'] else '이 PC 에만 있는'} 건물은 그대로 둡니다: {', '.join(pt['extra'][:5])}", TH.MUTED)
             if lines:
                 ttk.Button(g, text="자세히 보기", command=lambda: self._tf_detail(d, pt, ko)).grid(row=0, column=5, rowspan=2, padx=(16, 0))
         rb = tk.Frame(c, bg=CARD)

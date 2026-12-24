@@ -297,12 +297,18 @@ def _bury(path, known):
     con.close()
 
 
-def export(store, tids, path, cfg, user="", progress=None, log=lambda m: None):
-    """고른 과업(tids) → 과업 파일. 돌려줌: {"tasks", "rec", "ph", "size"}"""
+def file_label(task, blds, total):
+    """파일 이름에 쓸 과업 이름 — 건물을 골라 보내면 '과업_본관' · '과업_2동'"""
+    return task if len(blds) == total else f"{task[:24]}_{blds[0] if len(blds) == 1 else f'{len(blds)}동'}"
+
+
+def export(store, tids, path, cfg, user="", progress=None, log=lambda m: None, blds=None):
+    """고른 과업(tids) → 과업 파일. blds = 보낼 프로젝트(건물) id 모음 (None = 과업의 건물 모두)
+    돌려줌: {"tasks", "bld", "rec", "ph", "size"}"""
     tasks = [t for t in store.tasks() if t["id"] in set(tids)]
     if not tasks:
         raise Bad("보낼 과업이 없습니다")
-    rep = {"tasks": len(tasks), "rec": 0, "ph": 0}
+    rep = {"tasks": len(tasks), "bld": 0, "rec": 0, "ph": 0}
     man = {"format": FORMAT, "ver": VERSION, "created": datetime.now().isoformat(timespec="seconds"),
            "from": {"kind": "pc", "id": my_id(), "dev": platform.node() or "PC", "who": user}, "tasks": []}
     tmp = tempfile.mkdtemp(prefix="strtask_")
@@ -312,7 +318,12 @@ def export(store, tids, path, cfg, user="", progress=None, log=lambda m: None):
         with zipfile.ZipFile(part, "w", zipfile.ZIP_STORED, allowZip64=False) as z:
             for t in tasks:
                 mt = {"id": t["uid"], "data": TS.task_data(t), "buildings": []}
-                for p in store.projects(t["id"]):
+                every = store.projects(t["id"])
+                ps = [p for p in every if blds is None or p["id"] in blds]
+                if len(ps) < len(every):                     # 건물을 골라 보냄: 이 과업의 건물 수 (받는 쪽에 "몇 동 중 몇 동")
+                    mt["total"] = len(every)
+                rep["bld"] += len(ps)
+                for p in ps:
                     if progress:
                         progress(f"{t['name']} › {p['name']}")
                     b = {"id": p["uid"], "data": TS.bld_data(p), "file": ""}
@@ -429,8 +440,15 @@ def plan(store, path, cfg, folder, progress=None):
                         pb["done"] = {u for u, x in inc.items() if u.startswith(("pcm-", "pcx-")) and known.get(u) == x["u"]}
                 pt["blds"].append(pb)
             pt["extra"] = [x["name"] for x in left]
+            pt["total"] = BS._int(t.get("total"))
             out["tasks"].append(pt)
     return out
+
+
+def part_text(pt):
+    """건물을 골라 보낸 파일이면 '건물 3동 중 1동만 받음: 본관' (아니면 '')"""
+    nm = [b["name"] for b in pt["blds"]]
+    return f"건물 {pt['total']}동 중 {len(nm)}동만 받음: {', '.join(nm[:5])}{' …' if len(nm) > 5 else ''}" if pt["total"] else ""
 
 
 def task_lines(pt):
@@ -635,7 +653,7 @@ def apply(store, pl, acts, cfg, opened=None, progress=None, log=lambda m: None):
         txt = f"건물 {len(pt['blds'])}동 · 검측 {nrec}점" if not pt["local"] else "" if nothing else count_txt(c0["them"]) or "과업 정보 · 도면"
         with _con() as c:
             c.execute("INSERT INTO rx (task, at, kind, dev, who, file, act, txt) VALUES (?,?,?,?,?,?,?,?)",
-                      (tuid, BS.now(), kind, str(fr.get("dev") or ""), str(fr.get("who") or ""), pl["file"], ko, txt))
+                      (tuid, BS.now(), kind, str(fr.get("dev") or ""), str(fr.get("who") or ""), pl["file"], ko, " · ".join(x for x in (part_text(pt), txt) if x)))
         out.append({"name": tname, "act": ko, "txt": txt, "warn": warn})
     return out
 

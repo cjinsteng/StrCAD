@@ -123,3 +123,23 @@ def test_bad_file_says_why(main, home):
     main.tf_receive(str(p))
     wait(main, lambda: not main._tf_busy)
     assert any(k == "showerror" and "과업 파일" in t for k, t in main.root.master.said)
+
+
+def test_send_picked_building(main, pc, home):  # noqa: F811
+    from test_task_file import two
+    p2 = two(pc, home)
+    m = main
+    m.tf_send(True)
+    d = m._tf_dlg
+    k = pc.tasks()[0]["id"]
+    d.fold(k)
+    p1 = pc.projects()[0]
+    d.bvars[k][p1["id"]].set(False)
+    d.one(k)
+    assert d.vars[k].get()
+    shot(d, "pc_send_bld")
+    d.go()
+    wait(m, lambda: not m._tf_busy)
+    f = os.listdir(home / "sent")
+    assert len(f) == 1 and "안전점검_별관" in f[0]
+    assert [b["id"] for b in TF.read(str(home / "sent" / f[0]))["tasks"][0]["buildings"]] == [p2["uid"]]
