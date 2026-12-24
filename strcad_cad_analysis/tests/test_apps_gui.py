@@ -387,7 +387,7 @@ def _add_sk(path, sid, **sk):
 
 
 def test_phone_devview_square_and_letter(bdoi, home):
-    """(v2.110) 어플 전개도: 빨간 사각형은 네모 그대로, 평면의 구간 표시에는 전개도 이름(A) 네모"""
+    """(v2.110) 어플 전개도: 빨간 사각형은 네모 그대로, 평면의 구간 표시에는 전개도 이름(A) 삼각형"""
     import json
     import sqlite3
     red, base, X, Y = "#dc2626", 3000, 2400, 3000
@@ -424,7 +424,8 @@ def test_phone_devview_square_and_letter(bdoi, home):
     letters = [i for i in its if cv.type(i) == "text" and cv.itemcget(i, "text") == "A"]
     assert len(letters) == 1
     x, y = cv.coords(letters[0])
-    assert any(cv.type(i) == "rectangle" and cv.coords(i)[0] < x < cv.coords(i)[2] and cv.coords(i)[1] < y < cv.coords(i)[3] for i in its)
+    tri = [cv.coords(i) for i in its if cv.type(i) == "polygon" and len(cv.coords(i)) == 6]      # (v2.116) 이름은 삼각형 안
+    assert len(tri) == 1 and min(tri[0][::2]) < x < max(tri[0][::2]) and min(tri[0][1::2]) < y < max(tri[0][1::2])
     its = show("1F 전개도 A")
     box = [i for i in its if cv.type(i) == "line" and len(cv.coords(i)) == 10]
     assert len(box) == 1 and cv.itemcget(box[0], "smooth") == "0"

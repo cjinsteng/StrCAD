@@ -266,6 +266,8 @@ class SurveyMixin:
                         cv.create_text((a[0] + b[0]) / 2, min(a[1], b[1]) - 3, anchor="s",
                                        text=(f"{sk['name']} " if sk.get("name") else "") + f"{w:.0f}×{h:.0f}",
                                        fill=col, font=(TH.FAM, 8, "bold"), tags=tag)
+                elif kind == "dim" and sk.get("dev") and len(p) >= 4:     # (v2.116) 전개도 구간 = 굵은 선 + 삼각형
+                    self._draw_dev_mark(sk["dev"], self.w2s(p[0], p[1]), self.w2s(p[2], p[3]), SV.dev_color(sk), tag)
                 elif kind == "dim" and len(p) >= 4:             # 치수 (값은 그릴 때 저장한 mm)
                     a, b = self.w2s(p[0], p[1]), self.w2s(p[2], p[3])
                     L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
@@ -281,9 +283,6 @@ class SurveyMixin:
                     val = sk.get("val") or math.hypot(p[2] - p[0], p[3] - p[1])
                     cv.create_text((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 9,
                                    text=f"{float(val):,.0f}", angle=ang, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
-                    if sk.get("dev"):                           # (v2.110) 전개도 이름 'A' = 치수 글자 위 네모 (어플 sketch.js 와 같은 자리)
-                        up = math.radians(-ang)
-                        self._draw_dev_name(sk["dev"], (a[0] + b[0]) / 2 + 36 * math.sin(up), (a[1] + b[1]) / 2 - 36 * math.cos(up), col, tag)
                 elif kind == "free" and len(p) >= 6 and sk.get("fill"):     # 휴대폰 사각형·다각형·자유형: 채움 (솔리드 / 해치)
                     spts = [c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])]
                     if sk.get("hatch") == "none":                       # (v2.76) 채움 없음 = 테두리만
@@ -306,7 +305,7 @@ class SurveyMixin:
                         cx, cy = q[0] + ux * R * sg, q[1] + uy * R * sg
                         cv.create_oval(cx - R, cy - R, cx + R, cy + R, outline=col, fill="white", width=2, tags=tag)
                         cv.create_text(cx, cy, text=sk.get("text", ""), fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
-                elif kind == "text" and sk.get("dev") and len(p) >= 2:     # 예전(v2.75) 전개도 이름 글자 — 치수가 있으면 치수가 대신 그림
+                elif kind == "text" and sk.get("dev") and len(p) >= 2:     # 예전(v2.75) 전개도 이름 글자 — 구간이 있으면 구간 표시가 대신 그림
                     if sk["dev"] not in devs:
                         self._draw_dev_name(sk.get("text") or sk["dev"], *self.w2s(p[0], p[1]), col, tag)
                 elif kind == "text" and len(p) >= 2:
@@ -321,8 +320,21 @@ class SurveyMixin:
             except tk.TclError:
                 pass
 
+    def _draw_dev_mark(self, name, a, b, col, tag):
+        """(v2.116) 전개도 구간: 굵은 선 + 선을 바라보는 삼각형(안에 이름). 삼각형은 첫 점 → 둘째 점 방향의 오른편 (어플 sketch.js devMark 와 같은 모양)."""
+        L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+
+        def at(n, u=0):                                 # n = 선에서 오른편으로 · u = 선 방향으로 (화면 px, 아래가 +y)
+            return mx - uy * n + ux * u, my + ux * n + uy * u
+        self.cv.create_line(*a, *b, fill=col, width=7, capstyle="butt", tags=tag)
+        self.cv.create_polygon(*at(7), *at(49, 25), *at(49, -25), fill="", outline=col, width=2.5, joinstyle="miter", tags=tag)
+        t = str(name)
+        self.cv.create_text(*at(35), text=t, fill=col, font=(TH.FAM, -(11 if len(t) > 2 else 14 if len(t) > 1 else 18), "bold"), tags=tag)
+
     def _draw_dev_name(self, name, x, y, col, tag):
-        """(v2.110) 전개도 이름(A, B …) — 흰 바탕 네모 안 글자, 화면 기준 똑바로."""
+        """(v2.110) 예전(v2.75) 전개도 이름 글자(A, B …) — 흰 바탕 네모 안 글자, 화면 기준 똑바로."""
         w = max(28, len(str(name)) * 13 + 14) / 2
         self.cv.create_rectangle(x - w, y - 14, x + w, y + 14, fill="white", outline=col, width=2, tags=tag)
         self.cv.create_text(x, y, text=str(name), fill=col, font=(TH.FAM, 12, "bold"), tags=tag)

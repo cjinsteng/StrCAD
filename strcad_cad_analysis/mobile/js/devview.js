@@ -1,7 +1,7 @@
 // (v2.75) 전개도 — 도면에서 구간을 끌어 정하면 A, B … (도면마다 A 부터) → X·Y 크기를 넣으면 축 · 사각형이 그려진 전개도 도면이 생김
 //   · 전개도 = 빈 도면 한 장 (분류 '전개도', origin.dev = {parent, pname, label, X, Y, names, line, base, mk})
 //   · 축 X1/X2/Y1/Y2 · 빨간 사각형 = 스케치(gen:1)로 넣음 → 어플 스케치 도구로 그대로 그리고, PC · DXF 에서도 캐드 선
-//   · 평면의 구간 표시 = 치수 스케치(dev) + 'A' 글자 스케치 → PC DXF 내보내기 때 도면 옆에 전개도가 같이 나옴 (survey_dxf.py)
+//   · 평면의 구간 표시 = 치수 스케치(dev) → (v2.116) 굵은 선 + 'A' 삼각형으로 그림 → PC DXF 내보내기 때 도면 옆에 전개도가 같이 나옴 (survey_dxf.py)
 const DV = (() => {
   const RED = "#dc2626", AXC = "#111827", M = 3000;
   const st = { draft: null, open: new Set() };
@@ -77,7 +77,7 @@ const DV = (() => {
   // ---- 도면에서 구간 끌기 (app.js 포인터 → DV.down/move/up)
   function snap(x, y) { if (window.SK && SK.snapPoint) { const s = SK.snapPoint(x, y); if (s && s.p && s.type !== "grid") return s.p; } return [x, y]; }
   function down(x, y) { if (isDev(S.sheet)) { toast("전개도 안에서는 구간을 그리지 않습니다 — 평면도로 돌아가서 그리세요", 2600); return false; }
-    st.draft = { a: snap(x, y), b: null }; return true; }
+    st.draft = { a: snap(x, y), b: null, label: nextLabel(S.sheet.id) }; return true; }
   function move(x, y) {
     if (!st.draft) return; let b = snap(x, y); const a = st.draft.a;
     const ang = Math.abs(Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI) % 180;
@@ -86,21 +86,19 @@ const DV = (() => {
   }
   function up(cancel) {
     const d = st.draft; st.draft = null; draw();
-    if (cancel || !d || !d.b) { if (!cancel) { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (치수가 같이 나옵니다)"); setTimeout(() => hint(""), 2200); } return; }
+    if (cancel || !d || !d.b) { if (!cancel) { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (그리는 방향의 오른편에 삼각형)"); setTimeout(() => hint(""), 2200); } return; }
     const line = [...d.a, ...d.b];
     if (Math.hypot(line[2] - line[0], line[3] - line[1]) * S.view.s < 20) return;
     dialog(null, line);
   }
   function drawDraft(ctx) {
     const d = st.draft; if (!d || !d.b) return;
-    const a = w2s(...d.a), b = w2s(...d.b), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
-    ctx.save(); ctx.strokeStyle = RED; ctx.fillStyle = RED; ctx.lineWidth = 2.2; ctx.setLineDash([8, 5]);
-    ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke(); ctx.setLineDash([]);
-    for (const v of [a, b]) { ctx.beginPath(); ctx.moveTo(v[0] + uy * 10, v[1] - ux * 10); ctx.lineTo(v[0] - uy * 10, v[1] + ux * 10); ctx.stroke(); }
-    const mm = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), upA = ang > Math.PI / 2 || ang < -Math.PI / 2 ? ang + Math.PI : ang;
-    ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(upA); ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center";
-    const t = `${fmt(mm)} mm`, w = ctx.measureText(t).width + 10; ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(-w / 2, -26, w, 18);
-    ctx.fillStyle = RED; ctx.fillText(t, 0, -12); ctx.restore();
+    const a = w2s(...d.a), b = w2s(...d.b);
+    ctx.save(); SK.devMark(a, b, d.label, SK.DEV_COL);       // (v2.116) 끌 때부터 만들어질 모양 그대로 (삼각형 = 그리는 방향의 오른편)
+    const mm = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]), ang = Math.atan2(b[1] - a[1], b[0] - a[0]), flip = ang > Math.PI / 2 || ang < -Math.PI / 2, upA = flip ? ang + Math.PI : ang, y = flip ? 19 : -19;     // 길이 글자 = 삼각형 반대쪽
+    ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(upA); ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const t = `${fmt(mm)} mm`, w = ctx.measureText(t).width + 10; ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.fillRect(-w / 2, y - 9, w, 18);
+    ctx.fillStyle = SK.DEV_COL; ctx.fillText(t, 0, y); ctx.restore();
   }
   function draw() { if (typeof window.draw === "function") window.draw(); }
 
@@ -139,8 +137,8 @@ const DV = (() => {
   }
   async function create(line, v) {
     const par = S.sheet, base = [M, M];
-    const mk = [                                       // (v2.76) 구간 치수 하나 — 이름 'A' 는 치수 글자 위 네모로 (sketch.js · survey_dxf.py)
-      putSk(par.id, par.origin, { kind: "dim", color: RED, pts: line.map(Math.round), val: v.X, dev: v.label }),
+    const mk = [                                       // 구간 하나 (kind dim + dev) — (v2.116) 굵은 선 + 이름 삼각형으로 그림 (sketch.js devMark · survey_app.py · survey_dxf.py)
+      putSk(par.id, par.origin, { kind: "dim", color: SK.DEV_COL, pts: line.map(Math.round), val: v.X, dev: v.label }),
     ];
     const ox = par.origin.ox || 0, oy = par.origin.oy || 0;
     const dev = { parent: par.id, pname: par.name, label: v.label, X: v.X, Y: v.Y, names: v.names, base, mk,
@@ -151,6 +149,7 @@ const DV = (() => {
     for (const s of genItems(dev)) putSk(nid, o, s);
     if (window.CO) CO.mark("sheet", nid);
     S.sheets = sheetList(); persistSoon();
+    if (SK.devHidden()) SK.setDevHidden(false);        // 꺼 둔 채로 새로 만들면 다시 켬
     toast(`전개도 ${v.label} (${fmt(v.X)} × ${fmt(v.Y)}) — 스케치 도구로 그리고 [저장하고 돌아가기]`, 3200);
     open(nid);
   }
@@ -242,6 +241,7 @@ const DV = (() => {
   function focusMarker(row) {
     const k = S.sheets.findIndex((s) => s.id === row.dev.parent); if (k < 0) { toast("상위 도면을 찾지 못했습니다"); return; }
     if (!S.sheet || S.sheet.id !== row.dev.parent) loadSheet(k);
+    if (SK.devHidden()) SK.setDevHidden(false);
     const u = (row.dev.mk || [])[0]; if (u && window.SK && SK.focusUid) SK.focusUid(u);
     renderList();
   }
