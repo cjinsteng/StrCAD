@@ -138,13 +138,64 @@ def test_window_exports_both(home, tkroot, monkeypatch):
     if os.environ.get("STRCAD_SHOT"):
         from PIL import ImageGrab
         ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(os.path.join(os.environ["STRCAD_SHOT"], "damage_window.png"))
+    # (v2.117) 장비조사 표 탭 — 미리 보고 고치기
+    bt, val = d["bt"], lambda b: list(map(str, d["bt"].item(b, "values")))        # noqa: E731
+    assert [val(b)[1:7] for b in bt.get_children()] == [["1F 구조평면도", "SH-01", SITE, "26.12.24", "반발경도 조사", "1층"],
+                                                        ["1F 구조평면도", "DFT-01", SITE, "26.12.24", "도막두께 조사", "1층"]]
+    d["nb"].select(1)
+    bt.selection_set("0")
+    d["board_set"](("0", "1"), "site", "동대구역사 정밀안전진단")
+    d["board_set"](("0",), "place", "1층 내부")
+    d["board_set"](("1",), "item", "도막 조사")
+    d["board_set"](("1",), "item", "도막두께 조사")                                  # 처음 값과 같으면 표시 지움
+    pump(app, sec=0.3)
+    assert val("0")[3] == "✎ 동대구역사 정밀안전진단" and val("0")[6] == "✎ 1층 내부" and val("1")[5] == "도막두께 조사"
+    if os.environ.get("STRCAD_SHOT"):
+        ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(os.path.join(os.environ["STRCAD_SHOT"], "board_tab.png"))
+    bt.see("1")
+    d["board_edit"]("1", "date")
+    app.root.update()
+    ent = [c for c in bt.winfo_children() if c.winfo_class() == "Entry"][0]
+    ent.delete(0, "end")
+    ent.insert(0, "26.12.25")
+    ent.focus_force()
+    app.root.update()
+    ent.event_generate("<Return>")
+    app.root.update()
+    assert val("1")[4] == "✎ 26.12.25"
+    d["board_toggle"]("0")
+    d["reload"]()
+    assert [val(b)[0] for b in ("0", "1")] == ["☐", "☑"] and val("1")[4] == "✎ 26.12.25"
+    d["board_toggle"]("0")
+    d["big"]()
+    got = {}
+    real = RO.album_sections
+    monkeypatch.setattr(RO, "album_sections", lambda *a, **k: got.setdefault("s", real(*a, **k)))
     d["go"]()
+    S = dict(got["s"])
+    assert S["외부전경"][0]["body"] == f"{PRJ} 정면 전경"                              # 과업명 없이 건물명만
+    assert [v for _t, v in S["장비조사"][0]["board"]] == ["동대구역사 정밀안전진단", "26.12.24", "반발경도 조사", "1층 내부"]
+    assert S["장비조사"][0]["loc"] == "1층 내부(최초 신축부)" and S["장비조사"][1]["board"][1][1] == "26.12.25"
+    # 닫았다 열어도 그대로, 되돌리면 처음 값
+    w2 = app.damage_report()
+    b2 = w2._dr["bt"]
+    assert b2.item("0", "values")[6] == "✎ 1층 내부"
+    b2.selection_set("0")
+    w2._dr["board_undo"]()
+    assert b2.item("0", "values")[3] == SITE and str(b2.item("1", "values")[4]) == "✎ 26.12.25"
+    w2.destroy()
     fs = sorted(os.listdir(out))
     assert len(fs) == 2 and said, (fs, said)
     ws = openpyxl.load_workbook(out / next(x for x in fs if x.endswith("xlsx")))
     assert [ws["B1"].cell(2, RO.XL_PH).value, len(ws.sheetnames)] == ["NO.03", 3]
     w.destroy()
     app.root.destroy() if app.root is not tkroot else None
+
+
+def test_building_name():
+    f = RO.building_name
+    assert f(f"[{SITE}] {PRJ}", SITE) == f(f"[{SITE}] {PRJ}") == f(f"{SITE} {PRJ}", SITE) == f(PRJ, SITE) == PRJ
+    assert f("과업[1차] 본관", "") == "과업[1차] 본관" and f(SITE, SITE) == SITE and f("[A[1]] 본관", "A[1]") == "본관"
 
 
 def test_rebar_exposure():

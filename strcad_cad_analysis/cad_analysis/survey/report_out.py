@@ -291,6 +291,8 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         it["photos"] = seen
         if p.get("equip"):
             it["tests"] = photo_tests(r)
+            it["eqno"] = {c: f"{SV.eq_mark(c)}-{SV.eq_no_txt(e.get('no'))}" for c, e in ((fl.get("eq") or {}).items() if isinstance(fl.get("eq"), dict) else ())
+                          if isinstance(e, dict) and e.get("no")}
         it["photo_axis"] = ph_loc
         it.setdefault("repair", "")
         it.setdefault("cause", "")
@@ -640,10 +642,39 @@ def number_photos(groups):
     return n
 
 
+BOARD = (("site", "현 장 명"), ("date", "조사일시"), ("item", "조사항목"), ("place", "위    치"))      # 장비조사 사진 속 표
+
+
+def building_name(project, task=""):
+    """프로젝트 이름에서 과업명을 뺀 건물명: '[과업] 건물' · '과업 건물' → '건물'"""
+    p, t = str(project or "").strip(), str(task or "").strip()
+    p = re.sub(r"^\[[^\]]*\]\s*(?=\S)", "", p) if not t or not p.startswith(f"[{t}]") else p[len(t) + 2:].strip() or p
+    if t and p.startswith(t):
+        p = p[len(t):].strip(" -·_/|") or p
+    return p
+
+
+def board_default(it, code, site="", name=""):
+    """장비조사 사진 속 표의 처음 값 {site 현장명, date 조사일시, item 조사항목, place 위치}. code = 시험 열쇠 (모르면 '')"""
+    t = SV.EQUIP_SHORT.get(code, "부재검측" if it.get("purpose") == "부재검측" else "")
+    d = str(it.get("date") or "")
+    return {"site": site, "date": d[2:10].replace("-", ".") if re.match(r"\d{4}-\d\d-\d\d", d) else d, "item": f"{t} 조사" if t else "장비조사",
+            "place": (it.get("axis") if "axis" in (it.get("_edited") or ()) else "") or it.get("floor") or floor_text(name)}
+
+
+def board_vals(it, code, site="", name=""):
+    """처음 값 + 뽑기 창에서 직접 고친 값 (it['board'] = {시험: {칸: 글자}})"""
+    return {**board_default(it, code, site, name), **((it.get("board") or {}).get(code) or {})}
+
+
+def board_rows(v):
+    return [(t, v[k]) for k, t in BOARD]
+
+
 def album_sections(groups, project="", site="", titles=None, with_nophoto=False):
     """→ [(구분 글자, 칸 목록)] — 외부전경 · 내부전경 · 손상현황 · 장비조사 (빈 구분은 뺌). number_photos 를 먼저 부를 것.
     칸 = {photo, lab(왼쪽 위 글자: '위 치' 또는 사진번호), loc, body, name, board(장비조사 사진 속 표)}
-    project = 프로젝트명 (외부 '내용'), site = 과업명 (장비조사 '현장명')"""
+    project = 건물명 (외부 '내용'), site = 과업명 (장비조사 '현장명')"""
     m = re.search(r"\(([^()]+)\)\s*$", project or "")
     part = f"({m.group(1).strip()})" if m else ""              # '동대구역사(최초 신축부)' → 층 뒤에도 '4층(최초 신축부)'
     titles = titles or {}
@@ -665,12 +696,11 @@ def album_sections(groups, project="", site="", titles=None, with_nophoto=False)
                 elif k == "damage":
                     c.update(lab=(it.get("photo_no") or {}).get(p) or "-", body=" ".join(x for x in (it["desc"], scale_text(it)) if x))
                 else:
-                    t = SV.EQUIP_SHORT.get((it.get("tests") or {}).get(p), "부재검측" if it.get("purpose") == "부재검측" else "")
-                    t = f"{t} 조사" if t else "장비조사"
-                    d = str(it.get("date") or "")
-                    c.update(body=it["desc"] if "desc" in ed else f"{t} 현황",
-                             board=[("현 장 명", site or project), ("조사일시", d[2:10].replace("-", ".") if re.match(r"\d{4}-\d\d-\d\d", d) else d),
-                                    ("조사항목", t), ("위    치", own or fl)])
+                    code = (it.get("tests") or {}).get(p, "")
+                    v, mine = board_vals(it, code, site or project, name), (it.get("board") or {}).get(code) or {}
+                    c.update(body=it["desc"] if "desc" in ed else f"{v['item']} 현황".strip(), board=board_rows(v))
+                    if mine.get("place"):                      # 표의 위치를 고치면 사진 아래 위치도 같이
+                        c["loc"] = mine["place"] + ("" if part and part in mine["place"] else part)
                 sec[k].append(c)
     return [(titles.get(k, t), sec[k]) for k, t in SECTIONS if sec[k]]
 
