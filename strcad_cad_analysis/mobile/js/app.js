@@ -21,7 +21,7 @@ const DEFAULT_PURPOSES = {
     ["ctype", "손상종류", "", null], ["cmem", "부재", "", null], ["crack_w", "균열폭", "mm", null], ["crack_l", "균열길이", "m", null],
     ["leak_w", "누수폭", "m", null], ["leak_l", "누수길이", "m", null], ["ar_b", "범위 가로", "m", null], ["ar_l", "범위 세로", "m", null],
     ["dmg_b", "범위 B", "mm", null], ["dmg_d", "범위 D", "mm", null], ["gap_w", "이격폭", "mm", null], ["gap_l", "이격길이", "m", null],
-    ["rebar_l", "노출길이", "mm", null], ["cm_b", "B", "m", null], ["cm_d", "D", "m", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
+    ["rebar_l", "노출길이", "mm", null], ["rb_b", "B(노출폭)", "m", null], ["rb_d", "D(노출길이)", "m", null], ["cm_b", "B", "m", null], ["cm_d", "D", "m", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
     ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]], ["ckind", "종류", "", null],
     ["progress", "진행성", "", ["없음", "있음", "관찰필요"]], ["trace", "흔적", "", ["있음", "없음"]]] },
   // (v2.75) 장비조사 = 시험마다 번호(등록) · 입력 · 촬영 — 도면엔 'PH-10 / CO-10' 처럼 표시
@@ -457,7 +457,7 @@ function eqPhotos(t, rec, can) {
 // ---- 균열검토: 종류별 번호 (CR1, LK1 …) · 입력 항목
 const CRACK_TYPES = [               // 손상종류 8개 (버튼 순서)
   { k: "균열", code: "CR", f: ["crack_w", "crack_l"] }, { k: "누수", code: "LK", f: ["leak_w", "leak_l"] },
-  { k: "백화", code: "EF", f: ["ar_b", "ar_l"] }, { k: "철근노출", code: "RB", f: ["rebar_l"] },
+  { k: "백화", code: "EF", f: ["ar_b", "ar_l"] }, { k: "철근노출", code: "RB", f: ["rb_b", "rb_d"] },
   { k: "박리/박락", code: "SP", f: ["dmg_b", "dmg_d"] }, { k: "열화", code: "DT", f: ["ar_b", "ar_l"] },
   { k: "이질재이격", code: "SG", f: ["gap_w", "gap_l"] }];       // 8번째 칸 = '다음 ›' (직접 추가한 종류, 최대 8개)
 const CRACK_LEGACY = [              // 예전 기록 표시용 (버튼에는 없음)
@@ -480,7 +480,14 @@ function refreshCrackBy() {
 }
 // (v2.105) 직접 추가한 종류의 B · D = m (cm_b · cm_d). 예전에 mm 로 적은 기록(cx_b · cx_d)은 값의 뜻이 바뀌지 않게 mm 그대로 보임
 function isOldMm(fl) { const has = (k) => fl[k] !== "" && fl[k] != null; return !!fl && !fl.prev_key && (has("cx_b") || has("cx_d")) && !has("cm_b") && !has("cm_d"); }
+// (v2.114) 철근노출 = B(노출폭) · D(노출길이) m. 예전 기록(노출길이 mm)은 입력창을 열 때 D(m) 로 옮김 — 길이는 같음
+function rebarNew(fl) {
+  if (!fl || fl.ctype !== "철근노출" || fl.prev_key || fl.rebar_l == null || fl.rebar_l === "") return;
+  const n = parseFloat(fl.rebar_l); if (!Number.isFinite(n)) return;
+  if (fl.rb_d == null || fl.rb_d === "") fl.rb_d = String(+(n / 1000).toFixed(4)); delete fl.rebar_l;
+}
 function crackF(fl) {
+  if (fl && fl.ctype === "철근노출" && fl.rebar_l && !fl.rb_b && !fl.rb_d) return ["rebar_l"];
   const t = CRACK_BY[(fl || {}).ctype]; if (t && !t.custom) return t.f;
   if (fl && (fl.prev_key || isOldMm(fl))) return ["cx_b", "cx_d"];
   return t || (fl && (fl.cm_b || fl.cm_d)) ? ["cm_b", "cm_d"] : [];
@@ -636,7 +643,7 @@ function memGrid(cur, can, set) {   // 부재 8 버튼 — '직접입력'은 이
 const CRACK_CHIPS = { crack_w: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 2.0], crack_l: [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0],
   leak_w: [0.1, 0.2, 0.3, 0.5, 1.0], leak_l: [0.3, 0.5, 1.0, 2.0, 3.0], dmg_b: [50, 100, 150, 200, 300, 500], dmg_d: [20, 30, 50, 100, 150],
   ar_b: [0.3, 0.5, 1.0, 2.0, 3.0], ar_l: [0.3, 0.5, 1.0, 2.0, 3.0], gap_w: [1, 2, 3, 5, 10], gap_l: [0.5, 1.0, 2.0, 3.0, 5.0],
-  rebar_l: [100, 200, 300, 500, 1000], cm_b: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], cm_d: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2],
+  rb_b: [0.05, 0.1, 0.2, 0.3, 0.5, 1.0], rb_d: [0.1, 0.2, 0.3, 0.5, 1.0, 2.0], cm_b: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], cm_d: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2],
   cx_b: [100, 200, 300, 400, 500, 1000, 1500, 2000], cx_d: [100, 200, 300, 400, 500, 1000, 1500, 2000] };
 function crackSize(fl) {
   const t = CRACK_BY[(fl || {}).ctype];
@@ -648,7 +655,10 @@ function crackSize(fl) {
   if (t.f[0] === "ar_b") return `${v("ar_b")}m × ${v("ar_l")}m`;
   if (t.f[0] === "gap_w") return `${v("gap_w")}mm × ${v("gap_l")}m`;
   if (t.f[0] === "dmg_b") return `${v("dmg_b")} × ${v("dmg_d")}mm`;
-  if (t.f[0] === "rebar_l") return `L=${v("rebar_l")}mm`;
+  if (t.f[0] === "rb_b") {
+    if (!fl.rb_b && !fl.rb_d && fl.rebar_l) return `L=${v("rebar_l")}mm`;          // 예전 기록
+    return !fl.rb_b && fl.rb_d ? `L=${v("rb_d")}m` : `${v("rb_b")}m × ${v("rb_d")}m`;
+  }
   return "";
 }
 // ---- 하중조사 참고값: 활하중 = KDS 41 12 00 표 3.2-1 기본등분포활하중 (kN/m²)
@@ -2487,6 +2497,7 @@ function renderForm() {
   const ro = !isMine(rec);
   if (ro) f.append(el("div", { class: "ro-box" }, `👁 ${CO.ownerName(rec)} 님 기록 — 보기만 가능 (고칠 수 없음)`));
   const P = S.purposes[rec.purpose] || DEFAULT_PURPOSES["부재검측"];
+  if (P.crack) rebarNew(rec.fields);
   const valTxt = (v, unit) => (v !== "" && v != null ? `${v}${unit && v ? unit : ""}` : "선택");
   const row = (label, ...vals) => f.append(el("div", { class: vals.length > 1 ? "row two" : "row" }, el("div", { class: "lab" }, label), ...vals));
   const vbtn = (key, opts = {}) => el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => pick(key, opts) },

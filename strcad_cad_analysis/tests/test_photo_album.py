@@ -147,6 +147,73 @@ def test_window_exports_both(home, tkroot, monkeypatch):
     app.root.destroy() if app.root is not tkroot else None
 
 
+def test_rebar_exposure():
+    f = lambda **k: dict({"ctype": "철근노출"}, **k)        # noqa: E731
+    assert [SV.crack_size(x) for x in (f(rb_b="0.2", rb_d="0.5"), f(rb_d="0.5"), f(rebar_l="500"))] == ["0.2m × 0.5m", "L=0.5m", "L=500mm"]
+    res = SV_res([R("a", 1, "균열검토", f(rb_b="0.2", rb_d="0.5", ea="3"), label="1"), R("b", 2, "균열검토", f(rebar_l="500"), label="2")])
+    a, b = RO.items(res, SV.DEFAULT_PURPOSES, sheet="1F")
+    assert (a["E"], a["F"], a["H"], a["I"], a["J"]) == ("A=", 0.2, "x", 0.5, "m") and abs(a["qty"] - 0.3) < 1e-9 and RO.scale_text(a) == "0.2m X 0.5m"
+    assert (b["E"], b["F"], b["qty"]) == ("L=", 0.5, 0.5)
+
+
+def SV_res(recs):
+    from cad_analysis.common.model import AnalysisResult
+    r = AnalysisResult.__new__(AnalysisResult)
+    r.surveys, r.sketches, r.members = recs, [], []
+    r.by_id = lambda: {}
+    return r
+
+
+def dev_pack(path, project):
+    """1F · 1F(이름 같음) · 1F 의 전개도 A — 같은 번호 1 (내용 같음) 과 전개도에만 있는 3번"""
+    leak = {"ctype": "누수", "leak_w": "2", "leak_l": "1"}
+    f = U.make(path, [dict(name="1F", suid="s1", image=U.png()), dict(name="1F", suid="s2", image=U.png()), dict(name="전개도 A", suid="s3", image=U.png())], project=project,
+               recs=[(1, R("m1", 1, "균열검토", leak, label="1")), (1, R("m2", 2, "균열검토", {"ctype": "균열"}, label="2")), (2, R("n1", 1, "균열검토", leak, label="1")),
+                     (3, R("d1", 1, "균열검토", dict(leak, ea="2"), label="1")), (3, R("d3", 3, "균열검토", {"ctype": "균열", "crack_l": "4"}, label="3"))])
+    con = sqlite3.connect(f)
+    con.execute("UPDATE sheets SET origin=? WHERE id=3", (json.dumps({"ox": 0, "oy": 0, "cat": "전개도", "dev": {"label": "A", "parent": 1, "X": 5000, "Y": 3000}}),))
+    con.commit()
+    con.close()
+    return f
+
+
+def test_dev_goes_into_plan(home, tkroot, monkeypatch):
+    from cad_analysis.survey import damage_ui as DU, bdoi_store as BS
+    from cad_analysis.survey.bdoi_app import open_project
+    from test_apps_gui import pump
+    openpyxl = pytest.importorskip("openpyxl")
+    st = BS.Store(str(home / "bdoi"))
+    tid = st.add_task(SITE)
+    st.add_project(tid, PRJ)
+    app = open_project(tkroot, st, st.tasks()[0], st.projects(tid)[0], "홍길동")
+    app.bd_sheet_reg = lambda: None
+    pump(app)
+    r = sync.import_package(str(dev_pack(home / "d.strsv", PRJ)), app.cfg, log=lambda m: None, originals_dir=None, project=app.project)
+    assert not r["failed"]
+    ids = [a for a, _n in db.project_sheets(app.project)]
+    assert db.dev_parents(app.project) == {ids[2]: ids[0]}
+    app.db_id, app.db_name, app.res = ids[2], "전개도 A", db.load(ids[2])[1]          # 전개도를 열어 둔 채로
+    out = home / "out"
+    out.mkdir()
+    monkeypatch.setattr(DU.filedialog, "askdirectory", lambda **k: str(out))
+    monkeypatch.setattr(DU.messagebox, "showinfo", lambda *a, **k: None)
+    monkeypatch.setattr(DU.messagebox, "showerror", lambda t, m, **k: pytest.fail(m))
+    w = app.damage_report()
+    d = w._dr
+    assert d["chosen"] == [ids[0]] and d["lb_r"].get(0) == "1F  + 전개도 1" and d["lb_l"].get(0, "end") == ("1F(2)",)
+    d["lb_l"].selection_set(0, "end")
+    d["move_sheet"](True)
+    d["reload"]()
+    d["go"]()
+    wb = openpyxl.load_workbook(out / next(x for x in os.listdir(out) if x.endswith("xlsx")))
+    names = [ws.title for ws in wb]
+    assert "1F" in names and "1F(2)" in names and len(names) == 3
+    rows = lambda n: [[c.value for c in r][:11] for r in wb[n].iter_rows(min_row=2)]       # noqa: E731
+    assert [(x[1], x[3], x[10]) for x in rows("1F")] == [("1", "누수", 3), ("2", "균열", None), ("3", "균열", None)]
+    assert [(x[1], x[10]) for x in rows("1F(2)")] == [("1", None)]
+    w.destroy()
+
+
 # ------------------------------------------------------------------ 어플
 pytest.importorskip("playwright.sync_api")
 from test_task_file_app import browser, phone, shot  # noqa: E402,F401
@@ -185,5 +252,35 @@ def test_app_side_and_place(browser, tmp_path):  # noqa: F811
     got = json.loads(pg.evaluate("q(\"SELECT rec FROM surveys WHERE uid='v1'\")[0].rec"))
     assert got["fields"] == {"loc": "배면", "side": "내부", "room": "일반 사무실"}
     assert pg.evaluate("summary(S.recs.find((r) => r.uid === 'v1'))") == "내부 · 일반 사무실" == SV.summary(got, SV.DEFAULT_PURPOSES)
+    assert not pg.errs, pg.errs
+    pg.context.close()
+
+
+def test_app_rebar_b_d(browser, tmp_path):  # noqa: F811
+    pg = phone(browser)
+    f = U.make(tmp_path / "r.strsv", [dict(name="1F", suid="s1", image=U.png())],
+               recs=[(1, R("o1", 1, "균열검토", {"ctype": "철근노출", "rebar_l": "500"}, label="1"))])
+    pg.evaluate("async (b) => { await openBytes(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), 'r.strsv'); HOME.hide && HOME.hide(); }",
+                base64.b64encode(open(f, "rb").read()).decode())
+    pg.wait_for_function("S.db && S.sheets.length === 1")
+    pg.evaluate("() => { document.querySelector('#home').classList.add('hidden'); loadSheet(0); }")
+    assert pg.evaluate("crackSize(S.recs[0].fields)") == "L=500mm"
+    pg.evaluate("selectRec('o1', true)")
+    pg.wait_for_selector("#form")
+    txt = pg.inner_text("#form")
+    assert "B(노출폭)" in txt and "D(노출길이)" in txt
+    assert pg.evaluate("[S.sel.fields.rb_d, S.sel.fields.rebar_l, crackSize(S.sel.fields)]") == ["0.5", None, "L=0.5m"]
+    shot(pg, "app_rebar_old")
+    pg.evaluate("() => { closePanel(); crackAdd({ p: [200, 150], m: null }); }")
+    pg.click("#modal .opt:has-text('철근노출')")
+    pg.click("#modal .bigbtn:has-text('새로 만들기')")
+    rows = pg.locator("#modal .sk-numrow:has(input.sk-num)")
+    assert [rows.nth(i).locator(".sk-lab").inner_text() for i in (0, 1)] == ["B(노출폭) (m)", "D(노출길이) (m)"]
+    rows.nth(0).locator("input").fill("0.2")
+    rows.nth(1).locator("input").fill("0.6")
+    shot(pg, "app_rebar_new")
+    pg.click("#modal .btns .ok")
+    got = pg.evaluate("(() => { const r = S.recs.find((x) => x.uid !== 'o1'); return [r.fields.rb_b, r.fields.rb_d, crackSize(r.fields), shortSum(r)]; })()")
+    assert got == ["0.2", "0.6", "0.2m × 0.6m", "철근노출 0.2×0.6"]
     assert not pg.errs, pg.errs
     pg.context.close()

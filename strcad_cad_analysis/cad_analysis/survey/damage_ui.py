@@ -70,22 +70,34 @@ class DamageMixin:
         sheets = list(db.project_sheets(self.project)) if self.project else []
         if not sheets or not any(a == self.db_id for a, _n in sheets):
             sheets = [(self.db_id, self.db_name or "도면")] + sheets
+        name_of = dict(sheets)
+        par_of = db.dev_parents(self.project) if self.project else {}     # (v2.114) 전개도는 평면도에 합침 — 목록에는 평면도만
+        devs = {}
+        for a, _n in sheets:
+            if a in par_of:
+                devs.setdefault(par_of[a], []).append(a)
+        used = {}                                                          # 이름이 같은 도면 = 1F, 1F(2) … (사진 이름과 같게)
+        for a, n in sheets:
+            if a not in par_of:
+                used.setdefault(n, []).append(a)
+        sheets = [(a, n if used[n][0] == a else f"{n}({used[n].index(a) + 1})") for a, n in sheets if a not in par_of]
+        label = {a: n + (f"  + 전개도 {len(devs[a])}" if a in devs else "") for a, n in sheets}
         lb_l = tk.Listbox(rf, selectmode="extended", height=6, width=18, exportselection=False, font=TH.FONT)
         lb_r = tk.Listbox(rf, selectmode="extended", height=6, width=18, exportselection=False, font=TH.FONT)
         mid = ttk.Frame(rf)
         lb_l.grid(row=0, column=0, sticky="nsew")
         mid.grid(row=0, column=1, padx=6)
         lb_r.grid(row=0, column=2, sticky="nsew")
-        chosen = [self.db_id]                                   # 처음 = 지금 도면
+        chosen = [par_of.get(self.db_id, self.db_id)]                                   # 처음 = 지금 도면
 
         def fill_lists():
             lb_l.delete(0, "end")
             lb_r.delete(0, "end")
             for aid, nm in sheets:
                 if aid not in chosen:
-                    lb_l.insert("end", nm)
+                    lb_l.insert("end", label[aid])
             for aid in chosen:
-                lb_r.insert("end", next((nm for a, nm in sheets if a == aid), "도면"))
+                lb_r.insert("end", label.get(aid, "도면"))
 
         def move(to_right):
             src, lst = (lb_l, [a for a, _n in sheets if a not in chosen]) if to_right else (lb_r, list(chosen))
@@ -239,7 +251,7 @@ class DamageMixin:
             c = it["count"] if len(on_u) == len(it["uids"]) else f"{len(on_u)}/{it['count']}"
             rp = it.get("repair") or ""
             rp = f"{rp} ({'구' if it.get('struct') else '비'})" if rp else "-"
-            vals = ["☑" if is_on(it) else "☐", it.get("purpose") or "", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c,
+            vals = ["☑" if is_on(it) else "☐", it.get("purpose") or "", nm + (f" · {name_of.get(it['_aid'])}" if it.get("_aid") in par_of else ""), it["no"], it["member"], it["desc"], RO.size_text(it), c,
                     it.get("cmp") or "", rp, f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or ""]
             for f_ in it.get("_edited") or ():                       # 직접 고친 칸 = ✎ 표시
                 if f_ in cols:
@@ -252,7 +264,9 @@ class DamageMixin:
         def sort_key(row):
             nm, it = row
             vals = dict(zip(SORT_COLS, [str(v).replace("✎ ", "") for v in row_vals(nm, it)[1:]]))
-            vals["도면"] = [a for a, _n in sheets].index(it.get("_aid")) if it.get("_aid") in [a for a, _n in sheets] else 999
+            ids, a = [x for x, _n in sheets], it.get("_aid")
+            m = par_of.get(a, a)                                    # 평면도 다음에 그 전개도
+            vals["도면"] = (ids.index(m) if m in ids else 999, devs[m].index(a) + 1 if a in par_of else 0)
             vals["용도"] = names.index(it.get("purpose")) if it.get("purpose") in names else 99
             return [nat(vals.get(k)) if k not in ("도면", "용도") else vals.get(k) for k in st["sort"]]
 
@@ -263,10 +277,10 @@ class DamageMixin:
 
         def floor_of(aid, nm, res):
             """사진첩에 적을 층 — 도면 이름 · Works 층에서. 전개도는 평면도의 층"""
-            par = (getattr(res, "dev", None) or {}).get("parent_aid")
+            par = par_of.get(aid)
             tags = _pi.get("bdoi_sheets") or {}
             names = []
-            for a, n in ((aid, nm), (par, next((n for x, n in sheets if x == par), ""))):
+            for a, n in ((aid, nm), (par, name_of.get(par, ""))):
                 names += [n, (tags.get(str(a)) or {}).get("story")] if a is not None else []
             return RO.floor_text(*names)
 
@@ -276,23 +290,27 @@ class DamageMixin:
             if not purposes:
                 return out
             g = group.get()
-            for aid in list(chosen):
-                if aid == self.db_id:
-                    nm, res = self.db_name or "도면", self.res
-                else:
-                    if aid not in st["cache"]:
-                        try:
-                            st["cache"][aid] = db.load(aid)[:2]
-                        except Exception:  # noqa: BLE001
-                            st["cache"][aid] = None
-                    if not st["cache"][aid]:
-                        continue
-                    nm, res = st["cache"][aid]
-                its = RO.items(res, self.P, purposes, sheet=nm, group=g, floor=floor_of(aid, nm, res))
-                for it in its:
-                    it["_aid"] = aid
+            shown = dict(sheets)
+            for main in list(chosen):
+                its = []
+                for aid in [main] + devs.get(main, []):
+                    if aid == self.db_id:
+                        nm, res = self.db_name or "도면", self.res
+                    else:
+                        if aid not in st["cache"]:
+                            try:
+                                st["cache"][aid] = db.load(aid)[:2]
+                            except Exception:  # noqa: BLE001
+                                st["cache"][aid] = None
+                        if not st["cache"][aid]:
+                            continue
+                        nm, res = st["cache"][aid]
+                    part = RO.items(res, self.P, purposes, sheet=nm, group=g, floor=floor_of(aid, nm, res))
+                    for it in part:
+                        it["_aid"] = aid
+                    its = RO.merge_dev(its, part)
                 if its:
-                    out.append((nm, its))
+                    out.append((shown.get(main, "도면"), its))
             return out
 
         def paint_rows(sel_keys=()):
@@ -702,6 +720,7 @@ class DamageMixin:
         ttk.Button(foot, text="만들기", style="Accent.TButton", command=go).pack(anchor="e", pady=(8, 4))
         msg.pack(anchor="w")
         ttk.Label(foot, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만, 목록 순서대로 들어갑니다\n"
+                          "· 전개도에서 조사한 것은 그 평면도(메인도면)에 합쳐서 정리합니다\n"
                           "· 전경사진 · 장비조사는 사진첩에만 들어갑니다 (손상물량표에는 안 들어감)\n"
                           "· 손상 사진번호는 사진첩 순서대로 NO.01 부터, 손상물량표 사진 칸도 같은 번호\n"
                           "· '같은 균열 묶기'를 켜면 같은 균열번호(CR1 등)는 한 줄, 개소 = 위치 수",

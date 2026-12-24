@@ -43,7 +43,8 @@ DEFAULT_PURPOSES = {
         ["ar_b", "범위 가로", "m", None], ["ar_l", "범위 세로", "m", None],
         ["dmg_b", "범위 B", "mm", None], ["dmg_d", "범위 D", "mm", None],
         ["gap_w", "이격폭", "mm", None], ["gap_l", "이격길이", "m", None],
-        ["rebar_l", "노출길이", "mm", None],
+        ["rebar_l", "노출길이", "mm", None],                              # 예전 철근노출 기록 (v2.114 부터 아래 B · D m)
+        ["rb_b", "B(노출폭)", "m", None], ["rb_d", "D(노출길이)", "m", None],
         ["cm_b", "B", "m", None], ["cm_d", "D", "m", None],            # 휴대폰에서 직접 추가한 종류 (고정불량 …) — v2.105 부터 m
         ["cx_b", "B", "mm", None], ["cx_d", "D", "mm", None],          # 〃 예전 기록 · 전차비교 (mm)
         ["ea", "개소", "EA", None],                                     # 한 위치에 여러 개 (빈칸 = 1)
@@ -69,6 +70,16 @@ CRACK_CODE = {"균열": "CR", "누수": "LK", "백화": "EF", "철근노출": "R
               "보 미장균열": "PB", "기둥 미장균열": "PC", "벽 미장균열": "PW", "파손": "DM"}
 
 
+def rebar_old(fl):
+    """예전 철근노출 기록의 노출길이(mm) → D(m) 글자. 새로 적은 기록이면 None (어플 rebarNew 와 같게)"""
+    if (fl or {}).get("ctype") != "철근노출" or fl.get("rb_d") not in (None, ""):
+        return None
+    try:
+        return f"{float(fl.get('rebar_l')) / 1000:.4f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return None
+
+
 def crack_size(fl):
     fl = fl or {}
     t = fl.get("ctype")
@@ -84,7 +95,9 @@ def crack_size(fl):
     if t in ("파손", "박리/박락"):
         return f"{v('dmg_b')} × {v('dmg_d')}mm"
     if t == "철근노출":
-        return f"L={v('rebar_l')}mm"
+        if fl.get("rb_b") in (None, "") and (fl.get("rb_d") not in (None, "") or fl.get("rebar_l") not in (None, "")):
+            return f"L={fl['rb_d']}m" if fl.get("rb_d") not in (None, "") else f"L={fl['rebar_l']}mm"
+        return f"{v('rb_b')}m × {v('rb_d')}m"
     if fl.get("cm_b") not in (None, "") or fl.get("cm_d") not in (None, ""):     # 직접 추가한 종류 (v2.105 부터 m)
         return f"{v('cm_b')} × {v('cm_d')}m"
     if fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):     # 〃 예전 기록 (mm)

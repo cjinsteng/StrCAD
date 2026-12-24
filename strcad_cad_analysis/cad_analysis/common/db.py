@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import zlib
 from datetime import datetime
@@ -244,6 +245,22 @@ def project_sheets(project: str, path=None):
     rows = con.execute("SELECT id, name FROM analyses WHERE project=? ORDER BY seq, id", (project,)).fetchall()
     con.close()
     return rows
+
+
+def dev_parents(project: str, path=None) -> dict:
+    """{전개도 도면 id: 평면도(메인도면) id} — 지운 전개도, 평면도가 이 프로젝트에 없는 전개도는 뺌"""
+    con = connect(path)
+    rows = con.execute("SELECT id, data FROM analyses WHERE project=?", (project,)).fetchall()
+    con.close()
+    out = {}
+    for aid, blob in rows:
+        raw = zlib.decompress(blob)
+        if re.search(rb'"dev":\s*\{\s*"', raw):                # 전개도일 때만 풀어 봄 (빠르게)
+            dv = json.loads(raw.decode("utf-8")).get("dev") or {}
+            if dv and not dv.get("del"):
+                out[aid] = dv.get("parent_aid")
+    ids = {r[0] for r in rows} - set(out)
+    return {a: p for a, p in out.items() if p in ids}
 
 
 def sheet_uids(project: str | None = None, path=None) -> dict:

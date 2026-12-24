@@ -248,7 +248,11 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
             elif ct in ("파손", "박리/박락"):
                 it.update(E="A=", F=_mm2m(fl.get("dmg_b")), H="x", I=_mm2m(fl.get("dmg_d")), kind="area")
             elif ct == "철근노출":
-                it.update(E="L=", F=_mm2m(fl.get("rebar_l")), H=None, I=None, J=None, kind="length")
+                b, d = _num(fl.get("rb_b")), _num(fl.get("rb_d") or SV.rebar_old(fl))
+                if b is None and d is not None:                # 노출폭을 안 적은 기록 (예전 = 길이만)
+                    it.update(E="L=", F=d, H=None, I=None, J=None, kind="length")
+                else:                                          # (v2.114) B(노출폭) × D(노출길이) m
+                    it.update(E="A=", F=b, H="x", I=d, kind="area")
             elif fl.get("cm_b") not in (None, "") or fl.get("cm_d") not in (None, ""):      # 직접 추가한 종류 (B × D m, v2.105)
                 it.update(E="A=", F=_num(fl.get("cm_b")), H="x", I=_num(fl.get("cm_d")), kind="area")
             elif fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):      # 〃 예전 기록 (B × D mm)
@@ -296,6 +300,22 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
     for k, it in enumerate(out, 1):
         it["seq"] = k
     return out
+
+
+def merge_dev(main, dev):
+    """전개도 항목을 평면도(메인도면) 항목 뒤에 붙임. 같은 번호 · 같은 내용(어플에서 '같은 번호 위치 추가')이면 한 줄로 묶어 개소 · 사진을 합침"""
+    same = ("no", "purpose", "member", "desc", "E", "F", "I")
+    for it in dev:
+        k = it["key"].split("|", 1)[1]
+        m = next((x for x in main if "|" in k and x["key"].split("|", 1)[1] == k and all(x[s] == it[s] for s in same)), None)
+        if m is None:
+            main.append(it)
+            continue
+        m["count"] += it["count"]
+        m["uids"] = m["uids"] + it["uids"]
+        m["photos"] = m["photos"] + [p for p in it["photos"] if p not in m["photos"]]
+        m["qty"] = qty_of(m)
+    return main
 
 
 def apply_pick(groups, off_uids=(), photo_off=()):
