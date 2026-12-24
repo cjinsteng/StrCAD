@@ -603,6 +603,7 @@ BLUE_D = TH.NAVY
 
 # ============================================================================
 def export_csv(path, surveys, byid, P, floor=""):
+    from cad_analysis.survey import equip_ui as EU
     extra = []
     for name, p in P.items():
         for key, lab, unit, _ in p.get("fields", []):
@@ -634,6 +635,7 @@ def export_csv(path, surveys, byid, P, floor=""):
             row[col] = s.get("rebar", {}).get(col[3:], "")
         for name, key, col in extra:
             row[col] = s.get("fields", {}).get(key, "") if s["purpose"] == name else ""
+        row["장비조사"] = EU.record_text(s) if (P.get(s["purpose"]) or {}).get("equip") else ""      # (v2.119) 시험별 값 · 메모 전부
         row.update({"사진수": len(s.get("photos", [])), "사진": " | ".join(s.get("photos", [])),
                     "추가사항": s.get("memo", ""), "검토자": s.get("inspector", ""), "조사일": s.get("date", "")})
         out.append(row)

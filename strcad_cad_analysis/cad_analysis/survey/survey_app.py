@@ -693,7 +693,8 @@ class SurveyMixin:
                 c.yview_scroll(-1 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1, "units")
         for w_ in (cvs, self.sv_form):
             w_.bind("<Enter>", lambda e, c=cvs: (c.bind_all("<MouseWheel>", _wheel), c.bind_all("<Button-4>", _wheel), c.bind_all("<Button-5>", _wheel)))
-            w_.bind("<Leave>", lambda e, c=cvs: (c.unbind_all("<MouseWheel>"), c.unbind_all("<Button-4>"), c.unbind_all("<Button-5>")))
+            w_.bind("<Leave>", lambda e, c=cvs: None if e.detail == "NotifyInferior" else      # 안쪽 칸 · 사진 위로 간 것 = 계속 굴림
+                    (c.unbind_all("<MouseWheel>"), c.unbind_all("<Button-4>"), c.unbind_all("<Button-5>")))
         self.sv_scroll = cvs
         self._sv_edit = None          # working copy while editing
         self._sv_fill_form()
@@ -776,37 +777,16 @@ class SurveyMixin:
         return self._sv_edit if self._sv_edit is not None else self._sv_current()
 
     def _sv_equip_view(self, f, rec, r):
-        """장비조사 기록 보기 (PC): 시험 | 번호 | 값 | 사진 — 입력 · 촬영은 어플에서"""
-        eq = (rec.get("fields") or {}).get("eq") or {}
-        box = tk.Frame(f, bg="#fef2f2", padx=6, pady=4)
-        box.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(4, 4))
-        tk.Label(box, text="장비조사 (어플에서 등록 · 입력 · 촬영)", bg="#fef2f2", fg="#b91c1c",
-                 font=(TH.FAM, 9, "bold")).grid(row=0, column=0, columnspan=4, sticky="w")
-        k = 1
-        for c, t, fs in SV.EQUIP_TYPES:
-            e = eq.get(c) if isinstance(eq, dict) else None
-            if not isinstance(e, dict) or not e.get("no"):
-                continue
-            v = e.get("v") or {}
-            vs = " / ".join(f"{lab} {v[key]}{u}" for key, lab, u in fs if v.get(key) not in (None, ""))
-            if c in ("DS", "RC"):                          # (v2.78) 부재검측 · 철근탐사 = 기록의 부재명 · 치수 · 철근 포함
-                one = dict(rec, fields={"eq": {c: e}})
-                sm = SV.eq_summary(one)
-                vs = sm.split(" ", 1)[1] if " " in sm else ""
-            if v.get("memo"):
-                vs = (vs + "  · " if vs else "") + str(v["memo"])
-            tk.Label(box, text=f"{SV.eq_mark(c)}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
-                     font=(TH.FAM, 10, "bold")).grid(row=k, column=0, sticky="w", padx=(0, 6))
-            tk.Label(box, text=t, bg="#fef2f2", font=(TH.FAM, 9)).grid(row=k, column=1, sticky="w")
-            tk.Label(box, text=vs or "-", bg="#fef2f2", font=(TH.FAM, 9), wraplength=220, justify="left").grid(
-                row=k, column=2, sticky="w", padx=6)
-            tk.Label(box, text=f"사진 {len(e.get('ph') or [])}", bg="#fef2f2", fg="#64748b",
-                     font=(TH.FAM, 9)).grid(row=k, column=3, sticky="e")
-            k += 1
-        if k == 1:
-            tk.Label(box, text="등록한 시험이 없습니다", bg="#fef2f2", fg="#64748b", font=(TH.FAM, 9)).grid(
-                row=1, column=0, columnspan=4, sticky="w")
-        return r + 1
+        """장비조사 기록 보기 (PC): 시험별 번호 · 측정값 전부 · 메모 · 철근 · 사진 (v2.119, equip_ui.py) — 입력 · 촬영은 어플에서"""
+        from cad_analysis.survey import equip_ui as EU
+        hd = tk.Frame(f, bg=SV_BG)
+        hd.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 2))
+        tk.Label(hd, text="장비조사 (입력 · 촬영은 어플에서)", bg=SV_BG, fg=EU.RED, font=(TH.FAM, 9, "bold")).pack(side="left")
+        ttk.Button(hd, text="건물 전체 보기", command=lambda: EU.open_window(self)).pack(side="right")
+        box = tk.Frame(f, bg=SV_BG)
+        box.grid(row=r + 1, column=0, columnspan=4, sticky="ew")
+        EU.detail(self, box, rec)
+        return r + 2
 
     def _sv_fill_form(self):
         f = getattr(self, "sv_form", None)
@@ -934,7 +914,7 @@ class SurveyMixin:
         SU.add_drop(pb, self._sv_drop_photos)
         r += 1
         from cad_analysis.survey import crack_form as CF
-        if not (P.get("crack") and (rec.get("fields") or {}).get("prev_key")):
+        if not P.get("equip") and not (P.get("crack") and (rec.get("fields") or {}).get("prev_key")):      # (장비조사는 위에서 시험별로)
             r = CF.photos_view(self, f, rec, r)               # 사진 작게 (누르면 크게) — 전차검측처럼 입력창에서 바로 보기
         memo = rec.get("memo", "")
         nn = len(rec["notes"]) if isinstance(rec.get("notes"), list) else (1 if memo else 0)
