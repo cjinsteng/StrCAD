@@ -449,7 +449,7 @@ const PJ = (() => {
       x.append(el("h3", {}, p.name),
         opt("✏️ 과업 · 건물 수정", "과업명 · 구분 · 기간 · 참여자 · 건물", () => wizard(p)),
         stateRow(p),
-        opt("📤 이 과업 보내기", "도면 · 기록 · 사진까지 퀵 쉐어로 PC 나 다른 기기에", () => TF.sendDialog(false, p.id)),
+        opt("📤 이 과업 보내기", "과업 전체 또는 건물을 골라 퀵 쉐어로 PC 나 다른 기기에", () => TF.sendDialog(false, p.id)),
         (p.rx || []).length ? opt("📥 받은 파일", "받은 기록 보기 · 받기 전으로 되돌리기", () => TF.history(p)) : "",
         p.nosync || p.buildings.some((b) => b.nosync) ? opt("☁ 다시 공유하기", "PC 나 다른 기기에서 지운 과업 — 이 기기의 내용으로 다시 올림", () => { delete p.nosync; p.buildings.forEach((b) => { delete b.nosync; }); save(); render(); }) : "",
         ...(p.nosync ? [false] : [false, true]).map((all) => opt(all ? (D.org ? "🗑 회사 과업 목록에서 지우기" : "🗑 PC · 다른 기기에서도 지우기") : "🗑 이 기기에서만 지우기",

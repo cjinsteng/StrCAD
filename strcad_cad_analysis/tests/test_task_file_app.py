@@ -304,3 +304,37 @@ def test_send_on_android(pc, home, browser):
     pl, _ = receive(pc, home, str(f), "merge")
     assert pl["tasks"][0]["blds"][0]["sum"]["ph"] == 14
     cx.close()
+
+
+def test_send_picked_building(pc, home, app):
+    """어플에서 건물 골라 보내기 → PC 는 그 건물만 바뀜 / PC 에서 한 건물만 받아도 다른 건물은 그대로"""
+    from test_task_file import two
+    two(pc, home)
+    pg = app
+    take(pg, send(pc, home))
+    edit(pg, (SETREC, ["r1", T2, {"name": "G9"}]))
+    pg.click(".tf-bar button:nth-child(2)")
+    pg.click(".tf-more")
+    pg.locator(".tf-blds .tf-pick").nth(1).click()
+    assert pg.locator(".tf-task > .tf-pick.some").count() == 1 and "2동 중 1동" in pg.locator(".tf-more").inner_text()
+    assert "건물 1동 보내기" in pg.locator(".tf-sheet .ok").inner_text()
+    shot(pg, "app_send_bld")
+    pg.click(".tf-task > .tf-pick")                                            # 일부 → 모두
+    assert pg.locator(".tf-blds .tf-pick.on").count() == 2
+    pg.locator(".tf-blds .tf-pick").nth(1).click()
+    pg.click(".tf-sheet .btns .ok")
+    with pg.expect_download() as d:
+        pg.click(".tf-sheet .btns .ok:has-text('퀵')")
+    f = str(home / "one.strtask")
+    d.value.save_as(f)
+    assert "안전점검_본관" in d.value.suggested_filename
+    pl, _ = receive(pc, home, f, "over")
+    assert [b["name"] for b in pl["tasks"][0]["blds"]] == ["본관"] and pl["tasks"][0]["total"] == 2
+    assert recs(pc)["r1"]["name"] == "G9" and set(recs(pc, 1)) == {"q1"}
+    set_pc(pc, "r1", "2026-12-04T00:00:00.000Z", name="G1")
+    g = str(home / "two.strtask")
+    TF.export(pc, [pc.tasks()[0]["id"]], g, settings.load(), blds={pc.projects()[0]["id"]})
+    txt = take(pg, g, "over", name="app_recv_bld")
+    assert "건물 2동 중 1동만 받음: 본관" in txt and "보내지 않은 건물은 그대로" in txt
+    assert pg.evaluate("PJ.data.projects[0].buildings.map((b) => b.name)") == ["본관", "별관"] and pg.evaluate("PJ.data.projects[0].buildings[1].sum.nRec") == 1
+    assert "본관" in pg.evaluate("PJ.data.projects[0].rx[0].txt")

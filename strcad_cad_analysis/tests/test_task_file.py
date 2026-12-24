@@ -237,3 +237,31 @@ def test_diff_rules(c):
     def side(d):
         return {u: {"u": x["u"], "del": x.get("del", False), "k": x.get("k", "rec"), "link": x.get("link", False), "d": x.get("d", {}), "sheet": ""} for u, x in copy.deepcopy(d).items()}
     assert [list(x) for x in TF.diff(side(c["inc"]), side(c["loc"]), c.get("known", {}), c["side"])] == c["want"]
+
+
+def two(st, home):
+    """건물 하나 더 (별관, 검측 q1)"""
+    tid = st.tasks()[0]["id"]
+    st.add_project(tid, "별관", "")
+    p = st.projects(tid)[1]
+    f = U.make(home / "b.strsv", [dict(name="1F", suid="sh_b", image=U.png())], recs=[(1, U.rec("q1", 1, 1000, 1000, T0))])
+    sync.import_package(f, {}, project=p["cad_project"], log=lambda *a: None)
+    return p
+
+
+def test_send_one_building(pc, home):
+    """건물 하나만 보내기 → 그 건물만 바뀌고, 안 보낸 건물은 덮어쓰기여도 그대로"""
+    p2 = two(pc, home)
+    p1 = pc.projects()[0]
+    f = str(home / "one.strtask")
+    r = TF.export(pc, [pc.tasks()[0]["id"]], f, settings.load(), blds={p1["id"]})
+    man = TF.read(f)
+    assert r["bld"] == 1 and man["tasks"][0]["total"] == 2 and [b["id"] for b in man["tasks"][0]["buildings"]] == [p1["uid"]]
+    back = edit_app(f, home, app_edit)
+    pl, _ = receive(pc, home, back, "over")
+    pt = pl["tasks"][0]
+    assert pt["extra"] == ["별관"] and TF.part_text(pt) == "건물 2동 중 1동만 받음: 본관"
+    assert set(recs(pc)) == {"r1", "r3", "r9"} and set(recs(pc, 1)) == {"q1"} and len(pc.projects()) == 2
+    assert "본관" in TF.received()[pc.tasks()[0]["uid"]]["app"]["txt"]
+    assert "total" not in TF.read(send(pc, home))["tasks"][0]                      # 모두 보내면 표시 없음
+    assert TF.file_label("안전점검", ["별관"], 2) == "안전점검_별관" and p2["name"] == "별관"

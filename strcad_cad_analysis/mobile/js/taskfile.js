@@ -176,13 +176,16 @@ const TF = (() => {
     const s = (t) => String(t || "").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^[_.]+|[_.]+$/g, "").slice(0, 40) || "과업", d = new Date(), p = (n) => String(n).padStart(2, "0");
     return `과업_${s(names[0])}${names.length > 1 ? `_외${names.length - 1}건` : ""}_${s(FX.devName())}_${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${EXT}`;
   }
-  async function build(ids, bz) {
+  // pick = Map {과업 id → 보낼 건물 id 모음}
+  async function build(pick, bz) {
     await loadSQL(); await flush();
-    const D = PJ.data, L = D.projects.filter((p) => ids.includes(p.id)), files = [], seen = [], rep = { tasks: L.length, rec: 0, ph: 0 };
+    const D = PJ.data, L = D.projects.filter((p) => pick.has(p.id)), names = [], files = [], seen = [], rep = { tasks: L.length, bld: 0, rec: 0, ph: 0 };
     const man = { format: FMT, ver: VER, created: nowIso(), from: { kind: "app", id: FX.me(), dev: FX.devName(), who: inspector() }, tasks: [] };
     for (const p of L) {
-      const t = { id: p.id, data: TS.taskData(p), buildings: [] }; delete t.data.pre;
-      for (const b of p.buildings) {
+      const t = { id: p.id, data: TS.taskData(p), buildings: [] }, S0 = pick.get(p.id), BL = p.buildings.filter((b) => S0.has(b.id)), part = BL.length < p.buildings.length; delete t.data.pre;
+      if (part) t.total = p.buildings.length;                 // 건물을 골라 보냄: 이 과업의 건물 수 (받는 쪽에 "몇 동 중 몇 동")
+      names.push(part ? `${p.name.slice(0, 24)}_${BL.length === 1 ? BL[0].name : BL.length + "동"}` : p.name); rep.bld += BL.length;
+      for (const b of BL) {
         if (bz) { bz.set("과업 파일 만드는 중…", `${p.name} › ${b.name}`); await paint(); }
         const v = await IDB.get("b:" + b.id), o = { id: b.id, data: TS.bldData(b), file: "" };
         if (v && v.bytes) {
@@ -196,7 +199,7 @@ const TF = (() => {
       man.tasks.push(t);
     }
     files.push(await entry("manifest.json", new TextEncoder().encode(JSON.stringify(man))));
-    return { blob: zip(files), seen, rep, name: fileName(L.map((p) => p.name)) };
+    return { blob: zip(files), seen, rep, name: fileName(names) };
   }
   async function writeCache(name, blob, bz) {                 // 큰 파일도 조각조각 (3의 배수 = base64 를 이어 붙일 수 있음)
     const CH = 3 << 20;
@@ -210,11 +213,11 @@ const TF = (() => {
   async function clearCache() {                               // 예전에 보낸 파일 지우기 (저장 공간)
     try { const r = await FSP().readdir({ path: "", directory: "CACHE" }); for (const f of r.files) { const n = f.name || f; if (String(n).endsWith(EXT)) await FSP().deleteFile({ path: n, directory: "CACHE" }); } } catch (e) { /* 없음 */ }
   }
-  async function send(ids) {
-    if (!ids.length || !guardEdit()) return;
+  async function send(pick) {
+    if (!pick.size || !guardEdit()) return;
     try {
-      const r = await withBusy("과업 파일 만드는 중…", async (bz) => { const x = await build(ids, bz); if (NATIVE) { await clearCache(); x.uri = await writeCache(x.name, x.blob, bz); } return x; });
-      const txt = `과업 ${r.rep.tasks}건 · 검측 ${r.rep.rec}점 · 사진 ${r.rep.ph}장 · ${(r.blob.size / 1048576).toFixed(1)}MB`;
+      const r = await withBusy("과업 파일 만드는 중…", async (bz) => { const x = await build(pick, bz); if (NATIVE) { await clearCache(); x.uri = await writeCache(x.name, x.blob, bz); } return x; });
+      const txt = `과업 ${r.rep.tasks}건 · 건물 ${r.rep.bld}동 · 검측 ${r.rep.rec}점 · 사진 ${r.rep.ph}장 · ${(r.blob.size / 1048576).toFixed(1)}MB`;
       const done = async () => { for (const [b, it, g] of r.seen) await remember(b, it, g); };
       const go = async () => {
         if (NATIVE) { await window.Capacitor.Plugins.Share.share({ title: r.name, dialogTitle: "퀵 쉐어로 보내기", files: [r.uri] }); return true; }
@@ -230,18 +233,37 @@ const TF = (() => {
     } catch (e) { console.warn("과업 보내기", e); alert("보내지 못했습니다: " + (e.message || e)); }
   }
   // 과업 고르기 창: every = 전체 보내기 (완료 · 중지만 빼고 모두 골라 둠), only = 이 과업만 골라 둠
+  //   과업 줄 = 건물 모두, 오른쪽 [건물 n동 ▾] 을 펴면 건물마다 고름.  on = 고른 것 {과업 id → 건물 id 모음}
   function sendDialog(every, only) {
     const D = PJ.data; if (!D.projects.length) { toast("보낼 과업이 없습니다"); return; }
     const L = [...D.projects].sort((a, b) => TS.ORDER.indexOf(TS.stateOf(D, a)) - TS.ORDER.indexOf(TS.stateOf(D, b)));
-    const on = new Set(L.filter((p) => (only ? p.id === only : every && !["완료", "중지"].includes(TS.stateOf(D, p)))).map((p) => p.id));
+    const on = new Map(), shown = new Set(only ? [only] : []), all = (p) => on.set(p.id, new Set(p.buildings.map((b) => b.id))), nRec = (b) => (b.sum && b.sum.nRec) || 0;
+    for (const p of L) if (only ? p.id === only : every && !["완료", "중지"].includes(TS.stateOf(D, p))) all(p);
     overlay((b, close) => { b.classList.add("tf-sheet");
-      const ok = el("button", { class: "b ok", onclick: () => { close(); send([...on]); } }), list = el("div", { class: "tf-list" });
-      const paintAll = () => { ok.textContent = on.size ? `${on.size}건 보내기` : "과업을 고르세요"; ok.disabled = !on.size;
-        list.querySelectorAll("button").forEach((x) => { x.classList.toggle("on", on.has(x.dataset.id)); x.setAttribute("aria-pressed", on.has(x.dataset.id)); }); };
-      list.append(...L.map((p) => { const st = TS.stateOf(D, p), n = p.buildings.reduce((a, x) => a + ((x.sum && x.sum.nRec) || 0), 0);
-        return el("button", { class: "tf-pick", "data-id": p.id, onclick: () => { if (on.has(p.id)) on.delete(p.id); else on.add(p.id); paintAll(); } }, el("i", { class: "tf-chk" }), el("span", {}, el("b", {}, p.name), el("small", {}, `${st} · 건물 ${p.buildings.length}동 · 검측 ${n}점`))); }));
-      b.append(el("h3", {}, "과업 보내기"), el("p", { class: "small" }, "도면 · 검측 기록 · 스케치 · 사진이 모두 들어갑니다. 여러 과업을 함께 고를 수 있습니다." + (every ? " 완료 · 중지 과업은 빼 두었습니다." : "")),
-        el("div", { class: "tf-row" }, el("button", { class: "tf-mini", onclick: () => { L.forEach((p) => on.add(p.id)); paintAll(); } }, "모두 고르기"), el("button", { class: "tf-mini", onclick: () => { on.clear(); paintAll(); } }, "모두 빼기")),
+      const ok = el("button", { class: "b ok", onclick: () => { close(); send(on); } }), list = el("div", { class: "tf-list" }), rows = [];
+      const mark = (x, v) => { x.classList.toggle("on", v === "all"); x.classList.toggle("some", v === "some"); x.setAttribute("aria-pressed", v === "some" ? "mixed" : String(v === "all")); };
+      const paintAll = () => {
+        const nb = [...on.values()].reduce((a, x) => a + x.size, 0);
+        ok.textContent = on.size ? `과업 ${on.size}건 · 건물 ${nb}동 보내기` : "보낼 것을 고르세요"; ok.disabled = !on.size;
+        for (const r of rows) { const s = on.get(r.p.id), n = r.p.buildings.length, open = shown.has(r.p.id);
+          mark(r.head, !s ? "" : s.size === n ? "all" : "some");
+          if (r.more) { r.more.textContent = `${s && s.size < n ? `${n}동 중 ${s.size}동` : `건물 ${n}동`} ${open ? "▴" : "▾"}`; r.more.setAttribute("aria-expanded", String(open)); r.sub.classList.toggle("hidden", !open);
+            for (const x of r.sub.children) mark(x, s && s.has(x.dataset.bid) ? "all" : ""); } }
+      };
+      for (const p of L) {
+        const many = p.buildings.length > 1, r = { p };
+        r.head = el("button", { class: "tf-pick", "data-id": p.id, onclick: () => { const s = on.get(p.id); if (s && s.size === p.buildings.length) on.delete(p.id); else all(p); paintAll(); } }, el("i", { class: "tf-chk" }),
+          el("span", {}, el("b", {}, p.name), el("small", {}, `${TS.stateOf(D, p)} · ${many ? "" : `건물 ${p.buildings.length}동 · `}검측 ${p.buildings.reduce((a, x) => a + nRec(x), 0)}점`)));
+        if (many) {
+          r.more = el("button", { class: "tf-more", "aria-label": `${p.name} 건물 고르기`, onclick: () => { if (shown.has(p.id)) shown.delete(p.id); else shown.add(p.id); paintAll(); } });
+          r.sub = el("div", { class: "tf-blds" }, ...p.buildings.map((x) => el("button", { class: "tf-pick", "data-bid": x.id, onclick: () => {
+            const s = on.get(p.id) || new Set(); if (s.has(x.id)) s.delete(x.id); else s.add(x.id); if (s.size) on.set(p.id, s); else on.delete(p.id); paintAll(); } },
+            el("i", { class: "tf-chk" }), el("span", {}, el("b", {}, x.name || "(이름 없음)"), el("small", {}, x.hasSurvey ? `검측 ${nRec(x)}점` : "조사 없음 · 건물 정보만")))));
+        }
+        rows.push(r); list.append(el("div", { class: "tf-task" }, r.head, r.more || "", r.sub || ""));
+      }
+      b.append(el("h3", {}, "과업 보내기"), el("p", { class: "small" }, "도면 · 검측 기록 · 스케치 · 사진이 모두 들어갑니다. 건물 수를 누르면 건물을 골라 보낼 수 있습니다." + (every ? " 완료 · 중지 과업은 빼 두었습니다." : "")),
+        el("div", { class: "tf-row" }, el("button", { class: "tf-mini", onclick: () => { L.forEach(all); paintAll(); } }, "모두 고르기"), el("button", { class: "tf-mini", onclick: () => { on.clear(); paintAll(); } }, "모두 빼기")),
         list, el("p", { class: "small" }, "사진은 화면용 크기로 갑니다. 원본 화질은 메뉴의 [원본 사진 따로 내보내기]로 따로 보내세요."),
         el("div", { class: "btns" }, el("button", { class: "b gray", onclick: close }, "취소"), el("span", { class: "sp" }), ok));
       paintAll(); });
@@ -253,7 +275,7 @@ const TF = (() => {
     const D = PJ.data, { man, get } = await read(blob), out = { man, get, file: fname, own: (man.from || {}).id === FX.me(), kind: (man.from || {}).kind === "pc" ? "pc" : "app", tasks: [] };
     for (const t of man.tasks) {
       const nm = String(t.data.name || "(이름 없음)"), lt = D.projects.find((p) => p.id === t.id) || D.projects.find((p) => key(p.name) === key(nm)) || null;
-      const pt = { id: t.id, name: nm, data: t.data, local: lt, blocked: "", info: lt ? infoLines(t.data, TS.taskData(lt), TASK_KO) : [], blds: [], extra: [] };
+      const pt = { id: t.id, name: nm, data: t.data, local: lt, blocked: "", info: lt ? infoLines(t.data, TS.taskData(lt), TASK_KO) : [], blds: [], extra: [], total: +t.total || 0 };
       if (!lt && TS.inStash(D, t.id)) pt.blocked = "예전 회사에서 쓰던 과업이라 지금 회사 목록으로 받을 수 없습니다";
       const left = lt ? [...lt.buildings] : [], every = D.projects.flatMap((p) => p.buildings);
       for (const b of t.buildings) {
@@ -389,7 +411,7 @@ const TF = (() => {
         }
         const c = count(taskLines(pt)), ko = !pt.local ? "새 과업" : nothing ? "바뀐 것 없음" : act === "over" ? "덮어쓰기" : "합치기", f = pl.man.from || {};
         const txt = !pt.local ? `건물 ${pt.blds.length}동 · 검측 ${nrec}점` : nothing ? "" : countTxt(c.them) || "과업 정보 · 도면";
-        p.rx = [{ at: nowIso(), k: pl.kind, dev: sv(f.dev), who: sv(f.who), f: pl.file, act: ko, txt }, ...(p.rx || [])].slice(0, 20);
+        p.rx = [{ at: nowIso(), k: pl.kind, dev: sv(f.dev), who: sv(f.who), f: pl.file, act: ko, txt: [pt.total ? partTxt(pt) : "", txt].filter(Boolean).join(" · ") }, ...(p.rx || [])].slice(0, 20);
         p.lastEdit = { who: sv(f.who) || KO[pl.kind], at: nowIso(), what: `${KO[pl.kind]}에서 받음` };
         first = first || p.id; out.push({ name: p.name, act: ko, txt });
       }
@@ -435,11 +457,13 @@ const TF = (() => {
           catch (e) { console.warn("과업 넣기", e); alert("받는 중 문제가 생겼습니다: " + (e.message || e)); }
         } }, "정한 대로 받기") : "")); });
   }
+  const partTxt = (pt) => `건물 ${pt.total}동 중 ${pt.blds.length}동만 받음: ${pt.blds.slice(0, 5).map((b) => b.name).join(", ")}${pt.blds.length > 5 ? " …" : ""}`;
   function card(pt, k, acts, ko) {
     const box = el("div", { class: "tf-card" }), L = taskLines(pt), none = same(pt); acts[k] = pt.blocked ? "skip" : "merge";
     const tag = pt.blocked ? ["받을 수 없음", "del"] : !pt.local ? ["새 과업", "add"] : none ? ["바뀐 것 없음", "zero"] : ["이미 있는 과업", "mod"];
     box.append(el("div", { class: "tf-ch" }, el("b", {}, pt.name), el("span", { class: "tf-tag " + tag[1] }, tag[0])));
     if (pt.blocked) { box.append(el("small", {}, pt.blocked)); return box; }
+    if (pt.total) box.append(el("small", { class: "tf-part" }, partTxt(pt)));
     if (!pt.local || none) box.append(el("small", {}, `건물 ${pt.blds.length}동 · 검측 ${pt.blds.reduce((a, b) => a + (+b.sum.rec || 0), 0)}점${none ? " · 받은 날짜만 적습니다" : ""}`));
     else {
       const c = count(L), both = L.filter((x) => x.both).length;
@@ -448,7 +472,7 @@ const TF = (() => {
       if (pt.info.length) box.append(el("small", {}, "과업 정보: " + pt.info.join(" · ")));
       for (const b of pt.blds) { const g = b.geo.filter((x) => x.who === "them"), x = [b.local ? "" : "새 건물", ...b.info, b.newSheets.length ? `새 도면 ${b.newSheets.slice(0, 4).join(", ")}${b.newSheets.length > 4 ? " …" : ""}` : "", g.length ? `도면 모양 · 부재 바뀜 ${g.map((y) => y.name).slice(0, 4).join(", ")}` : "", b.only.length ? `이 기기에만 있는 도면 ${b.only.length}장은 그대로 둡니다` : ""].filter(Boolean);
         if (x.length) box.append(el("small", {}, `${b.name}: ${x.join(" · ")}`)); }
-      if (pt.extra.length) box.append(el("small", {}, `이 기기에만 있는 건물은 그대로 둡니다: ${pt.extra.slice(0, 5).join(", ")}`));
+      if (pt.extra.length) box.append(el("small", {}, `${pt.total ? "보내지 않은" : "이 기기에만 있는"} 건물은 그대로 둡니다: ${pt.extra.slice(0, 5).join(", ")}`));
       if (L.length) box.append(el("button", { class: "tf-mini", onclick: () => detail(pt, ko) }, `바뀐 내용 ${L.length}건 자세히 보기`));
     }
     const opts = !pt.local || none ? [["merge", "받기", ""], ["skip", "받지 않기", ""]] : [["merge", "합치기", "양쪽 것을 모두 살리고, 같은 것은 나중에 고친 쪽"], ["over", "덮어쓰기", `${ko} 내용으로 바꿈`], ["skip", "받지 않기", "이 기기 그대로"]];
