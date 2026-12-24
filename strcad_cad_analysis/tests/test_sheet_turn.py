@@ -186,3 +186,22 @@ def test_dev_points_in_dxf(home):
 def test_ds_mark_has_no_structure():
     for mat in ("RC", "철골", "SRC", None):
         assert SV.eq_labels({"fields": {"eq": {"DS": {"no": "1", "v": {"mat": mat}}}}}) == ["DS-01"]
+
+
+def test_dxf_layer_rgb_is_screen_color(home):
+    """(v2.115) 검측점 레이어 · 목록 표 번호 = 화면 색 RGB 그대로"""
+    ezdxf = pytest.importorskip("ezdxf")
+    from cad_analysis.survey import survey_dxf
+    res = SH.new_blank(30, 20)
+    P = {**SV.purposes({}), "추가": {"color": "#db2777", "fields": []}, "검정": {"color": "#111111", "fields": []}}
+    res.surveys = [{"uid": p, "no": i, "purpose": p, "x": 2000 * i, "y": 5000, "bx": 600, "by": 600, "fields": {"ctype": "균열"} if p == "균열검토" else {}}
+                   for i, p in enumerate(P, 1)]
+    survey_dxf.export(str(home / "c.dxf"), res, P)
+    doc = ezdxf.readfile(home / "c.dxf")
+    rgb = {ly.dxf.name: tuple(ly.rgb) if ly.rgb else None for ly in doc.layers if ly.dxf.name.startswith("SV-")}
+    assert rgb["SV-CRACK-CR"] == (220, 38, 38) and rgb["SV-LOAD"] == (15, 118, 110) and rgb["SV-SEC"] == (214, 40, 40)
+    assert rgb["SV-ETC"] == (100, 116, 139) and rgb["SV-TABLE"] is None
+    assert [rgb[f"SV-U{i}"] for i in (1, 2, 3, 4)] == [(124, 58, 237), (37, 99, 235), (219, 39, 119), None]
+    assert doc.layers.get("SV-CRACK-CR").dxf.color == 20                     # RGB 를 모르는 프로그램용 색 번호도 남김
+    tab = {tuple(t.rgb) for t in doc.modelspace().query("TEXT") if t.dxf.layer == "SV-TABLE-TXT" and t.rgb}
+    assert {(220, 38, 38), (15, 118, 110)} <= tab and not doc.audit().errors

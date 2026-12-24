@@ -43,6 +43,17 @@ def _aci(hexs):
         return 7
 
 
+def _true(hexs):
+    """(v2.115) 화면 색 그대로의 RGB (r, g, b) — 색이 없거나 아주 어두우면 None (캐드 색 번호만 씀)"""
+    c = _rgb(hexs)
+    return c if c and max(c) >= 60 else None
+
+
+def _tcol(col, rgb):
+    """글자에 직접 주는 색: 색 번호 + RGB"""
+    return {"color": col, "true_color": (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]} if rgb else {"color": col}
+
+
 def _cname(hexs):
     return COLOR_NAME.get((hexs or "").lower()) or ("C" + (hexs or "COLOR").lstrip("#").upper())
 
@@ -163,7 +174,7 @@ def _draw_table(msp, lay, text, rows, x, ytop, hmax, th):
             r = data
             msp.add_lwpolyline([(col_x, y), (col_x + W, y), (col_x + W, y - h), (col_x, y - h)], close=True, dxfattribs=Lg)
             n = sum(1 for q in rows if q[0] == r[0])
-            text({**Lt, "color": r[5]}, (col_x + pad, y - h / 2), th, f"■ {r[0]}  ({n})", align=TA.MIDDLE_LEFT, style="STR_B")
+            text({**Lt, **r[5]}, (col_x + pad, y - h / 2), th, f"■ {r[0]}  ({n})", align=TA.MIDDLE_LEFT, style="STR_B")
         else:
             r, lines, wl, nl = data
             msp.add_lwpolyline([(col_x, y), (col_x + W, y), (col_x + W, y - h), (col_x, y - h)], close=True, dxfattribs=Lg)
@@ -172,7 +183,7 @@ def _draw_table(msp, lay, text, rows, x, ytop, hmax, th):
                 xx += w
                 msp.add_line((xx, y), (xx, y - h), dxfattribs=Lg)
             for i, t in enumerate(nl):
-                text({**Lt, "color": r[5]}, (col_x + cw[0] / 2, y - pad - lh * (i + 0.5)), th, t, style="STR_B")
+                text({**Lt, **r[5]}, (col_x + cw[0] / 2, y - pad - lh * (i + 0.5)), th, t, style="STR_B")
             for i, t in enumerate(wl):
                 text(Lt, (col_x + cw[0] + pad, y - pad - lh * (i + 0.5)), th, t, align=TA.MIDDLE_LEFT)
             for i, t in enumerate(lines):
@@ -240,9 +251,11 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
     except Exception:       # noqa: BLE001
         pass
 
-    def lay(name, color, lt="CONTINUOUS"):
+    def lay(name, color, lt="CONTINUOUS", rgb=None):
         if name not in doc.layers:
             ly = doc.layers.add(name, color=color, linetype=lt)
+            if rgb:
+                ly.rgb = rgb                                    # (v2.115) 검측점 = 화면 색 RGB 그대로 (색 번호는 RGB 를 모르는 프로그램용)
             if name.startswith(("SV-", "SK-")):
                 ly.dxf.lineweight = 30                          # (v2.77) 검측 · 스케치 = 0.30mm
         return {"layer": name}
@@ -335,13 +348,13 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         _wipe(L, c, 2 * hw, 2 * hh, [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)])
 
     def rec_style(rec):
-        """검측점 → (용도 설정, 레이어 이름, 색 번호)"""
+        """검측점 → (용도 설정, 레이어 이름, 색 번호, RGB). 색은 survey.py 의 DEFAULT_PURPOSES."""
         p = P.get(rec.get("purpose"), {})
         code = SV_CODE.get(rec.get("purpose")) or custom.setdefault(rec.get("purpose"), f"U{len(custom) + 1}")
         ct = (rec.get("fields") or {}).get("ctype")
         if p.get("crack") and ct in SV.CRACK_CODE:
             code += "-" + SV.CRACK_CODE[ct]
-        return p, "SV-" + code, _aci(p.get("color"))
+        return p, "SV-" + code, _aci(p.get("color")), _true(p.get("color"))
 
     def draw_records(recs, byid, H):
         """검측점 그리기. H = 글자 높이 (평면도 · 전개도마다 다름)"""
@@ -350,8 +363,8 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         for rec in recs:
             if not SV.is_placed(rec):
                 continue
-            p, name, col = rec_style(rec)
-            L = lay(name, col)
+            p, name, col, rgb = rec_style(rec)
+            L = lay(name, col, rgb=rgb)
             g = SV.geometry(rec, byid)
             eql = SV.eq_labels(rec) if p.get("equip") else []
             hw, hh = SV.bubble_half(rec, P, Rb)
@@ -407,7 +420,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         for rec in recs:
             if not SV.is_placed(rec):
                 continue
-            p, _name, col = rec_style(rec)
+            p, _name, col, rgb = rec_style(rec)
             eql = SV.eq_labels(rec) if p.get("equip") else []
             m = byid.get(rec.get("member"))
             where = " ".join(x for x in (rec.get("name") or "", (m.display_name() if m is not None and not rec.get("name") else "")) if x)
@@ -418,7 +431,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             if memo:
                 cont = (cont + " · " if cont else "") + memo
             lab = " / ".join(eql) if eql else str(rec.get("label") or rec.get("no", ""))
-            rows.append((rec.get("purpose") or "기타", lab, where, cont, len(rec.get("photos") or []), col, rec.get("no", 0)))
+            rows.append((rec.get("purpose") or "기타", lab, where, cont, len(rec.get("photos") or []), _tcol(col, rgb), rec.get("no", 0)))
 
     draw_records(res.surveys, byid, H)
     add_rows(res.surveys, byid)
