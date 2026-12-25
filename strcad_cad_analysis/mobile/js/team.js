@@ -141,7 +141,7 @@ const TEAM = (() => {
       const d = x.data, j = jobOf(x), s = x.sup ? d.s : j ? j.data.s : "", day = d.act || d.plan;
       if (!x.sup && !see(x.team)) continue;
       if (day) o.push({ id: x.id, kind: "round", d: day, team: x.team, tm: d.tm || "종일", s, sub: rName(d), w: d.w || [], done: !!d.act, sup: !!x.sup });
-      if (!x.sup && left(x) != null) o.push({ id: x.id, kind: "round", d: d.due, team: x.team, tm: "기한", s, sub: rName(d) + " 납품 기한", w: [], due: true, left: left(x) });
+      if (!x.sup && left(x) != null) o.push({ id: x.id, kind: "round", d: d.due, team: x.team, tm: "기한", s, sub: rName(d) + " 납품 기한", w: [], au: d.au || [], due: true, left: left(x) });
     }
     for (const x of all("ev")) {
       const d = x.data; if (!d.d0 || (!x.sup && !see(x.team))) continue;
