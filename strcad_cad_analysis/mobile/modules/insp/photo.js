@@ -2,8 +2,9 @@
 //   PREP.open(회차 id)                                  화면 열기
 //   shoot() · take() · bring()                          연속 촬영 · 찍는 즉시 저장 · 사진첩에서 가져오기
 //   putView() · tray() · itemCard()                     사진을 항목에 넣고 양호 · 보완 · 해당 없음 고르기
-//   draftView() · paper() · opinion()                   보고서 미리보기 · 검토의견 고치기
-//   model() · outSheet()                                파일에 넣을 내용 모으기 · 파일 고르기 (파일 만들기는 out.js)
+//   draftView() · paper() · opinion()                   보고서 미리보기 · 조사 결과와 결론 고치기
+//   conAuto() · infoSheet()                             표 아래 결론 자동 문구 · 보고서 정보(표지 · 제출문에 들어갈 값)
+//   data() · model() · outSheet()                       보고서에 넣을 내용 모으기 · 파일 고르기 (내용 · 쪽은 report.js, 파일은 out.js)
 //   사진과 초안은 store.js 가 이 기기에만 저장. 점검 항목과 문구는 forms.js
 "use strict";
 
@@ -13,10 +14,27 @@ const PREP = (() => {
   let R = null;                                           // 열려 있는 보고서 {id, own, F, d, ph, view, cur, …}
   let box = null, job = Promise.resolve(), saveT = null;
 
-  const item = (id) => R.F.items.find((x) => x.id === id), inIt = (id) => R.ph.filter((p) => R.d.m[p.id] === id), left = () => R.ph.filter((p) => !item(R.d.m[p.id]));
-  const noPhoto = () => R.F.items.filter((x) => x.need && R.d.rate[x.id] !== "해당 없음" && inIt(x.id).length < x.need), noRate = () => R.F.items.filter((x) => !R.d.rate[x.id]);
-  const auto = (x) => { const r = R.d.rate[x.id]; return !r ? "" : x.say[r] + (r === "보완" && (R.d.note[x.id] || "").trim() ? "\n" + R.d.note[x.id].trim() : ""); };
+  const item = (id) => R.F.items.find((x) => x.id === id), left = () => R.ph.filter((p) => !item(R.d.m[p.id]));
+  const inIt = (id) => { const L = R.ph.filter((p) => R.d.m[p.id] === id), k = L.findIndex((p) => p.id === R.d.rep[id]); if (k > 0) L.unshift(...L.splice(k, 1)); return L; };      // 대표사진이 맨 앞
+  const noPhoto = () => R.F.items.filter((x) => x.need && R.d.rate[x.id] !== "해당 없음" && inIt(x.id).length < x.need), noRate = () => R.F.checks.filter((x) => !R.d.rate[x.id]);
+  // 항목의 조사 결과: 양호 · 해당 없음 = 정해진 짧은 글, 보완 = 적은 내용 + '보완이 필요함'
+  const auto = (x) => { const r = R.d.rate[x.id], n = (R.d.note[x.id] || "").trim(); return !r ? "" : r !== "보완" || !n ? x.say[r] : /보완|필요/.test(n) ? n : n.replace(/[.\s]+$/, "") + ". 보완이 필요함"; };
   const text = (x) => (R.d.my[x.id] != null ? R.d.my[x.id] : auto(x));
+  // 결론: 표마다(c:표 id) · 종합결론(c:all) · 특별히 관리할 사항(c:care). 직접 고치지 않으면 평가에 맞춰 저절로 바뀜
+  const secN = (k) => (k === "all" ? "종합결론" : k === "care" ? "특별히 관리할 사항" : R.F.secs.find((s) => s.id === k).n + " 결론");
+  function conAuto(k) {
+    if (k === "care") return R.F.care.join("\n");
+    const s = R.F.secs.find((x) => x.id === k), L = s ? s.items : R.F.checks, by = (r) => L.filter((x) => R.d.rate[x.id] === r), g = by("양호"), b = by("보완"), n = by("해당 없음"), un = L.length - g.length - b.length - n.length, nm = (a) => a.map((x) => x.n).join(", "), o = [];
+    if (un === L.length) return "";
+    if (!s) { const d = round().data; o.push(`${[d.l, d.t].filter(Boolean).join(" ")}의 ${d.r || "이번"} 점검 결과, ${L.length}개 항목 가운데 ${[g.length ? `${g.length}개가 양호` : "", b.length ? `${b.length}개는 보완이 필요` : "", n.length ? `${n.length}개는 이번 점검에 해당하지 않음` : ""].filter(Boolean).join(", ")}한 것으로 조사되었습니다.`.replace("않음한", "않는")); o.push(b.length ? `보완이 필요한 항목은 ${nm(b)}입니다. 조치하고 확인한 뒤 작업을 진행해야 합니다.` : un ? "" : "전반적으로 양호하므로 지금의 안전관리 상태를 유지하기 바랍니다."); }
+    else {
+      if (g.length) o.push(g.length === L.length ? `${L.length}개 항목 모두 양호한 것으로 조사되었습니다.` : `${nm(g)} 항목은 양호한 것으로 조사되었습니다.`);
+      for (const x of b) o.push(`${x.n} 항목은 보완이 필요합니다(${((R.d.my[x.id] || R.d.note[x.id] || x.say["보완"]).trim().replace(/[.\s]*(보완이 필요함)?[.\s]*$/, "") || x.say["보완"]).replace(/\n/g, " ")}). ${x.fix}해야 합니다.`.replace(/(함|음|갖춤|알림)해야/, (m, a) => ({ 갖춤: "갖춰야", 알림: "알려야" }[a] || m)));
+      if (n.length) o.push(`${nm(n)} 항목은 이번 점검에 해당하지 않습니다.`);
+    }
+    if (un) o.push(`아직 평가하지 않은 항목이 ${un}개 있습니다.`); return o.filter(Boolean).join("\n");
+  }
+  const con = (k) => (R.d.con[k] != null ? R.d.con[k] : conAuto(k));
   const round = () => S.items.get(R.id), owner = (id) => (S.mode === "demo" ? "demo" : S.uid) + "|" + id;
   const locked = () => { const x = round(); return !x || x.data.rep >= 2 || !!x.data.del; };                // 검토 요청 뒤에는 보기만
 
@@ -25,8 +43,8 @@ const PREP = (() => {
     const x = S.items.get(id), F = x && IFORM.of(x.data.l); if (!F) return;
     const own = owner(id); let ph, d;
     try { [ph, d] = await Promise.all([PST.photos(own), PST.draft(own)]); } catch (e) { toast("이 기기의 사진 저장소를 열지 못했습니다"); return; }
-    if (R) close();
-    R = { id, own, F, d, ph, view: Object.keys(d.rate).length === F.items.length ? "draft" : "put", cur: (F.items.find((i) => !d.rate[i.id]) || F.items[0]).id, oc: F.items[0].id, tray: "un", tab: "pv", hist: [], url: new Map(), img: new Map(), busy: 0 };
+    if (R) close(); for (const k of ["con", "rep", "inf"]) d[k] = d[k] || {};
+    R = { id, own, F, d, ph, view: F.checks.every((i) => d.rate[i.id]) ? "draft" : "put", cur: (F.checks.find((i) => !d.rate[i.id]) || F.checks[0]).id, oc: F.checks[0].id, tray: "un", tab: "pv", hist: [], url: new Map(), img: new Map(), busy: 0 };
     box = h("div", { class: "pr", role: "dialog", "aria-modal": "true", "aria-label": "현장 사진 보고서" }); document.body.append(box); paint();
     for (const p of ph) if (p.raw) queue(() => settle(p));                                                    // 지난번에 다 줄이지 못한 사진
     if (!ph.length && !locked()) shoot();
@@ -45,6 +63,7 @@ const PREP = (() => {
   }
   const keep = () => { R.hist.push(JSON.stringify(R.d.m)); if (R.hist.length > 50) R.hist.shift(); };
   const move = (ids, to) => { if (mut((d) => { keep(); for (const i of ids) if (to) d.m[i] = to; else delete d.m[i]; })) paint(); };
+  const lead1 = (x, p) => { if (mut((d) => { d.rep[x.id] = p.id; })) paint(); };                              // 대표사진 바꾸기
   const rate = (x, r) => { if (mut((d) => { if (d.rate[x.id] === r) delete d.rate[x.id]; else d.rate[x.id] = r; delete d.my[x.id]; })) paint(); };
   window.addEventListener("pagehide", () => { if (R) flush(); });
   document.addEventListener("visibilitychange", () => { if (document.hidden && R) flush(); });
@@ -102,7 +121,7 @@ const PREP = (() => {
   function big(list, i) {
     const old = box.querySelector(".pr-big"); if (old) old.remove(); if (!list.length) return; i = Math.max(0, Math.min(i, list.length - 1)); const p = list[i], nav = (d, t, c) => h("button", { class: "nav " + c, "aria-label": t, onclick: () => big(list, i + d) }, d < 0 ? "‹" : "›");
     const im = h("img", { src: src(p, true), alt: "현장 사진" }), it = item(R.d.m[p.id]); let x0 = null;
-    const v = h("div", { class: "pr-big" }, h("div", { class: "row" }, h("button", { class: "bt", onclick: () => v.remove() }, "닫기"), h("div", { class: "g1" }, h("b", {}, `${i + 1} / ${list.length}`), h("small", {}, `${hm(p.at)}${it ? " · " + it.n : ""}`)), locked() ? "" : h("button", { class: "bt x", onclick: () => { if (!can() || !confirm("이 사진을 지울까요? 되돌릴 수 없습니다.")) return; mut((d) => { delete d.m[p.id]; }); drop(Object.assign(R, { drop: R.drop || new Set() }), p.id).then(() => { if (R) { paint(); const L = list.filter((q) => q !== p); if (L.length) big(L, i); } }); } }, "사진 지우기")), h("div", { class: "im" }, im, i ? nav(-1, "앞 사진", "l") : "", i < list.length - 1 ? nav(1, "다음 사진", "r") : ""));
+    const v = h("div", { class: "pr-big" }, h("div", { class: "row" }, h("button", { class: "bt", onclick: () => v.remove() }, "닫기"), h("div", { class: "g1" }, h("b", {}, `${i + 1} / ${list.length}`), h("small", {}, `${hm(p.at)}${it ? " · " + it.n : ""}`)), it && !locked() && inIt(it.id)[0] !== p ? h("button", { class: "bt", onclick: () => { lead1(it, p); v.remove(); toast("대표사진으로 바꿨습니다"); } }, "대표사진으로") : "", locked() ? "" : h("button", { class: "bt x", onclick: () => { if (!can() || !confirm("이 사진을 지울까요? 되돌릴 수 없습니다.")) return; mut((d) => { delete d.m[p.id]; }); drop(Object.assign(R, { drop: R.drop || new Set() }), p.id).then(() => { if (R) { paint(); const L = list.filter((q) => q !== p); if (L.length) big(L, i); } }); } }, "사진 지우기")), h("div", { class: "im" }, im, i ? nav(-1, "앞 사진", "l") : "", i < list.length - 1 ? nav(1, "다음 사진", "r") : ""));
     v.addEventListener("pointerdown", (e) => { x0 = e.clientX; }); v.addEventListener("pointerup", (e) => { if (x0 != null && Math.abs(e.clientX - x0) > 60) big(list, i + (e.clientX < x0 ? 1 : -1)); x0 = null; });
     box.append(v);
   }
@@ -121,12 +140,12 @@ const PREP = (() => {
         !R.ph.length ? h("div", { class: "emp" }, "아직 사진이 없습니다. [+ 찍기]로 현장 사진을 먼저 찍어 주세요.") : !all.length ? h("div", { class: "emp" }, "남은 사진이 없습니다.") : "",
         h("div", { class: "row wrap" }, h("button", { class: "bt", onclick: () => pickFiles(false) }, "사진첩에서 가져오기"), all.length ? h("span", { class: "mu" }, "사진을 길게 누르면 크게 보입니다") : "")));
   }
-  const rates = (x) => h("div", { class: "rt", role: "group", "aria-label": x.n + " 평가" }, RT.map((r) => { const on = R.d.rate[x.id] === r; return h("button", { class: on ? "on c-" + RC[r] : "", "aria-pressed": String(on), onclick: () => rate(x, r) }, r); }));
+  const rates = (x) => x.ph ? "" : h("div", { class: "rt", role: "group", "aria-label": x.n + " 평가" }, RT.map((r) => { const on = R.d.rate[x.id] === r; return h("button", { class: on ? "on c-" + RC[r] : "", "aria-pressed": String(on), onclick: () => rate(x, r) }, r); }));
   const noteIn = (x, k) => (R.d.rate[x.id] === "보완" ? h("input", { class: "in", "data-f": k + x.id, "aria-label": x.n + " 보완할 내용", placeholder: "보완할 내용 (나중에 적어도 됩니다)", maxlength: 300, readonly: locked(), value: R.d.note[x.id] || "", oninput: (e) => { const v = e.target.value; mut((d) => { d.note[x.id] = v; delete d.my[x.id]; }, true); live(x); }, onblur: () => { if (R) flush(); } }) : "");
-  const put1 = (x) => { const L = inIt(x.id); return h("div", { class: "pr-in", "data-k": "in" + x.id }, L.length ? L.map((p, i) => h("div", { class: "p1" }, h("button", { "aria-label": "사진 크게 보기", onclick: () => big(L, i) }, pic(p, "i")), h("button", { class: "rm", "aria-label": "이 항목에서 빼기", onclick: () => move([p.id], "") }, "×"))) : h("div", { class: "no" }, wide() ? "왼쪽 사진을 누르면 여기에 들어갑니다" : "아래 사진을 누르면 여기에 들어갑니다")); };
+  const put1 = (x) => { const L = inIt(x.id); return h("div", { class: "pr-in", "data-k": "in" + x.id }, L.length ? L.map((p, i) => h("div", { class: "p1" }, h("button", { "aria-label": "사진 크게 보기", onclick: () => big(L, i) }, pic(p, "i")), !i && L.length > 1 ? h("span", { class: "rp" }, "대표") : "", h("button", { class: "rm", "aria-label": "이 항목에서 빼기", onclick: () => move([p.id], "") }, "×"))) : h("div", { class: "no" }, wide() ? "왼쪽 사진을 누르면 여기에 들어갑니다" : "아래 사진을 누르면 여기에 들어갑니다")); };
   const step = (n) => { const L = R.F.items, i = (item(R.cur).i + n + L.length) % L.length; R.cur = L[i].id; paint(); show(); };
   const show = () => { const e = box.querySelector(".it2.on"); if (e) e.scrollIntoView({ block: "nearest" }); };      // 고른 항목이 화면 안에 다 보이게
-  const tags = (x) => { const n = inIt(x.id).length, r = R.d.rate[x.id]; return [tag(`${n}장`, n ? "g" : x.need && r !== "해당 없음" ? "r" : "w"), r ? tag(r, RC[r]) : tag("평가 전", "y")]; };
+  const tags = (x) => { const n = inIt(x.id).length, r = R.d.rate[x.id]; return [tag(`${n}장`, n ? "g" : x.need && r !== "해당 없음" ? "r" : "w"), x.ph ? "" : r ? tag(r, RC[r]) : tag("평가 전", "y")]; };
   function itemCard(x) {
     const on = x.id === R.cur;
     return h("div", { class: "it2" + (on ? " on" : "") }, h("button", { class: "hd2", "aria-expanded": String(on), onclick: () => { R.cur = x.id; paint(); show(); } }, h("span", { class: "g1" }, h("b", { class: "el" }, x.n), h("small", { class: "el mu" }, x.q)), tags(x)),
@@ -136,48 +155,68 @@ const PREP = (() => {
     const a = noPhoto().length, b = noRate().length, x = item(R.cur);
     const foot = h("footer", { class: "pr-ft" }, tag(`사진 빠짐 ${a}`, a ? "r" : "g"), tag(`평가 전 ${b}`, b ? "y" : "g"), h("span", { class: "sp" }), h("button", { class: "bt", disabled: !R.hist.length, onclick: () => { const m = R.hist.pop(); if (mut((d) => { d.m = JSON.parse(m); for (const i of Object.keys(d.m)) if (!R.ph.some((p) => p.id === i)) delete d.m[i]; })) paint(); } }, "되돌리기"), h("button", { class: "bt p", onclick: () => go("draft") }, "초안 보기"));
     if (!wide()) return h("div", { class: "pr-b col" }, h("section", { class: "pr-cur" }, h("div", { class: "row" }, h("button", { class: "bt sq", "aria-label": "앞 항목", onclick: () => step(-1) }, "‹"), h("button", { class: "g1 nm2", "aria-label": "항목 고르기", onclick: pickItem }, h("small", { class: "mu" }, `보고서 항목 ${x.i + 1} / ${R.F.items.length} ▾`), h("b", { class: "el" }, x.n)), h("button", { class: "bt p", onclick: () => step(1) }, "다음 ›")), put1(x), rates(x), noteIn(x, "n")), tray(), foot);
-    return h("div", { class: "pr-b" }, tray(), h("div", { class: "pr-r" }, h("div", { class: "pr-sc", "data-k": "items" }, R.F.secs.map(([sec]) => [h("h3", {}, sec), R.F.items.filter((i) => i.sec === sec).map(itemCard)])), foot));
+    return h("div", { class: "pr-b" }, tray(), h("div", { class: "pr-r" }, h("div", { class: "pr-sc", "data-k": "items" }, R.F.tabs.map(([sec, L]) => [h("h3", {}, sec), L.map(itemCard)])), foot));
   }
   // 휴대폰: 항목 이름을 누르면 전체 목록
   function pickItem() { sheet("보고서 항목", ({ close: c }) => ({ foot: [h("button", { class: "bt", onclick: () => { c(); shoot(R.cur); } }, "지금 항목 바로 찍기")], body: h("section", { class: "cd" }, R.F.items.map((x) => h("button", { class: "it", onclick: () => { R.cur = x.id; c(); paint(); } }, h("span", { class: "g1" }, h("b", {}, x.n)), tags(x)))) })); }
 
   // ------------------------------------------------------------------ 3 초안 확인
   const info = () => { const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data; return [["현장명", j.s || ""], ["점검 대상", [d.l, d.t].filter(Boolean).join(" ")], ["점검 회차", d.r || ""], ["점검일", d.act || d.plan || T.today()], ["작성자", (d.au || [])[1] || S.me.name]]; };
-  const pics = () => R.F.items.flatMap((x) => inIt(x.id).map((p) => ({ p, cap: x.n }))).map((v, i) => ({ p: v.p, cap: `사진 ${i + 1}. ${v.cap}` }));
-  const pickRow = (x) => { R.oc = x.id; R.tab = "op"; paint(); };
-  function paper() {
-    const P = pics();
-    return h("div", { class: "pp" }, h("section", {}, h("h2", {}, "점검대상물의 평가"), h("table", {}, h("tbody", {}, info().map(([a, b]) => h("tr", {}, h("th", { scope: "row", style: "width:26%" }, a), h("td", {}, b))))),
-      R.F.secs.map(([sec]) => [h("h3", {}, sec), h("table", {}, h("thead", {}, h("tr", {}, h("th", { style: "width:43%" }, "점검 항목"), h("th", { style: "width:17%" }, "평가"), h("th", {}, "검토의견"))), h("tbody", {}, R.F.items.filter((x) => x.sec === sec).map((x) => { const r = R.d.rate[x.id]; return h("tr", { class: x.id === R.oc ? "on" : "", onclick: () => pickRow(x) }, h("td", {}, x.q), h("td", { class: "rr" + (r ? " c-" + RC[r] : "") }, r || ""), h("td", { class: "op1", "data-op": x.id }, text(x) || h("span", { class: "mu" }, "평가를 고르면 채워집니다"))); })))])),
-      h("section", {}, h("h2", {}, "현장조사 사진"), P.length ? h("div", { class: "ppg" }, P.map((v, i) => h("figure", {}, h("button", { "aria-label": v.cap + " 크게 보기", onclick: () => big(P.map((y) => y.p), i) }, pic(v.p, "p")), h("figcaption", {}, v.cap)))) : h("p", { class: "mu" }, "넣은 사진이 없습니다.")));
+  const pics = () => R.F.items.flatMap((x) => inIt(x.id).map((p, i) => ({ p, cap: x.n, id: x.id, i })));
+  // 보고서에 넣을 내용 → report.js
+  function data() {
+    const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = S.people.find((p) => p.lead), au = (d.au || [])[1] || S.me.name, n = parseInt(d.r, 10), mon = (m) => (m ? `${+m.slice(0, 4)}. ${+m.slice(5, 7)}.` : "");
+    return { F: R.F, secs: R.F.secs.map((s) => ({ id: s.id, n: s.n, h: s.h, items: CK().filter((c) => c.sec === s.id) })), checks: CK(), con_: con, inf: Object.assign({ term: j.a ? `${mon(j.a)} ~ ${mon(j.b)}` : "" }, org(), R.d.inf),
+      site: j.s || "", con: j.con || "", obj: [d.l, d.t].filter(Boolean).join(" "), r: d.r || "", when: R.F.when[n] || "", act: d.act || d.plan || "", org: S.org && S.mode !== "demo" ? S.org : org().org || "", lead: boss ? boss.name : "", men: [au, ...T.names(d.w).filter((y) => y !== au && !(boss && y === boss.name))], view: inIt("x-view")[0], map: inIt("x-map")[0] };
   }
-  // 글을 치는 동안 화면 전체를 다시 그리지 않고 미리보기 · 검토의견 칸만 바꿈
-  function live(x) { const c = box.querySelector(`[data-op="${x.id}"]`), a = box.querySelector(`[data-f="o${x.id}"]`); if (c) c.textContent = text(x); if (a && a !== document.activeElement) a.value = text(x); }
+  const CK = () => R.F.checks.map((c) => ({ id: c.id, no: c.no, n: c.n, sec: c.sec, fix: c.fix, rate: R.d.rate[c.id] || "", text: text(c), ph: R.d.rate[c.id] === "해당 없음" ? [] : inIt(c.id) }));
+  const pickRow = (id) => { if (id.startsWith("x-")) { go("put", { cur: id }); show(); return; } R.oc = id; R.tab = "op"; paint(); };
+  function paper() {
+    const M = REPORT.build(data()), ST = REPORT.ST, all = pics().map((v) => v.p), sty = (k) => { const [z, b, c, al, pre, post] = ST[k]; return `font-size:${(z / 10).toFixed(2)}em;font-weight:${b ? 700 : 400};${c ? `color:${c};` : ""}text-align:${al.toLowerCase()};margin:${pre}mm 0 ${post}mm`; };
+    const tap = (id) => (id ? { "data-go": id, class: id === R.oc ? "on" : "", onclick: (e) => { e.stopPropagation(); pickRow(id); } } : {});
+    return h("div", { class: "pp" }, M.pages.map((P, i) => h("section", { "aria-label": `${i + 1}쪽` }, P.map((b) => b.k === "g" ? h("div", { style: `height:${b.h * (b.h > 10 ? 1.6 : 2.4)}px` }) : b.k === "p" ? h("div", Object.assign({ style: sty(b.s) }, tap(b.go)), b.x)
+      : h("table", { class: b.line ? "" : "nl" }, h("colgroup", {}, b.W.map((w) => h("col", { style: `width:${w / REPORT.TW * 100}%` }))), h("tbody", {}, b.rows.map((r) => h("tr", tap(r.go), r.c.map((c) => h("td", { class: (c.bg ? (c.s === "ph" ? "sf" : "hb") : "") + (c.img || (c.s === "ph" && c.h) ? " im" : ""), style: c.img || c.s === "ph" ? (c.h ? `height:${Math.round(c.h * 2.1)}px;text-align:center` : "") : sty(c.s || "td") + ";margin:0", onclick: c.go && !c.img ? (e) => { e.stopPropagation(); pickRow(c.go); } : null }, c.img ? h("button", { "aria-label": "사진 크게 보기", style: `height:${Math.round(c.h * 2.1)}px`, onclick: (e) => { e.stopPropagation(); big(all, all.indexOf(c.img)); } }, pic(c.img, "p")) : c.x))))))), i ? h("div", { class: "pn" }, String(i + 1)) : "")));
+  }
+  // 글을 치는 동안에는 화면 전체를 다시 그리지 않고 미리보기만 잠시 뒤에 바꿈
+  let lt = null; function live(x) { const a = x && box.querySelector(`[data-f="o${x.id}"]`); if (a && a !== document.activeElement) a.value = text(x); clearTimeout(lt); lt = setTimeout(() => { const p = R && box.querySelector(".pp"); if (p) p.replaceWith(paper()); }, 300); }
+  const order = () => [...R.F.secs.flatMap((s) => [...s.items.map((x) => x.id), "c:" + s.id]), "c:all", "c:care"];
   function opinion() {
-    const x = item(R.oc), L = inIt(x.id), mv = (n) => () => { const A = R.F.items; R.oc = A[(x.i + n + A.length) % A.length].id; paint(); }, my = R.d.my[x.id] != null;
-    return h("section", { class: "cd op2" }, h("div", { class: "row" }, h("button", { class: "bt sq", "aria-label": "앞 항목", onclick: mv(-1) }, "‹"), h("div", { class: "g1", style: "text-align:center" }, h("small", { class: "mu" }, `검토의견 ${x.i + 1} / ${R.F.items.length}`), h("b", { class: "el", style: "display:block;font-size:17px" }, x.n)), h("button", { class: "bt sq", "aria-label": "다음 항목", onclick: mv(1) }, "›")),
-      L.length ? h("div", { class: "pr-in", "data-k": "op" + x.id }, L.map((p, i) => h("div", { class: "p1" }, h("button", { "aria-label": "사진 크게 보기", onclick: () => big(L, i) }, pic(p, "o"))))) : h("div", { class: "mu", style: "padding:9px 0 0" }, "넣은 사진이 없습니다."), rates(x), noteIn(x, "m"),
-      h("div", { class: "row", style: "min-height:44px;margin-top:8px" }, h("b", { id: "opl" }, "검토의견"), h("span", { class: "sp" }), my && !locked() ? h("button", { class: "bt", onclick: () => { if (mut((d) => { delete d.my[x.id]; })) paint(); } }, "자동 문구로") : ""),
-      h("textarea", { class: "in", "data-f": "o" + x.id, "aria-labelledby": "opl", rows: 4, maxlength: 1000, readonly: locked(), placeholder: "평가를 고르면 문구가 채워집니다. 직접 고칠 수도 있습니다", value: text(x), oninput: (e) => { const v = e.target.value, was = R.d.my[x.id] != null; if (!mut((d) => { d.my[x.id] = v; }, true)) return; live(x); if (!was) paint(); }, onblur: () => { if (R) flush(); } }));
+    const O = order(), at = Math.max(0, O.indexOf(R.oc)), id = O[at], ck = id.startsWith("c:") ? id.slice(2) : "", x = ck ? null : item(id), L = x ? inIt(id) : [], mv = (n) => () => { R.oc = O[(at + n + O.length) % O.length]; paint(); }, bag = ck ? "con" : "my", key = ck || id, my = R.d[bag][key] != null, lab = ck ? "결론" : "조사 결과";
+    return h("section", { class: "cd op2" }, h("div", { class: "row" }, h("button", { class: "bt sq", "aria-label": "앞 항목", onclick: mv(-1) }, "‹"), h("div", { class: "g1", style: "text-align:center" }, h("small", { class: "mu" }, x ? `점검 항목 ${x.no} / ${R.F.checks.length}` : "표 아래에 들어가는 글"), h("b", { class: "el", style: "display:block;font-size:17px" }, x ? x.n : secN(ck))), h("button", { class: "bt sq", "aria-label": "다음 항목", onclick: mv(1) }, "›")),
+      x ? [L.length ? h("div", { class: "pr-in", "data-k": "op" + x.id }, L.map((p, i) => h("div", { class: "p1" }, h("button", { "aria-label": "사진 크게 보기", onclick: () => big(L, i) }, pic(p, "o")), !i && L.length > 1 ? h("span", { class: "rp" }, "대표") : ""))) : h("div", { class: "mu", style: "padding:9px 0 0" }, "넣은 사진이 없습니다."), rates(x), noteIn(x, "m")] : "",
+      h("div", { class: "row", style: "min-height:44px;margin-top:8px" }, h("b", { id: "opl" }, lab), h("span", { class: "sp" }), my && !locked() ? h("button", { class: "bt", onclick: () => { if (mut((d) => { delete d[bag][key]; })) paint(); } }, "자동 문구로") : ""),
+      h("textarea", { class: "in", "data-f": "o" + id, "aria-labelledby": "opl", rows: ck ? 8 : 3, maxlength: 1000, readonly: locked(), placeholder: "평가를 고르면 문구가 채워집니다. 직접 고칠 수도 있습니다", value: ck ? con(ck) : text(x), oninput: (e) => { const v = e.target.value, was = my || R.d[bag][key] != null; if (!mut((d) => { d[bag][key] = v; }, true)) return; live(); if (!was) paint(); }, onblur: () => { if (R) flush(); } }));
+  }
+  // ------------------------------------------------------------------ 보고서 정보: 표지 · 제출문 · 개요에 들어갈 값. 회사 값은 이 기기가 기억해 다음 보고서에도 씀
+  const ORG = [["org", "점검기관 이름"], ["orgNo", "점검기관 등록번호"], ["orgAddr", "점검기관 주소"], ["ceo", "대표자"], ["licLead", "책임기술자 자격"], ["licAu", "작성자 자격"]], okey = () => "insp.org." + (S.mode === "demo" ? "demo" : S.uid);
+  function org() { try { return JSON.parse(localStorage.getItem(okey()) || "{}") || {}; } catch (e) { return {}; } }
+  const fields = () => [["date", "제출일", "date"], ["addr", "공사 위치"], ["client", "발주자"], ["term", "공사 기간"], ...R.F.spec];
+  const orgF = () => (S.org && S.mode !== "demo" ? ORG.slice(1) : ORG);
+  const blanks = () => { const D = data().inf; return [...fields(), ...orgF()].filter(([k]) => !(D[k] || "").trim()).length; };
+  function infoSheet() {
+    const ro = locked(), D = data().inf, O = org(), f = ([k, l, ty], set) => TU.field(l, h("input", { class: "in", type: ty || "text", maxlength: 100, readonly: ro, value: D[k] || "", oninput: (e) => set(k, e.target.value) }));
+    sheet("보고서 정보", ({ close: c }) => ({ submit: () => done(c), foot: h("button", { class: "bt p", type: "submit" }, "확인"), body: [h("div", { class: "nt" }, "비워 두면 보고서에 ○○○○로 나오고, 한글이나 워드에서 채울 수 있습니다."),
+      h("b", {}, "이 보고서"), h("div", { class: "g2 one" }, fields().map((x) => f(x, (k, v) => mut((d) => { d.inf[k] = v; }, true)))), h("b", {}, "우리 회사 (다음 보고서에도 씁니다)"), h("div", { class: "g2 one" }, orgF().map((x) => f(x, (k, v) => { if (!can()) return; O[k] = v; try { localStorage.setItem(okey(), JSON.stringify(O)); } catch (e) { fail(e); } })))] }));
+    const done = (c) => { c(); flush(); paint(); };
   }
   function draftView() {
     const A = noPhoto(), B = noRate(), miss = R.F.items.filter((x) => A.includes(x) || B.includes(x));
     const chk = !miss.length ? h("div", { class: "nt c-g", style: "background:var(--cb);color:var(--ci)" }, "사진과 평가가 모두 들어갔습니다.") : h("section", { class: "cd miss" }, h("b", {}, `현장을 떠나기 전에 채워 주세요 (${miss.length})`), h("div", { class: "ml", "data-k": "miss" }, miss.map((x) => h("button", { class: "it", onclick: () => { go("put", { cur: x.id }); show(); } }, h("b", { class: "g1" }, x.n), h("span", { class: "tag c-r" }, [A.includes(x) ? "사진" : "", B.includes(x) ? "평가" : ""].filter(Boolean).join(" · ") + " 없음"), h("span", { class: "go" }, "›")))));
-    const un = left().length, rest = un ? h("div", { class: "mu" }, `넣지 않은 사진 ${un}장은 보고서에 나오지 않고 이 기기에 남아 있습니다.`) : "", out = h("button", { class: "bt p big2", onclick: outSheet }, "보고서 파일 만들기");
-    if (!wide()) return h("div", { class: "pr-b col" }, h("div", { class: "pr-sc", "data-k": "dr" }, chk, chips([["pv", "보고서 미리보기"], ["op", "검토의견"]], R.tab, (k) => { R.tab = k; paint(); }), R.tab === "pv" ? paper() : opinion(), rest), h("footer", { class: "pr-ft" }, out));
-    return h("div", { class: "pr-b" }, h("div", { class: "pr-l" }, h("div", { class: "row lh" }, h("b", {}, "보고서 미리보기"), h("span", { class: "mu" }, "줄을 누르면 오른쪽에서 고칩니다")), h("div", { class: "pr-sc", "data-k": "pp" }, paper())), h("div", { class: "pr-s" }, h("div", { class: "pr-sc", "data-k": "side" }, opinion(), chk, rest), out));
+    const un = left().length, rest = un ? h("div", { class: "mu" }, `넣지 않은 사진 ${un}장은 보고서에 나오지 않고 이 기기에 남아 있습니다.`) : "", n0 = blanks(), inf = h("button", { class: "bt inf0", onclick: infoSheet }, "보고서 정보", n0 ? tag(`빈칸 ${n0}`, "y") : tag("다 채움", "g")), out = h("button", { class: "bt p big2", onclick: outSheet }, "보고서 파일 만들기");
+    if (!wide()) return h("div", { class: "pr-b col" }, h("div", { class: "pr-sc", "data-k": "dr" }, chk, inf, chips([["pv", "보고서 미리보기"], ["op", "조사 결과 · 결론"]], R.tab, (k) => { R.tab = k; paint(); }), R.tab === "pv" ? paper() : opinion(), rest), h("footer", { class: "pr-ft" }, out));
+    return h("div", { class: "pr-b" }, h("div", { class: "pr-l" }, h("div", { class: "row lh" }, h("b", {}, "보고서 미리보기"), h("span", { class: "mu" }, "줄을 누르면 오른쪽에서 고칩니다")), h("div", { class: "pr-sc", "data-k": "pp" }, paper())), h("div", { class: "pr-s" }, h("div", { class: "pr-sc", "data-k": "side" }, opinion(), inf, chk, rest), out));
   }
 
   // ------------------------------------------------------------------ 파일 만들기
-  // 파일에 넣을 내용. 사진은 보고서 크기로 줄여서 {bytes, w, h, cap}
+  // 보고서 내용 + 사진을 보고서 크기로 줄인 것 {bytes, w, h, key}
   async function model(note) {
-    const P = pics(), out = []; for (let i = 0; i < P.length; i++) { note(`사진 ${i + 1} / ${P.length}`); const a = await PST.shrink(P[i].p.blob, 1280, 0.85); out.push({ bytes: new Uint8Array(await a.blob.arrayBuffer()), w: a.w, h: a.h, cap: P[i].cap }); }
-    return { title: "점검대상물의 평가", info: info(), secs: R.F.secs.map(([sec]) => ({ n: sec, rows: R.F.items.filter((x) => x.sec === sec).map((x) => [x.q, R.d.rate[x.id] || "", text(x)]) })), pics: out };
+    const M = REPORT.build(data()), m = new Map(); let i = 0; for (const p of M.imgs) { note(`사진 ${++i} / ${M.imgs.length}`); const tall = p.h > p.w * 1.15, a = await PST.shrink(p.blob, tall ? 1600 : 1280, 0.85); m.set(p, { bytes: new Uint8Array(await a.blob.arrayBuffer()), w: a.w, h: a.h, key: p }); }
+    return Object.assign(M, { pics: m });
   }
   // PC 프로그램용 자료: 보고서에 넣은 사진 + report.json (항목별 평가 · 의견 · 사진 이름)
   async function pcFiles() {
     const P = pics(), f = [], names = new Map(); for (let i = 0; i < P.length; i++) { const n = `photos/${String(i + 1).padStart(3, "0")}.jpg`; names.set(P[i].p.id, n); f.push([n, new Uint8Array(await P[i].p.blob.arrayBuffer())]); }
-    const j = { format: "strcad-insp-report", v: 1, form: R.F.id, info: Object.fromEntries(info()), items: R.F.items.map((x) => ({ id: x.id, sec: x.sec, q: x.q, rate: R.d.rate[x.id] || "", note: R.d.note[x.id] || "", text: text(x), photos: inIt(x.id).map((p) => ({ file: names.get(p.id), at: new Date(p.at).toISOString() })) })) };
+    const j = { format: "strcad-insp-report", v: 2, form: R.F.id, info: Object.fromEntries(info()), more: data().inf, conclusions: Object.fromEntries([...R.F.secs.map((s) => s.id), "all", "care"].map((k) => [k, con(k)])), items: R.F.items.map((x) => ({ id: x.id, no: x.no || 0, sec: x.sec || "front", name: x.n, q: x.q, rate: R.d.rate[x.id] || "", note: R.d.note[x.id] || "", text: x.ph ? "" : text(x), photos: inIt(x.id).map((p) => ({ file: names.get(p.id), at: new Date(p.at).toISOString() })) })) };
     return [["report.json", new TextEncoder().encode(JSON.stringify(j, null, 1))], ...f];
   }
   function outSheet() {
@@ -201,7 +240,7 @@ const PREP = (() => {
   // ------------------------------------------------------------------ 보고서 창(app.js repSheet)에 들어가는 칸
   function card(x, go2) {
     const own = owner(x.id), F = IFORM.of(x.data.l), s = h("small", { class: "mu" }, "사진은 이 기기에만 저장됩니다"), e = h("section", { class: "cd" }, h("div", { class: "it" }, h("span", { class: "g1" }, h("b", {}, "현장 사진 보고서"), s), h("button", { class: "bt" + ((x.data.rep || 0) < 2 && !x.data.del ? " p" : ""), onclick: go2 }, (x.data.rep || 0) < 2 && !x.data.del ? "사진으로 쓰기" : "보기")));
-    Promise.all([PST.count(own), PST.draft(own)]).then(([n, d]) => { if (!n) return; s.textContent = `이 기기에 사진 ${n}장 · 평가 ${F.items.filter((i) => d.rate[i.id]).length} / ${F.items.length}`;
+    Promise.all([PST.count(own), PST.draft(own)]).then(([n, d]) => { if (!n) return; s.textContent = `이 기기에 사진 ${n}장 · 평가 ${F.checks.filter((i) => d.rate[i.id]).length} / ${F.checks.length}`;
       if (x.data.del) e.append(h("button", { class: "more", onclick: () => { if (can() && confirm(`이 기기에 남은 사진 ${n}장을 지울까요?\n되돌릴 수 없습니다. 보고서 파일을 먼저 챙겨 두세요.`)) PST.wipe(own).then(() => { e.querySelector(".more").remove(); s.textContent = "이 기기에 사진이 없습니다"; toast("사진을 지웠습니다"); }).catch(fail); } }, "이 기기에서 사진 지우기")); }).catch(() => {});
     return e;
   }

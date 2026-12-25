@@ -1,6 +1,6 @@
 // StrCAD 정기점검 › 현장 사진 · 보고서 초안을 이 기기에 저장 (IndexedDB "strcad-insp")
 //   photos {id, own, at(찍은 시각 ms), blob, th(작은 그림), w, h, raw}   raw = 아직 줄이지 않은 원본
-//   drafts {own, m:{사진 id: 항목 id}, rate:{항목: 양호 · 보완 · 해당 없음}, note:{항목: 보완할 내용}, my:{항목: 직접 쓴 검토의견}, at}
+//   drafts {own, m:{사진 id: 항목 id}, rate:{항목: 양호 · 보완 · 해당 없음}, note:{항목: 보완할 내용}, my:{항목: 직접 쓴 조사 결과}, con:{결론: 직접 쓴 글}, rep:{항목: 대표사진 id}, inf:{보고서 정보}, at}
 //   own = "로그인한 사람|회차" → 한 기기를 여럿이 써도 섞이지 않음.  연습(예시)은 메모리에만 두고 저장하지 않음
 "use strict";
 
@@ -23,7 +23,7 @@ const PST = (() => {
   const put = (p) => (demo(p.own) ? void mem.photos.set(p.id, p) : tx("photos", "readwrite", (s) => s.put(p)));
   const del = (own, id) => (demo(own) ? void mem.photos.delete(id) : tx("photos", "readwrite", (s) => s.delete(id)));
   const count = async (own) => (demo(own) ? (await photos(own)).length : tx("photos", "readonly", (s) => s.index("own").count(own)));
-  const draft = async (own) => (demo(own) ? mem.drafts.get(own) : await tx("drafts", "readonly", (s) => s.get(own))) || { own, m: {}, rate: {}, note: {}, my: {} };
+  const draft = async (own) => (demo(own) ? mem.drafts.get(own) : await tx("drafts", "readonly", (s) => s.get(own))) || { own, m: {}, rate: {}, note: {}, my: {} };      // con · rep · inf 는 여는 쪽(photo.js open)이 채움
   const save = (d) => { const v = JSON.parse(JSON.stringify(Object.assign(d, { at: Date.now() }))); return demo(d.own) ? void mem.drafts.set(d.own, v) : tx("drafts", "readwrite", (s) => s.put(v)); };
   async function wipe(own) { for (const p of await photos(own)) await del(own, p.id); }
 
