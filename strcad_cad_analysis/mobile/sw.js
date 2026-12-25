@@ -18,7 +18,7 @@ const MODS = [
   "modules/review/t_wall.js", "modules/view3d/app.js", "modules/view3d/index.html", "modules/view3d/mgt.js",
   "modules/view3d/style.css", "modules/view3d/vendor/three.min.js",
   "modules/_shared/team.css", "modules/_shared/team-ui.js", "modules/plan/index.html", "modules/plan/style.css", "modules/plan/app.js",
-  "modules/insp/index.html", "modules/insp/style.css", "modules/insp/app.js"];
+  "modules/insp/index.html", "modules/insp/style.css", "modules/insp/app.js", "modules/insp/forms.js", "modules/insp/store.js", "modules/insp/photo.js", "modules/insp/out.js"];
 const FILES = ["./", "index.html", "manifest.webmanifest",
   "css/theme.css", "css/app.css", "css/design.css",
   "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/pointops.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/team.js", "js/home.js", "js/taskshare.js", "js/taskfile.js", "js/projects.js", "js/camera.js", "js/photoq.js", "js/leave.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",

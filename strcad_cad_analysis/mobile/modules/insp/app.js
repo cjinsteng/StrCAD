@@ -2,6 +2,7 @@
 //   용역관리: 용역 표(휴대폰 = 카드) → 누르면 상세(회차별 진행)       → proj() · projDrawer()    용역 등록 · 고치기 → jobForm()
 //   보고서: 납품 기한이 가까운 순서 → 단계 바꾸기                      → rep() · repSheet()
 //   기성관리: 계약 · 청구할 것 · 받을 돈 → 누르면 청구 · 입금            → bill() · billDrawer() · payForm()
+//   현장 사진 보고서(촬영 → 사진 넣고 평가 → 초안 → 한글 · 워드)는 photo.js 의 PREP.open()
 //   팀장은 위쪽 전체 / 1팀 / 2팀 버튼으로 거름 (TU.vis())
 //   자료와 계산은 ../../js/team.js (T)
 "use strict";
@@ -33,8 +34,8 @@
     const s = T.stat(j), x = s.R.find((r) => r.id === Q.uid), g = new Map(); for (const r of s.R) { const k = r.data.l + "|" + (r.data.t || ""); if (!g.has(k)) g.set(k, []); g.get(k).push(r); }
     const k = (a, b) => h("div", {}, h("span", { class: "mu" }, a), h("b", {}, String(b)));
     const sel = x ? h("section", { class: "cd sel" }, h("b", {}, T.rName(x.data)), h("div", { style: "margin:2px 0 9px;font-size:14px" }, [x.data.act ? "조사 " + mdw(x.data.act) : x.data.plan ? "예정 " + mdw(x.data.plan) + (x.data.tm ? " " + x.data.tm : "") : "날짜 미정", T.names(x.data.w).join(", ") || "사람 미정", x.data.act && !x.data.del ? "납품 기한 " + mdw(x.data.due) : ""].filter(Boolean).join(" · ")),
-      h("div", { class: "row wrap" }, !x.data.act ? [h("button", { class: "bt", onclick: () => schedule({ round: x.id }) }, "날짜 · 사람 정하기"), h("button", { class: "bt p", onclick: () => doneForm(x) }, "조사 완료"), h("button", { class: "bt x", onclick: () => { if (can() && confirm(`${T.rName(x.data)} 회차를 지울까요?`)) { Q.uid = ""; T.del(x.id); } } }, "회차 지우기")]
-        : [h("button", { class: "bt p", onclick: () => repSheet(x.id) }, x.data.del ? "보고서 보기" : "보고서 단계 바꾸기"), !x.data.del ? h("button", { class: "bt", onclick: () => doneForm(x) }, "조사일 고치기") : "", !x.data.del && !x.data.rep ? h("button", { class: "bt x", onclick: () => { if (can() && confirm("조사 완료를 취소하고 예정으로 돌릴까요?")) T.edit(x.id, { data: { act: "", due: "", rep: 0 } }); } }, "조사 완료 취소") : ""])) : "";
+      h("div", { class: "row wrap" }, !x.data.act ? [h("button", { class: "bt", onclick: () => schedule({ round: x.id }) }, "날짜 · 사람 정하기"), photoBtn(x), h("button", { class: "bt p", onclick: () => doneForm(x) }, "조사 완료"), h("button", { class: "bt x", onclick: () => { if (can() && confirm(`${T.rName(x.data)} 회차를 지울까요?`)) { Q.uid = ""; T.del(x.id); } } }, "회차 지우기")]
+        : [h("button", { class: "bt p", onclick: () => repSheet(x.id) }, x.data.del ? "보고서 보기" : "보고서 단계 바꾸기"), x.data.del ? "" : photoBtn(x), !x.data.del ? h("button", { class: "bt", onclick: () => doneForm(x) }, "조사일 고치기") : "", !x.data.del && !x.data.rep ? h("button", { class: "bt x", onclick: () => { if (can() && confirm("조사 완료를 취소하고 예정으로 돌릴까요?")) T.edit(x.id, { data: { act: "", due: "", rep: 0 } }); } }, "조사 완료 취소") : ""])) : "";
     return h("aside", { class: "dr", "aria-label": j.data.s + " 상세" }, head(j, s), h("div", { class: "in2", "data-keep": "p" + j.id },
       h("div", { class: "kp" }, k("계약", s.q), k("조사", s.act), k("납품", s.dl), k("청구", s.cl)),
       h("div", { class: "row" }, h("span", { class: "mu" }, `기간 ${(j.data.a || "").replace("-", ".")} ~ ${(j.data.b || "").replace("-", ".")}`), h("span", { class: "sp" }), h("b", {}, `계약 ${won(s.k)}원`)),
@@ -44,6 +45,7 @@
       j.data.memo ? h("section", { class: "cd" }, h("h3", {}, "메모"), h("div", { class: "emp", style: "white-space:pre-wrap;color:inherit" }, j.data.memo)) : "",
       h("div", { class: "row wrap" }, h("button", { class: "bt", onclick: () => jobForm(j) }, "용역 고치기"), h("button", { class: "bt", onclick: () => { if (can()) T.edit(j.id, { data: { stop: !j.data.stop } }); } }, j.data.stop ? "공사 다시 시작" : "공사 중지"), S.me.lead ? h("button", { class: "bt x", onclick: () => { if (can() && confirm(`'${j.data.s}' 용역을 지울까요?\n회차 ${s.R.length}개와 청구 ${s.C.length}건도 함께 지워지고 되돌릴 수 없습니다.`)) { Q.pid = ""; T.del(j.id); toast("용역을 지웠습니다"); } } }, "용역 지우기") : "")));
   }
+  const photoBtn = (x) => (IFORM.of(x.data.l) ? h("button", { class: "bt", onclick: () => PREP.open(x.id) }, "현장 사진 · 보고서") : "");
   function addRound(j, L) { if (!can()) return; const last = L[L.length - 1].data, i = Math.max(...T.rounds(j.id).map((x) => x.data.i || 0)) + 1; const [id] = T.put({ kind: "round", team: j.team, job: j.id, data: blank(last.l, last.t, `${L.length + 1}차`, last.pr, i, j.data.own) }); set({ uid: id }); toast("회차를 더했습니다"); }
   const blank = (l, t, r, pr, i, own) => ({ i, l, t, r, pr: +pr || 0, plan: "", tm: "종일", w: [], act: "", due: "", rep: 0, note: "", link: "", del: "", au: own || [], cl: "" });
   // 조사 완료: 조사일 · 납품 기한(조사일에서 1개월 뒤, 고칠 수 있음) · 보고서 쓸 사람
@@ -115,6 +117,7 @@
         h("div", { class: "inf" }, inf("조사일", mdw(d.act)), inf(d.del ? "납품한 날" : "납품 기한", mdw(d.del || d.due)), inf("작성", who(d.au)), inf("검토", boss ? boss.name : "팀장")),
         d.note && r < 3 ? h("div", { class: "nt y" }, "팀장 수정 의견: " + d.note) : "",
         r === 2 && !lead ? h("div", { class: "nt" }, "팀장이 검토하고 있습니다. 승인되면 납품 대기로 바뀝니다.") : r === 3 && !d.del ? h("div", { class: "nt" }, "검토가 끝났습니다. 납품한 뒤 완료로 바꿔 주세요.") : "",
+        IFORM.of(d.l) ? PREP.card(x, () => { close(); PREP.open(id); }, paint) : h("div", { class: "mu" }, "현장 사진으로 초안 만들기는 지금 천공기만 됩니다. 다른 공종은 양식을 준비하고 있습니다."),
         h("div", { class: "row", style: "align-items:flex-end" }, h("div", { class: "g1" }, field("보고서 파일 주소 (드라이브 · 회사 서버 링크)", input(F, "link", { type: "url", placeholder: "https://", maxlength: 500, readonly: !!d.del }))), h("button", { class: "bt", style: "min-height:46px", onclick: () => { if (!F.link.trim()) return fail("파일 주소가 없습니다"); if (!url()) return fail("파일 주소는 http 로 시작해야 합니다"); STR.openUrl(F.link.trim()); } }, "열기")),
         r === 2 && lead ? field("검토 의견", h("textarea", { class: "in", maxlength: 500, placeholder: "수정을 요청할 때 고칠 부분을 적습니다", oninput: (e) => { F.note = e.target.value; } }, F.note)) : "",
         r === 3 && !d.del ? field("납품한 날", input(F, "del", { type: "date", max: T.today(), min: d.act })) : ""] };
@@ -168,7 +171,7 @@
   const leave = () => { Q.pid = ""; Q.uid = ""; Q.drop = new Set(); };
   TU.mount({ title: "정기점검", dept: "I", tabs: [["proj", "용역관리"], ["rep", "보고서"], ["bill", "기성관리"]], filter: true, leave,
     render: (t) => { const j = Q.pid && S.items.get(Q.pid), d = j && vis().includes(j.team); return [t === "proj" ? proj() : t === "rep" ? rep() : bill(), d && t === "proj" ? projDrawer(j) : d && t === "bill" ? billDrawer(j) : ""]; },
-    back: () => { if (Q.pid) { set({ pid: "", uid: "" }); return true; } if (V.tab !== "proj") { go("proj"); return true; } return false; } });
+    back: () => { if (PREP.back()) return true; if (Q.pid) { set({ pid: "", uid: "" }); return true; } if (V.tab !== "proj") { go("proj"); return true; } return false; } });
   // 일정관리에서 눌러 들어온 자리
   const box = STR.inbox(), o = box && box.data; if (o && S.mode !== "none") { if (o.job) { Q.pid = o.job; Q.uid = o.round || ""; } go(o.tab || "proj"); if (o.rep) repSheet(o.rep); }
 })();

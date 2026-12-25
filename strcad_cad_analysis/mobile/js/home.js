@@ -116,6 +116,8 @@ const HOME = (() => {
     get team() { return window.TEAM || null; },
     // 현장조사 메인에서 그 건물을 골라 엶
     openSurvey(pid, bid) { if (!window.PJ || !PJ.data.projects.some((p) => p.id === pid)) return false; setTimeout(() => { closeModule(true); PJ.focus({ pid, bid }); view = "pj"; cur = null; paint(); $h().classList.remove("hidden"); }, 0); return true; },
+    // 모듈에서 앱 안 연속 촬영 카메라 열기 (js/camera.js burst) → File[] 또는 null(카메라를 못 씀)
+    camera(opts) { return window.CAM && CAM.supported() ? CAM.burst(opts || {}) : Promise.resolve(null); },
     inbox() { const v = cur && inbox[cur]; if (cur) delete inbox[cur]; return v || null; },   // {from, data} 또는 null
     // 모듈이 만든 파일(PDF 등) 내보내기 — 앱: 공유 창(저장 · 카카오톡 · 메일), 브라우저: 내려받기. bytes = Uint8Array
     async saveFile(name, bytes, mime) {

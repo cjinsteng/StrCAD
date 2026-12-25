@@ -5,6 +5,7 @@
 //      찍은 사진은 그 input 에 넣고 change 이벤트를 보냄 → 원래 사진 저장 코드(addPhotoFiles 등)가 그대로 처리
 //      multiple 이 있는 input = 연속 촬영, 없는 input(도면 사진 등) = 한 장 찍으면 바로 끝
 //  · 카메라를 못 쓰면(권한 거부 · 지원 안 함) 또는 [기본 카메라] 를 누르면 예전처럼 기본 카메라 앱
+//  · (다음 버전) 모듈용: burst({ need:[꼭 찍을 것], onShot(사진 약속, 번호, 찍은 시각), onDrop(번호) }) — 찍는 즉시 하나씩 넘겨줘서 앱이 꺼져도 남음 (정기점검 보고서)
 //  · 원본 해상도 = 카메라 영상 크기(보통 긴 변 1920~4000px). 더 큰 원본이 필요하면 [기본 카메라]
 "use strict";
 
@@ -19,7 +20,8 @@ const CAM = (() => {
 
   function stamp() { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; }
 
-  // burst({ multi, title }) → File[] (빈 배열 = 취소) · 카메라를 못 열면 null
+  let seq = 0;                                             // 사진 번호 (onShot · onDrop 이 같은 사진을 가리키게)
+  // burst({ multi, title, need, onShot, onDrop }) → File[] (빈 배열 = 취소) · 카메라를 못 열면 null
   async function burst(opts = {}) {
     let stream = null;
     try {
@@ -67,12 +69,14 @@ const CAM = (() => {
       async function finish(keep) {
         if (done) return; done = true;
         const blobs = keep ? await Promise.all(shots.map((s) => s.p)) : [];
+        if (!keep && opts.onDrop) shots.forEach((s) => opts.onDrop(s.key));
         stop(); window.removeEventListener("resize", paintRatio); ov.remove(); viewer && viewer.remove(); shots.forEach((s) => URL.revokeObjectURL(s.url));
         const st = stamp();
         resolve(blobs.filter(Boolean).map((b, i) => new File([b], `IMG_${st}_${String(i + 1).padStart(2, "0")}.jpg`, { type: "image/jpeg", lastModified: Date.now() })));
       }
       function cancel() {
         if (viewer) { viewer.remove(); viewer = null; return; }
+        if (needBox && needBox.isConnected) { needBox.remove(); return; }
         if (shots.length && !confirm(`찍은 사진 ${shots.length}장을 버릴까요?`)) return;
         finish(false);
       }
@@ -86,7 +90,8 @@ const CAM = (() => {
         flash.classList.remove("on"); void flash.offsetWidth; flash.classList.add("on");
         try { navigator.vibrate && navigator.vibrate(20); } catch (e) { /* ignore */ }
         const p = new Promise((res) => c.toBlob((b) => res(b), "image/jpeg", 0.92));
-        const shot = { p, url: "", big: "" };
+        const shot = { p, url: "", big: "", key: `${Date.now().toString(36)}_${++seq}` };
+        if (opts.onShot) opts.onShot(p, shot.key, Date.now());
         // 작은 그림은 따로 (화면 표시용, 빠름) · 크게 보기용 중간 크기
         const t = document.createElement("canvas"), k = 160 / Math.max(cw, ch); t.width = Math.round(cw * k); t.height = Math.round(ch * k);
         t.getContext("2d").drawImage(c, 0, 0, t.width, t.height); shot.url = t.toDataURL("image/jpeg", 0.7);
@@ -98,7 +103,7 @@ const CAM = (() => {
         strip.append(th); strip.scrollLeft = strip.scrollWidth; paint();
         if (!multi) setTimeout(() => finish(true), 120);
       }
-      function removeShot(shot) { const i = shots.indexOf(shot); if (i >= 0) shots.splice(i, 1); if (shot.th) shot.th.remove(); if (shot.big) URL.revokeObjectURL(shot.big); paint(); }
+      function removeShot(shot) { const i = shots.indexOf(shot); if (i >= 0) shots.splice(i, 1); if (opts.onDrop) opts.onDrop(shot.key); if (shot.th) shot.th.remove(); if (shot.big) URL.revokeObjectURL(shot.big); paint(); }
       // (v2.96) 찍은 사진 크게 보기 — 작은 그림을 누르면 열림, ‹ › 로 넘기기 · 빼기
       let viewer = null;
       function showShot(i) {
@@ -127,8 +132,15 @@ const CAM = (() => {
         if (!caps.torch) { toast("이 기기는 앱 안 카메라에서 플래시를 켤 수 없습니다 — [기본 카메라] 를 쓰세요", 3000); return; }
         torch = !torch; try { await track.applyConstraints({ advanced: [{ torch }] }); } catch (x) { torch = false; toast("플래시를 켜지 못했습니다", 2000); }
         torchBtn.classList.toggle("on", torch); torchBtn.textContent = torch ? "⚡ 켬" : "⚡ 끔"; } }, "⚡ 끔");
+      // 꼭 찍을 사진 목록 (opts.need) — 눌러서 펴고 접음
+      let needBox = null;
+      if (opts.need && opts.need.length) {
+        needBox = el("div", { class: "cam-need" }, el("b", {}, "이 보고서에 꼭 필요한 사진"), ...opts.need.map((t) => el("span", {}, t)));
+        needBox.onclick = () => needBox.remove();
+        tools.append(el("button", { class: "cam-tool txt", onclick: () => { if (needBox.isConnected) needBox.remove(); else ov.append(needBox); } }, "꼭 찍을 사진"));
+      }
       tools.append(torchBtn,
-        el("button", { class: "cam-tool txt", onclick: () => { finish(false); if (opts.onSys) opts.onSys(); } }, "기본 카메라"));
+        el("button", { class: "cam-tool txt", onclick: () => { finish(!!opts.onShot); if (opts.onSys) opts.onSys(); } }, "기본 카메라"));
       // 확대 · 축소 단추 줄: [−] 1× 2× 4× [+] · 밀대
       const zBtns = el("div", { class: "cam-zbtns" });
       const paintZBtns = () => {

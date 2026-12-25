@@ -66,6 +66,7 @@ STR.inbox()           // 다른 모듈이 보낸 {from, data} 또는 null (한 �
 STR.openUrl(url)      // 바깥 링크를 앱 밖 브라우저로 (target=_blank 링크는 자동)
 STR.team              // 팀 자료 TEAM (js/team.js) — 일정관리 · 정기점검이 씀, 없으면 null
 STR.openSurvey()      // 현장조사 열기 (점검팀은 막힘)
+STR.camera({title, need, onShot, onDrop})  // 앱 안 연속 촬영 → File[] · null = 카메라를 못 씀
 ```
 새 기능이 필요하면 `REQUESTS.md` 에 적기 (메인이 `js/home.js` 의 `STRHOST` 와 `_shared/host.js` 에 추가).
 

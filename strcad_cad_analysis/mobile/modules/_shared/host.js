@@ -43,6 +43,8 @@
     openUrl: (url) => (A.openUrl ? A.openUrl(url) : (window.open(url, "_blank", "noopener"), true)),
     get team() { return A.team || null; },                       // 팀 자료 (일정관리 · 정기점검, mobile/js/team.js). 개발 모드 = null
     openSurvey: A.openSurvey ? (pid, bid) => A.openSurvey(pid, bid) : undefined,   // 현장조사 메인에서 그 건물 열기
+    // 앱 안 연속 촬영: STR.camera({ title, need, onShot(사진 약속, 번호, 시각), onDrop(번호) }) → File[] · null = 카메라를 못 씀. 개발 모드 = 늘 null
+    camera: (opts) => (A.camera ? A.camera(opts) : Promise.resolve(null)),
     survey: () => A.survey(),               // 현장조사에서 열어 둔 조사 파일 {name, sheets} 또는 null
     query: (sql, params) => A.query(sql, params),   // 그 파일에 SELECT (읽기만) → [{…}] 또는 null
   };
