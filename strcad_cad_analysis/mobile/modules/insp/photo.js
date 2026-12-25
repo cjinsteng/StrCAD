@@ -111,7 +111,8 @@ const PREP = (() => {
     const pos = {}; box.querySelectorAll("[data-k]").forEach((e) => { pos[e.dataset.k] = [e.scrollTop, e.scrollLeft]; }); const f = document.activeElement, fk = f && box.contains(f) && f.dataset.f, ro = locked();
     box.replaceChildren(
       h("header", { class: "pr-top" }, h("button", { class: "bk", onclick: close }, "← 닫기"), h("div", { class: "g1" }, h("b", { class: "el" }, (T.jobOf(x) || { data: {} }).data.s || ""), h("small", { class: "el" }, T.rName(x.data), " ", h("span", { class: "pr-busy", role: "status" }))),
-        h("div", { class: "seg" }, [["shoot", "1 사진 찍기"], ["put", "2 사진 · 평가"], ["draft", "3 초안 확인"]].map(([k, t]) => h("button", { class: R.view === k ? "on" : "", "aria-pressed": String(R.view === k), onclick: () => (k === "shoot" ? shoot() : go(k)) }, t)))),
+        R.view === "draft" ? h("button", { class: "bt p mk", "aria-label": "보고서 파일 만들기", onclick: outSheet }, h("span", { class: "mkl" }, "보고서 "), "파일 만들기") : "",
+        h("div", { class: "seg" }, [["shoot", "1 사진 찍기"], ["put", "2 사진 · 평가"], ["draft", "3 초안 확인"]].map(([k, t]) => h("button", { class: R.view === k ? "on" : "", "aria-pressed": String(R.view === k), onclick: () => (k === "shoot" ? shoot() : k === "draft" && R.view === "put" ? toDraft(R.cur) : go(k)) }, t)))),
       ro ? h("div", { class: "net" }, "검토를 요청했거나 끝난 보고서입니다. 볼 수만 있습니다.") : "",
       R.view === "put" ? putView() : draftView());
     box.querySelectorAll("[data-k]").forEach((e) => { const v = pos[e.dataset.k]; if (v) { e.scrollTop = v[0]; e.scrollLeft = v[1]; } });
@@ -153,7 +154,7 @@ const PREP = (() => {
   }
   function putView() {
     const a = noPhoto().length, b = noRate().length, x = item(R.cur);
-    const foot = h("footer", { class: "pr-ft" }, tag(`사진 빠짐 ${a}`, a ? "r" : "g"), tag(`평가 전 ${b}`, b ? "y" : "g"), h("span", { class: "sp" }), h("button", { class: "bt", disabled: !R.hist.length, onclick: () => { const m = R.hist.pop(); if (mut((d) => { d.m = JSON.parse(m); for (const i of Object.keys(d.m)) if (!R.ph.some((p) => p.id === i)) delete d.m[i]; })) paint(); } }, "되돌리기"), h("button", { class: "bt p", onclick: () => go("draft") }, "초안 보기"));
+    const foot = h("footer", { class: "pr-ft" }, tag(`사진 빠짐 ${a}`, a ? "r" : "g"), tag(`평가 전 ${b}`, b ? "y" : "g"), h("span", { class: "sp" }), h("button", { class: "bt", disabled: !R.hist.length, onclick: () => { const m = R.hist.pop(); if (mut((d) => { d.m = JSON.parse(m); for (const i of Object.keys(d.m)) if (!R.ph.some((p) => p.id === i)) delete d.m[i]; })) paint(); } }, "되돌리기"), h("button", { class: "bt p", onclick: () => toDraft(R.cur) }, "초안 보기"));
     if (!wide()) return h("div", { class: "pr-b col" }, h("section", { class: "pr-cur" }, h("div", { class: "row" }, h("button", { class: "bt sq", "aria-label": "앞 항목", onclick: () => step(-1) }, "‹"), h("button", { class: "g1 nm2", "aria-label": "항목 고르기", onclick: pickItem }, h("small", { class: "mu" }, `보고서 항목 ${x.i + 1} / ${R.F.items.length} ▾`), h("b", { class: "el" }, x.n)), h("button", { class: "bt p", onclick: () => step(1) }, "다음 ›")), put1(x), rates(x), noteIn(x, "n")), tray(), foot);
     return h("div", { class: "pr-b" }, tray(), h("div", { class: "pr-r" }, h("div", { class: "pr-sc", "data-k": "items" }, R.F.tabs.map(([sec, L]) => [h("h3", {}, sec), L.map(itemCard)])), foot));
   }
@@ -170,12 +171,18 @@ const PREP = (() => {
       site: j.s || "", con: j.con || "", obj: [d.l, d.t].filter(Boolean).join(" "), r: d.r || "", when: R.F.when[n] || "", act: d.act || d.plan || "", org: S.org && S.mode !== "demo" ? S.org : org().org || "", lead: boss ? boss.name : "", men: [au, ...T.names(d.w).filter((y) => y !== au && !(boss && y === boss.name))], view: inIt("x-view")[0], map: inIt("x-map")[0] };
   }
   const CK = () => R.F.checks.map((c) => ({ id: c.id, no: c.no, n: c.n, sec: c.sec, fix: c.fix, rate: R.d.rate[c.id] || "", text: text(c), ph: R.d.rate[c.id] === "해당 없음" ? [] : inIt(c.id) }));
+  // 보고서에서 그 항목(또는 결론)이 있는 자리로 가서 잠깐 표시함
+  function toDraft(id) {
+    if (!id.startsWith("x-")) R.oc = id; go("draft", { tab: "pv" });
+    const e = box.querySelector(`.pp [data-at="${id}"]`) || box.querySelector(`.pp [data-go="${id}"]`); if (!e) return;
+    e.scrollIntoView({ block: "center" }); e.classList.add("here"); setTimeout(() => e.classList.remove("here"), 1800);
+  }
   const pickRow = (id) => { if (id.startsWith("x-")) { go("put", { cur: id }); show(); return; } R.oc = id; R.tab = "op"; paint(); };
   function paper() {
     const M = REPORT.build(data()), ST = REPORT.ST, all = pics().map((v) => v.p), sty = (k) => { const [z, b, c, al, pre, post] = ST[k]; return `font-size:${(z / 10).toFixed(2)}em;font-weight:${b ? 700 : 400};${c ? `color:${c};` : ""}text-align:${al.toLowerCase()};margin:${pre}mm 0 ${post}mm`; };
     const tap = (id) => (id ? { "data-go": id, class: id === R.oc ? "on" : "", onclick: (e) => { e.stopPropagation(); pickRow(id); } } : {});
     return h("div", { class: "pp" }, M.pages.map((P, i) => h("section", { "aria-label": `${i + 1}쪽` }, P.map((b) => b.k === "g" ? h("div", { style: `height:${b.h * (b.h > 10 ? 1.6 : 2.4)}px` }) : b.k === "p" ? h("div", Object.assign({ style: sty(b.s) }, tap(b.go)), b.x)
-      : h("table", { class: b.line ? "" : "nl" }, h("colgroup", {}, b.W.map((w) => h("col", { style: `width:${w / REPORT.TW * 100}%` }))), h("tbody", {}, b.rows.map((r) => h("tr", tap(r.go), r.c.map((c) => h("td", { class: (c.bg ? (c.s === "ph" ? "sf" : "hb") : "") + (c.img || (c.s === "ph" && c.h) ? " im" : ""), style: c.img || c.s === "ph" ? (c.h ? `height:${Math.round(c.h * 2.1)}px;text-align:center` : "") : sty(c.s || "td") + ";margin:0", onclick: c.go && !c.img ? (e) => { e.stopPropagation(); pickRow(c.go); } : null }, c.img ? h("button", { "aria-label": "사진 크게 보기", style: `height:${Math.round(c.h * 2.1)}px`, onclick: (e) => { e.stopPropagation(); big(all, all.indexOf(c.img)); } }, pic(c.img, "p")) : c.x))))))), i ? h("div", { class: "pn" }, String(i + 1)) : "")));
+      : h("table", { class: b.line ? "" : "nl" }, h("colgroup", {}, b.W.map((w) => h("col", { style: `width:${w / REPORT.TW * 100}%` }))), h("tbody", {}, b.rows.map((r) => h("tr", Object.assign(tap(r.go), r.at ? { "data-at": r.at } : {}), r.c.map((c) => h("td", { "data-at": c.at || null, class: (c.bg ? (c.s === "ph" ? "sf" : "hb") : "") + (c.s === "tc" ? " nc" : "") + (c.img || (c.s === "ph" && c.h) ? " im" : ""), style: c.img || c.s === "ph" ? (c.h ? `height:${Math.round(c.h * 2.1)}px;text-align:center` : "") : sty(c.s || "td") + ";margin:0", onclick: c.go && !c.img ? (e) => { e.stopPropagation(); pickRow(c.go); } : null }, c.img ? h("button", { "aria-label": "사진 크게 보기", style: `height:${Math.round(c.h * 2.1)}px`, onclick: (e) => { e.stopPropagation(); big(all, all.indexOf(c.img)); } }, pic(c.img, "p")) : c.x))))))), i ? h("div", { class: "pn" }, String(i + 1)) : "")));
   }
   // 글을 치는 동안에는 화면 전체를 다시 그리지 않고 미리보기만 잠시 뒤에 바꿈
   let lt = null; function live(x) { const a = x && box.querySelector(`[data-f="o${x.id}"]`); if (a && a !== document.activeElement) a.value = text(x); clearTimeout(lt); lt = setTimeout(() => { const p = R && box.querySelector(".pp"); if (p) p.replaceWith(paper()); }, 300); }
@@ -202,9 +209,9 @@ const PREP = (() => {
   function draftView() {
     const A = noPhoto(), B = noRate(), miss = R.F.items.filter((x) => A.includes(x) || B.includes(x));
     const chk = !miss.length ? h("div", { class: "nt c-g", style: "background:var(--cb);color:var(--ci)" }, "사진과 평가가 모두 들어갔습니다.") : h("section", { class: "cd miss" }, h("b", {}, `현장을 떠나기 전에 채워 주세요 (${miss.length})`), h("div", { class: "ml", "data-k": "miss" }, miss.map((x) => h("button", { class: "it", onclick: () => { go("put", { cur: x.id }); show(); } }, h("b", { class: "g1" }, x.n), h("span", { class: "tag c-r" }, [A.includes(x) ? "사진" : "", B.includes(x) ? "평가" : ""].filter(Boolean).join(" · ") + " 없음"), h("span", { class: "go" }, "›")))));
-    const un = left().length, rest = un ? h("div", { class: "mu" }, `넣지 않은 사진 ${un}장은 보고서에 나오지 않고 이 기기에 남아 있습니다.`) : "", n0 = blanks(), inf = h("button", { class: "bt inf0", onclick: infoSheet }, "보고서 정보", n0 ? tag(`빈칸 ${n0}`, "y") : tag("다 채움", "g")), out = h("button", { class: "bt p big2", onclick: outSheet }, "보고서 파일 만들기");
-    if (!wide()) return h("div", { class: "pr-b col" }, h("div", { class: "pr-sc", "data-k": "dr" }, chk, inf, chips([["pv", "보고서 미리보기"], ["op", "조사 결과 · 결론"]], R.tab, (k) => { R.tab = k; paint(); }), R.tab === "pv" ? paper() : opinion(), rest), h("footer", { class: "pr-ft" }, out));
-    return h("div", { class: "pr-b" }, h("div", { class: "pr-l" }, h("div", { class: "row lh" }, h("b", {}, "보고서 미리보기"), h("span", { class: "mu" }, "줄을 누르면 오른쪽에서 고칩니다")), h("div", { class: "pr-sc", "data-k": "pp" }, paper())), h("div", { class: "pr-s" }, h("div", { class: "pr-sc", "data-k": "side" }, opinion(), inf, chk, rest), out));
+    const un = left().length, rest = un ? h("div", { class: "mu" }, `넣지 않은 사진 ${un}장은 보고서에 나오지 않고 이 기기에 남아 있습니다.`) : "", n0 = blanks(), inf = h("button", { class: "bt inf0", onclick: infoSheet }, "보고서 정보", n0 ? tag(`빈칸 ${n0}`, "y") : tag("다 채움", "g")), to = h("button", { class: "bt p big2", onclick: () => toDraft(order().includes(R.oc) ? R.oc : order()[0]) }, "보고서 이동");
+    if (!wide()) return h("div", { class: "pr-b col" }, h("div", { class: "pr-sc", "data-k": "dr" }, chk, inf, chips([["pv", "보고서 미리보기"], ["op", "조사 결과 · 결론"]], R.tab, (k) => { R.tab = k; paint(); }), R.tab === "pv" ? paper() : opinion(), rest), R.tab === "op" ? h("footer", { class: "pr-ft" }, to) : "");
+    return h("div", { class: "pr-b" }, h("div", { class: "pr-l" }, h("div", { class: "row lh" }, h("b", {}, "보고서 미리보기"), h("span", { class: "mu" }, "줄을 누르면 오른쪽에서 고칩니다")), h("div", { class: "pr-sc", "data-k": "pp" }, paper())), h("div", { class: "pr-s" }, h("div", { class: "pr-sc", "data-k": "side" }, opinion(), inf, chk, rest), to));
   }
 
   // ------------------------------------------------------------------ 파일 만들기
