@@ -942,7 +942,13 @@ const ACC = (() => {
   }
   const admOpen = new Set(), admGrpOpen = new Set();
   async function admUsers(body, q) {
-    const [list, co] = await Promise.all([rpc("admin_users", { p_q: q || null }), rpc("admin_work_members").catch((e) => { if (e.status === 404) return {}; throw e; })]);
+    const [list, co, tm] = await Promise.all([rpc("admin_users", { p_q: q || null }), rpc("admin_work_members").catch((e) => { if (e.status === 404) return {}; throw e; }),
+      rpc("admin_teams").catch((e) => { if (e.status === 404) return null; throw e; })]);                        // 팀 (04_team.sql 을 넣기 전이면 null)
+    const TM = [["", "팀 없음"], ["D1", "진단1팀"], ["D2", "진단2팀"], ["D0", "진단 팀장"], ["I1", "점검1팀"], ["I2", "점검2팀"], ["I0", "점검 팀장"]], tmOf = (u) => { const m = (tm || {})[u.id]; return m ? m.dept + m.team : ""; };
+    const tmSet = async (u, v) => {
+      try { const r = await rpc("admin_team_set", { p_id: u.id, p_dept: v ? v[0] : null, p_team: v ? +v[1] : 0 }); if (r && r.error) { alert(r.error); return reload(); } toast(`${u.name || u.email} 님: ${TM.find((x) => x[0] === v)[1]}`); if (window.TEAM) TEAM.sync(); await reload(); }
+      catch (e) { alert(e.message || e); }
+    };
     for (const u of list) u.co_ok = u.profile_ok ? (co || {})[u.id] : undefined;        // 회사 확인: true · false · undefined(회사 아님)
     const coSet = async (u, on) => {
       const who = u.name || u.email;
@@ -990,6 +996,7 @@ const ACC = (() => {
           u.change && u.change.status === "pending" ? el("small", { class: "acc-warn" }, "⏳ 변경 요청 대기 — [변경 요청] 탭") : "",
           erNote(u),
           u.co_ok == null ? "" : el("small", { class: u.co_ok ? "" : "acc-warn" }, u.co_ok ? "과업 공유: 회사 회원들과 같이 봄" : "과업 공유: 회사 확인 전 (혼자만 봄)"),
+          tm && u.co_ok ? el("label", { class: "adm-team" }, "팀 ", el("select", { onchange: (e) => tmSet(u, e.target.value) }, ...TM.map(([v, t]) => el("option", v === tmOf(u) ? { value: v, selected: "" } : { value: v }, t)))) : "",
           el("small", {}, [u.joined_at ? "가입 " + d10(u.joined_at) : "로그인 " + d10(u.created_at), u.last_seen ? "최근 " + d10(u.last_seen) : "", u.marketing ? "행사 안내 동의 " + d10(u.marketing_at) : ""].filter(Boolean).join(" · ")),
           +u.dup > 0 ? el("small", { class: "acc-warn" }, `⚠ 같은 성함 · 생년월일의 다른 계정 ${u.dup}개`) : "",
           u.memo ? el("small", { class: "adm-memo1" }, "📝 " + u.memo) : ""),

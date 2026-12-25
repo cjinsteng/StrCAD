@@ -1,0 +1,19 @@
+/* 일정관리 전용 모양 */
+.cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.pans { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.pan { border-radius: 16px; padding: 11px; display: flex; flex-direction: column; gap: 10px; min-width: 0; background: var(--tb); } .pan > h2 { margin: 0; font-size: 18px; font-weight: 800; color: var(--ti); }
+.pp { display: grid; grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr); gap: 7px; align-items: center; padding: 6px 12px; border-top: 1px solid #EDF0F5; }
+.sl { border-radius: 9px; padding: 6px 10px; min-width: 0; background: #F6F7FA; color: var(--muted); font-size: 13px; } .sl.on { background: var(--tb); color: var(--ti); } .sl b, .sl span { display: block; } .sl b { font-size: 14px; } .sl.full { grid-column: span 2; }
+/* 캘린더 */
+.cal { display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 12px; flex: 1 0 auto; } .cal.pick { grid-template-columns: 164px minmax(0, 1fr) 312px; }
+.who .p { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px; border: 0; background: transparent; padding: 0 10px; text-align: left; font-weight: 700; } .who .p i { margin-left: auto; font-style: normal; } .who { padding: 9px 0; } .who > .tag { margin: 4px 10px; }
+.mo { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); } .mo .dw { text-align: center; font-size: 13px; font-weight: 700; color: var(--muted); padding: 5px 0; } .mo .dw:nth-child(7), .mo .red { color: #B42318; }
+.dy { min-width: 0; min-height: 112px; border: 0; border-top: 1px solid var(--line); border-left: 1px solid #EDF0F5; background: #fff; padding: 5px; text-align: left; display: flex; flex-direction: column; gap: 3px; } .dy:nth-child(7n+1) { border-left: 0; } .dy.out { background: #F8F9FB; } .dy.sel { background: var(--sel-bg); }
+.dy .n { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; } .dy .n b { min-width: 24px; height: 24px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; } .dy.now .n b { background: var(--accent); color: #fff; } .dy.out .n { color: var(--muted); } .dy .n small { font-size: 12px; }
+.ev { display: block; border-radius: 6px; padding: 2px 6px; font-size: 12.5px; font-weight: 700; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--cb, var(--tb)); color: var(--ci, var(--ti)); border: 1px solid transparent; } .ev.ln { border-color: currentColor; } .ev.sup { background: #fff; color: var(--ink); border-color: var(--ink); }
+.dots { display: flex; gap: 3px; height: 8px; justify-content: center; } .dots i { width: 7px; height: 7px; border-radius: 4px; background: var(--ci, var(--ti)); } .dots i.sup { background: var(--ink); }
+.dl .add { border: 0; color: var(--accent); margin-right: -8px; background: transparent; } .dl .it { min-height: 56px; } .bar { flex: none; width: 6px; align-self: stretch; margin: 3px 0; border-radius: 3px; background: var(--ci, var(--ti)); } .bar.sup { background: var(--ink); } .dl .k { width: 48px; font-size: 13.5px; }
+@media (max-width: 899px) {
+  .cols, .pans { grid-template-columns: minmax(0, 1fr); } .pp { grid-template-columns: 58px minmax(0, 1fr) minmax(0, 1fr); }
+  .cal, .cal.pick { grid-template-columns: minmax(0, 1fr); flex: none; } .dy { min-height: 52px; align-items: center; padding: 4px 0; } .who { display: flex; flex-wrap: wrap; align-items: center; padding: 8px; } .who > .tag { margin: 4px 4px 4px 6px; } .who > .tag:not(:first-child) { margin-left: 6px; } .who .p { width: auto; padding: 0 8px 0 4px; } .who .br { width: 100%; height: 0; }
+}

@@ -41,6 +41,8 @@
     inbox: () => (A.inbox ? A.inbox() : null),
     // 바깥 링크(http/https)를 앱 밖 브라우저로 (v2.95). 개발 모드 = 새 탭
     openUrl: (url) => (A.openUrl ? A.openUrl(url) : (window.open(url, "_blank", "noopener"), true)),
+    get team() { return A.team || null; },                       // 팀 자료 (일정관리 · 정기점검, mobile/js/team.js). 개발 모드 = null
+    openSurvey: A.openSurvey ? (pid, bid) => A.openSurvey(pid, bid) : undefined,   // 현장조사 메인에서 그 건물 열기
     survey: () => A.survey(),               // 현장조사에서 열어 둔 조사 파일 {name, sheets} 또는 null
     query: (sql, params) => A.query(sql, params),   // 그 파일에 SELECT (읽기만) → [{…}] 또는 null
   };

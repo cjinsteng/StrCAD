@@ -16,10 +16,12 @@ const MODS = [
   "modules/review/t_beam.js", "modules/review/t_bstr.js", "modules/review/t_col.js", "modules/review/t_deep.js",
   "modules/review/t_found.js", "modules/review/t_slab.js", "modules/review/t_slist.js", "modules/review/t_steel.js",
   "modules/review/t_wall.js", "modules/view3d/app.js", "modules/view3d/index.html", "modules/view3d/mgt.js",
-  "modules/view3d/style.css", "modules/view3d/vendor/three.min.js"];
+  "modules/view3d/style.css", "modules/view3d/vendor/three.min.js",
+  "modules/_shared/team.css", "modules/_shared/team-ui.js", "modules/plan/index.html", "modules/plan/style.css", "modules/plan/app.js",
+  "modules/insp/index.html", "modules/insp/style.css", "modules/insp/app.js"];
 const FILES = ["./", "index.html", "manifest.webmanifest",
   "css/theme.css", "css/app.css", "css/design.css",
-  "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/pointops.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/home.js", "js/taskshare.js", "js/taskfile.js", "js/projects.js", "js/camera.js", "js/photoq.js", "js/leave.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",
+  "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/pointops.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/team.js", "js/home.js", "js/taskshare.js", "js/taskfile.js", "js/projects.js", "js/camera.js", "js/photoq.js", "js/leave.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",
   "img/icon-192.png", "img/icon-512.png", "img/logo.png",
   "vendor/sql-wasm.js", "vendor/sql-wasm.wasm", "vendor/pdfjs/pdf.min.js", "vendor/pdfjs/pdf.worker.min.js", ...MODS];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));

@@ -584,7 +584,7 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .hm-me { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 20px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; font-weight: 700; font-size: 14px; }
 .hm-me .acc-badge { position: static; }
 .hm-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-content: center; width: min(760px, 100%); margin: 24px auto; }
-@media (min-width: 900px) and (orientation: landscape) { .hm-grid { grid-template-columns: repeat(4, 1fr); width: min(1100px, 100%); } }
+@media (min-width: 900px) and (orientation: landscape) { .hm-grid { grid-template-columns: repeat(3, 1fr); width: min(960px, 100%); } }
 .hm-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; min-height: 168px; padding: 18px 16px; border-radius: 20px; border: 0;
   background: #fff; color: #0f172a; box-shadow: 0 10px 28px rgba(0,0,0,.25); cursor: pointer; transition: transform .12s; }
 .hm-card:active { transform: scale(.97); }
@@ -593,6 +593,8 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .hm-ic svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .hm-card.blue .hm-ic { background: #dbeafe; color: #1d4ed8; } .hm-card.green .hm-ic { background: #dcfce7; color: #15803d; }
 .hm-card.amber .hm-ic { background: #fef3c7; color: #b45309; } .hm-card.violet .hm-ic { background: #ede9fe; color: #6d28d9; }
+.hm-card.teal .hm-ic { background: #ccfbf1; color: #0f766e; } .hm-card.rose .hm-ic { background: #fce7f3; color: #9d174d; }
+.hm-card.hm-no { background: #D9DEE7; color: #4A5568; box-shadow: none; } .hm-card.hm-no small { color: #4A5568; } .hm-card.hm-no .hm-ic { background: #C3CAD6; color: #4A5568; } .hm-card i { font-style: normal; background: #C3CAD6; color: #2D3748; border-radius: 7px; padding: 3px 8px; font-size: 12.5px; font-weight: 700; }
 .hm-foot { text-align: center; color: #a9b4cc; font-size: 12px; margin: 0; }
 #modFrame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 24; background: #f1f5f9; }
 .hm-top .sp { flex: 1; } .hm-me .acc-badge { font-style: normal; font-size: 11px; font-weight: 800; background: #f59e0b; color: #fff; border-radius: 8px; padding: 1px 6px; }
@@ -953,3 +955,5 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .tf-blds { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-left: 18px; padding-left: 12px; border-left: 2px solid #dbeafe; } .tf-blds.hidden { display: none; } .tf-blds .tf-pick { min-height: 48px; padding: 6px 12px; }
 .tf-pick.some { border-color: #93c5fd; } .some > .tf-chk { border-color: #2563eb; } .some > .tf-chk::after { content: ""; width: 12px; height: 3px; border-radius: 2px; background: #2563eb; }
 .tf-card > small.tf-part { color: #1d4ed8; font-weight: 700; }
+
+.adm-team { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; margin: 4px 0; } .adm-team select { min-height: 44px; border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 8px; font-size: 15px; background: #fff; }
