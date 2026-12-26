@@ -63,15 +63,15 @@
   // 종류 네 가지 = 색 네 가지. 칸 안에서도 늘 이 차례 (현장 → 납품 → 휴가 · 교육 → 회의)
   const KIND = [["field", "현장", "c-b"], ["due", "납품", "c-y"], ["rest", "휴가 · 교육", "c-g"], ["meet", "회의 · 기타", "c-n"]], KN = KIND.map((x) => x[0]), COL = Object.fromEntries(KIND.map((x) => [x[0], x[2]]));
   const kindOf = (e) => (e.due || e.type === "납품" ? "due" : e.off ? (e.type === "휴가" || e.type === "교육" ? "rest" : "meet") : "field");
-  // 보기 설정 (기기가 사람마다 기억): view m 월간 · w 주간, who 모두 · 내 일 · 남의 일 (팀장은 1 · 2팀), off 끈 사람, kind 끈 종류, h 달력 한 줄 높이(휴대폰 · 탭 따로)
-  const WHO = () => (S.me.lead ? [["all", "모두"], ["1", "1팀"], ["2", "2팀"]] : [["all", "모두"], ["me", "내 일만"], ["you", "남의 일만"]]);
+  // 보기 설정 (기기가 사람마다 기억): view m 월간 · w 주간, who 모두 · 내 일 (팀장은 1 · 2팀), off 끈 사람, kind 끈 종류, h 달력 한 줄 높이(휴대폰 · 탭 따로)
+  const WHO = () => (S.me.lead ? [["all", "모두"], ["1", "1팀"], ["2", "2팀"]] : [["all", "모두"], ["me", "내 일만"]]);
   const vkey = () => "plan.cal." + (S.mode === "demo" ? "demo." : "") + ((S.me || {}).id || ""); let P0 = null, pk = "";
   function pref() { if (P0 && pk === vkey()) return P0; pk = vkey(); let o = {}; try { o = JSON.parse(localStorage.getItem(pk) || "{}") || {}; } catch (e) { /* 처음 값으로 */ } P0 = { view: o.view === "w" ? "w" : "m", who: WHO().some((x) => x[0] === o.who) ? o.who : "all", off: new Set(o.off || []), kind: new Set((o.kind || []).filter((k) => KN.includes(k))), h: o.h || {} }; return P0; }
   function keep() { const p = pref(); try { localStorage.setItem(pk, JSON.stringify({ view: p.view, who: p.who, off: [...p.off], kind: [...p.kind], h: p.h })); } catch (e) { /* 저장이 안 되면 이번만 */ } }
   const showAll = () => { const p = pref(); p.who = "all"; p.off.clear(); p.kind.clear(); keep(); draw(); };
   // 내 일인가: 내가 가는 일정, 내가 쓰는 보고서 기한, 사람을 정하지 않은 우리 팀 회의
   const ppl = (e) => (e.due ? (e.au && e.au.length ? [e.au] : []) : e.w), mine = (e) => T.isMe(ppl(e)) || (e.off && !e.w.length && (e.team === 0 || e.team === S.me.team));
-  const seen = (e) => { const p = pref(), w = ppl(e); return (p.who === "all" || (S.me.lead ? !e.team || e.team === +p.who : mine(e) === (p.who === "me"))) && !p.kind.has(kindOf(e)) && (!w.length || w.some((x) => !p.off.has(x[0]))); };
+  const seen = (e) => { const p = pref(), w = ppl(e); return (p.who === "all" || (S.me.lead ? !e.team || e.team === +p.who : mine(e))) && !p.kind.has(kindOf(e)) && (!w.length || w.some((x) => !p.off.has(x[0]))); };
   const site = (s) => (wide() ? s : s.split(" ")[0].replace(/지구$/, "")), late = (e) => e.due && e.left < 0;
 
   // ---------------- 월간: 하루 일정을 묶음으로. 현장 = 같은 현장끼리 '누구 · 누구 어디', 납품 = 현장마다, 휴가 · 교육 = 종류마다 이름
@@ -132,15 +132,18 @@
   // ---------------- 주간: 한 줄에 한 사람, 월요일부터 일요일까지. 칸을 누르면 자세히, 빈 칸은 그 사람 그 날 일정 등록
   function week(start, E, T0) {
     const p = pref(), days = Array.from({ length: 7 }, (_, i) => T.addDay(start, i)), lead = S.me.lead, man = (x) => ({ id: x.id, name: x.name, team: x.team, has: (e) => ppl(e).some((w) => w[0] === x.id) });
-    const st = (t) => T.staff(t).filter((x) => !p.off.has(x.id) && (p.who === "all" || lead || (x.id === S.me.id) === (p.who === "me"))).sort((a, b) => (b.id === S.me.id) - (a.id === S.me.id)).map(man);
+    const st = (t) => T.staff(t).filter((x) => !p.off.has(x.id) && (p.who === "all" || lead || x.id === S.me.id)).sort((a, b) => (b.id === S.me.id) - (a.id === S.me.id)).map(man);
     const known = new Set(S.people.map((x) => x.id)), away = new Map(); for (const e of E) if (!e.sup) for (const [id, name] of ppl(e)) if (!known.has(id) && !p.off.has(id)) away.set(id, { id, name, team: 0 });
     const line = (x) => { const mineRow = x.id === S.me.id, n = E.filter(x.has).length;
       return [h("div", { class: "wn" + (mineRow ? " me" : ""), role: "rowheader" }, h("b", { class: "el" }, x.name), h("small", {}, mineRow ? "나" : n ? n + "건" : "")), days.map((d) => { const L = E.filter((e) => e.d === d && x.has(e)).sort((a, b) => KN.indexOf(kindOf(a)) - KN.indexOf(kindOf(b)));
         return h("button", { class: "wc" + (d === T0 ? " now" : "") + (mineRow ? " me" : ""), "aria-label": `${x.name} ${full(d)} 일정 ${L.length}건`, onclick: () => { C.day = d; if (L.length) daySheet(d, x); else schedule({ day: d, w: x.id ? [[x.id, x.name]] : null, team: x.id ? x.team : null, done: seeDay }); } },
-          L.map((e) => { const k = kindOf(e); return h("span", { class: "wv " + COL[k] + (mineRow ? " me" : "") }, k === "field" ? h("b", {}, site(e.s)) : [h("b", {}, late(e) ? "납품 지남" : k === "due" ? "납품" : e.type), k === "due" || e.s !== e.type ? h("i", {}, site(e.s)) : ""], wide() && (k === "field" || /^\d|오전|오후/.test(e.tm)) ? h("small", {}, [e.tm, k === "field" && e.sub !== e.s ? e.sub : ""].filter(Boolean).join(" ")) : ""); })); })]; };
-    const cut = (t, L) => (L.length ? [t ? h("div", { class: "wt t" + (t === "x" ? 0 : t) }, t === "x" ? "다른 팀에서 지원" : T.nameOf(t)) : "", L.map(line)] : "");
+          L.map((e) => { const k = kindOf(e); return h("span", { class: "wv " + COL[k] + (mineRow ? " me" : "") }, k === "field" ? h("b", {}, e.s) : [h("b", {}, late(e) ? "납품 지남" : k === "due" ? "납품" : e.type), k === "due" || e.s !== e.type ? h("i", {}, e.s) : ""], (k === "field" || /^\d|오전|오후/.test(e.tm)) ? h("small", {}, [e.tm, k === "field" && e.sub !== e.s ? e.sub : ""].filter(Boolean).join(" ")) : ""); })); })]; };
+    const cut = (t, L) => (L.length ? [t ? h("div", { class: "wt" }, h("span", {}, t === "x" ? "다른 팀에서 지원" : T.nameOf(t))) : "", L.map(line)] : "");
     const team = { id: "", name: "팀 모두", team: 0, has: (e) => !ppl(e).length }, body = [E.some(team.has) ? line(team) : "", lead ? [1, 2].filter((t) => p.who === "all" || +p.who === t).map((t) => cut(t, st(t))) : cut(0, st(S.me.team)), cut("x", [...away.values()].map(man))];
-    return h("section", { class: "cd wk" }, h("div", { class: "wh" }), days.map((d, i) => h("div", { class: "wh" + (d === T0 ? " now" : "") + (i === 6 || T.holiday(d) ? " red" : "") }, h("span", {}, "월화수목금토일"[i]), h("b", {}, String(+d.slice(8))), wide() && T.holiday(d) ? h("small", {}, T.holiday(d)) : "")), body.flat(9));
+    const box = h("section", { class: "cd wk" }, h("div", { class: "wh" }), days.map((d, i) => h("div", { class: "wh" + (d === T0 ? " now" : "") + (i === 6 || T.holiday(d) ? " red" : "") }, h("span", {}, "월화수목금토일"[i]), h("b", {}, String(+d.slice(8))), T.holiday(d) ? h("small", {}, T.holiday(d)) : "")), body.flat(9));
+    // 휴대폰: 이름은 왼쪽에 붙어 있고 요일은 좌우로 밀어 봄. 처음에는 고른 날이 보이게, 다시 그릴 때는 보던 자리 그대로
+    if (!wide()) { box.addEventListener("scroll", () => { C.sx = [start, box.scrollLeft]; }, { passive: true }); requestAnimationFrame(() => { if (!box.isConnected) return; const i = days.indexOf(C.day), c = box.querySelectorAll(".wh"); box.scrollLeft = C.sx && C.sx[0] === start ? C.sx[1] : i > 0 ? c[i + 1].offsetLeft - c[0].offsetWidth : 0; }); }
+    return box;
   }
 
   // ---------------- 보기 설정 창: 종류 · 사람을 골라 보기
@@ -166,7 +169,7 @@
     const top = h("div", { class: "hd ch" }, h("h2", {}, title), h("button", { class: "bt sq", "aria-label": isW ? "지난주" : "지난달", onclick: move(-1) }, "‹"), h("button", { class: "bt sq", "aria-label": isW ? "다음 주" : "다음 달", onclick: move(1) }, "›"), W ? now : "", h("span", { class: "sp" }), view, h("button", { class: "bt p" + (W ? "" : " sq"), "aria-label": "일정 등록", onclick: () => schedule({ day: C.day, done: seeDay }) }, W ? "+ 일정 등록" : "+"));
     const bar = h("div", { class: "vbar" }, h("div", { class: "row wrap" }, chips(WHO(), p.who, (k) => { p.who = k; keep(); draw(); }), h("button", { class: "bt" + (nh ? " hid" : ""), onclick: viewSheet }, nh ? `골라 보기 · ${nh}개 숨김` : "골라 보기"), W ? "" : now),
       h("div", { class: "row wrap leg" }, KIND.map(([, t, c]) => h("span", { class: "lg " + c }, h("i", {}), W ? t : t.replace(" · 기타", "").replace(/ /g, ""))), S.me.lead ? "" : h("span", { class: "lg c-b" }, h("i", { class: "me" }), W ? "진한 색은 내 일" : "내 일")));
-    if (isW) return h("main", { class: "mn" }, top, bar, week(ws, E, T0), E0.length > E.length ? h("button", { class: "bt", onclick: showAll }, `숨긴 일정 ${E0.length - E.length}건 · 모두 보기`) : "");
+    if (isW) return h("main", { class: "mn" }, top, bar, W ? "" : h("div", { class: "mu", style: "text-align:center;margin:-4px 0 -6px" }, "‹ 좌우로 밀어서 보세요 ›"), week(ws, E, T0), E0.length > E.length ? h("button", { class: "bt", onclick: showAll }, `숨긴 일정 ${E0.length - E.length}건 · 모두 보기`) : "");
     const by = {}; for (const e of E) (by[e.d] = by[e.d] || []).push(e);
     const M = { start, n, by, T0, ym: first.slice(0, 7) }, H = rowH(), box = h("section", { class: "cd mo" + (fits(H) ? " txt" : ""), style: `--dh:${H}px` }, [..."월화수목금토일"].map((x) => h("span", { class: "dw" }, x)), cellsOf(M, H)), grip = h("button", { class: "grip" }, h("i", { "aria-hidden": "true" }), h("span", {}, "")); pull(box, grip, M);
     const D = by[C.day] || [], gone = E0.filter((e) => e.d === C.day).length - D.length;

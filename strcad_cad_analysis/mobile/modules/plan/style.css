@@ -33,5 +33,6 @@
   .leg { gap: 6px 11px; } .lg { font-size: 13px; gap: 5px; } .lg i { width: 14px; height: 14px; }
   .vbar .row { gap: 6px; } .vbar .chips button, .vbar .bt { padding: 0 11px; }
   .ch { gap: 6px; } .ch h2 { font-size: 18px; } .ch .bt:not(.sq), .vw button { padding: 0 10px; } .vw button { min-width: 48px; } .vs { grid-template-columns: minmax(0, 1fr); }
-  .wk { grid-template-columns: 48px repeat(7, minmax(0, 1fr)); } .wh { padding: 5px 0; font-size: 12.5px; } .wh b { display: block; margin: 0; font-size: 15px; } .wh.now b { display: flex; width: 28px; margin: 0 auto; } .wn { padding: 4px 2px 4px 5px; } .wn b { font-size: 13px; white-space: normal; } .wn small { font-size: 11.5px; } .wc { padding: 2px; gap: 2px; min-height: 60px; } .wv { padding: 2px 2px 2px 5px; font-size: 11.5px; line-height: 14px; border-radius: 5px; } .wv i { display: block; margin: 0; }
+  .wk { grid-template-columns: max-content repeat(7, 132px); overflow-x: auto; overscroll-behavior-x: contain; } .wh:first-child, .wn { position: sticky; left: 0; z-index: 2; background: #fff; border-right: 2px solid var(--line2); } .wn { padding: 8px 9px; max-width: 124px; } .wn b { font-size: 14.5px; white-space: normal; overflow: visible; min-width: 48px; } .wt span { position: sticky; left: 12px; }
 }
+@media (max-width: 399px) { .ch { gap: 3px; } .ch h2 { font-size: 16px; } .vw button { min-width: 44px; padding: 0 6px; } }
