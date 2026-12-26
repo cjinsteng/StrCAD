@@ -40,3 +40,8 @@
 @media (max-width: 899px) { .pr-top { flex-wrap: wrap; gap: 7px 10px; padding-left: 12px; padding-right: 12px; } .pr-top .seg { width: 100%; } .pr-top .seg button { flex: 1; padding: 0 4px; font-size: 13px; } .pr-tray { width: auto; flex: 1; border: 0; background: transparent; } .pr-tray > .row, .pr-sc { padding-left: 12px; padding-right: 12px; } .pr-ft { padding-left: 12px; padding-right: 12px; } .pp { font-size: 12.5px; } .pp > section { padding: 18px 14px 10px; } .miss .ml { max-height: 150px; } .p1, .pr-in .no { height: 76px; } }
 @media (max-width: 899px) { .pr-top .mkl { display: none; } .pp td { padding: 5px 4px; } .pp td.nc { padding: 5px 1px; } }
 .stg { display: flex; align-items: center; gap: 10px; } .stg label { flex: none; font-weight: 800; font-size: 15px; } .stg .in { flex: 1; min-width: 0; }
+/* 기성청구서 (claim.js) */
+.bp { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 860px; margin: 0 auto; } .bp canvas { width: 100%; height: auto; border-radius: 4px; box-shadow: 0 1px 4px rgba(16,24,40,.2); } .bp .emp { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sm { padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; } .warn { display: flex; flex-direction: column; gap: 8px; } .warn:empty { display: none; }
+.at > img { display: block; width: 100%; height: 190px; object-fit: contain; background: var(--soft); } .at > .emp { height: 190px; } .at > .row { padding: 10px 12px; } .bb { display: flex; flex-direction: column; gap: 6px; } .bb .bt { min-width: 84px; }
+.bp.big { overflow-x: auto; } .bp.big canvas { width: 240%; }

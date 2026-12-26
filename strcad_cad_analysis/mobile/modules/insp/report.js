@@ -2,7 +2,7 @@
 //   REPORT.build(D) → {title, short, pages: [[덩어리, …], …], imgs: [사진 …]}      D 는 photo.js 의 data() 가 만듦
 //   순서는 「건설공사 안전관리 업무수행 지침」 별표 4 의 정기안전점검 보고서 목차
 //   덩어리 = {k:"p", s 글자 모양, x 글} · {k:"g", h 빈 자리 mm} · {k:"t", W 칸 너비 mm, rows [{c:[칸], go 누르면 고칠 것, at [보고서 이동] 이 찾아올 자리}], head 제목 줄, line 테두리}
-//   칸     = {x 글, s 글자 모양, bg 회색 바탕, img 사진, h 높이 mm}
+//   칸     = {x 글, s 글자 모양, bg 회색 바탕, img 사진, h 높이 mm}      claim.js 만 씀: cs 가로로 합침 · rs 세로로 두 줄 합침 · sk 합쳐진 자리(up = 위 칸에) · ln 아래 줄만 · thin 여백 좁게 · one 늘 한 줄
 //   고칠 곳: 글자 크기 · 색 = ST,  쪽 여백 = PAGE,  사진 칸 높이(가장 작게, 가장 크게) = PH,  글 = build()
 "use strict";
 
@@ -22,8 +22,8 @@ const REPORT = (() => {
   const em = (c) => (c > "\u2e7f" || c === "○" ? 1 : c === " " ? 0.36 : /[A-Z0-9mw%]/.test(c) ? 0.64 : 0.5);
   const seen = new Map();                                                                                     // 같은 글은 다시 재지 않음 (쪽 나누기를 여러 번 해 보므로)
   function wraps(t, w, pt) { const key = `${w}|${pt}|${t}`, was = seen.get(key); if (was) return was; let n = 0; for (const l of String(t || "").split("\n")) { const u = pt * PT; let x = 0, k = 1; for (const word of l.split(/(?<= )/)) { const a = [...word].reduce((s, c) => s + em(c) * u, 0); if (x + a > w && x) { k++; x = 0; } if (a > w) { k += Math.floor(a / w); x = a % w; } else x += a; } n += k; } if (seen.size > 3000) seen.clear(); seen.set(key, n); return n; }
-  const cellH = (c, w) => Math.max(c.h || 0, c.img ? 0 : wraps(c.x, w - 4, ST[c.s || "td"][0]) * ST[c.s || "td"][0] * PT * LINE) + CELL;
-  const rowH = (r, W) => Math.max(...r.c.map((c, i) => cellH(c, W[i])));
+  const cellH = (c, w) => Math.max(c.h || 0, c.img ? 0 : (c.one ? 1 : wraps(c.x, w - (c.thin ? 1.6 : 4), ST[c.s || "td"][0])) * ST[c.s || "td"][0] * PT * LINE) + CELL;
+  const rowH = (r, W) => Math.max(...r.c.map((c, i) => cellH(c, c.cs ? W.slice(i, i + c.cs).reduce((a, w) => a + w, 0) : W[i])));
   const high = (b) => (b.k === "g" ? b.h : b.k === "p" ? wraps(b.x, TW, ST[b.s][0]) * ST[b.s][0] * PT * LINE + ST[b.s][4] + ST[b.s][5] : b.rows.reduce((s, r) => s + rowH(r, b.W), 0) + 1);
 
   // ------------------------------------------------------------------ 쪽 나누기: brk 1 = 새 쪽부터, 2 = 자리가 넉넉하면(room mm, 보통 80) 이어서 · keep 다음 덩어리와 같은 쪽 · split 줄 사이에서 나눠도 됨 (줄의 with = 다음 줄과 함께)
@@ -116,5 +116,5 @@ const REPORT = (() => {
     const imgs = []; for (const P of pages) for (const b of P) if (b.k === "t") for (const r of b.rows) for (const c of r.c) if (c.img && !imgs.includes(c.img)) imgs.push(c.img);
     return { title: `${D.site || ""} 정기안전점검 보고서`.trim(), pages, imgs, none: none.length };
   }
-  return { build, ST, PAGE, TW, PH, HEAD, LINE, high };
+  return { build, ST, PAGE, TW, PH, HEAD, LINE, high, rowH };
 })();
