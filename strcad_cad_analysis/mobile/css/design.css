@@ -953,3 +953,17 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .tf-blds { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin-left: 18px; padding-left: 12px; border-left: 2px solid #dbeafe; } .tf-blds.hidden { display: none; } .tf-blds .tf-pick { min-height: 48px; padding: 6px 12px; }
 .tf-pick.some { border-color: #93c5fd; } .some > .tf-chk { border-color: #2563eb; } .some > .tf-chk::after { content: ""; width: 12px; height: 3px; border-radius: 2px; background: #2563eb; }
 .tf-card > small.tf-part { color: #1d4ed8; font-weight: 700; }
+
+/* (v2.122) 균열폭 처음 ~ 최대 · 검측점 아래 미리 고르는 조사 */
+.cw-pair { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cw-pair b { color: var(--muted); font-size: 18px; }
+.cw-pair small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.cw-row .cw-in { background: #fff; border: 1px solid var(--line); }
+.cw-row .cw-in.tgt { border-color: var(--sel-line); box-shadow: 0 0 0 1px var(--sel-line); }
+.cw-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lead-marks { grid-template-columns: repeat(3, 1fr); }
+#pointOpts.pres { order: 2; }                                      /* 휴대폰: 둘째 줄 왼쪽 (보기 버튼과 한 줄) */
+@media (min-width: 600px) { #pointOpts.pres { order: 5; } }           /* 넓은 화면: 검측점 바로 아래 줄 */
+@media (min-width: 821px) { #skOps.pt { top: 142px; } }              /* 왼쪽 도구판이 그 줄에 닿지 않게 */
+#pointOpts .pre { min-height: 44px; font-weight: 600; color: var(--ink); }
+#pointOpts .pre.on { background: var(--c); color: #fff; font-weight: 700; box-shadow: none; }

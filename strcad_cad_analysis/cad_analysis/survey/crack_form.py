@@ -74,7 +74,7 @@ def _grid(f, r, items, cur, cmd, editing, cols=4):
     return r + 1
 
 
-def _num_row(f, r, lab, val, chips, editing, setv):
+def _num_row(f, r, lab, val, chips, editing, setv, hi=None):
     row = tk.Frame(f, bg=SV_BG)
     row.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(4, 0))
     tk.Label(row, text=lab, bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 10, "bold"), width=11, anchor="w").pack(side="left")
@@ -84,6 +84,16 @@ def _num_row(f, r, lab, val, chips, editing, setv):
     e.pack(side="left", padx=4)
     e.bind("<Return>", lambda ev: setv(v.get().strip(), True))
     e.bind("<FocusOut>", lambda ev: setv(v.get().strip(), False) if v.get().strip() != (_fmt(val) if val not in (None, "") else "") else None)
+    if hi is not None:                                    # (v2.122) 균열폭 '~ 최대' (선택) — hi = (값, 바꾸기)
+        hval, hset = (_fmt(hi[0]) if hi[0] not in (None, "") else ""), hi[1]
+        hv = tk.StringVar(value=hval)
+        tk.Label(row, text="~", bg=SV_BG, fg=TH.INK, font=(TH.FAM, 11, "bold")).pack(side="left")
+        he = tk.Entry(row, textvariable=hv, width=8, font=(TH.FAM, 11), justify="center", relief="flat", bg=TH.PANEL,
+                      fg=TH.INK, highlightthickness=1, highlightbackground=TH.LINE, highlightcolor=TH.ACCENT)
+        he.pack(side="left", padx=4)
+        he.bind("<Return>", lambda ev: hset(hv.get().strip(), True))
+        he.bind("<FocusOut>", lambda ev: hset(hv.get().strip(), False) if hv.get().strip() != hval else None)
+        tk.Label(row, text="최대 (선택)", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 8)).pack(side="left")
     cr = tk.Frame(f, bg=SV_BG)
     cr.grid(row=r + 1, column=0, columnspan=4, sticky="w")
     for c in chips:
@@ -155,7 +165,8 @@ def build(app, f, rec, editing, r):
         else:
             lab = f"{lab} ({unit})" if unit else lab
         chips = (PREV_CHIPS_CW if cw else CHIPS).get(k, CHIPS.get(k, []))
-        r = _num_row(f, r, lab, fl.get(k), chips, editing, lambda v, rf, k=k: setf(k, v, rf))
+        r = _num_row(f, r, lab, fl.get(k), chips, editing, lambda v, rf, k=k: setf(k, v, rf),
+                     hi=(fl.get("crack_w2"), lambda v, rf: setf("crack_w2", v, rf)) if k == "crack_w" else None)
     # 개소 (EA)
     row = tk.Frame(f, bg=SV_BG)
     row.grid(row=r, column=0, columnspan=4, sticky="w", pady=(6, 0))

@@ -377,12 +377,12 @@ class SurveyMixin:
             px, py = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
         else:
             px, py = self.w2s(*g[1])
-            if rec.get("mark") != "arrow":
+            if rec.get("mark") not in ("arrow", "none"):
                 cv.create_oval(px - 3, py - 3, px + 3, py + 3, fill=col, outline=col, tags=tag)
         bx, by = self.w2s(*SV.bubble(rec, byid))
         r = 11 if not hl else 13
         # leader from the bubble edge to the point (휴대폰에서 '화살표'를 고르면 끝이 화살표)
-        d = 0 if (g[0] == "area" and rec.get("mark") == "top") else math.hypot(px - bx, py - by)   # 하중조사(어플 v2.73): 번호는 영역 위, 지시선 없음
+        d = 0 if SV.leader_free(rec) else math.hypot(px - bx, py - by)   # 지시선없음(어플 v2.122) · 하중조사(번호는 영역 위)
         if d > r:
             arr = {"arrow": "last", "arrowshape": (11, 13, 5)} if rec.get("mark") == "arrow" else {}
             cv.create_line(bx + (px - bx) * r / d, by + (py - by) * r / d, px, py, fill=col, width=2, tags=tag, **arr)

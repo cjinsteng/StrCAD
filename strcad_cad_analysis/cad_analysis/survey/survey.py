@@ -38,6 +38,7 @@ DEFAULT_PURPOSES = {
         ["ctype", "손상종류", "", ["균열", "누수", "백화", "철근노출", "박리/박락", "열화", "이질재이격", "기타"]],
         ["cmem", "부재", "", ["기둥", "큰보", "작은보", "슬래브", "바닥", "내력벽", "조적벽", "기타"]],
         ["crack_w", "균열폭", "mm", None],
+        ["crack_w2", "균열폭 최대", "mm", None],                          # (v2.122) 선택 — 적으면 0.1~0.3
         ["crack_l", "균열길이", "m", None],
         ["leak_w", "누수폭", "m", None], ["leak_l", "누수길이", "m", None],
         ["ar_b", "범위 가로", "m", None], ["ar_l", "범위 세로", "m", None],
@@ -80,12 +81,36 @@ def rebar_old(fl):
         return None
 
 
+def width_range(a, b=None):
+    """균열폭 처음 · 최대(선택) → (글자, 큰 값): ('0.1', '0.3') → ('0.1~0.3', 0.3). 최대가 없으면 처음 값만 (어플 crackW 와 같게)"""
+    vs = []
+    for v in (a, b):
+        t = str(v if v is not None else "").strip()
+        if not t:
+            continue
+        try:
+            vs.append((float(t), t))
+        except ValueError:
+            vs.append((None, t))
+    if not vs:
+        return "", None
+    nums = sorted((x for x in vs if x[0] is not None), key=lambda x: x[0])
+    if not nums:
+        return vs[0][1], None
+    lo, hi = nums[0], nums[-1]
+    return (lo[1] if lo[0] == hi[0] else f"{lo[1]}~{hi[1]}"), hi[0]
+
+
+def crack_width(fl):
+    return width_range((fl or {}).get("crack_w"), (fl or {}).get("crack_w2"))
+
+
 def crack_size(fl):
     fl = fl or {}
     t = fl.get("ctype")
     v = lambda k: fl.get(k) if fl.get(k) not in (None, "") else "?"      # noqa: E731
     if t in ("보 미장균열", "기둥 미장균열", "벽 미장균열", "균열"):
-        return f"{v('crack_w')}mm × {v('crack_l')}m"
+        return f"{crack_width(fl)[0] or '?'}mm × {v('crack_l')}m"
     if t == "누수":
         return f"{v('leak_w')}m × {v('leak_l')}m"
     if t in ("백화", "열화"):
@@ -1060,8 +1085,8 @@ def bubble_half(rec, P, R):
 
 
 def leader_free(rec):
-    """하중조사 '위 번호'(mark top) 는 지시선 없이 영역 위 — 정리 · 밀어내기 대상 아님"""
-    return area_rect(rec) is not None and rec.get("mark") == "top"
+    """지시선 없는 번호 — 정리 · 밀어내기 대상 아님: '지시선없음'(어플 v2.122, mark none) · 하중조사 '위 번호'(mark top)"""
+    return rec.get("mark") == "none" or (area_rect(rec) is not None and rec.get("mark") == "top")
 
 
 def arrange_bubbles(res, P, recs=None, only_conflicts=True, log=None):
