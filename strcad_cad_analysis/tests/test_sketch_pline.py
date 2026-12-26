@@ -113,3 +113,24 @@ def test_menus_scroll(app):
     for t in ("member", "axis", "text"):
         pg.locator(f"#skTools [data-tool={t}]").click()
         assert pg.locator("#skSub > .sub-scroll > button").count() >= 2
+
+
+@pytest.mark.parametrize("w,h", [(360, 740), (412, 900), (620, 900), (770, 810), (1000, 700), (1280, 800)])
+def test_menu_rows_close(browser, w, h):  # noqa: F811
+    """메뉴 줄 사이는 4px, 왼쪽 도구창은 마지막 줄에 겹치지 않고 바로 아래"""
+    pg = phone(browser, w, h)
+    pg.evaluate("document.querySelector('#home').classList.add('hidden')")
+    box = """(ids) => { const o = {}; for (const i of ids) { const r = document.querySelector(i).getBoundingClientRect(); o[i] = [r.top, r.bottom, r.left, r.right]; } return o; }"""
+    for mode, rows in (("sketch", ["#modeSeg", "#skTools", "#skSub"]), ("point", ["#modeSeg", "#pointOpts"])):
+        pg.evaluate("(m) => setMode(m)", mode)
+        r = pg.evaluate(box, rows + ["#skOps", "#viewBtns"])
+        for a, b in zip(rows, rows[1:]):
+            if r[b][0] > r[a][0] + 20:                                     # 다음 줄이면 (넓은 화면은 한 줄에 나란히)
+                assert 3 <= r[b][0] - r[a][1] <= 6, (mode, a, b, r)
+        ops, last = r["#skOps"], r[rows[-1]]                                # 바로 아래, 또는 (넓은 화면) 그 줄 왼쪽
+        assert 0 <= ops[0] - last[1] <= 8 or ops[3] <= last[2], (mode, r)
+        v = r["#viewBtns"]
+        for i in rows:                                                     # 보기 버튼과 안 겹침
+            assert v[2] >= r[i][3] or v[0] >= r[i][1] or v[1] <= r[i][0], (mode, i, r)
+    assert not pg.errs, pg.errs
+    pg.context.close()
