@@ -79,11 +79,11 @@ const TU = (() => {
     if (!can()) return;
     const ins = S.me.dept === "I", R0 = o.round && S.items.get(o.round), E0 = o.ev && S.items.get(o.ev), src = R0 || E0, d0 = src ? src.data : {};
     if (src && src.sup) { toast("다른 팀 일정은 볼 수만 있습니다"); return; }
-    const F = { type: E0 ? d0.type : "현장", job: R0 ? R0.job : "", rid: o.round || "", s: d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || "오전", w: (d0.w || []).slice(), team: src ? src.team : T.teams()[0] };
+    const F = { type: E0 ? d0.type : "현장", job: R0 ? R0.job : "", rid: o.round || "", s: d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || "오전", w: (d0.w || o.w || []).slice(), team: src ? src.team : o.team || T.teams()[0] };
     const lead = S.me.lead;
     sheet(R0 ? "날짜 · 사람 정하기" : E0 ? "일정 고치기" : "일정 등록", ({ close, paint, fail }) => {
       const byRound = ins && F.type === "현장" && !E0, J = byRound ? T.jobs(T.teams()).filter((j) => !j.data.stop) : [];
-      if (byRound && !F.job && J.length) { F.job = J[0].id; }
+      if (byRound && !F.job && J.length) { F.job = (J.find((j) => j.team === F.team) || J[0]).id; }
       const open = byRound && F.job ? T.rounds(F.job).filter((x) => !x.data.act) : [];
       if (byRound && !R0 && !open.some((x) => x.id === F.rid)) F.rid = (open.find((x) => !x.data.plan) || open[0] || {}).id || "";
       const team = byRound ? (S.items.get(F.job) || {}).team || 0 : F.team, ppl = team || F.type === "회의" ? T.staff(team) : T.staff(0);
@@ -91,12 +91,12 @@ const TU = (() => {
       const dIn = h("input", { class: "in", type: "date", value: F.d, onchange: (e) => { if (e.target.value) { F.d = e.target.value; if (F.d1 && F.d1 < F.d) F.d1 = F.d; paint(); } } });
       const names = byRound || R0 ? [] : [...new Set(T.surveys(T.teams()).map((x) => x.s))].slice(0, 12);
       const body = [
-        src ? "" : group("무슨 일정인가요", chips(TYPES, F.type, (k) => { F.type = k; if (k === "회의" && lead) F.team = 0; else if (!F.team) F.team = T.teams()[0]; paint(); })),
+        src ? "" : group("무슨 일정인가요", chips(ins ? TYPES : [TYPES[0], ["납품", "납품"], ...TYPES.slice(1)], F.type, (k) => { F.type = k; if (k === "회의" && lead) F.team = 0; else if (!F.team) F.team = T.teams()[0]; paint(); })),
         R0 ? h("div", {}, h("b", { style: "display:block;font-size:17px" }, (T.jobOf(R0) || { data: {} }).data.s), T.rName(d0)) : "",
         byRound && !R0 ? (J.length ? group("어느 용역인가요", h("div", { class: "ops" }, J.map((j) => opt(j.id === F.job, () => { F.job = j.id; F.rid = ""; F.w = []; paint(); }, h("b", { class: "g1 el" }, j.data.s), lead ? ttag(j.team) : "")))) : h("div", { class: "nt" }, "등록된 용역이 없습니다. 정기점검의 용역관리에서 먼저 용역을 등록해 주세요.")) : "",
         byRound && !R0 && J.length ? group("어느 회차인가요", open.length ? h("div", { class: "ops" }, open.map((x) => opt(x.id === F.rid, () => { F.rid = x.id; paint(); }, h("span", { class: "g1" }, h("b", { class: "el" }, T.rName(x.data)), h("small", { class: "mu" }, x.data.plan ? "예정 " + mdw(x.data.plan) : "날짜 미정"))))) : h("div", { class: "nt" }, "남은 회차가 없습니다. 용역 상세에서 회차를 더할 수 있습니다.")) : "",
         !byRound && !R0 && lead ? group("어느 팀 일정인가요", chips([[1, T.nameOf(1)], [2, T.nameOf(2)], ...(F.type === "현장" ? [] : [[0, "1 · 2팀 모두"]])], F.team, (k) => { F.team = k; F.w = []; paint(); })) : "",
-        !byRound && !R0 ? h("div", { class: "g2 one" }, field(F.type === "현장" ? "현장 이름" : "제목", input(F, "s", { list: "svNames", maxlength: 60, placeholder: F.type === "현장" ? "예: 가온빌딩 본관" : F.type })), field(F.type === "현장" ? "무슨 조사인가요" : "덧붙일 말", input(F, "sub", { maxlength: 60, placeholder: F.type === "현장" ? "예: 외관조사" : "없으면 비워 두세요" })), h("datalist", { id: "svNames" }, names.map((n) => h("option", { value: n })))) : "",
+        !byRound && !R0 ? h("div", { class: "g2 one" }, field(F.type === "현장" || F.type === "납품" ? "현장 이름" : "제목", input(F, "s", { list: "svNames", maxlength: 60, placeholder: F.type === "현장" || F.type === "납품" ? "예: 가온빌딩 본관" : F.type })), field(F.type === "현장" ? "무슨 조사인가요" : "덧붙일 말", input(F, "sub", { maxlength: 60, placeholder: F.type === "현장" ? "예: 외관조사" : "없으면 비워 두세요" })), h("datalist", { id: "svNames" }, names.map((n) => h("option", { value: n })))) : "",
         h("div", { class: "g2 one" }, field(byRound || R0 ? "날짜" : "시작 날짜", dIn), byRound || R0 ? "" : field("끝 날짜 (하루면 비워 두세요)", h("input", { class: "in", type: "date", min: F.d, value: F.d1, onchange: (e) => { F.d1 = e.target.value; } })),
           group("시간", h("div", { class: "row wrap" }, chips(TIMES.map((x) => [x, x]), F.tm, (k) => { F.tm = k; paint(); }), h("input", { class: "in", type: "time", "aria-label": "정확한 시각", style: "width:auto;min-width:130px", value: /^\d/.test(F.tm) ? F.tm : "", onchange: (e) => { F.tm = e.target.value || "종일"; paint(); } })))),
         group(F.type === "회의" ? "누가 가나요 (비우면 팀 모두)" : F.type === "현장" ? "누가 가나요" : "누구 일정인가요", h("div", { class: "ops" }, ppl.map((p) => { const on = F.w.some((x) => x[0] === p.id), y = busy(p.id, F.d, src && src.id); return opt(on, () => { F.w = on ? F.w.filter((x) => x[0] !== p.id) : [...F.w, [p.id, p.name]]; paint(); }, ck(on), h("span", { class: "g1" }, h("b", { class: "el" }, p.name), h("small", { class: y ? "c-r" : "c-g", style: "color:var(--ci)" }, y || "비어 있음"))); }), F.w.filter((x) => !ppl.some((p) => p.id === x[0])).map((x) => opt(true, () => { F.w = F.w.filter((y) => y !== x); paint(); }, ck(true), h("span", { class: "g1" }, h("b", {}, x[1]), h("small", { class: "mu" }, "다른 팀"))))),
@@ -108,7 +108,7 @@ const TU = (() => {
           if (!F.rid) return fail("회차를 골라 주세요"); if (!F.w.length) return fail("갈 사람을 골라 주세요");
           close(); T.edit(F.rid, { data: { plan: F.d, tm: F.tm, w: F.w } });
         } else {
-          if (F.type === "현장" && !F.s.trim()) return fail("현장 이름을 적어 주세요"); if (F.type !== "회의" && F.type !== "기타" && !F.w.length) return fail("사람을 골라 주세요");
+          if ((F.type === "현장" || F.type === "납품") && !F.s.trim()) return fail("현장 이름을 적어 주세요"); if (F.type !== "회의" && F.type !== "기타" && !F.w.length) return fail("사람을 골라 주세요");
           if (F.d1 && (F.d1 < F.d || T.diff(F.d1, F.d) > 365)) return fail("끝 날짜를 확인해 주세요");
           close(); T.put({ id: E0 ? E0.id : null, kind: "ev", team: F.team, data: { type: F.type, s: F.s.trim() || F.type, sub: F.sub.trim(), d0: F.d, d1: F.d1 && F.d1 !== F.d ? F.d1 : "", tm: F.tm, w: F.w } });
         }

@@ -6,7 +6,7 @@
 //     job   용역   data {s 이름, con 회사, own [번호, 이름], a, b 기간(YYYY-MM), k 계약금액(부가세 포함), q 계약 회수, stop 공사 중지, ct [[회사, 이름, 전화]], memo}
 //     round 회차   data {l 공종, t 대상, r 회차, pr 금액(부가세 별도), plan, tm, w [[번호, 이름]], act 조사일, due 납품 기한, rep 0~3, note 수정 의견, link, del 납품일, cl 청구 번호}
 //     claim 청구   data {no, date, a 금액(부가세 포함), pays [{d, a}]}
-//     ev    일정   data {type 현장 · 휴가 · 교육 · 회의 · 기타, s 제목, sub, d0, d1, tm, w}     team 0 = 부서 전체
+//     ev    일정   data {type 현장 · 납품 · 휴가 · 교육 · 회의 · 기타, s 제목, sub, d0, d1, tm, w}     team 0 = 부서 전체
 "use strict";
 
 const TEAM = (() => {
