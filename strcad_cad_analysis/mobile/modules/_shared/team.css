@@ -54,3 +54,5 @@ button { cursor: pointer; }
   .sh > form { width: 100%; max-width: none; height: 100%; max-height: none; border-radius: 0; } .sh header { padding-top: calc(11px + env(safe-area-inset-top)); } .sh footer { padding-bottom: calc(11px + env(safe-area-inset-bottom)); }
   .g2.one { grid-template-columns: 1fr; }
 }
+.ops.one { grid-template-columns: minmax(0, 1fr); } .op.one { width: 100%; }
+.cd h3:has(.bt) { padding-top: 6px; padding-bottom: 6px; }

@@ -1008,3 +1008,13 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
   border: 0; border-radius: 14px; background: #f59e0b; color: #422006; font-size: 15px; box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
 #erBar span { flex: 1; text-align: left; font-size: 13.5px; } #erBar i { font-style: normal; font-weight: 800; }
 #home.hidden + #erBar { display: none; }
+
+/* ---- 진행 단계 · 우리 팀 과업 · 다음 일정 (js/projects.js) ---- */
+.pj-state.more { background: #ffedd5; color: #9a3412; } .pj-state.rep { background: #ede9fe; color: #5b21b6; } .pj-gdot.more { background: #ea580c; } .pj-gdot.rep { background: #7c3aed; }
+.pj-state.wait { background: #f1f5f9; color: #475569; } .pj-state.doing { background: #dbeafe; color: #1d4ed8; } .pj-gdot.wait { background: #94a3b8; } .pj-gdot.doing { background: #2563eb; } .pj-st.more { background: #ffedd5; color: #9a3412; } .pj-st.rep { background: #ede9fe; color: #5b21b6; }
+.pj-steps5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; } .pj-steps5 button { min-height: 48px; padding: 2px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #475569; font-size: 13px; font-weight: 800; line-height: 1.25; word-break: keep-all; }
+.pj-steps5 .on.wait { background: #475569; } .pj-steps5 .on.doing { background: #1d4ed8; } .pj-steps5 .on.more { background: #9a3412; } .pj-steps5 .on.rep { background: #5b21b6; } .pj-steps5 .on.done { background: #166534; } .pj-steps5 .on { color: #fff; border-color: transparent; }
+.pj-team { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #cbd5e1; border-radius: 12px; overflow: hidden; background: #fff; flex: none; } .pj-team button { min-height: 44px; border: 0; background: #fff; color: #475569; font-weight: 800; font-size: 14px; } .pj-team .on { background: #14213d; color: #fff; }
+.pj-sched.on { border: 2px solid #1d4ed8; background: #eff6ff; } .pj-btn-s { min-height: 44px; padding: 0 14px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; font-weight: 800; font-size: 14px; color: #1d4ed8; }
+.pj-visit { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; border: 0; border-top: 1px solid #cfdffb; background: transparent; text-align: left; font-size: 14.5px; } .pj-visit > b { flex: none; width: 66px; } .pj-visit > span:nth-child(2) { flex: 1; min-width: 0; } .pj-visit small { display: block; color: #475569; font-size: 13px; }
+.pj-row2.st { flex: none; align-items: start; grid-template-columns: 1.25fr 1fr; } .pj-row2.st .pj-steps5 { gap: 4px; } .pj-row2.st .pj-steps5 button { font-size: 12.5px; padding: 2px 0; }

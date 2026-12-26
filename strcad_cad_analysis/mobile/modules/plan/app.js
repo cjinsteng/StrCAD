@@ -10,18 +10,32 @@
 "use strict";
 
 (() => {
-  const { T, S, V, h, wide, won, wd, mdw, tag, ttag, toast, can, go, draw, schedule, sheet, chips, busy, undo, callBtn, mapBtn } = TU;
+  const { T, S, V, h, wide, won, wd, mdw, tag, ttag, toast, can, go, draw, schedule, sheet, chips, busy, undo, callBtn, mapBtn, stag, SG, dueTxt, nextTxt } = TU;
   const C = { y: +T.today().slice(0, 4), m: +T.today().slice(5, 7), day: T.today() };       // 보고 있는 달 · 고른 날
   const lab = (n) => (n < 0 ? `${-n}일 지남` : n === 0 ? "오늘" : `${n}일 남음`), tone = (n) => (n <= 0 ? "r" : n <= 7 ? "y" : "n");
   const item = (k, c, t, s, team, fn) => h("button", { class: "it", onclick: fn }, h("span", { class: "k c-" + c }, k), h("span", { class: "g1" }, h("b", { class: "el" }, t), h("small", { class: "el" }, s)), team, h("span", { class: "go", "aria-hidden": "true" }, "›"));
   const insp = (o) => () => { if (STR.openModule) STR.openModule("insp", o); };            // 정기점검의 그 자리로
-  const openEv = (e) => () => { if (e.sup) return toast("다른 팀 일정은 볼 수만 있습니다"); if (e.kind === "ev") return schedule({ ev: e.id }); const x = S.items.get(e.id); if (x && x.data.act) insp(x.data.act && !x.data.del ? { tab: "rep", rep: x.id } : { tab: "proj", job: x.job, round: x.id })(); else schedule({ round: e.id }); };
+  const fresh = (e) => e.d === T.today() && e.sv.last === e.d, today_ = (e) => (fresh(e) ? tag("오늘 기록됨", "g") : stag(e.sv.st));      // 오늘 일정에 현장조사 기록이 들어왔으면 그것, 아니면 단계
+  const survey = (x, start) => { if (S.mode === "demo") toast("연습에서는 현장조사가 열리지 않습니다"); else if (!STR.openSurvey || !STR.openSurvey(x.pid, x.bid, start)) toast("현장조사에서 이 과업을 찾지 못했습니다"); };
+  const goBtn = (x) => h("button", { class: "bt p wide", onclick: () => survey(x, true) }, x.n || x.last ? "조사 이어서 하기" : "조사 시작하기");
+  // 건물 하나: 단계 바꾸기 · 일정 · 길찾기 · 조사 시작.  id = 누른 일정 (없으면 건물만)
+  function siteSheet(bid, id) {
+    sheet((T.site(bid) || { s: "건물" }).s, ({ close, paint }) => {
+      const x = T.site(bid), e = id && S.items.get(id), L = T.visits(bid), again = () => siteSheet(bid, id); if (!x) return { body: h("div", { class: "nt" }, "현장조사에서 지워진 건물입니다."), foot: h("button", { class: "bt", onclick: close }, "닫기") };
+      const row = (y) => h("button", { class: "it" + (y.id === id ? " me" : ""), onclick: () => { close(); schedule({ ev: y.id }); } }, h("span", { class: "k" }, mdw(y.data.d0)), h("span", { class: "g1" }, h("b", { class: "el" }, [y.data.tm, y.data.sub].filter(Boolean).join(" ")), h("small", { class: "el" }, T.names(y.data.w).join(", "))), h("span", { class: "mu" }, "고치기"));
+      return { body: [h("div", { class: "mu" }, [x.who.length ? "담당 " + x.who.join(", ") : "", dueTxt(x), x.n ? `검측점 ${x.n}점` : "", x.last ? "마지막 기록 " + mdw(x.last) : ""].filter(Boolean).join(" · ")),
+        TU.group("진행 단계", chips(Object.keys(SG).map((k) => [k, k]), x.st, (k) => { if (!can()) return; T.setStage(x.pid, bid, k); paint(); })),
+        h("section", { class: "cd dl" }, h("h3", {}, "일정", h("i", {}, String(L.length)), h("span", { class: "sp" }), h("button", { class: "bt", onclick: () => { close(); schedule({ bid, day: C.day >= T.today() ? C.day : T.today(), done: seeDay }); } }, "+ 일정 잡기")), e && !L.some((y) => y.id === id) ? row(e) : "", L.length || e ? L.map(row) : h("div", { class: "emp" }, "잡힌 일정이 없습니다."))],
+        foot: [x.addr ? mapBtn(x.addr) : "", x.st === "완료" ? h("button", { class: "bt", onclick: () => survey(x) }, "현장조사 보기") : goBtn(x)] };
+    });
+  }
+  const openEv = (e) => () => { if (e.kind === "pj") return survey(e.sv); if (e.sup) return toast("다른 팀 일정은 볼 수만 있습니다"); if (e.sv) return siteSheet(e.sv.bid, e.id); if (e.kind === "ev") return schedule({ ev: e.id }); const x = S.items.get(e.id); if (x && x.data.act) insp(x.data.act && !x.data.del ? { tab: "rep", rep: x.id } : { tab: "proj", job: x.job, round: x.id })(); else schedule({ round: e.id }); };
 
   // ------------------------------------------------------------------ 업무홈
   // 오늘 갈 현장 아래 버튼: 전화 · 길찾기, 점검팀은 사진 찍기(그 회차 보고서의 촬영 화면)
   function acts(e) {
-    if (e.sup) return ""; const x = S.items.get(e.id), j = x && T.jobOf(x), sv = j ? null : T.surveys(T.teams()).find((y) => y.s === e.s && y.addr), addr = j ? j.data.addr : sv && sv.addr;
-    const B = [j ? callBtn(j.data.ct) : "", addr ? mapBtn(addr) : j ? h("button", { class: "bt", onclick: insp({ tab: "proj", job: j.id, edit: 1 }) }, "주소 넣기") : "", j && !x.data.del ? h("button", { class: "bt p", onclick: insp({ tab: "rep", shoot: x.id }) }, "사진 찍기") : ""].filter(Boolean);
+    if (e.sup) return ""; const x = S.items.get(e.id), j = x && T.jobOf(x), sv = e.sv, addr = j ? j.data.addr : sv && sv.addr;
+    const B = [j ? callBtn(j.data.ct) : "", addr ? mapBtn(addr) : j ? h("button", { class: "bt", onclick: insp({ tab: "proj", job: j.id, edit: 1 }) }, "주소 넣기") : "", j && !x.data.del ? h("button", { class: "bt p", onclick: insp({ tab: "rep", shoot: x.id }) }, "사진 찍기") : "", sv ? goBtn(sv) : ""].filter(Boolean);
     return B.length ? h("div", { class: "acts" }, B) : "";
   }
   // 아침 알림 켜기 · 시각 · 미리 보기
@@ -39,11 +53,11 @@
   // 할 일 세 묶음: [현장, 보고서(진단 = 조사), 확인할 일]
   function todo(ts, mineOnly) {
     const T0 = T.today(), lead = S.me.lead, L = T.events(T.teams()).filter((e) => e.d === T0 && !e.due && !e.off && (e.sup || ts.includes(e.team)) && (!mineOnly || T.isMe(e.w)));
-    const a = [lead ? "오늘 현장" : "오늘 갈 현장", L.map((e) => [item(e.tm, "n", e.s, [e.sub, lead ? T.names(e.w).join(", ") : e.sup ? "다른 팀 지원" : ""].filter(Boolean).join(" · "), "", openEv(e)), lead ? "" : acts(e)])];
+    const a = [lead ? "오늘 현장" : "오늘 갈 현장", L.map((e) => [item(e.tm, "n", e.s, [e.sub, lead ? T.names(e.w).join(", ") : e.sup ? "다른 팀 지원" : ""].filter(Boolean).join(" · "), e.sv ? today_(e) : "", openEv(e)), lead ? "" : acts(e)])];
     if (S.me.dept === "D") {
-      const X = T.surveys(ts).filter((x) => !mineOnly || x.who.includes(S.me.name)), end = (x) => (x.end ? T.diff(x.end, T0) : 999), op = (x) => () => { if (!STR.openSurvey || !STR.openSurvey(x.pid, x.bid)) toast("현장조사는 앱 안에서 열립니다"); };
-      return [a, ["조사 마무리", X.filter((x) => x.n || x.pct).sort((p, q) => end(p) - end(q)).map((x) => item(x.pct == null ? "조사 중" : x.pct + "%", end(x) <= 7 ? "y" : "n", x.s, (x.target ? `검측점 ${x.n} / ${x.target}` : `검측점 ${x.n}점`) + (end(x) < 999 ? ` · 마감 ${lab(end(x))}` : ""), "", op(x)))],
-        [lead ? "배정 · 준비할 일" : "확인할 일", X.filter((x) => !x.n && !x.pct).sort((p, q) => end(p) - end(q)).map((x) => item("조사 전", end(x) <= 14 ? "y" : "n", x.s, x.who.join(", ") + (end(x) < 999 ? ` · 마감 ${lab(end(x))}` : ""), "", op(x)))]];
+      const X = T.surveys(ts).filter((x) => !mineOnly || x.who.includes(S.me.name)).sort((p, q) => (p.end || "9").localeCompare(q.end || "9")), near = (x, n) => (x.end && T.diff(x.end, T0) <= n ? "y" : "n");
+      const line = (x) => item(x.st.replace("서작", "서\u200b작"), near(x, x.st === "조사전" ? 14 : 7), x.s, [mineOnly ? "" : x.who.join(", "), nextTxt(x.bid), dueTxt(x)].filter(Boolean).join(" · "), "", () => siteSheet(x.bid));
+      return [a, ["진행 중인 건물", X.filter((x) => x.st !== "조사전").map(line)], [lead ? "배정 · 준비할 일" : "조사 전인 건물", X.filter((x) => x.st === "조사전").map(line)]];
     }
     const R = T.reports(ts).filter((x) => (lead ? T.left(x) <= 10 || x.data.rep === 2 : T.isMe(x.data.au))), jn = (x) => (T.jobOf(x) || { data: {} }).data.s, J = T.jobs(ts).filter((j) => lead || T.isMe(j.data.own)).map((j) => [j, T.stat(j)]);
     const rest = [];
@@ -65,7 +79,7 @@
   }
   function kpis(t) {
     const T0 = T.today(), n = T.events([t]).filter((e) => e.d === T0 && !e.due && !e.off && e.team === t).length, k = (a, b, c) => h("div", {}, h("span", { class: "mu" }, a), h("b", { class: c && b ? "c-" + c : "" }, String(b)));
-    if (S.me.dept === "D") { const X = T.surveys([t]); return h("div", { class: "kp" }, k("오늘 현장", n), k("조사 중", X.filter((x) => x.n || x.pct).length, "a"), k("조사 전", X.filter((x) => !x.n && !x.pct).length, "y"), k("팀원", T.staff(t).length)); }
+    if (S.me.dept === "D") { const X = T.surveys([t]); return h("div", { class: "kp k5" }, k("오늘 현장", n), Object.keys(SG).slice(0, 4).map((st) => k(st, X.filter((x) => x.st === st).length))); }
     const R = T.reports([t]); return h("div", { class: "kp" }, k("오늘 현장", n), k("기한 지남", R.filter((x) => T.left(x) < 0).length, "r"), k("검토할 것", R.filter((x) => x.data.rep === 2).length, "a"), k("날짜 미정", T.jobs([t]).filter((j) => !j.data.stop).reduce((a, j) => a + T.rounds(j.id).filter((x) => !x.data.act && !x.data.plan).length, 0)));
   }
   function home() {
@@ -90,7 +104,7 @@
   function keep() { const p = pref(); try { localStorage.setItem(pk, JSON.stringify({ view: p.view, who: p.who, off: [...p.off], kind: [...p.kind], h: p.h })); } catch (e) { /* 저장이 안 되면 이번만 */ } }
   const showAll = () => { const p = pref(); p.who = "all"; p.off.clear(); p.kind.clear(); keep(); draw(); };
   // 내 일인가: 내가 가는 일정, 내가 쓰는 보고서 기한, 사람을 정하지 않은 우리 팀 회의
-  const ppl = (e) => (e.due ? (e.au && e.au.length ? [e.au] : []) : e.w), mine = (e) => T.isMe(ppl(e)) || (e.off && !e.w.length && (e.team === 0 || e.team === S.me.team));
+  const ppl = (e) => (e.aus ? e.aus : e.due ? (e.au && e.au.length ? [e.au] : []) : e.w), mine = (e) => T.isMe(ppl(e)) || (e.off && !e.w.length && (e.team === 0 || e.team === S.me.team));
   const seen = (e) => { const p = pref(), w = ppl(e); return (p.who === "all" || (S.me.lead ? !e.team || e.team === +p.who : mine(e))) && !p.kind.has(kindOf(e)) && (!w.length || w.some((x) => !p.off.has(x[0]))); };
   const site = (s) => (wide() ? s : s.split(" ")[0].replace(/지구$/, "")), late = (e) => e.due && e.left < 0;
 
@@ -105,9 +119,10 @@
     return [...M.values()].sort((a, b) => KN.indexOf(a.k) - KN.indexOf(b.k) || b.me - a.me);
   }
   const who = (b) => [...b.w].sort((x, y) => (y[0] === S.me.id) - (x[0] === S.me.id)).map(([id, n]) => (id === S.me.id ? "나" : n)).join("·");
+  const dueName = (e, late_) => (e.kind === "pj" ? "마감" : "납품") + (late_ ? " 지남" : "");
   const own = (el, L) => { el.evs = L; return el; };                                  // 끌어 옮길 때 쓰려고 조각에 일정을 붙여 둠
   function chip(b, n) {
-    const e = b.e, w = who(b), t = b.k === "field" ? [w || "미정", site(e.s)] : b.k === "due" ? [b.late ? "납품 지남" : "납품", [site(e.s), w].filter(Boolean).join(" · ")] : b.k === "rest" ? [e.type, w] : [e.type, e.s !== e.type ? e.s : ""];
+    const e = b.e, w = who(b), t = b.k === "field" ? [w || "미정", site(e.s)] : b.k === "due" ? [dueName(e, b.late), [site(e.s), w].filter(Boolean).join(" · ")] : b.k === "rest" ? [e.type, w] : [e.type, e.s !== e.type ? e.s : ""];
     return own(h("span", { class: "ev " + COL[b.k] + (b.me ? " me" : ""), style: `-webkit-line-clamp:${n}` }, h("b", {}, t[0]), " " + t[1]), b.L);
   }
   // 달력 크기: 아래로 끌면 한 줄이 높아지고, 높이에 맞춰 칸에 내용이 들어감. 탭은 작을 때도 여섯 묶음까지 보임
@@ -169,7 +184,7 @@
   }
   // 옮길 수 없는 까닭 ("" = 옮길 수 있음)
   function refuse(L) {
-    for (const e of L) { const x = S.items.get(e.id); if (!x) return "지워진 일정입니다"; if (e.sup) return "다른 팀 일정은 볼 수만 있습니다"; if (e.due) return "납품 기한은 정기점검의 보고서에서 바꿉니다"; if (x.kind === "round" && x.data.act) return "조사가 끝난 일정은 옮길 수 없습니다"; }
+    for (const e of L) { if (e.kind === "pj") return "과업 마감일은 현장조사의 과업에서 바꿉니다"; const x = S.items.get(e.id); if (!x) return "지워진 일정입니다"; if (e.sup) return "다른 팀 일정은 볼 수만 있습니다"; if (e.due) return "납품 기한은 정기점검의 보고서에서 바꿉니다"; if (x.kind === "round" && x.data.act) return "조사가 끝난 일정은 옮길 수 없습니다"; }
     return "";
   }
   // from · to = 칸의 {d 날짜, p 사람 번호, n 이름, t 팀}.  p 가 없으면(월간) 날짜만
@@ -192,7 +207,7 @@
   const full = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일 ${wd(d)}요일`;
   function rows(L, before) {
     return KIND.map(([k, t]) => { const X = L.filter((e) => kindOf(e) === k).sort((a, b) => mine(b) - mine(a)); return X.length ? [h("div", { class: "gp " + COL[k] }, t, h("i", {}, String(X.length))), X.map((e) => h("button", { class: "it" + (mine(e) ? " me" : ""), onclick: () => { if (before) before(); openEv(e)(); } },
-      h("span", { class: "k" }, late(e) ? "지남" : e.tm), h("span", { class: "g1" }, h("b", { class: "el" }, e.off && e.s !== e.type ? `${e.type} · ${e.s}` : e.s), h("small", { class: "el" }, [e.sub !== e.s && e.sub !== e.type ? e.sub : "", ppl(e).map((x) => (T.isMe([x]) ? "나" : x[1])).join(", ")].filter(Boolean).join(" · "))), e.sup ? h("span", { class: "tag c-n" }, "지원") : e.done && !e.off ? tag("완료", "g") : "", S.me.lead && (e.team || e.off) ? ttag(e.team) : ""))] : ""; });
+      h("span", { class: "k" }, late(e) ? "지남" : e.kind === "pj" ? "마감" : e.tm), h("span", { class: "g1" }, h("b", { class: "el" }, e.off && e.s !== e.type ? `${e.type} · ${e.s}` : e.s), h("small", { class: "el" }, [e.sub !== e.s && e.sub !== e.type ? e.sub : "", ppl(e).map((x) => (T.isMe([x]) ? "나" : x[1])).join(", ")].filter(Boolean).join(" · "))), e.sup ? h("span", { class: "tag c-n" }, "지원") : e.sv && e.kind === "ev" ? today_(e) : e.done && !e.off && S.me.dept === "I" ? tag("완료", "g") : "", S.me.lead && (e.team || e.off) ? ttag(e.team) : ""))] : ""; });
   }
   const between = (a, b) => T.events(T.teams()).filter((e) => e.d >= a && e.d < b);
   function daySheet(d, p) {                                                          // p: 주간에서 고른 사람 {id, name, team}
@@ -208,7 +223,7 @@
     const line = (x) => { const mineRow = x.id === S.me.id, n = E.filter(x.has).length;
       return [h("div", { class: "wn" + (mineRow ? " me" : ""), role: "rowheader" }, h("b", { class: "el" }, x.name), h("small", {}, mineRow ? "나" : n ? n + "건" : "")), days.map((d) => { const L = E.filter((e) => e.d === d && x.has(e)).sort((a, b) => KN.indexOf(kindOf(a)) - KN.indexOf(kindOf(b)));
         return h("button", { "data-d": d, "data-p": x.id, "data-n": x.name, "data-t": x.team, class: "wc" + (d === T0 ? " now" : "") + (mineRow ? " me" : ""), "aria-label": `${x.name} ${full(d)} 일정 ${L.length}건`, onclick: () => { C.day = d; if (L.length) daySheet(d, x); else schedule({ day: d, w: x.id ? [[x.id, x.name]] : null, team: x.id ? x.team : null, done: seeDay }); } },
-          L.map((e) => { const k = kindOf(e); return own(h("span", { class: "wv " + COL[k] + (mineRow ? " me" : "") }, k === "field" ? h("b", {}, e.s) : [h("b", {}, late(e) ? "납품 지남" : k === "due" ? "납품" : e.type), k === "due" || e.s !== e.type ? h("i", {}, e.s) : ""], (k === "field" || /^\d|오전|오후/.test(e.tm)) ? h("small", {}, [e.tm, k === "field" && e.sub !== e.s ? e.sub : ""].filter(Boolean).join(" ")) : ""), [e]); })); })]; };
+          L.map((e) => { const k = kindOf(e); return own(h("span", { class: "wv " + COL[k] + (mineRow ? " me" : "") }, k === "field" ? h("b", {}, e.s) : [h("b", {}, k === "due" ? dueName(e, late(e)) : e.type), k === "due" || e.s !== e.type ? h("i", {}, e.s) : ""], (k === "field" || /^\d|오전|오후/.test(e.tm)) ? h("small", {}, [e.tm, k === "field" && e.sub !== e.s ? e.sub : ""].filter(Boolean).join(" ")) : "", k === "field" && e.sv ? h("em", {}, fresh(e) ? "오늘 기록됨" : e.sv.st) : ""), [e]); })); })]; };
     const cut = (t, L) => (L.length ? [t ? h("div", { class: "wt" }, h("span", {}, t === "x" ? "다른 팀에서 지원" : T.nameOf(t))) : "", L.map(line)] : "");
     const team = { id: "", name: "팀 모두", team: 0, has: (e) => !ppl(e).length }, body = [E.some(team.has) ? line(team) : "", lead ? [1, 2].filter((t) => p.who === "all" || +p.who === t).map((t) => cut(t, st(t))) : cut(0, st(S.me.team)), cut("x", [...away.values()].map(man))];
     const box = h("section", { class: "cd wk" }, h("div", { class: "wh" }), days.map((d, i) => h("div", { class: "wh" + (d === T0 ? " now" : "") + (i === 6 || T.holiday(d) ? " red" : "") }, h("span", {}, "월화수목금토일"[i]), h("b", {}, String(+d.slice(8))), T.holiday(d) ? h("small", {}, T.holiday(d)) : "")), body.flat(9));
@@ -230,6 +245,12 @@
         TU.group("사람", h("div", { class: "vs" }, ST.map((x) => line(p.off, ids, x.id, x.name + (x.id === S.me.id ? " (나)" : ""), S.me.lead ? T.nameOf(x.team) : ""))))] };
     });
   }
+  // 진단팀: 갈 일이 남았는데(조사전 · 추가조사) 앞으로 잡힌 일정이 없는 건물
+  function noPlan() {
+    if (S.me.dept !== "D") return "";
+    const ts = S.me.lead && pref().who !== "all" ? [+pref().who] : T.teams(), L = T.surveys(ts).filter((x) => (x.st === "조사전" || x.st === "추가조사") && !T.visits(x.bid).length && (pref().who !== "me" || x.who.includes(S.me.name))).sort((a, b) => (a.end || "9").localeCompare(b.end || "9"));
+    return L.length ? h("section", { class: "cd np" }, h("h3", {}, "일정 없는 건물", h("i", {}, String(L.length))), list("np", L.map((x) => h("div", { class: "it" }, h("button", { class: "g1 tx", onclick: () => siteSheet(x.bid) }, h("b", { class: "el" }, x.s), h("small", { class: "el" }, [x.st, x.who.join(", "), dueTxt(x)].filter(Boolean).join(" · "))), h("button", { class: "bt", "aria-label": x.s + " 일정 잡기", onclick: () => schedule({ bid: x.bid, day: C.day >= T.today() ? C.day : T.today(), done: seeDay }) }, "일정 잡기"))), 4)) : "";
+  }
   function cal() {
     const p = pref(), W = wide(), T0 = T.today(), isW = p.view === "w", ws = T.addDay(C.day, -((T.D_(C.day).getDay() + 6) % 7)), we = T.addDay(ws, 6), nh = hidden();
     const first = `${C.y}-${String(C.m).padStart(2, "0")}-01`, f0 = (T.D_(first).getDay() + 6) % 7, start = isW ? ws : T.addDay(first, -f0), n = isW ? 7 : Math.ceil((f0 + new Date(C.y, C.m, 0).getDate()) / 7) * 7;
@@ -241,13 +262,15 @@
     const top = h("div", { class: "hd ch" }, h("h2", {}, title), h("button", { class: "bt sq", "aria-label": isW ? "지난주" : "지난달", onclick: move(-1) }, "‹"), h("button", { class: "bt sq", "aria-label": isW ? "다음 주" : "다음 달", onclick: move(1) }, "›"), W ? now : "", h("span", { class: "sp" }), view, h("button", { class: "bt p" + (W ? "" : " sq"), "aria-label": "일정 등록", onclick: () => schedule({ day: C.day, done: seeDay }) }, W ? "+ 일정 등록" : "+"));
     const bar = h("div", { class: "vbar" }, h("div", { class: "row wrap" }, chips(WHO(), p.who, (k) => { p.who = k; keep(); draw(); }), h("button", { class: "bt" + (nh ? " hid" : ""), onclick: viewSheet }, nh ? `골라 보기 · ${nh}개 숨김` : "골라 보기"), W ? "" : now),
       h("div", { class: "row wrap leg" }, KIND.map(([, t, c]) => h("span", { class: "lg " + c }, h("i", {}), W ? t : t.replace(" · 기타", "").replace(/ /g, ""))), S.me.lead ? "" : h("span", { class: "lg c-b" }, h("i", { class: "me" }), W ? "진한 색은 내 일" : "내 일"), W ? h("span", { class: "mu" }, "일정을 끌면 옮겨집니다") : ""));
-    if (isW) return h("main", { class: "mn" }, top, bar, W ? "" : h("div", { class: "mu", style: "text-align:center;margin:-4px 0 -6px" }, "‹ 좌우로 밀어서 보세요 ›  일정은 길게 눌러 옮기기"), week(ws, E, T0), E0.length > E.length ? h("button", { class: "bt", onclick: showAll }, `숨긴 일정 ${E0.length - E.length}건 · 모두 보기`) : "");
+    if (isW) return h("main", { class: "mn" }, top, bar, W ? "" : h("div", { class: "mu", style: "text-align:center;margin:-4px 0 -6px" }, "‹ 좌우로 밀어서 보세요 ›  일정은 길게 눌러 옮기기"), week(ws, E, T0), E0.length > E.length ? h("button", { class: "bt", onclick: showAll }, `숨긴 일정 ${E0.length - E.length}건 · 모두 보기`) : "", noPlan());
     const by = {}; for (const e of E) (by[e.d] = by[e.d] || []).push(e);
     const M = { start, n, by, T0, ym: first.slice(0, 7) }, H = rowH(), box = h("section", { class: "cd mo" + (fits(H) ? " txt" : ""), style: `--dh:${H}px` }, [..."월화수목금토일"].map((x) => h("span", { class: "dw" }, x)), cellsOf(M, H)), grip = h("button", { class: "grip" }, h("i", { "aria-hidden": "true" }), h("span", {}, "")); dragger(box); pull(box, grip, M);
     const D = by[C.day] || [], gone = E0.filter((e) => e.d === C.day).length - D.length;
     return h("main", { class: "mn" }, top, bar, h("div", { class: "mbox" }, box, grip), W ? "" : h("section", { class: "cd dl" }, h("h3", {}, full(C.day), h("i", {}, D.length + "건"), h("span", { class: "sp" }), h("button", { class: "bt sq add", "aria-label": "이 날 일정 등록", onclick: () => schedule({ day: C.day, done: seeDay }) }, "+")),
-      D.length ? rows(D) : h("div", { class: "emp" }, gone ? "보이는 일정이 없습니다." : "일정이 없습니다."), gone ? h("button", { class: "more", onclick: showAll }, `숨긴 일정 ${gone}건 · 모두 보기`) : ""));
+      D.length ? rows(D) : h("div", { class: "emp" }, gone ? "보이는 일정이 없습니다." : "일정이 없습니다."), gone ? h("button", { class: "more", onclick: showAll }, `숨긴 일정 ${gone}건 · 모두 보기`) : ""), noPlan());
   }
 
   TU.mount({ title: "일정관리", tabs: [["home", "업무홈"], ["cal", "캘린더"]], filter: false, render: (t) => (t === "home" ? home() : cal()), back: () => { if (V.tab !== "home") { go("home"); return true; } return false; } });
+  // 현장조사의 [다음 일정] 에서 넘어옴: 창을 닫으면 그 건물로 돌아감
+  const box = STR.inbox(), o = box && box.data; if (o && o.bid && S.mode === "live") { go("cal"); schedule(Object.assign(o.ev ? { ev: o.ev } : { bid: o.bid }, { closed: () => STR.openSurvey && STR.openSurvey(o.pid, o.bid) })); }
 })();

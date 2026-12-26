@@ -3,7 +3,9 @@
 //   도면 · 사진 · 조사 기록(.strsv)은 보내지 않음 — 과업 정보와 '검측 몇 점 · 마지막 작업' 요약만
 //   화면 없음(계산 · 맞추기만). 화면은 projects.js. PC 쪽 짝은 cad_analysis/survey/task_share.py (칸 이름이 같아야 함)
 //   D(pj:index) 에 더한 칸:
-//     p.state  "" = 자동 · 작업전 · 진행중 · 완료 · 중지      p.nosync / b.nosync = 다른 기기에서 지웠지만 이 기기에 조사가 있어 남긴 것
+//     p.state  "" = 건물 단계대로 · 중지 (PC 에서 고른 작업전 · 진행중 · 완료 도 읽음)
+//     b.stage  조사중 · 추가조사 · 보고서작성 ("" = 조사 기록이 있으면 조사중, 없으면 조사전), 완료 = b.done  → bStage() · setStage()
+//         p.nosync / b.nosync = 다른 기기에서 지웠지만 이 기기에 조사가 있어 남긴 것
 //     D.acts   다른 기기의 조사 요약 {id: {parent, data}}      D.progs  PC 작업자별 진행률 {id: {parent, data}}
 //     D.space  지금 과업함: "c:…" = 회사 · 회원 번호 = 나만      D.org 회사 이름 · D.wait 회사 확인 대기
 //     D.stash  {과업함: {projects, acts, progs, hidden}} 예전 회사 · 다른 계정의 과업 — 이 기기에서 숨김, 그 회사로 돌아오면 다시 보임
@@ -11,7 +13,8 @@
 "use strict";
 
 const TS = (() => {
-  const STATES = ["작업전", "진행중", "완료", "중지"], ORDER = ["진행중", "작업전", "중지", "완료"];
+  const STATES = ["작업전", "진행중", "완료", "중지"];                                  // PC 와 주고받는 과업 상태
+  const STAGES = ["조사전", "조사중", "추가조사", "보고서작성", "완료"], VIEW = [...STAGES, "중지"], ORDER = ["조사중", "추가조사", "보고서작성", "조사전", "중지", "완료"];      // 어플 화면의 단계
   const T_KEYS = ["name", "kind", "client", "start", "end"], B_KEYS = ["name", "addr", "use", "year", "struct", "b1", "f", "area", "found", "target"];
   const str = (v) => (v == null ? "" : String(v));
   const ms = (iso) => { const t = Date.parse(iso || ""); return isNaN(t) ? 0 : t; };
@@ -21,46 +24,45 @@ const TS = (() => {
   const actsOf = (D, bid) => Object.values(D.acts || {}).filter((a) => a.parent === bid).map((a) => a.data || {});
   const progsOf = (D, bid) => Object.values(D.progs || {}).filter((a) => a.parent === bid).map((a) => a.data || {});
   function nRec(D, b) { return Math.max((b.sum && b.sum.nRec) || 0, ...actsOf(D, b.id).map((a) => +a.n || 0)); }
-  // → {st, pct}   pct = null: 계획 검측점이 없어 몇 % 인지 모름
-  function bProg(D, b) {
-    if (b.done) return { st: "완료", pct: 100 };
+  // PC 에서 넣은 진행 + 검측 기록 → 작업전 · 진행중 · 완료
+  function worked(D, b) {
     const R = progsOf(D, b.id);
     if (R.some((r) => r.status && r.status !== "작업전" && r.status !== "해당없음")) {
-      const cats = [];
-      for (const c of new Set(R.map((r) => r.cat))) {
-        const L = R.filter((r) => r.cat === c && r.status !== "해당없음"); if (!L.length) continue;
-        cats.push({ done: L.every((r) => r.status === "완료"), pct: Math.round(L.reduce((a, r) => a + (r.status === "완료" ? 100 : +r.pct || 0), 0) / L.length) });
-      }
-      for (const c of ["외관조사", "하중조사", "재료시험"]) if (!R.some((r) => r.cat === c)) cats.push({ done: false, pct: 0 });
-      return cats.every((c) => c.done) ? { st: "완료", pct: 100 } : { st: "진행중", pct: Math.round(cats.reduce((a, c) => a + c.pct, 0) / cats.length) };
+      const on = R.filter((r) => r.status !== "해당없음"), cats = new Set(R.map((r) => r.cat));
+      return ["외관조사", "하중조사", "재료시험"].every((c) => cats.has(c)) && on.every((r) => r.status === "완료") ? "완료" : "진행중";
     }
-    const n = nRec(D, b), tg = parseInt(b.target) || 0;
-    if (!n) return { st: "작업전", pct: 0 };
-    return { st: "진행중", pct: tg ? Math.min(99, Math.round((n / tg) * 100)) : null };
+    return nRec(D, b) ? "진행중" : "작업전";
   }
-  function autoState(D, p) {
-    const L = p.buildings.map((b) => bProg(D, b).st);
-    return L.length && L.every((s) => s === "완료") ? "완료" : L.some((s) => s !== "작업전") ? "진행중" : "작업전";
+  // 건물 단계: 고른 것이 먼저, 없으면 조사 기록이 들어온 때 저절로 조사중
+  function bStage(D, b) {
+    if (b.done) return "완료";
+    if (STAGES.includes(b.stage) && b.stage !== "조사전") return b.stage;
+    const w = worked(D, b); return w === "완료" ? "완료" : w === "진행중" ? "조사중" : "조사전";
   }
-  const stateOf = (D, p) => (STATES.includes(p.state) ? p.state : autoState(D, p));
-  function pctOf(D, p) {
-    if (stateOf(D, p) === "완료") return 100;
-    const L = p.buildings.map((b) => bProg(D, b).pct);
-    if (!L.length || L.every((x) => x == null)) return L.length ? null : 0;
-    return Math.round(L.reduce((a, x) => a + (x || 0), 0) / L.length);
+  // 단계 고르기 → 실제로 된 단계 (조사 기록이 있으면 조사전으로는 못 돌아가고 조사중)
+  function setStage(D, p, b, st) {
+    b.done = st === "완료"; b.stage = st === "완료" || st === "조사전" ? "" : st;
+    if (st === "조사전" && bStage(D, b) !== "조사전") b.stage = "조사중";
+    p.state = ""; return bStage(D, b);
+  }
+  // 과업 단계 = 건물이 모두 같으면 그것, 조사가 남은 건물이 있으면 조사중, 아니면 가장 덜 된 건물의 단계
+  function stageOf(D, p) {
+    if (p.state === "중지" || p.state === "완료") return p.state;
+    const L = p.buildings.map((b) => STAGES.indexOf(bStage(D, b))), lo = L.length ? Math.min(...L) : 0, st = STAGES[lo === 0 && Math.max(0, ...L) > 0 ? 1 : lo];
+    return p.state === "진행중" && st === "조사전" ? "조사중" : st;
   }
   // 다른 기기 · PC 에서 한 마지막 작업 {who, at, text}
   function remoteLast(D, b) {
     let best = null;
     for (const a of actsOf(D, b.id)) if (a.last && a.last.at && (!best || a.last.at > best.at)) best = a.last;
-    for (const r of progsOf(D, b.id)) { const at = str(r.updated).replace(" ", "T"); if (at && r.status !== "작업전" && (!best || at > best.at)) best = { who: r.worker, at, text: `${r.cat} ${r.status === "진행중" ? (r.pct || 0) + "%" : r.status}` }; }
+    for (const r of progsOf(D, b.id)) { const at = str(r.updated).replace(" ", "T"); if (at && r.status !== "작업전" && (!best || at > best.at)) best = { who: r.worker, at, text: `${r.cat} ${r.status}` }; }
     return best;
   }
   const remoteWho = (D, b) => [...actsOf(D, b.id).flatMap((a) => a.who || []), ...progsOf(D, b.id).filter((r) => r.status !== "작업전").map((r) => r.worker)];
 
   // ------------------------------------------------------------------ 내 목록 → 보낼 줄
   function taskData(p) { const d = {}; for (const k of T_KEYS) d[k] = str(p[k]).slice(0, 300); d.members = (p.members || []).slice(0, 100).map(str); d.state = p.state || ""; d.created = str(p.created); if (p.pre) d.pre = 1; return d; }
-  function bldData(b) { const d = {}; for (const k of B_KEYS) d[k] = str(b[k]).slice(0, 300); d.owners = (b.owners || []).slice(0, 100).map(str); d.done = !!b.done; d.sort = +b.sort || 0; return d; }
+  function bldData(b) { const d = {}; for (const k of B_KEYS) d[k] = str(b[k]).slice(0, 300); d.owners = (b.owners || []).slice(0, 100).map(str); d.done = !!b.done; if (b.stage) d.stage = str(b.stage); d.sort = +b.sort || 0; return d; }
   function actData(s) { const g = s.log && s.log[0]; return { n: s.nRec || 0, ph: s.nPhoto || 0, cr: s.nCrack || 0, sh: s.nSheet || 0, who: [...new Set((s.log || []).map((x) => x.who))].slice(0, 20), last: g ? { who: g.who, at: g.at, text: g.text } : null }; }
   function exportItems(D, dev) {
     const M = new Map();
@@ -140,7 +142,7 @@ const TS = (() => {
         else if (p0 !== p) { p0.buildings = p0.buildings.filter((x) => x !== b); p.buildings.push(b); }
         delete b.nosync;
         for (const k of B_KEYS) b[k] = str(d[k]);
-        b.owners = Array.isArray(d.owners) ? d.owners.map(str) : []; b.done = !!d.done; b.sort = +d.sort || 0;
+        b.owners = Array.isArray(d.owners) ? d.owners.map(str) : []; b.done = !!d.done; b.stage = STAGES.includes(d.stage) ? d.stage : ""; b.sort = +d.sort || 0;
         p.buildings.sort((x, y) => (+x.sort || 0) - (+y.sort || 0));
         seen(it, mark([p.id, bldData(b)])); ch = true;
       }
@@ -233,6 +235,6 @@ const TS = (() => {
     return { ch, done: true };
   }
 
-  return { STATES, ORDER, bProg, nRec, autoState, stateOf, pctOf, remoteLast, remoteWho, note, apply, sync, taskData, bldData, actData, inStash, hide, unhide, nHidden };
+  return { STAGES, VIEW, ORDER, bStage, setStage, stageOf, nRec, remoteLast, remoteWho, note, apply, sync, taskData, bldData, actData, inStash, hide, unhide, nHidden };
 })();
 if (typeof window !== "undefined") window.TS = TS;

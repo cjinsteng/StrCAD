@@ -41,3 +41,8 @@
   .wk { grid-template-columns: max-content repeat(7, 132px); overflow-x: auto; overscroll-behavior-x: contain; } .wh:first-child, .wn { position: sticky; left: 0; z-index: 2; background: #fff; border-right: 2px solid var(--line2); } .wn { padding: 8px 9px; max-width: 124px; } .wn b { font-size: 14.5px; white-space: normal; overflow: visible; min-width: 48px; } .wt span { position: sticky; left: 12px; }
 }
 @media (max-width: 399px) { .ch { gap: 3px; } .ch h2 { font-size: 16px; } .vw button { min-width: 44px; padding: 0 6px; } }
+/* 현장조사와 연결: 단계 · 일정 없는 건물 */
+.wv em { display: block; font-style: normal; font-size: 12px; font-weight: 800; margin-top: 2px; opacity: .92; } .acts .bt.wide { flex: 2; }
+.np .tx { border: 0; background: transparent; padding: 0; min-height: 44px; text-align: left; font-size: 15px; } .np { flex: none; } .kp.k5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } .k5 div { padding: 8px 9px; }
+.it .k { word-break: keep-all; }
+@media (max-width: 899px) { .kp.k5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

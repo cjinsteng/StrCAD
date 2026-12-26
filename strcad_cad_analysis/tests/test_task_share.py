@@ -235,3 +235,18 @@ def test_state_pct_days():
     assert BS.days_left("2026.12.31", d) == ("9일 남음", 9) and BS.days_left("2026-12-22", d)[0] == "오늘 마감"
     assert BS.days_left("2026-12-20", d)[0] == "2일 지남" and BS.days_left("미정", d) == ("", None)
     assert BS.norm_date("2026년 1월 5일") == "2026-01-05" and BS.norm_date("2026-13-01") == ""
+
+
+def test_stage_kept(pc, srv):
+    """어플의 진행 단계(stage)는 PC 가 건물을 고쳐 올려도 남고, 완료(done)는 PC 에서도 완료"""
+    srv.rpc(0, [app_item("p1", "task", "", {"name": "가온빌딩"}, 9000), app_item("b1", "bld", "p1", {"name": "본관", "stage": "보고서작성", "done": False}, 9000)])
+    st = pc(1)
+    go(st, srv)
+    with st._con() as c:
+        c.execute("UPDATE projects SET name='본관동', updated=? WHERE uid='b1'", (BS.now(),))
+    go(st, srv)
+    assert srv.rows["b1"]["data"]["name"] == "본관동" and srv.rows["b1"]["data"]["stage"] == "보고서작성"
+    srv.rpc(0, [dict(app_item("b1", "bld", "p1", {"name": "본관동", "done": True}), base=srv.rows["b1"]["rev"])])
+    go(st, srv)
+    p = [x for x in st.projects() if x["uid"] == "b1"][0]
+    assert BS.project_summary(p, [])["state"] == "완료"
