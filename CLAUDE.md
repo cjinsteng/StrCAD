@@ -13,6 +13,9 @@
 | `strcad_cad_analysis/mobile/modules/review/` | **부재검토** 모듈 | 모듈 계정 (부재검토) |
 | `strcad_cad_analysis/mobile/modules/code/` | **기준확인** 모듈 | 모듈 계정 (기준확인) |
 | `strcad_cad_analysis/mobile/modules/view3d/` | **3D View** 모듈 | 모듈 계정 (3D View) |
+| `strcad_cad_analysis/mobile/modules/plan/` | **일정관리** (업무홈 · 캘린더) | 메인 계정 |
+| `strcad_cad_analysis/mobile/modules/insp/` | **정기점검** (용역관리 · 보고서 · 기성관리) | 메인 계정 |
+| `strcad_cad_analysis/mobile/js/team.js` | 팀 · 일정 · 점검 자료 `TEAM` (서버 `04_team.sql`) | 메인 계정 |
 | `strcad_cad_analysis/mobile/modules/_shared/` | 모듈 공용 `host.js`(STR API) · `base.css` | 메인 계정 (바꿀 땐 요청) |
 | `strcad_cad_analysis/android-app/` | Capacitor 안드로이드 껍데기 (Java 플러그인) | 메인 계정 |
 | `strcad_cad_analysis/server/supabase/` | 계정 서버 (SQL · Edge Function) | 메인 계정 |
@@ -21,7 +24,7 @@
 | `docs/` | GitHub Pages (개인정보처리방침 등) | 메인 계정 |
 | `.github/workflows/` | CI (설치파일 · APK) | 메인 계정 |
 
-앱 구조: 로그인 → **메인**(카드 4개) → [현장조사] = 현장조사 메인(프로젝트 → 건물 → 현장조사, v2.94) / 현장조사는 `index.html` 그대로, 나머지 3개는 `modules/<id>/index.html` 을 전체 화면 iframe 으로 엽니다. 같은 출처라 로그인 · 등급이 공유되고, 모듈은 `STR` API(아래 3)로 앱 기능을 씁니다.
+앱 구조: 로그인 → **메인**(카드 6개) → [현장조사] = 현장조사 메인(프로젝트 → 건물 → 현장조사, v2.94) / 현장조사는 `index.html` 그대로, 나머지 5개는 `modules/<id>/index.html` 을 전체 화면 iframe 으로 엽니다. 같은 출처라 로그인 · 등급이 공유되고, 모듈은 `STR` API(아래 3)로 앱 기능을 씁니다.
 
 ## 2. 모듈 계정 규칙 (부재검토 · 기준확인 · 3D View)
 
@@ -61,6 +64,10 @@ STR.saveFile(name, bytes, mime)  // 파일 내보내기 (앱 = 공유 창, 브�
 STR.openModule(id, data)  // 다른 모듈 열기: 글 = 주소 뒤 "#…", 값 = 받는 쪽 STR.inbox() 로   (v2.95)
 STR.inbox()           // 다른 모듈이 보낸 {from, data} 또는 null (한 번 꺼내면 사라짐)
 STR.openUrl(url)      // 바깥 링크를 앱 밖 브라우저로 (target=_blank 링크는 자동)
+STR.team              // 팀 자료 TEAM (js/team.js) — 일정관리 · 정기점검이 씀, 없으면 null
+STR.morning           // 아침 알림 켬 · 시각 (js/morning.js) — 일정관리가 씀, 없으면 null
+STR.openSurvey(pid, bid, start)  // 현장조사의 그 건물 열기 · start = true 면 바로 조사까지 (점검팀은 막힘)
+STR.camera({title, need, onShot, onDrop})  // 앱 안 연속 촬영 → File[] · null = 카메라를 못 씀
 ```
 새 기능이 필요하면 `REQUESTS.md` 에 적기 (메인이 `js/home.js` 의 `STRHOST` 와 `_shared/host.js` 에 추가).
 

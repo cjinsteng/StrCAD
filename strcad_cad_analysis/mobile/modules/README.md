@@ -1,10 +1,12 @@
-# StrCAD 모듈 (홈 카드 3개)
+# StrCAD 모듈 (홈 카드)
 
 | 카드 | 폴더 | 브랜치 | 시험 APK 릴리스 |
 |---|---|---|---|
 | 부재검토 | `review/` | `mod/review` | `apk-mod-review` |
 | 기준확인 | `code/` | `mod/code` | `apk-mod-code` |
 | 3D View | `view3d/` | `mod/view3d` | `apk-mod-view3d` |
+| 일정관리 | `plan/` | 메인 계정 | `apk-latest` |
+| 정기점검 | `insp/` | 메인 계정 | `apk-latest` |
 
 - 각 모듈 = `index.html` + `app.js` + `style.css` (+ 필요하면 `vendor/`, 다른 js 파일). 폴더 안에서는 자유롭게 나눠도 됨.
 - 공용: `_shared/host.js` (STR API), `_shared/base.css` (앱과 같은 모양) — 고치지 말고 요청.

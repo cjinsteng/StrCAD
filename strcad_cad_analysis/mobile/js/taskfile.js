@@ -11,7 +11,7 @@ const TF = (() => {
   const FMT = "strcad-tasks", EXT = ".strtask", VER = 1, STAMP = "2000-01-01T00:00:00.000Z";
   const KO = { app: "어플", pc: "PC" }, ICON = { app: "📱", pc: "💻" }, OPS = { add: "추가", mod: "수정", del: "삭제" };
   const TASK_KO = { name: "과업명", kind: "과업 구분", client: "발주처", start: "시작일", end: "마감일", members: "참여자", state: "상태" };
-  const BLD_KO = { name: "건물명", addr: "주소", use: "주용도", year: "준공년도", struct: "구조", b1: "지하", f: "지상", area: "연면적", found: "기초형식", target: "계획 검측점", owners: "담당", done: "조사 완료" };
+  const BLD_KO = { name: "건물명", addr: "주소", use: "주용도", year: "준공년도", struct: "구조", b1: "지하", f: "지상", area: "연면적", found: "기초형식", target: "계획 검측점", owners: "담당", stage: "진행 단계", done: "완료" };
   const key = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
   const rowsOf = (db, sql, p = []) => { const st = db.prepare(sql); st.bind(p); const out = []; while (st.step()) out.push(st.getAsObject()); st.free(); return out; };
   const js = (t) => { try { const d = JSON.parse(t || "{}"); return d && typeof d === "object" ? d : {}; } catch (e) { return {}; } };
@@ -236,9 +236,9 @@ const TF = (() => {
   //   과업 줄 = 건물 모두, 오른쪽 [건물 n동 ▾] 을 펴면 건물마다 고름.  on = 고른 것 {과업 id → 건물 id 모음}
   function sendDialog(every, only) {
     const D = PJ.data; if (!D.projects.length) { toast("보낼 과업이 없습니다"); return; }
-    const L = [...D.projects].sort((a, b) => TS.ORDER.indexOf(TS.stateOf(D, a)) - TS.ORDER.indexOf(TS.stateOf(D, b)));
+    const L = [...D.projects].sort((a, b) => TS.ORDER.indexOf(TS.stageOf(D, a)) - TS.ORDER.indexOf(TS.stageOf(D, b)));
     const on = new Map(), shown = new Set(only ? [only] : []), all = (p) => on.set(p.id, new Set(p.buildings.map((b) => b.id))), nRec = (b) => (b.sum && b.sum.nRec) || 0;
-    for (const p of L) if (only ? p.id === only : every && !["완료", "중지"].includes(TS.stateOf(D, p))) all(p);
+    for (const p of L) if (only ? p.id === only : every && !["완료", "중지"].includes(TS.stageOf(D, p))) all(p);
     overlay((b, close) => { b.classList.add("tf-sheet");
       const ok = el("button", { class: "b ok", onclick: () => { close(); send(on); } }), list = el("div", { class: "tf-list" }), rows = [];
       const mark = (x, v) => { x.classList.toggle("on", v === "all"); x.classList.toggle("some", v === "some"); x.setAttribute("aria-pressed", v === "some" ? "mixed" : String(v === "all")); };
@@ -253,7 +253,7 @@ const TF = (() => {
       for (const p of L) {
         const many = p.buildings.length > 1, r = { p };
         r.head = el("button", { class: "tf-pick", "data-id": p.id, onclick: () => { const s = on.get(p.id); if (s && s.size === p.buildings.length) on.delete(p.id); else all(p); paintAll(); } }, el("i", { class: "tf-chk" }),
-          el("span", {}, el("b", {}, p.name), el("small", {}, `${TS.stateOf(D, p)} · ${many ? "" : `건물 ${p.buildings.length}동 · `}검측 ${p.buildings.reduce((a, x) => a + nRec(x), 0)}점`)));
+          el("span", {}, el("b", {}, p.name), el("small", {}, `${TS.stageOf(D, p)} · ${many ? "" : `건물 ${p.buildings.length}동 · `}검측 ${p.buildings.reduce((a, x) => a + nRec(x), 0)}점`)));
         if (many) {
           r.more = el("button", { class: "tf-more", "aria-label": `${p.name} 건물 고르기`, onclick: () => { if (shown.has(p.id)) shown.delete(p.id); else shown.add(p.id); paintAll(); } });
           r.sub = el("div", { class: "tf-blds" }, ...p.buildings.map((x) => el("button", { class: "tf-pick", "data-bid": x.id, onclick: () => {
