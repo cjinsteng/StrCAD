@@ -200,6 +200,7 @@ const LV = (() => {
     if (!S.db || !sameBld()) { T.sendText([id], JSON.stringify({ t: "bye", why: "방장이 조사를 열고 있지 않습니다" })).catch(() => {}); return; }
     try {
       st.prog = "조사 보내는 중"; paintPill();
+      await PHQ.flush();
       const wm = FX.nowT(), bytes = S.db.export();                     // 같은 순간: 이 때(wm) 까지 = 통째 파일 안, 그 뒤 = 보통 묶음으로
       await T.sendText([id], JSON.stringify({ t: "full", wm, me: FX.me(), pj: st.pj }));
       await T.sendBytes([id], bytes);

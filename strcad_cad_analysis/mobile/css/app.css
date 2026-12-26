@@ -846,3 +846,8 @@ td.small { font-size: 11px; color: #475569; }
 .seg { display: inline-flex; gap: 0; margin: 2px 0 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { border: 0; background: #fff; padding: 6px 12px; font-size: 13px; }
 .seg button.on { background: #0f172a; color: #fff; }
+/* (v2.105) 다중복사 4칸 · 슬래브 배근 방향 줄 · 검측점 왼쪽 도구 */
+.act-row.four { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 520px) { .act-row.four { grid-template-columns: repeat(2, 1fr); } }
+.rb-grid .rb-dir { grid-column: 1 / -1; font-weight: 700; font-size: 14px; color: var(--navy); padding: 6px 2px 0; }
+@media (max-width: 820px) { #skOps.pt { top: 126px; } }      /* 휴대폰: 검측점엔 스케치의 둘째 · 셋째 줄이 없어서 위로 (아래 목록에 안 가리게) */

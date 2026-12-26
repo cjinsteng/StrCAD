@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import zlib
 from datetime import datetime
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS surveys (
     t0 REAL, t1 REAL, x REAL, y REAL, face TEXT, date TEXT, data TEXT, photos TEXT, memo TEXT,
     PRIMARY KEY (analysis_id, survey_id)
 );
+CREATE TABLE IF NOT EXISTS photo_uids (path TEXT PRIMARY KEY, uid TEXT);
 """
 
 _M_EXTRA = ("kind_ko", "size", "name_source_ko")
@@ -97,6 +99,7 @@ def result_to_dict(res: AnalysisResult, cs: CoordSystem | None):
         "axes": getattr(res, "axes", []),
         "orig": getattr(res, "orig", None) or {},
         "dev": getattr(res, "dev", None) or {},
+        "turn": int(getattr(res, "turn", 0) or 0),
     }
 
 
@@ -128,6 +131,7 @@ def result_from_dict(d):
     res.pdf_scale = d.get("pdf_scale")
     res.orig = d.get("orig") or {}
     res.dev = dict(d.get("dev") or {})
+    res.turn = int(d.get("turn") or 0)
     res.slabs = list(d.get("slabs", []) or [])
     for sl in res.slabs:
         sl["polygon"] = [tuple(q) for q in sl.get("polygon", [])]
@@ -243,6 +247,22 @@ def project_sheets(project: str, path=None):
     return rows
 
 
+def dev_parents(project: str, path=None) -> dict:
+    """{전개도 도면 id: 평면도(메인도면) id} — 지운 전개도, 평면도가 이 프로젝트에 없는 전개도는 뺌"""
+    con = connect(path)
+    rows = con.execute("SELECT id, data FROM analyses WHERE project=?", (project,)).fetchall()
+    con.close()
+    out = {}
+    for aid, blob in rows:
+        raw = zlib.decompress(blob)
+        if re.search(rb'"dev":\s*\{\s*"', raw):                # 전개도일 때만 풀어 봄 (빠르게)
+            dv = json.loads(raw.decode("utf-8")).get("dev") or {}
+            if dv and not dv.get("del"):
+                out[aid] = dv.get("parent_aid")
+    ids = {r[0] for r in rows} - set(out)
+    return {a: p for a, p in out.items() if p in ids}
+
+
 def sheet_uids(project: str | None = None, path=None) -> dict:
     """{도면 id: 고유값(sheet_uid)} — project 를 주면 그 프로젝트만. 고유값 칸이 비어 있는 예전 도면은 한 번 읽어서 채움"""
     con = connect(path)
@@ -300,6 +320,37 @@ def reorder(ids, path=None):
         for k, aid in enumerate(ids, 1):
             con.execute("UPDATE analyses SET seq=? WHERE id=?", (k, aid))
     con.close()
+
+
+# ---------------------------------------------------------------- 어플 사진의 고유값
+#   어플 사진(ph_…)을 PC 폴더에 파일로 꺼내면 고유값이 사라짐 → 다시 어플로 보낼 때 같은 사진으로 알아보게 적어 둠
+def _photo_key(p):
+    return os.path.splitext(os.path.normcase(os.path.abspath(p)))[0]           # 확장자는 빼고 (원본으로 바꾸면 확장자가 달라짐)
+
+
+def set_photo_uids(pairs, path=None):
+    """pairs = {사진 파일: 어플 고유값}"""
+    if not pairs:
+        return
+    con = connect(path)
+    with con:
+        con.executemany("INSERT OR REPLACE INTO photo_uids VALUES (?,?)", [(_photo_key(p), u) for p, u in pairs.items()])
+    con.close()
+
+
+def photo_uids(paths, path=None) -> dict:
+    """→ {사진 파일: 어플 고유값} (적어 둔 것만)"""
+    paths = list(paths)
+    if not paths:
+        return {}
+    con = connect(path)
+    out = {}
+    for p in paths:
+        r = con.execute("SELECT uid FROM photo_uids WHERE path=?", (_photo_key(p),)).fetchone()
+        if r:
+            out[p] = r[0]
+    con.close()
+    return out
 
 
 # ---------------------------------------------------------------- 프로젝트 단위 정보 (층 Story · 일람표)

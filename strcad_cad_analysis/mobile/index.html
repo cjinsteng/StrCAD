@@ -128,7 +128,8 @@
     <button class="mi" id="miOrig" data-ic="img">원본 사진 따로 내보내기<small>PC로</small></button>
     <div class="mi-grp">도면</div>
     <button class="mi" id="miNew" data-ic="plus">도면 추가<small>빈 도면 · 사진 · PDF</small></button>
-    <button class="mi" id="miCalib" data-ic="ruler">축척 맞추기<small>길이 아는 두 점</small></button>
+    <button class="mi" id="miCopy" data-ic="copy">도면 복사<small>고른 도면을 '도면명-01' 로</small></button>
+    <button class="mi" id="miCalib" data-ic="ruler">축척 맞추기<small>두 축 사이 · 치수 · 두 점</small></button>
     <button class="mi" id="miAxes" data-ic="axis">축 인식<small>지금 도면</small></button>
     <div class="mi-grp">함께 · 설정</div>
     <button class="mi" id="miHome" data-ic="folder">프로젝트<small>프로젝트 · 건물 고르기 · 부재검토 · 기준확인 · 3D</small></button>
@@ -160,12 +161,16 @@
 <div id="toast"></div>
 <div id="login" class="hidden"></div>
 
+<input type="file" id="taskOpen" hidden aria-label="받은 과업 파일">
 <script src="vendor/sql-wasm.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/check.js"></script>
 <script src="js/app.js"></script>
+<script src="js/leave.js"></script>
+<script src="js/photoq.js"></script>
 <script src="js/detail.js"></script>
 <script src="js/sketch.js"></script>
+<script src="js/pointops.js"></script>
 <script src="js/tree.js"></script>
 <script src="js/schedview.js"></script>
 <script src="js/prev.js"></script>
@@ -178,6 +183,7 @@
 <script src="js/live.js"></script>
 <script src="js/home.js"></script>
 <script src="js/taskshare.js"></script>
+<script src="js/taskfile.js"></script>
 <script src="js/projects.js"></script>
 <script src="js/camera.js"></script>
 </body>

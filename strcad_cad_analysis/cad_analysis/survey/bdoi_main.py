@@ -5,7 +5,8 @@
 · 어플 현장조사 메인과 과업 목록 공유 (task_share.py) — 열 때 · 바꿀 때 · 1분마다 · [새로고침]
 · 전체 진행률 = 완료 프로젝트(도면) / 전체 · 완료·진행중·작업전 = 항목(프로젝트×분야) 기준 · 작업자
 · 과업별 진행률 (전체일 때) / 프로젝트별 진행률 (과업을 골랐을 때) — 준공마감 순 · 최근 진행 순 · 이름순
-· 표: 과업 ▸ 프로젝트 — 외관조사·하중조사·재료시험(작업자 평균) · 작업인원 · 최종 변경 · [접속] = 현장조사 화면
+· 과업 보내기 · 받기 (task_file_ui.py) — 도면 · 기록 · 사진까지 과업째 퀵 쉐어로, 표의 [받은 파일] 칸 = 어플 · PC 에서 받은 날
+· 표: 과업 ▸ 프로젝트 — 외관조사·하중조사·재료시험(작업자 평균) · 작업인원 · 받은 파일 · 최종 변경 · [접속] = 현장조사 화면
 """
 from __future__ import annotations
 
@@ -17,7 +18,9 @@ from tkinter import ttk, messagebox, simpledialog, filedialog
 from cad_analysis import theme as TH
 from cad_analysis.common import settings as S
 from cad_analysis.survey import bdoi_store as BS
+from cad_analysis.survey import task_file as TF
 from cad_analysis.survey import task_share as TS
+from cad_analysis.survey.task_file_ui import TaskFileMixin
 
 BG = TH.SURFACE
 CARD = "#FFFFFF"
@@ -74,7 +77,7 @@ def _dot(parent, status, bg=CARD, text=True):
     return f
 
 
-class BdoiMain:
+class BdoiMain(TaskFileMixin):
     def __init__(self, root, user="", on_close=None):
         self.root = root
         self.user = user or os.environ.get("USERNAME") or os.environ.get("USER") or "작업자"
@@ -103,6 +106,7 @@ class BdoiMain:
         self.refresh()
         root.bind("<Destroy>", lambda e: setattr(self, "_alive", self._alive and e.widget is not self.root), add="+")
         self._share_loop()
+        root.bind("<FocusIn>", lambda e: self.tf_scan() if e.widget is self.root else None, add="+")
         if isinstance(root, (tk.Tk, tk.Toplevel)):
             root.protocol("WM_DELETE_WINDOW", self.close)
 
@@ -166,10 +170,11 @@ class BdoiMain:
         tb.pack(fill="x", pady=(8, 2))
         self.mine_btn = ttk.Checkbutton(tb, text="내 진행프로젝트만 보기", variable=self.mine, command=self.refresh)
         self.mine_btn.pack(side="right")
+        self.tf_buttons(tb)
         tbl = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
         tbl.pack(fill="both", expand=True)
-        self.COLS = (("프로젝트", 330), ("외관조사", 110), ("하중조사", 110), ("재료시험", 110),
-                     ("작업인원", 200), ("최종 변경", 150), ("", 70))
+        self.COLS = (("프로젝트", 270), ("외관조사", 92), ("하중조사", 92), ("재료시험", 92),
+                     ("작업인원", 140), ("받은 파일", 160), ("최종 변경", 130), ("", 64))
         hdr = tk.Frame(tbl, bg=TH.SOFT)
         hdr.pack(fill="x")
         for k, (t, w) in enumerate(self.COLS):
@@ -206,6 +211,7 @@ class BdoiMain:
         self.tasks = self.store.tasks()
         self.projs = self.store.projects()
         self.prog = self.store.progress()
+        self.rx = TF.received()
         acts = self.store.acts()
         self.psum = {p["id"]: BS.project_summary(p, self.prog, acts) for p in self.projs}
         self.tst = {t["id"]: BS.task_state(t, self._sums(t)) for t in self.tasks}
@@ -412,7 +418,7 @@ class BdoiMain:
                     r += 1
         if r == 0:
             tk.Label(self.trows, text="표시할 과업이 없습니다.", bg=CARD, fg=TH.MUTED, font=TH.FONT).grid(
-                row=0, column=0, columnspan=7, pady=20)
+                row=0, column=0, columnspan=len(self.COLS), pady=20)
         for w in self.trows.winfo_children():
             w.bind("<MouseWheel>", lambda e: self.tcv.yview_scroll(-1 if e.delta > 0 else 1, "units"), add="+")
 
@@ -446,8 +452,9 @@ class BdoiMain:
                     ws.append(w)
         self._cell(r, 4, tk.Label(self.trows, text=BS.workers_text(ws, 2), bg=bg, font=TH.FONT), bg)
         upd = max([t.get("updated") or ""] + [s["updated"] for s in sums])
-        self._cell(r, 5, tk.Label(self.trows, text=upd, bg=bg, fg=TH.MUTED, font=TH.FONT_S), bg)
-        self._cell(r, 6, tk.Label(self.trows, text="", bg=bg), bg)
+        self._cell(r, 5, self.tf_cell(self.trows, t, bg), bg)
+        self._cell(r, 6, tk.Label(self.trows, text=upd, bg=bg, fg=TH.MUTED, font=TH.FONT_S), bg)
+        self._cell(r, 7, tk.Label(self.trows, text="", bg=bg), bg)
 
     def _proj_row(self, r, t, p):
         bg = CARD
@@ -466,10 +473,10 @@ class BdoiMain:
                 tk.Label(d.inner, text=f" {pct}%", bg=bg, fg=TH.MUTED, font=TH.FONT_S).pack(side="left")
             self._cell(r, k, d, bg)
         self._cell(r, 4, tk.Label(self.trows, text=BS.workers_text(s["workers"], 2), bg=bg, font=TH.FONT), bg)
-        self._cell(r, 5, tk.Label(self.trows, text=s["updated"], bg=bg, fg=TH.MUTED, font=TH.FONT_S), bg)
+        self._cell(r, 6, tk.Label(self.trows, text=s["updated"], bg=bg, fg=TH.MUTED, font=TH.FONT_S), bg)
         b = tk.Button(self.trows, text="접속", bg=TH.ACCENT, fg="white", relief="flat", cursor="hand2", font=TH.FONT_B,
                       activebackground=TH.ACCENT_D, activeforeground="white", command=lambda p=p, t=t: self.open_project(t, p))
-        b.grid(row=r, column=6, padx=4, pady=1)
+        b.grid(row=r, column=7, padx=4, pady=1)
 
     # ------------------------------------------------------------------ 동작
     def toggle(self, tid):

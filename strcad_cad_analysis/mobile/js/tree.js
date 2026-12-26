@@ -340,7 +340,7 @@
         its.sort((a, b) => (+a.no || 0) - (+b.no || 0)).forEach((r) => {
           const cur = curRec(), sel = cur && cur.uid === r.uid;
           row(`tr-rec${sel ? " sel" : ""}${isPlaced(r) ? "" : " unplaced"}${isMine(r) ? "" : " others"}`,
-            [isPlaced(r) ? listNo(r) : "📍" + listNo(r), p.photoOnly ? ((r.fields || {}).loc || "전경") : r.name || (p.area ? "구역" : "-"),
+            [isPlaced(r) ? listNo(r) : "📍" + listNo(r), p.photoOnly ? viewText(r) : r.name || (p.area ? "구역" : "-"),
               p.photoOnly ? `사진 ${(r.photos || []).length}장` : p.area ? areaTxt(r) : shortSum(r) || "-", ""],
             () => (isPlaced(r) || !isMine(r) ? openRec(r.uid) : placeOrOpen(r)),
             () => { openRec(r.uid, true); S.rowMenu = r.uid; renderList(); });
@@ -492,7 +492,7 @@
 
   // ------------------------------------------------------------------ 부재검측 배근표 (일람표와 다르면 빨강)
   const COLS_KO = { I단: "I단", 중앙: "중앙", J단: "J단", 단부: "단부", 수직근: "수직근", 수평근: "수평근" };
-  const ROW_KO = { 상부근: "상부", 상부근2: "상부 2단", 하부근: "하부", 하부근2: "하부 2단", 스터럽: "늑근", 주근: "주근", 띠철근: "대근", 배근: "배근" };
+  const ROW_KO = { 상부근: "상부", 상부근2: "상부 2단", 하부근: "하부", 하부근2: "하부 2단", 스터럽: "늑근", 주근: "주근", 띠철근: "대근", 배근: "배근", 단변상부근: "단변 상부", 단변하부근: "단변 하부", 장변상부근: "장변 상부", 장변하부근: "장변 하부" };
   const FIELD = { 상부근: "top", 하부근: "bot", 스터럽: "stir", 주근: "main", 띠철근: "hoop", 수직근: "vert", 수평근: "horz" };
   function designOf(r) {
     if (r.design && (r.design.pos || []).length) return r.design;

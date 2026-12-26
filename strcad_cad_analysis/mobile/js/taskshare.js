@@ -233,6 +233,6 @@ const TS = (() => {
     return { ch, done: true };
   }
 
-  return { STATES, ORDER, bProg, nRec, autoState, stateOf, pctOf, remoteLast, remoteWho, note, apply, sync, inStash, hide, unhide, nHidden };
+  return { STATES, ORDER, bProg, nRec, autoState, stateOf, pctOf, remoteLast, remoteWho, note, apply, sync, taskData, bldData, actData, inStash, hide, unhide, nHidden };
 })();
 if (typeof window !== "undefined") window.TS = TS;

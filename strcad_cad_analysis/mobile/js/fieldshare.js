@@ -59,6 +59,7 @@ const FX = (() => {
   }
   // (v2.94) 도면 모양(축척 · 원점 · 크기 · 그림 위치)을 마지막으로 바꾼 때 — 받은 쪽이 더 새것이면 덮어씀
   function sheetT(db, sid) { try { const r = qOn(db, "SELECT t FROM fx_log WHERE kind='sheet' AND uid=?", [String(sid)])[0]; return r ? r.t : ""; } catch (e) { return ""; } }
+  const turnOf = (origin) => { try { return +(JSON.parse(origin || "{}").turn) || 0; } catch (e) { return 0; } };
   const GEOM_COLS = ["origin", "extents", "members", "background", "grid"];
   function sheetRow(db, sid) { const r = qOn(db, "SELECT * FROM sheets WHERE id=?", [sid])[0]; return r || null; }
   function extRow(db, sid) { try { return qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect, image IS NOT NULL AS has_img FROM sheet_ext WHERE sheet_id=?", [sid])[0] || null; } catch (e) { return null; } }
@@ -96,6 +97,7 @@ const FX = (() => {
   }
 
   async function build(full, withOrig, bz, relay, sinceAt) {
+    await (withOrig ? PHQ.flushOrig() : PHQ.flush());        // (v2.109) 뒤에서 하던 사진을 마치고
     const c = collect(full, relay, sinceAt);
     await loadSQL();
     const D = new S.SQL.Database();
@@ -127,7 +129,7 @@ const FX = (() => {
       put("sk", r.uid, { uid: x.uid, skey: keyOf.get(x.sheet_id), updated: x.updated, deleted: x.deleted, data: x.data }); }
     let k = 0;
     for (const p of c.phs) {
-      const x = q("SELECT uid, survey_uid, name, mime, data, created FROM photos WHERE uid=?", [p.uid])[0]; if (!x) continue;
+      const x = q("SELECT uid, survey_uid, name, mime, data, created FROM photos WHERE uid=?", [p.uid])[0]; if (!x || !x.data) continue;
       const d = { uid: x.uid, survey_uid: x.survey_uid, name: x.name, mime: x.mime, created: x.created };
       blob("ph:" + x.uid, x.data);
       if (withOrig) {
@@ -139,7 +141,7 @@ const FX = (() => {
     }
     for (const t of c.dels) put("phdel", t.uid, t);
     const metaOut = { format: FMT, ver: "1", project: S.meta.project || "", from_id: me(), from_name: who(), created: nowIso(), since: c.since, until: c.until, full: full ? "1" : "",
-      purposes: S.meta.purposes || "", crack_types: S.meta.crack_types || "", crack_kinds: S.meta.crack_kinds || "" };
+      purposes: S.meta.purposes || "", crack_types: S.meta.crack_types || "", crack_kinds: S.meta.crack_kinds || "", sheet_cats_m: S.meta.sheet_cats_m || "" };
     for (const [kk, v] of Object.entries(metaOut)) D.run("INSERT INTO meta (key, value) VALUES (?,?)", [kk, String(v)]);
     const bytes = D.export(); D.close();
     return { bytes, c };
@@ -199,6 +201,10 @@ const FX = (() => {
         const d = { key, id: s.id, name: s.name, seq: s.seq, row: s, t: sheetT(db, s.id) };
         let ex = null; try { ex = qOn(db, "SELECT sheet_id, suid, kind, mime, iw, ih, rect FROM sheet_ext WHERE sheet_id=?", [s.id])[0]; } catch (e) { ex = null; }
         if (ex) { const sid = s.id; d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect, image: () => { const r = qOn(db, "SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; return r ? r.image : null; } }; }
+        if (has(db, "sheet_pdf")) { try { const sid = s.id, pr = qOn(db, "SELECT * FROM sheet_pdf WHERE sheet_id=?", [sid])[0], fid = (pr && pr.fid) || "";      // (v2.108) PDF 도면 원본도 같이
+          if (pr) { const src = fid && has(db, "pdf_src") ? qOn(db, "SELECT name FROM pdf_src WHERE fid=?", [fid])[0] : null;
+            d.pdf = { page: pr.page, fid, name: (src && src.name) || "", data: pr.data ? () => (qOn(db, "SELECT data FROM sheet_pdf WHERE sheet_id=?", [sid])[0] || {}).data : null,
+              srcData: src ? () => (qOn(db, "SELECT data FROM pdf_src WHERE fid=?", [fid])[0] || {}).data : null }; } } catch (e) { console.warn("PDF 원본 읽기", e); } }
         pkg.sheets.push(d);
       }
       for (const r of qOn(db, "SELECT uid, sheet_id, updated, deleted, rec FROM surveys")) pkg.recs.push({ uid: r.uid, skey: keyOf.get(r.sheet_id), updated: r.updated, deleted: r.deleted, rec: r.rec });
@@ -258,6 +264,8 @@ const FX = (() => {
     catch (e) { console.warn("원본 이름 변경 실패", e); }
   }
   function freeName(name, selfUid) {                 // 같은 이름이 있으면 _02, _03 …
+    const ck = /^((?:.*_)?No\.[^-_.]+)(?:-\d+)?(\.[A-Za-z0-9]+)$/.exec(name);                 // (v2.105) 균열 사진 No.01 → No.01-02 …
+    if (ck) for (let k = 2; k < 999; k++) { const nm = `${ck[1]}-${pad2(k)}${ck[2]}`; if (!q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, selfUid || ""]).length) return nm; }
     const ext = (name.match(/\.[^.]+$/) || [""])[0], base = name.slice(0, name.length - ext.length).replace(/_\d{2}$/, "");
     for (let k = 2; k < 999; k++) { const nm = `${base}_${pad2(k)}${ext}`; if (!q("SELECT 1 FROM photos WHERE name=? AND uid<>?", [nm, selfUid || ""]).length) return nm; }
     return name;
@@ -276,7 +284,7 @@ const FX = (() => {
     }
     return out;
   }
-  // 번호가 바뀐 기록의 사진 이름: NO.8_CR_… → NO.12_CR_… · 장비조사_DS-03 → DS-05 · …_002_전경_01 → …_004_전경_01
+  // 번호가 바뀐 기록의 사진 이름: No.08-01 → No.12-01 (예전 NO.8_CR_… → NO.12_CR_…) · 장비조사_DS-03 → DS-05 · …_002_전경_01 → …_004_전경_01
   async function renamePhotosFor(r, changes) {
     const ids = new Set(r.photos || []); const eq = ((r.fields || {}).eq) || {};
     for (const c of Object.keys(eq)) for (const x of eq[c].ph || []) ids.add(x);
@@ -284,18 +292,18 @@ const FX = (() => {
       const p = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (!p) continue;
       let nm = p.name;
       for (const ch of changes) {
-        if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`);
-        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${c}-${eqNoTxt(ch.nw)}`);
+        if (ch.kind === "label") nm = nm.replace(new RegExp("^NO\\." + reEsc(ch.old) + "_"), `NO.${ch.nw}_`).replace(new RegExp("(^|_)" + reEsc(crackStem(ch.old)) + "(?=[-_.])"), (_, a) => a + crackStem(ch.nw));
+        else if (ch.kind === "eq") nm = nm.replace(new RegExp("_(" + [...new Set([ch.mark || ch.code, ch.code, ...(ch.code === "DS" ? ["RC-DS", "S-DS", "SRC-DS"] : [])])].map(reEsc).join("|") + ")-" + reEsc(eqNoTxt(ch.old)) + "(?=[_.]|$)"), (_, c) => `_${ch.code === "DS" ? "DS" : c}-${eqNoTxt(ch.nw)}`);
         else if (ch.kind === "no") nm = nm.replace(new RegExp("_" + pad3(ch.old) + "_" + reEsc(purposeCode(r.purpose)) + "_"), `_${pad3(ch.nw)}_${purposeCode(r.purpose)}_`);
       }
       if (nm !== p.name) await renamePhoto(id, nm);
     }
   }
 
-  // (v2.102) 부재검측 사진 이름을 지금 구조 · 번호로: 장비조사_RC-DS-01 → 장비조사_S-DS-01 (예전 장비조사_DS-01 도). r = 저장하기 직전의 기록
+  // (v2.102) 부재검측 사진 이름을 지금 구조 · 번호로: 장비조사_RC-DS-01 → 장비조사_DS-01 (v2.111 부터 구조 글자 없음). r = 저장하기 직전의 기록
   function renameDs(r) {
     const eq = ((r.fields || {}).eq) || {}, e = eq.DS; if (!e || !e.no) return;
-    const to = `_${DS_MARK[dsMat(eq)]}-${namePart(eqNoTxt(e.no))}`;
+    const to = `_DS-${namePart(eqNoTxt(e.no))}`;
     for (const id of e.ph || []) {
       const p = q("SELECT name FROM photos WHERE uid=?", [id])[0]; if (!p) continue;
       let nm = p.name.replace(/_(?:(?:RC|S|SRC)-)?DS-[^_.]+(?=[_.]|$)/, to); if (nm === p.name) continue;
@@ -307,7 +315,7 @@ const FX = (() => {
 
   // 번호 겹침: 같은 번호를 서로 다른 사람(기기)이 만들었으면 먼저 만든 쪽이 그 번호, 나중 쪽은 다음 번호로
   async function renumber(touched) {
-    const rows = q("SELECT uid, sheet_id, rec FROM surveys WHERE deleted=0").map((x) => { const r = JSON.parse(x.rec); r._sid = x.sheet_id; return r; });
+    const grp = numGroups(), rows = q("SELECT uid, sheet_id, rec FROM surveys WHERE deleted=0").map((x) => { const r = JSON.parse(x.rec); r._sid = x.sheet_id; r._g = grp.get(x.sheet_id) ?? x.sheet_id; return r; });      // _g = 번호를 같이 쓰는 묶음 (평면도 + 전개도)
     const isPrev = (r) => !!(window.PV && PV.isPrev && PV.isPrev(r));
     const changed = new Map(), out = [];
     const note = (r, ch) => { if (!changed.has(r.uid)) changed.set(r.uid, { r, ch: [] }); changed.get(r.uid).ch.push(ch); };
@@ -319,50 +327,51 @@ const FX = (() => {
         for (const g of groups.slice(1)) onLoser(key, g.L);
       }
     };
-    // ① 균열번호 (조사 전체에서 숫자 하나)
+    const shName = (sid) => { const sh = (S.sheets || []).find((s) => s.id === sid); return sh ? ` (${sh.name})` : ""; };
+    // ① 균열번호 (v2.113: 도면마다 1번부터)
     const crack = rows.filter((r) => (S.purposes[r.purpose] || {}).crack && !isPrev(r) && /^\d+$/.test(String(r.label || "")));
     const cb = new Map();
-    for (const r of crack) { const k = String(+r.label); if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
-    let cmax = crack.reduce((a, r) => Math.max(a, +r.label), 0);
-    resolve(cb, (old, L) => { const nw = ++cmax;
+    for (const r of crack) { const k = `${r._g}|${+r.label}`; if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
+    const cmax = new Map(); for (const r of crack) cmax.set(r._g, Math.max(cmax.get(r._g) || 0, +r.label));
+    resolve(cb, (key, L) => { const sid = L[0]._g, old = key.split("|")[1], nw = cmax.get(sid) + 1; cmax.set(sid, nw);
       for (const r of L) { r.label = String(nw); if (!r.no || +r.no === +old) r.no = nw; note(r, { kind: "label", old: String(old), nw: String(nw) }); }
-      out.push({ t: `균열 ${old} → ${nw}`, who: authorName(L[0]) }); });
-    // ② 장비조사 번호 (시험마다 조사 전체)
-    for (const [t, mat] of EQUIP_TYPES.flatMap((t) => (t.c === "DS" ? Object.keys(DS_MARK).map((m) => [t, m]) : [[t, ""]]))) {      // (v2.102) 부재검측은 구조(RC · 철골 · SRC)마다
-      const b = new Map(), mk = mat ? DS_MARK[mat] : eqMark(t); let mx = 0;
-      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (mat === "철골") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0);
-        if (!e || !e.no || (mat && dsMat(eq) !== mat)) continue;
-        for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; mx = Math.max(mx, n);
-          if (!b.has(n)) b.set(n, new Map()); const m = b.get(n), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
-      resolve(b, (old, L) => { const nw = ++mx;
+      out.push({ t: `균열 ${old} → ${nw}${shName(sid)}`, who: authorName(L[0]) }); });
+    // ② 장비조사 번호 (시험마다 · 도면마다)
+    for (const t of EQUIP_TYPES) {
+      const b = new Map(), mk = eqMark(t), mxs = new Map(), up = (sid, n) => mxs.set(sid, Math.max(mxs.get(sid) || 0, n));
+      for (const r of rows) { const eq = ((r.fields || {}).eq) || {}, e = eq[t.c]; if (t.c === "DS") for (const x of String((eq.SDS || {}).no || "").split(/[,\s]+/)) up(r._g, parseInt(x) || 0);
+        if (!e || !e.no) continue;
+        for (const x of String(e.no).split(/[,\s]+/)) { const n = parseInt(x); if (!(n > 0)) continue; up(r._g, n);
+          const k = `${r._g}|${n}`; if (!b.has(k)) b.set(k, new Map()); const m = b.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); if (!m.get(a).includes(r)) m.get(a).push(r); } }
+      resolve(b, (key, L) => { const sid = L[0]._g, old = +key.split("|")[1], nw = mxs.get(sid) + 1; mxs.set(sid, nw);
         for (const r of L) { const e = r.fields.eq[t.c]; e.no = String(e.no).split(/[,\s]+/).filter(Boolean).map((x) => (parseInt(x) === +old ? String(nw) : x)).join(",");
           note(r, { kind: "eq", code: t.c, mark: mk, old, nw }); }
-        out.push({ t: `${mk}-${eqNoTxt(old)} → ${mk}-${eqNoTxt(nw)}`, who: authorName(L[0]) }); });
+        out.push({ t: `${mk}-${eqNoTxt(old)} → ${mk}-${eqNoTxt(nw)}${shName(sid)}`, who: authorName(L[0]) }); });
     }
     // ③ 그 밖의 검측 번호 (도면마다 · 조사마다)
     const ob = new Map(), omax = new Map();
     for (const r of rows) {
       if ((S.purposes[r.purpose] || {}).crack || isPrev(r) || !(+r.no > 0)) continue;
-      const g = `${r._sid}|${noGroup(r.purpose)}`, k = `${g}|${+r.no}`;
+      const g = `${r._g}|${noGroup(r.purpose)}`, k = `${g}|${+r.no}`;
       omax.set(g, Math.max(omax.get(g) || 0, +r.no));
       if (!ob.has(k)) ob.set(k, new Map()); const m = ob.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r);
     }
     resolve(ob, (k, L) => { const g = k.split("|").slice(0, 2).join("|"), old = +k.split("|")[2], nw = (omax.get(g) || 0) + 1; omax.set(g, nw);
       for (const r of L) { r.no = nw; note(r, { kind: "no", old, nw }); }
-      const sh = (S.sheets || []).find((s) => s.id === L[0]._sid);
-      out.push({ t: `${L[0].purpose} ${old} → ${nw}${sh ? ` (${sh.name})` : ""}`, who: authorName(L[0]) }); });
+      out.push({ t: `${L[0].purpose} ${old} → ${nw}${shName(L[0]._g)}`, who: authorName(L[0]) }); });
     // 쓰기 + 사진 이름
     for (const { r, ch } of changed.values()) {
-      const sid = r._sid; delete r._sid; r.updated = nowIso();
+      const sid = r._sid, g = r._g; delete r._sid; delete r._g; r.updated = nowIso();
       run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(r), r.updated, r.uid]);
       await renamePhotosFor(r, ch);
-      r._sid = sid;
+      r._sid = sid; r._g = g;
     }
     return out;
   }
 
   function mergeMeta(meta) {
     let ch = false;
+    mergeSheetCats(meta.sheet_cats_m);                 // (v2.113) 추가한 도면 분류
     try { const P = JSON.parse(meta.purposes || "{}"); for (const k of Object.keys(P)) if (!S.purposes[k]) { S.purposes[k] = P[k]; ch = true; }
       if (ch) { saveMeta("purposes", JSON.stringify(S.purposes)); buildPurposeSeg(); buildFilters(); } } catch (e) { /* ignore */ }
     try { const a = JSON.parse(meta.crack_types || "[]"), cur = customTypes(); let c2 = false;
@@ -406,9 +415,12 @@ const FX = (() => {
           const diff = loc ? GEOM_COLS.filter((c) => c in s.row && cols.includes(c) && String(s.row[c] ?? "") !== String(loc[c] ?? "")) : [];
           const exL = extRow(S.db, sid);
           const exDiff = !!(s.ext && exL && (String(s.ext.rect ?? "") !== String(exL.rect ?? "") || s.ext.iw !== exL.iw || s.ext.ih !== exL.ih));
+          const turned = diff.includes("origin") && turnOf(s.row.origin) !== turnOf(loc.origin);          // (v2.111) 돌린 도면 = 그림도 같이 받음
           if ((diff.length || exDiff) && (!lt || s.t > lt)) {
             if (diff.length) run(`UPDATE sheets SET ${diff.map((c) => c + "=?").join(", ")} WHERE id=?`, [...diff.map((c) => s.row[c]), sid]);
             if (exDiff) run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [s.ext.rect, s.ext.iw, s.ext.ih, sid]);
+            if (turned && s.ext && s.ext.image) { const img = s.ext.image(); if (img) run("UPDATE sheet_ext SET image=?, mime=? WHERE sheet_id=?", [img, s.ext.mime, sid]); }
+            sheetBgCache.delete(sid);
             run("UPDATE fx_log SET t=?, recv=1 WHERE kind='sheet' AND uid=?", [s.t, String(sid)]);   // 바꾼 때 = 보낸 쪽 시각 (다음 비교용)
             rep.sheetsUpd = (rep.sheetsUpd || 0) + 1; sheetsChanged = true;
           }
@@ -524,6 +536,7 @@ const FX = (() => {
           hist({ t: nowIso(), dir: "받음", txt: `${rep.from} — ${repTxt(rep)}` });
         }
       });
+      LEAVE.team();
     } catch (e) { console.error(e); alert("합치기 실패: " + (e.message || e)); }
     finally { for (const p of pkgs) { try { p.close(); } catch (e) { /* ignore */ } } }
     persistSoon(); refreshUI(sheetsChanged);
@@ -557,7 +570,7 @@ const FX = (() => {
     try {
       if (p.meta.project && S.meta.project && p.meta.project !== S.meta.project) throw new Error(`다른 프로젝트(${p.meta.project})`);
       const { rep, sheetsChanged } = await merge(p, null);
-      rep.fromId = p.meta.from_id || ""; rep.until = p.meta.until || "";
+      LEAVE.team(); rep.fromId = p.meta.from_id || ""; rep.until = p.meta.until || "";
       persistSoon(); refreshUI(sheetsChanged);
       return rep;
     } finally { try { p.close(); } catch (e) { /* ignore */ } }
@@ -626,18 +639,18 @@ const FX = (() => {
           const v = prompt("휴대폰 촬영 목록에 보일 요청 (예: 균열 끝부분 근접, 반대면)", ""); if (v == null) return; set({ note: v.trim() || "추가 촬영", by: inspector(), t: nowIso() }); } }, "요청하기"));
   }
 
-  return { mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
+  return { renameOrig, mergeBytes, repTxt, nowT, me, who, stamp, onOpen, ensure, hub, send, build, collect, parse, merge, sheetKey, receiveBytesList, receiveFiles, isDeltaFile, reqRow, refreshUI, getK, setK, isPhone, devName, renameDs };
 })();
 window.FX = FX;
 
 // ======================================================================= 📷 촬영 모드 (휴대폰)
 //  탭에서 기록 → 휴대폰은 목록에서 골라 촬영 (사진 유무 · 추가촬영 요청 표시) → [보내기] 로 탭에 합침
 //  (v2.93) 휴대폰 '현장 촬영용' 화면: 조사를 열면 촬영 목록이 첫 화면(main) — 촬영 목록 · 📍 위치(도면 보기만)만
-//          메뉴 › 현장 촬영용 화면 으로 켜고 끔 (localStorage shootMode, 휴대폰 기본 켬)
+//          메뉴 › 현장 촬영용 화면 으로 켜고 끔 (localStorage shootMode, v2.112: 기본 끔 = 도면부터)
 //          사진 창(📷)을 연 동안 연속으로 찍고 [완료]를 누르면 그때 한 번에 실시간 협업으로 보냄 (LV.holding)
 const SH = (() => {
   let root = null, filt = "none", kindF = "", testF = "", sheetF = "", back = null, main = false;
-  const modeOn = () => { try { const v = localStorage.getItem("shootMode"); return v == null ? FX.isPhone() : v === "1"; } catch (e) { return false; } };
+  const modeOn = () => { try { const v = localStorage.getItem("shootMode"); return main || v === "1"; } catch (e) { return false; } };
   function setMode(on) {
     try { localStorage.setItem("shootMode", on ? "1" : "0"); } catch (e) { /* ignore */ }
     paintMenu();
@@ -648,7 +661,8 @@ const SH = (() => {
   // 도면 보기(위치) 동안: 입력 막기 (뷰어) · 편집 · 펜 단추 숨김
   function enterView() { if (!document.body.classList.contains("shootview")) { S._vo = S.viewOnly; S.viewOnly = true; document.body.classList.add("shootview"); if (typeof syncInputBtns === "function") syncInputBtns(); } }
   function leaveView() { if (document.body.classList.contains("shootview")) { document.body.classList.remove("shootview"); S.viewOnly = !!S._vo; if (typeof syncInputBtns === "function") syncInputBtns(); draw(); } if (back) { back.remove(); back = null; } }
-  function autoShoot() { if (S.db && modeOn()) open(true); }
+  // (v2.112) join = 팀원 방에 참가: 휴대폰은 끄지 않았으면 촬영 목록부터. 그 밖에는 직접 켰을 때만 (기본 = 도면)
+  function autoShoot(join) { let v = null; try { v = localStorage.getItem("shootMode"); } catch (e) { /* ignore */ } if (S.db && (v === "1" || (join && v == null && FX.isPhone()))) open(true); else { main = false; paintMenu(); } }
   const isOpen = () => !!(root && root.isConnected);
   function items() {
     const out = [], order = new Map((S.sheets || []).map((s, i) => [s.id, i]));
@@ -662,13 +676,13 @@ const SH = (() => {
       if (P.equip) {
         const eq = ((r.fields || {}).eq) || {}; let any = false;
         for (const [ti, t] of EQUIP_TYPES.entries()) { const e = eq[t.c]; if (!e || !e.no) continue; any = true;
-          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t, r)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
+          out.push(Object.assign({}, base, { eqc: t.c, lab: `${eqMark(t)}-${eqNoTxt(e.no)}`, title: t.k, sub: r.name || "", n: (e.ph || []).length, req: rq && (!rq.code || rq.code === t.c) ? rq : null, k1: 2, k2: String(ti).padStart(2, "0"), k3: parseInt(e.no) || 0 })); }
         if (!any) out.push(Object.assign({}, base, { lab: `장비 ${r.no || ""}`, title: "장비조사 (시험 등록 전)", sub: r.name || "", n: (r.photos || []).length, req: rq, k1: 2, k2: "", k3: +r.no || 0 }));
         continue;
       }
       if (P.crack) out.push(Object.assign({}, base, { lab: String(r.label || r.no || "?"), title: ((r.fields || {}).ctype || "균열"), sub: [r.name, typeof crackSize === "function" ? crackSize(r.fields || {}) : ""].filter((x) => x && !String(x).includes("?")).join(" · "),
         n: (r.photos || []).length, req: rq, k1: 1, k2: "", k3: parseInt(r.label) || 0 }));
-      else out.push(Object.assign({}, base, { lab: `${r.no || "?"}`, title: r.purpose || "", sub: r.name || "", n: (r.photos || []).length, req: rq, k1: 0, k2: r.purpose || "", k3: +r.no || 0 }));
+      else out.push(Object.assign({}, base, { lab: `${r.no || "?"}`, title: r.purpose || "", sub: P.photoOnly ? viewText(r) : r.name || "", n: (r.photos || []).length, req: rq, k1: 0, k2: r.purpose || "", k3: +r.no || 0 }));
     }
     out.sort((a, b) => a.so - b.so || a.k1 - b.k1 || String(a.k2).localeCompare(String(b.k2)) || a.k3 - b.k3);
     return out;
@@ -677,13 +691,14 @@ const SH = (() => {
     if (!S.db) { alert("먼저 조사 파일을 여세요."); return; }
     $("#menu").classList.remove("show");
     if (asMain === true) main = true; else if (asMain === false) main = false;
+    paintMenu();
     leaveView();
     if (!root) { root = el("div", { id: "shoot", class: "shoot" }); }
     root.classList.toggle("main", main); document.body.classList.toggle("shooting", main);
     document.body.append(root); render();
   }
   function close() { if (root) root.remove(); document.body.classList.remove("shooting"); }
-  function toProjects() { leaveView(); close(); main = false; if (typeof persistNow === "function" && S.cur) persistNow(); if (window.HOME) HOME.show(); }
+  function toProjects() { LEAVE.go(); }                // (v2.112) 고친 것이 있으면 묻고 나감 (닫기는 HOME.show → exit)
   function render() {
     if (!root) return;
     // (v2.97) 맨 위 [전체 · 전경사진 · 균열검토 · 장비조사 …] 로 나눠 보기, 장비조사는 시험별(SH · CT …)로 한 번 더
@@ -804,7 +819,7 @@ const SH = (() => {
   }
   function backKey() { if (back && main) { open(); return true; } if (isOpen() && main) { toProjects(); return true; } if (isOpen()) { close(); return true; } return false; }
   paintMenu();
-  return { open, close, render, isOpen, items, autoShoot, exit: () => { leaveView(); close(); }, setMode, modeOn, backKey, get main() { return main; } };
+  return { open, close, render, isOpen, items, autoShoot, exit: () => { leaveView(); close(); main = false; paintMenu(); }, setMode, modeOn, backKey, get main() { return main; } };
 })();
 window.SH = SH;
 

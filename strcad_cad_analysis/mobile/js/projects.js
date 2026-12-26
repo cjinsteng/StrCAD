@@ -213,7 +213,7 @@ const PJ = (() => {
   // ------------------------------------------------------------------ 현장조사 열기
   async function startSurvey(pid, bid) {
     const p = P(pid), b = B(p, bid); if (!b) return;
-    if (S.db && S.cur && S.cur.bid === bid) { HOME.hide(); afterOpen(); return; }
+    if (S.db && S.cur && S.cur.bid === bid) { $("#welcome").classList.remove("show"); HOME.hide(); afterOpen(); return; }
     let v = null; try { v = await IDB.get("b:" + bid); } catch (e) { v = null; }
     if (!v || !v.bytes) { startOptions(p, b); return; }
     if (S.db && !S.cur && !(await askSaveBefore(`${b.name} 조사`))) return;
@@ -222,7 +222,8 @@ const PJ = (() => {
     restoreView(v.name);
     afterOpen();
   }
-  function afterOpen() { if (window.SH && SH.autoShoot) SH.autoShoot(); }
+  // (v2.112) 현장조사 이어서 = 바로 도면. 촬영 목록이 먼저 나오는 것은 현장 촬영용 화면을 직접 켰거나 팀원 방에 참가한 휴대폰(join)만
+  function afterOpen(join) { if (window.SH && SH.autoShoot) SH.autoShoot(join); }
   function startOptions(p, b) {
     const bind = () => { S.bindTo = { pid: p.id, bid: b.id, at: Date.now() }; };
     sheet((b0) => {
@@ -286,6 +287,7 @@ const PJ = (() => {
       el("small", {}, `건물 ${p.buildings.length}동 · ${pctTxt(p) ? pctTxt(p) + " · " : ""}${allDone ? "현장조사 완료" : p.start || p.end ? `${fmtD(p.start)} ~ ${fmtD(p.end)}` : incomplete ? `개요 작성 중 ${incomplete}동` : "개요 완료"}`),
       r && r.total ? el("div", { class: "pj-prog" }, el("div", { class: "pj-prog-l" }, el("span", {}, `기간 경과 ${r.gone} / ${r.total}일`), el("span", {}, tg ? `검측 ${n} / ${tg}점` : `검측 ${n}점`)),
         el("div", { class: "pj-bar" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` }), tg ? el("em", { style: `left:${Math.min(100, (n / tg) * 100)}%` }) : "")) : "",
+      TF.badges(p),
       a || p.members.length ? el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, a ? `${a.who} · ${rel(a.at)} · ${a.text}` : "")) : "");
   }
   // ---------------- 휴대폰: 목록
@@ -300,6 +302,7 @@ const PJ = (() => {
         el("div", { class: "pj-tabs st" }, ...["all", ...TS.STATES].map((s) => el("button", { class: V.tab === s ? "on" : "", onclick: () => { V.tab = s; keepV(); render(); } }, s === "all" ? `전체 ${D.projects.length}` : `${s} ${cnt(s)}`))),
         el("div", { class: "pj-row" }, shareBtn(), el("span", { class: "sp" }), sort),
         el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가 — 방장의 프로젝트로 함께 조사"),
+        TF.bar(),
         el("div", { class: "pj-plist" }, ...phoneItems()),
         el("button", { class: "pj-legacy", onclick: legacy }, "📂 프로젝트 없이 조사 파일로 열기 (예전 방식)")),
       el("div", { class: "pj-nav" }, el("button", { onclick: () => HOME.show("apps") }, ic("menu", 20), el("span", {}, "메인")),
@@ -321,7 +324,7 @@ const PJ = (() => {
           r.total ? el("span", { class: "pj-ddbox-r" }, `${r.gone} / ${r.total}일`) : ""), r.total ? el("div", { class: "pj-bar amber" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` })) : "") : "",
         el("div", { class: "pj-btabs" }, ...p.buildings.map((x) => el("button", { class: x.id === V.bid ? "on" : "", onclick: () => { V.bid = x.id; keepV(); render(); } }, x.name || "(이름 없음)")),
           el("button", { class: "add", onclick: () => addBuilding(p) }, "+ 건물"))),
-      el("div", { class: "pj-body" }, b ? [overviewCard(p, b, false), logCard(p, b)] : el("div", { class: "pj-empty" }, "건물이 없습니다. [+ 건물]로 추가하세요.")),
+      el("div", { class: "pj-body" }, b ? [TF.rxCard(p), overviewCard(p, b, false), logCard(p, b)] : el("div", { class: "pj-empty" }, "건물이 없습니다. [+ 건물]로 추가하세요.")),
       b ? el("div", { class: "pj-cta" }, el("button", { class: "pj-start-btn", onclick: () => startSurvey(p.id, b.id) }, "📋 ", `${b.name} 현장조사 ${b.hasSurvey ? "이어서" : "시작"}`),
         el("small", {}, `${me()} 님 이름으로 기록됩니다`)) : "",
     ];
@@ -374,6 +377,7 @@ const PJ = (() => {
     const left = el("div", { class: "pj-col pj-left" },
       el("button", { class: "pj-newbtn", onclick: () => wizard(null) }, "+ 새 프로젝트"),
       el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가"),
+      TF.bar(),
       el("div", { class: "pj-colh" }, el("b", {}, `과업 · ${L.length}`), el("span", { class: "sp" }), (() => { const s0 = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t))); s0.onchange = () => { V.sort = s0.value; keepV(); render(); }; return s0; })()),
       el("div", { class: "pj-llist" }, ...leftItems()),
       el("button", { class: "pj-donebtn", onclick: () => { V.showDone = !V.showDone; keepV(); render(); } }, `완료 · ${done.length} ${V.showDone ? "접기 ▴" : "펼쳐 보기 ▾"}`),
@@ -395,6 +399,7 @@ const PJ = (() => {
           r ? el("div", { class: "pj-ddark" }, el("div", {}, el("b", {}, r.left >= 0 ? `${r.left}일 남음` : `${-r.left}일 지남`), el("small", {}, ` ~ ${fmtD(p.end)}`)),
             r.total ? el("div", { class: "pj-bar amber" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` })) : "",
             el("small", {}, `${r.total ? `${r.gone} / ${r.total}일 경과 · ` : ""}검측 ${n}${tg ? ` / ${tg}점 (${Math.round((n / tg) * 100)}%)` : "점"}`)) : el("button", { class: "pj-link", onclick: () => wizard(p) }, "과업 기간 넣기")),
+        TF.rxCard(p),
         overviewCard(p, b, true),
         el("div", { class: "pj-row2" }, logCard(p, b, 5),
           el("div", { class: "pj-survey" }, el("div", { class: "pj-survey-h" }, el("span", { class: "pj-survey-ic" }, "📋"), el("div", {}, el("b", {}, "현장조사"), el("small", {}, "검측점 · 사진 · 스케치 · 하중조사 · 전개도"))),
@@ -410,6 +415,7 @@ const PJ = (() => {
     const a = lastAct(p);
     return el("button", { class: "pj-litem" + (p.id === V.pid ? " sel" : ""), onclick: () => { V.pid = p.id; V.bid = null; keepV(); render(); } },
       el("div", { class: "pj-litem-t" }, el("b", {}, p.name), ddBadge(p)),
+      TF.badges(p),
       el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, [`건물 ${p.buildings.length}`, pctTxt(p), a ? rel(a.at) : ""].filter(Boolean).join(" · "))));
   }
   let rT = null, lastW = window.innerWidth;
@@ -443,12 +449,14 @@ const PJ = (() => {
       x.append(el("h3", {}, p.name),
         opt("✏️ 과업 · 건물 수정", "과업명 · 구분 · 기간 · 참여자 · 건물", () => wizard(p)),
         stateRow(p),
+        opt("📤 이 과업 보내기", "과업 전체 또는 건물을 골라 퀵 쉐어로 PC 나 다른 기기에", () => TF.sendDialog(false, p.id)),
+        (p.rx || []).length ? opt("📥 받은 파일", "받은 기록 보기 · 받기 전으로 되돌리기", () => TF.history(p)) : "",
         p.nosync || p.buildings.some((b) => b.nosync) ? opt("☁ 다시 공유하기", "PC 나 다른 기기에서 지운 과업 — 이 기기의 내용으로 다시 올림", () => { delete p.nosync; p.buildings.forEach((b) => { delete b.nosync; }); save(); render(); }) : "",
         ...(p.nosync ? [false] : [false, true]).map((all) => opt(all ? (D.org ? "🗑 회사 과업 목록에서 지우기" : "🗑 PC · 다른 기기에서도 지우기") : "🗑 이 기기에서만 지우기",
           all ? (D.org ? `${D.org} 모든 사람의 목록에서 지움 (PC 의 도면은 남음)` : "과업 목록에서 모두 지움 (PC 의 도면은 남음)") : "이 기기의 과업과 건물 조사를 지움 · PC 목록에는 남음 (먼저 파일로 저장 권장)", async () => {
           if (prompt(`'${p.name}' 를 ${all ? (D.org ? "회사 모든 사람의 목록" : "모든 기기의 목록") : "이 기기"}에서 지우려면 "지우기" 라고 쓰세요.\n건물 조사 ${p.buildings.filter((b) => b.hasSurvey).length}개도 이 기기에서 지워집니다.`) !== "지우기") return;
           if (!all) TS.hide(D, p);
-          for (const b of p.buildings) await idbDel("b:" + b.id);
+          for (const b of p.buildings) { await idbDel("b:" + b.id); await TF.forget(b.id); }
           if (S.cur && S.cur.pid === p.id) S.cur = null;
           D.projects = D.projects.filter((x0) => x0 !== p); V.pid = null; keepV(); save(); render(); toast("지웠습니다");
         }, "danger")),
@@ -497,7 +505,7 @@ const PJ = (() => {
       x.append(el("h3", {}, isNew ? "건물 추가" : `${b.name} — 개요`), bFields(draft, p.members),
         el("div", { class: "btns" }, !isNew && p.buildings.length > 1 ? el("button", { class: "b danger", onclick: async () => {
           if (!confirm(`${b.name} 을(를) 지울까요?${b.hasSurvey ? "\n이 건물의 현장조사도 이 기기에서 지워집니다." : ""}`)) return;
-          await idbDel("b:" + b.id); p.buildings = p.buildings.filter((y) => y !== b); if (S.cur && S.cur.bid === b.id) S.cur = null; V.bid = null; save(); closeModal(); render(); } }, "지우기") : "",
+          await idbDel("b:" + b.id); await TF.forget(b.id); p.buildings = p.buildings.filter((y) => y !== b); if (S.cur && S.cur.bid === b.id) S.cur = null; V.bid = null; save(); closeModal(); render(); } }, "지우기") : "",
           el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "취소"),
           el("button", { class: "b ok", onclick: () => { if (!String(draft.name || "").trim()) { toast("건물명을 넣어 주세요"); return; }
             Object.assign(b, draft, { name: draft.name.trim() }); touchEdit(p, b); closeModal(); render(); } }, "저장")));
@@ -628,7 +636,7 @@ const PJ = (() => {
   // ------------------------------------------------------------------ 실시간 협업에서 받은 '방장 조사 통째' 열기
   async function receiveFull(bytes, hostMe, wm) {
     if (S.cur) await persistNow();
-    else if (S.db && S.changed) { try { await IDB.put("backup:" + Date.now(), { bytes: S.db.export(), name: S.fileName, saved: nowIso() }); } catch (e) { /* ignore */ } }
+    else if (S.db && S.changed) { try { await PHQ.flush(); await IDB.put("backup:" + Date.now(), { bytes: S.db.export(), name: S.fileName, saved: nowIso() }); } catch (e) { /* ignore */ } }
     await openBytes(bytes, null);
     if (window.FX) {
       FX.ensure && FX.ensure();
@@ -638,7 +646,7 @@ const PJ = (() => {
     }
     persistSoon(); S.changed = false; summarySoon(500);
     if (window.HOME) HOME.hide();
-    afterOpen();
+    afterOpen(true);
   }
   // 이 기기에 있는 그 건물 조사로 바꾸기
   async function openLocal(pid, bid) {
@@ -647,14 +655,15 @@ const PJ = (() => {
     if (S.cur) await persistNow();
     await openBytes(v.bytes, v.name, { pid, bid });
     if (window.HOME) HOME.hide();
-    afterOpen();
+    afterOpen(true);
     return true;
   }
+  const toList = () => { if (!wide()) { V.pid = null; keepV(); } };      // 휴대폰: 프로젝트 목록부터
   function focus(cur) { if (cur) { V.pid = cur.pid; V.bid = cur.bid; keepV(); } }
   function back() { if (document.querySelector(".pj-wiz")) { document.querySelector(".pj-wiz").remove(); return true; } if (!wide() && V.pid) { V.pid = null; keepV(); render(); return true; } return false; }
 
   load();
-  return { render, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, back, wizard,
-    share, get data() { return D; }, get view() { return V; }, period, dday, orgSafe: null };
+  return { render, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, toList, back, wizard,
+    share, blankB, saveNow: () => { save(); clearTimeout(saveT); return store(); }, get data() { return D; }, get view() { return V; }, period, dday, orgSafe: null };
 })();
 window.PJ = PJ;

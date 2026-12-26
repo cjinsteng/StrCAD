@@ -224,6 +224,7 @@ class SurveyMixin:
     def _draw_sketches(self):
         """휴대폰 현장 스케치 표시 (절점 연동 없음, 도면 좌표 그대로)."""
         cv = self.cv
+        devs = {sk.get("dev") for sk in self.res.sketches if sk.get("kind") == "dim" and sk.get("dev") and not sk.get("deleted")}
         for sk in self.res.sketches:
             if sk.get("deleted"):
                 continue
@@ -265,6 +266,8 @@ class SurveyMixin:
                         cv.create_text((a[0] + b[0]) / 2, min(a[1], b[1]) - 3, anchor="s",
                                        text=(f"{sk['name']} " if sk.get("name") else "") + f"{w:.0f}×{h:.0f}",
                                        fill=col, font=(TH.FAM, 8, "bold"), tags=tag)
+                elif kind == "dim" and sk.get("dev") and len(p) >= 4:     # (v2.116) 전개도 구간 = 굵은 선 + 삼각형
+                    self._draw_dev_mark(sk["dev"], self.w2s(p[0], p[1]), self.w2s(p[2], p[3]), SV.dev_color(sk), tag)
                 elif kind == "dim" and len(p) >= 4:             # 치수 (값은 그릴 때 저장한 mm)
                     a, b = self.w2s(p[0], p[1]), self.w2s(p[2], p[3])
                     L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
@@ -292,7 +295,7 @@ class SurveyMixin:
                         cv.create_polygon(*spts, fill=col, stipple="gray25", outline=col, width=2, tags=tag)
                 elif kind == "free" and len(p) >= 4:
                     cv.create_line(*[c for i in range(0, len(p) - 1, 2) for c in self.w2s(p[i], p[i + 1])],
-                                   fill=col, width=2.5, capstyle="round", joinstyle="round", smooth=True, tags=tag)
+                                   fill=col, width=2.5, capstyle="round", joinstyle="round", tags=tag)     # (v2.110) 어플처럼 꺾인 선 그대로 — smooth 면 네모가 둥글어짐
                 elif kind == "axis" and len(p) >= 4:          # X·Y 축(그리드) + 양 끝 버블
                     a, b = self.w2s(p[0], p[1]), self.w2s(p[2], p[3])
                     cv.create_line(*a, *b, fill=col, width=1.5, dash=(12, 4, 2, 4), tags=tag)
@@ -302,17 +305,39 @@ class SurveyMixin:
                         cx, cy = q[0] + ux * R * sg, q[1] + uy * R * sg
                         cv.create_oval(cx - R, cy - R, cx + R, cy + R, outline=col, fill="white", width=2, tags=tag)
                         cv.create_text(cx, cy, text=sk.get("text", ""), fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
+                elif kind == "text" and sk.get("dev") and len(p) >= 2:     # 예전(v2.75) 전개도 이름 글자 — 구간이 있으면 구간 표시가 대신 그림
+                    if sk["dev"] not in devs:
+                        self._draw_dev_name(sk.get("text") or sk["dev"], *self.w2s(p[0], p[1]), col, tag)
                 elif kind == "text" and len(p) >= 2:
                     x, y = self.w2s(p[0], p[1])
                     fpx = -int(max(9, min(300, float(sk.get("h") or 0) * self.s))) if sk.get("h") else 10      # (v2.76) 손글씨 글자 = 높이(mm)
                     cv.create_text(x, y, text=sk.get("text", ""), fill=col, font=(TH.FAM, fpx, "bold"), tags=tag)
-                if sk.get("inspector") and kind not in ("axis", "dim") and len(p) >= 2:        # 작성자 서명
+                if sk.get("inspector") and kind not in ("axis", "dim") and not sk.get("dev") and len(p) >= 2:        # 작성자 서명
                     ex, ey = self.w2s(p[-2], p[-1]) if kind != "column" else self.w2s((p[0] + p[2]) / 2, min(p[1], p[3]))
                     sx0, sy0 = self.w2s(p[0], p[1])
                     if kind in ("column", "text") or math.hypot(ex - sx0, ey - sy0) > 40:
                         cv.create_text(ex, ey + 11, text="✍ " + sk["inspector"], fill="#64748b", font=(TH.FAM, 7, "italic"), tags=tag)
             except tk.TclError:
                 pass
+
+    def _draw_dev_mark(self, name, a, b, col, tag):
+        """(v2.116) 전개도 구간: 굵은 선 + 선을 바라보는 삼각형(안에 이름). 삼각형은 첫 점 → 둘째 점 방향의 오른편 (어플 sketch.js devMark 와 같은 모양)."""
+        L = math.hypot(b[0] - a[0], b[1] - a[1]) or 1
+        ux, uy = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+
+        def at(n, u=0):                                 # n = 선에서 오른편으로 · u = 선 방향으로 (화면 px, 아래가 +y)
+            return mx - uy * n + ux * u, my + ux * n + uy * u
+        self.cv.create_line(*a, *b, fill=col, width=7, capstyle="butt", tags=tag)
+        self.cv.create_polygon(*at(7), *at(49, 25), *at(49, -25), fill="", outline=col, width=2.5, joinstyle="miter", tags=tag)
+        t = str(name)
+        self.cv.create_text(*at(35), text=t, fill=col, font=(TH.FAM, -(11 if len(t) > 2 else 14 if len(t) > 1 else 18), "bold"), tags=tag)
+
+    def _draw_dev_name(self, name, x, y, col, tag):
+        """(v2.110) 예전(v2.75) 전개도 이름 글자(A, B …) — 흰 바탕 네모 안 글자, 화면 기준 똑바로."""
+        w = max(28, len(str(name)) * 13 + 14) / 2
+        self.cv.create_rectangle(x - w, y - 14, x + w, y + 14, fill="white", outline=col, width=2, tags=tag)
+        self.cv.create_text(x, y, text=str(name), fill=col, font=(TH.FAM, 12, "bold"), tags=tag)
 
     def _draw_survey(self, rec, byid, hl=False):
         cv = self.cv
@@ -668,7 +693,8 @@ class SurveyMixin:
                 c.yview_scroll(-1 if (getattr(e, "delta", 0) > 0 or getattr(e, "num", 0) == 4) else 1, "units")
         for w_ in (cvs, self.sv_form):
             w_.bind("<Enter>", lambda e, c=cvs: (c.bind_all("<MouseWheel>", _wheel), c.bind_all("<Button-4>", _wheel), c.bind_all("<Button-5>", _wheel)))
-            w_.bind("<Leave>", lambda e, c=cvs: (c.unbind_all("<MouseWheel>"), c.unbind_all("<Button-4>"), c.unbind_all("<Button-5>")))
+            w_.bind("<Leave>", lambda e, c=cvs: None if e.detail == "NotifyInferior" else      # 안쪽 칸 · 사진 위로 간 것 = 계속 굴림
+                    (c.unbind_all("<MouseWheel>"), c.unbind_all("<Button-4>"), c.unbind_all("<Button-5>")))
         self.sv_scroll = cvs
         self._sv_edit = None          # working copy while editing
         self._sv_fill_form()
@@ -751,37 +777,16 @@ class SurveyMixin:
         return self._sv_edit if self._sv_edit is not None else self._sv_current()
 
     def _sv_equip_view(self, f, rec, r):
-        """장비조사 기록 보기 (PC): 시험 | 번호 | 값 | 사진 — 입력 · 촬영은 어플에서"""
-        eq = (rec.get("fields") or {}).get("eq") or {}
-        box = tk.Frame(f, bg="#fef2f2", padx=6, pady=4)
-        box.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(4, 4))
-        tk.Label(box, text="장비조사 (어플에서 등록 · 입력 · 촬영)", bg="#fef2f2", fg="#b91c1c",
-                 font=(TH.FAM, 9, "bold")).grid(row=0, column=0, columnspan=4, sticky="w")
-        k = 1
-        for c, t, fs in SV.EQUIP_TYPES:
-            e = eq.get(c) if isinstance(eq, dict) else None
-            if not isinstance(e, dict) or not e.get("no"):
-                continue
-            v = e.get("v") or {}
-            vs = " / ".join(f"{lab} {v[key]}{u}" for key, lab, u in fs if v.get(key) not in (None, ""))
-            if c in ("DS", "RC"):                          # (v2.78) 부재검측 · 철근탐사 = 기록의 부재명 · 치수 · 철근 포함
-                one = dict(rec, fields={"eq": {c: e}})
-                sm = SV.eq_summary(one)
-                vs = sm.split(" ", 1)[1] if " " in sm else ""
-            if v.get("memo"):
-                vs = (vs + "  · " if vs else "") + str(v["memo"])
-            tk.Label(box, text=f"{SV.eq_mark(c, rec)}-{SV.eq_no_txt(e['no'])}", bg="#fef2f2", fg="#dc2626",
-                     font=(TH.FAM, 10, "bold")).grid(row=k, column=0, sticky="w", padx=(0, 6))
-            tk.Label(box, text=t, bg="#fef2f2", font=(TH.FAM, 9)).grid(row=k, column=1, sticky="w")
-            tk.Label(box, text=vs or "-", bg="#fef2f2", font=(TH.FAM, 9), wraplength=220, justify="left").grid(
-                row=k, column=2, sticky="w", padx=6)
-            tk.Label(box, text=f"사진 {len(e.get('ph') or [])}", bg="#fef2f2", fg="#64748b",
-                     font=(TH.FAM, 9)).grid(row=k, column=3, sticky="e")
-            k += 1
-        if k == 1:
-            tk.Label(box, text="등록한 시험이 없습니다", bg="#fef2f2", fg="#64748b", font=(TH.FAM, 9)).grid(
-                row=1, column=0, columnspan=4, sticky="w")
-        return r + 1
+        """장비조사 기록 보기 (PC): 시험별 번호 · 측정값 전부 · 메모 · 철근 · 사진 (v2.119, equip_ui.py) — 입력 · 촬영은 어플에서"""
+        from cad_analysis.survey import equip_ui as EU
+        hd = tk.Frame(f, bg=SV_BG)
+        hd.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 2))
+        tk.Label(hd, text="장비조사 (입력 · 촬영은 어플에서)", bg=SV_BG, fg=EU.RED, font=(TH.FAM, 9, "bold")).pack(side="left")
+        ttk.Button(hd, text="건물 전체 보기", command=lambda: EU.open_window(self)).pack(side="right")
+        box = tk.Frame(f, bg=SV_BG)
+        box.grid(row=r + 1, column=0, columnspan=4, sticky="ew")
+        EU.detail(self, box, rec)
+        return r + 2
 
     def _sv_fill_form(self):
         f = getattr(self, "sv_form", None)
@@ -878,7 +883,18 @@ class SurveyMixin:
             r = CF.build(self, f, rec, editing, r)
         if P.get("equip"):                                   # (v2.75) 장비조사 — 어플에서 입력한 시험 · 번호 · 값 · 사진 수
             r = self._sv_equip_view(f, rec, r)
-        for key, lab, unit, choices in ([] if P.get("crack") else P.get("fields", [])):
+        fields = [] if P.get("crack") else P.get("fields", [])
+        if P.get("photo_only"):                              # (v2.114) 전경사진 — 구분(외부 / 내부) → 위치 (어플과 같게)
+            side = SV.view_side(rec)
+            self._pill(f, "구분", r)
+            for col, t in ((1, "외부"), (3, "내부")):
+                on = t == side
+                tk.Button(f, text=t, relief="flat", cursor="hand2", font=(TH.FAM, 11, "bold" if on else "normal"),
+                          bg=SV_BLUE if on else "white", fg="white" if on else "#374151",
+                          command=lambda v=t: self._sv_side(v)).grid(row=r, column=col, sticky="nsew", pady=3)
+            r += 1
+            fields = [("room", "위치", "", SV.room_choices(self.cfg)) if side == "내부" else next(x for x in SV.DEFAULT_PURPOSES["전경사진"]["fields"] if x[0] == "loc")]
+        for key, lab, unit, choices in fields:
             self._pill(f, lab, r, lambda k=key, c=choices: self._sv_pick(k, True, c))
             v = rec.get("fields", {}).get(key, "")
             b = self._sv_button(f, f"{v}{unit if v and unit else ''}" if v else "선택",
@@ -898,7 +914,7 @@ class SurveyMixin:
         SU.add_drop(pb, self._sv_drop_photos)
         r += 1
         from cad_analysis.survey import crack_form as CF
-        if not (P.get("crack") and (rec.get("fields") or {}).get("prev_key")):
+        if not P.get("equip") and not (P.get("crack") and (rec.get("fields") or {}).get("prev_key")):      # (장비조사는 위에서 시험별로)
             r = CF.photos_view(self, f, rec, r)               # 사진 작게 (누르면 크게) — 전차검측처럼 입력창에서 바로 보기
         memo = rec.get("memo", "")
         nn = len(rec["notes"]) if isinstance(rec.get("notes"), list) else (1 if memo else 0)
@@ -993,6 +1009,13 @@ class SurveyMixin:
             self._sv_edit = None
         return True
 
+    def _sv_side(self, side):
+        """전경사진 구분 바꾸기 — 외부 · 내부에 적은 위치는 따로 기억"""
+        if not self._sv_begin_edit():
+            return
+        self._sv_edit.setdefault("fields", {})["side"] = side
+        self._sv_fill_form()
+
     def _sv_pick(self, key, field=False, choices=None):
         if not self._sv_begin_edit():
             return
@@ -1048,7 +1071,7 @@ class SurveyMixin:
             return
         e = self._sv_edit
         m = self.res.by_id().get(e.get("member"))
-        rows, cols = SV.rebar_layout(m.kind if m else "beam")
+        rows, cols = SV.rebar_layout("slab" if SV.is_slab(e) else m.kind if m else "beam")
 
         def save(d):
             e["rebar"] = d
@@ -1158,7 +1181,7 @@ class SurveyMixin:
         self._after_edit(select=self.sel)
 
     def _dev_sheets(self):
-        """(v2.75) 이 도면의 어플 전개도 → [(dev, 스케치, 이름)] (라벨 순)"""
+        """(v2.75) 이 도면의 어플 전개도 → [(dev, 스케치, 이름, 검측점)] (라벨 순)"""
         if not self.db_id:
             return []
         out = []
@@ -1172,7 +1195,7 @@ class SurveyMixin:
                     continue
                 dv = getattr(rs, "dev", None) or {}
                 if dv and not dv.get("del") and dv.get("parent_aid") == self.db_id:
-                    out.append((dv, list(getattr(rs, "sketches", []) or []), nm))
+                    out.append((dv, list(getattr(rs, "sketches", []) or []), nm, list(rs.surveys or [])))
         except Exception:       # noqa: BLE001
             return []
         return sorted(out, key=lambda t: str(t[0].get("label") or ""))

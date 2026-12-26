@@ -1,4 +1,4 @@
-// StrCAD — 앱 안 연속 촬영 카메라 (v2.94 · v2.96 정사각 1:1 · v2.100 비율 1:1 / 3:4 고르기 · 플래시 · 확대/축소 · 찍은 사진 크게 보기)
+// StrCAD — 앱 안 연속 촬영 카메라 (v2.94 · v2.96 정사각 1:1 · v2.100 비율 1:1 / 3:4 고르기 · v2.120 한글 사진첩 칸 비율 · 플래시 · 확대/축소 · 찍은 사진 크게 보기)
 //  · 기본 카메라 앱은 한 장 찍을 때마다 앱으로 돌아와 사진을 처리해야 해서 빠르게 연속으로 찍기 어려움
 //    → 앱 안에서 카메라 화면을 띄워 셔터만 계속 누르고, [완료] 때 한꺼번에 저장 (찍는 동안 처리 없음)
 //  · 동작: 앱의 모든 '촬영' 단추(input type=file capture)를 누르면 이 화면이 대신 열림 (HTMLInputElement.click 을 감쌈)
@@ -12,6 +12,10 @@ const CAM = (() => {
   const origClick = HTMLInputElement.prototype.click;
   const supported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && localStorage.getItem("camMode") !== "sys";
   let opening = false;
+  // (v2.120) PC 한글 사진첩의 사진 칸 (mm) = 칸 85 × 62 에서 여백 2 를 뺀 크기 → 이 비율로 찍으면 빈 곳 없이 꽉 참
+  //   사진첩 칸을 바꾸면 여기도 같이: cad_analysis/survey/report_out.py 의 write_album_docx (W_LAB · W_VAL · PH_H)
+  const ALBUM_MM = [83, 60];
+  const RATIOS = ["1:1", "3:4", "album"];
 
   function stamp() { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; }
 
@@ -43,9 +47,10 @@ const CAM = (() => {
       const ov = el("div", { class: "cam-ov" });
       // (v2.96) 화면에 보이는 네모 그대로 저장 (가운데 기준) · (v2.100) 비율 1:1 / 3:4 — 고른 비율은 기기에 기억
       //   3:4 = 세로로 들면 가로 3 : 세로 4, 가로로 눕히면 4:3 (기본 카메라 앱과 같게)
-      let ratio = "1:1"; try { if (localStorage.getItem("camRatio") === "3:4") ratio = "3:4"; } catch (e) { /* ignore */ }
+      let ratio = "1:1"; try { const r0 = localStorage.getItem("camRatio"); if (RATIOS.includes(r0)) ratio = r0; } catch (e) { /* ignore */ }
+      //   (v2.120) 사진첩 = 한글 사진첩 칸 비율. 칸이 가로로 길어서 기기를 세로로 들어도 늘 가로 사진
       const land = () => window.innerWidth > window.innerHeight;
-      const aspect = () => (ratio === "1:1" ? 1 : land() ? 4 / 3 : 3 / 4);          // 가로 ÷ 세로
+      const aspect = () => (ratio === "1:1" ? 1 : ratio === "album" ? ALBUM_MM[0] / ALBUM_MM[1] : land() ? 4 / 3 : 3 / 4);          // 가로 ÷ 세로
       const sq = el("div", { class: "cam-sq" }, v, flash, el("i", { class: "cam-grid" }));
       const zLab = el("b", { class: "cam-zlab" }, "1.0×");
       const zIn = el("input", { type: "range", class: "cam-zr", min: "1", max: "8", step: "0.1", value: "1", "aria-label": "확대" });
@@ -142,12 +147,13 @@ const CAM = (() => {
         if (pinch && pts.size === 2) { const [a, b] = [...pts.values()]; setZoom(pinch.z * Math.hypot(a[0] - b[0], a[1] - b[1]) / pinch.d); } });
       const up = (e) => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
       sq.addEventListener("pointerup", up); sq.addEventListener("pointercancel", up);
-      // (v2.100) 비율 고르기 [1:1] [3:4]
+      // (v2.100) 비율 고르기 [1:1] [3:4] · (v2.120) [사진첩]
       const rBtns = el("div", { class: "cam-ratio", role: "group", "aria-label": "사진 비율" });
       function paintRatio() {
         sq.style.setProperty("--ar", String(aspect()));
-        rBtns.replaceChildren(...["1:1", "3:4"].map((r) => el("button", { class: ratio === r ? "on" : "", "aria-pressed": String(ratio === r),
-          onclick: () => { ratio = r; try { localStorage.setItem("camRatio", r); } catch (e) { /* ignore */ } paintRatio(); } }, r === "3:4" && land() ? "4:3" : r)));
+        rBtns.replaceChildren(...RATIOS.map((r) => el("button", { class: ratio === r ? "on" : "", "aria-pressed": String(ratio === r), "data-r": r,
+          onclick: () => { ratio = r; try { localStorage.setItem("camRatio", r); } catch (e) { /* ignore */ } paintRatio();
+            if (r === "album") toast("한글 사진첩 칸에 꽉 차는 가로 사진으로 찍습니다", 2000); } }, r === "album" ? "사진첩" : r === "3:4" && land() ? "4:3" : r)));
       }
       paintRatio(); window.addEventListener("resize", paintRatio);
       ov.append(el("div", { class: "cam-stage" }, sq),

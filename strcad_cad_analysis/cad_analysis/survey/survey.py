@@ -28,7 +28,8 @@ FONT = (TH.FAM, 9)
 DEFAULT_PURPOSES = {
     # 전경사진 = 위치 · 사진 · 추가사항 · 조사일만 (어플 v2.70 과 같음)
     "전경사진": {"color": "#7c3aed", "photo_only": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
-        ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]]]},
+        ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]],
+        ["side", "구분", "", ["외부", "내부"]], ["room", "실 용도", "", None]]},      # (v2.114) 외부 = 위치, 내부 = 실 용도
     # 부재검측 비파괴: 슈미트(타격 횟수) · 탄산화(피복 · 중성화 깊이) — 어플은 철근 아래 ＋/－ · 두 칸
     "부재검측": {"color": "#d62828", "size": True, "length": True, "rebar": True, "exist": True, "fields": [
         ["schmidt", "슈미트 (타격 횟수)", "회", None], ["carb_cover", "탄산화 피복", "mm", None], ["carb_depth", "탄산화 깊이", "mm", None]]},
@@ -42,8 +43,10 @@ DEFAULT_PURPOSES = {
         ["ar_b", "범위 가로", "m", None], ["ar_l", "범위 세로", "m", None],
         ["dmg_b", "범위 B", "mm", None], ["dmg_d", "범위 D", "mm", None],
         ["gap_w", "이격폭", "mm", None], ["gap_l", "이격길이", "m", None],
-        ["rebar_l", "노출길이", "mm", None],
-        ["cx_b", "B", "mm", None], ["cx_d", "D", "mm", None],          # 휴대폰에서 직접 추가한 종류 (고정불량 / PX …)
+        ["rebar_l", "노출길이", "mm", None],                              # 예전 철근노출 기록 (v2.114 부터 아래 B · D m)
+        ["rb_b", "B(노출폭)", "m", None], ["rb_d", "D(노출길이)", "m", None],
+        ["cm_b", "B", "m", None], ["cm_d", "D", "m", None],            # 휴대폰에서 직접 추가한 종류 (고정불량 …) — v2.105 부터 m
+        ["cx_b", "B", "mm", None], ["cx_d", "D", "mm", None],          # 〃 예전 기록 · 전차비교 (mm)
         ["ea", "개소", "EA", None],                                     # 한 위치에 여러 개 (빈칸 = 1)
         ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]],     # 여러 개 = '수직,수평'
         ["ckind", "종류", "", None],                                    # 미장 · 개구부 주변 · 이격 … (여러 개 = 쉼표)
@@ -67,6 +70,16 @@ CRACK_CODE = {"균열": "CR", "누수": "LK", "백화": "EF", "철근노출": "R
               "보 미장균열": "PB", "기둥 미장균열": "PC", "벽 미장균열": "PW", "파손": "DM"}
 
 
+def rebar_old(fl):
+    """예전 철근노출 기록의 노출길이(mm) → D(m) 글자. 새로 적은 기록이면 None (어플 rebarNew 와 같게)"""
+    if (fl or {}).get("ctype") != "철근노출" or fl.get("rb_d") not in (None, ""):
+        return None
+    try:
+        return f"{float(fl.get('rebar_l')) / 1000:.4f}".rstrip("0").rstrip(".")
+    except (TypeError, ValueError):
+        return None
+
+
 def crack_size(fl):
     fl = fl or {}
     t = fl.get("ctype")
@@ -82,8 +95,12 @@ def crack_size(fl):
     if t in ("파손", "박리/박락"):
         return f"{v('dmg_b')} × {v('dmg_d')}mm"
     if t == "철근노출":
-        return f"L={v('rebar_l')}mm"
-    if fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):     # 직접 추가한 종류
+        if fl.get("rb_b") in (None, "") and (fl.get("rb_d") not in (None, "") or fl.get("rebar_l") not in (None, "")):
+            return f"L={fl['rb_d']}m" if fl.get("rb_d") not in (None, "") else f"L={fl['rebar_l']}mm"
+        return f"{v('rb_b')}m × {v('rb_d')}m"
+    if fl.get("cm_b") not in (None, "") or fl.get("cm_d") not in (None, ""):     # 직접 추가한 종류 (v2.105 부터 m)
+        return f"{v('cm_b')} × {v('cm_d')}m"
+    if fl.get("cx_b") not in (None, "") or fl.get("cx_d") not in (None, ""):     # 〃 예전 기록 (mm)
         return f"{v('cx_b')} × {v('cx_d')}mm"
     return ""
 
@@ -190,11 +207,18 @@ def add_purpose(cfg, name, field_labels, size=False, length=False, rebar=False, 
 
 
 # --------------------------------------------------------------------------- rebar grid
+def is_slab(rec):
+    """부재명 종류가 슬래브 · 바닥인 기록 (철근 = 단변 · 장변 칸)"""
+    return str(rec.get("mkind") or rec.get("name") or "").startswith(("슬래브", "바닥"))
+
+
 def rebar_layout(kind):
     if kind == "column":
         return ["주근", "띠철근", "주근배치"], ["단부", "중앙"]
     if kind == "wall":
         return ["배근"], ["수직근", "수평근"]
+    if kind == "slab":                                    # (v2.105) 어플 rebarLayout("s") 와 같게
+        return ["단변상부근", "단변하부근", "장변상부근", "장변하부근"], ["단부", "중앙"]
     return ["상부근", "상부근2", "하부근", "하부근2", "스터럽"], ["I단", "중앙", "J단"]
 
 
@@ -333,12 +357,34 @@ def rebar_filled(rec):
     return any(v for v in rec.get("rebar", {}).values())
 
 
+def view_side(rec):
+    """전경사진 구분 — '외부' | '내부' (구분이 없던 예전 기록 = 외부)"""
+    return "내부" if ((rec or {}).get("fields") or {}).get("side") == "내부" else "외부"
+
+
+def view_place(rec):
+    """전경사진 위치 — 외부 = 정면 · 배면 …, 내부 = 실 용도"""
+    fl = (rec or {}).get("fields") or {}
+    return str(fl.get("room" if view_side(rec) == "내부" else "loc") or "")
+
+
+def view_text(rec):
+    return " · ".join(x for x in (view_side(rec), view_place(rec)) if x)
+
+
+def room_choices(cfg):
+    """전경사진 '내부' 목록 = 하중조사 실 용도와 같음 (어플 ROOM_USES) — 하중조사에서 '내 목록' 에 넣은 것도 같이"""
+    return list(dict.fromkeys(list(FIELD_CHOICES["use"]) + list((cfg.get("picklists") or {}).get("하중조사.use", []))))
+
+
 def summary(rec, P):
     p = P.get(rec["purpose"], {})
     parts = []
     fl = rec.get("fields") or {}
     if p.get("equip"):                                    # (v2.75) 장비조사 = 'SH-01 42R · PH-10 12mm'
         return eq_summary(rec) or "시험 등록 전"
+    if p.get("photo_only"):
+        return view_text(rec)
     if p.get("crack") and fl.get("ctype"):
         parts += [f"{fl.get('cmem', '') + ' ' if fl.get('cmem') else ''}{fl['ctype']} {crack_size(fl)}",
                   " 및 ".join(x for x in str(fl.get("shape") or "").split(",") if x),
@@ -557,13 +603,14 @@ BLUE_D = TH.NAVY
 
 # ============================================================================
 def export_csv(path, surveys, byid, P, floor=""):
+    from cad_analysis.survey import equip_ui as EU
     extra = []
     for name, p in P.items():
         for key, lab, unit, _ in p.get("fields", []):
             col = f"{name}:{lab}" + (f"({unit})" if unit else "")
             extra.append((name, key, col))
     rebar_cols = []
-    for kind in ("girder", "column", "wall"):
+    for kind in ("girder", "column", "wall", "slab"):
         rows, cols = rebar_layout(kind)
         for r in rows:
             for c in cols:
@@ -588,6 +635,7 @@ def export_csv(path, surveys, byid, P, floor=""):
             row[col] = s.get("rebar", {}).get(col[3:], "")
         for name, key, col in extra:
             row[col] = s.get("fields", {}).get(key, "") if s["purpose"] == name else ""
+        row["장비조사"] = EU.record_text(s) if (P.get(s["purpose"]) or {}).get("equip") else ""      # (v2.119) 시험별 값 · 메모 전부
         row.update({"사진수": len(s.get("photos", [])), "사진": " | ".join(s.get("photos", [])),
                     "추가사항": s.get("memo", ""), "검토자": s.get("inspector", ""), "조사일": s.get("date", "")})
         out.append(row)
@@ -785,8 +833,10 @@ def rebar_text(rec):
     if not rb:
         return ""
     order_c = ["I단", "단부", "중앙", "J단", "수직근", "수평근"]
-    order_r = ["상부근", "상부근2", "하부근", "하부근2", "스터럽", "주근", "주근배치", "띠철근", "배근"]
-    short = {"상부근": "상", "상부근2": "상2", "하부근": "하", "하부근2": "하2", "스터럽": "스", "주근배치": "배치"}
+    order_r = ["상부근", "상부근2", "하부근", "하부근2", "스터럽", "주근", "주근배치", "띠철근", "배근",
+               "단변상부근", "단변하부근", "장변상부근", "장변하부근"]
+    short = {"상부근": "상", "상부근2": "상2", "하부근": "하", "하부근2": "하2", "스터럽": "스", "주근배치": "배치",
+             "단변상부근": "단상", "단변하부근": "단하", "장변상부근": "장상", "장변하부근": "장하"}
     cols = sorted({k.split("|")[1] for k in rb}, key=lambda c: order_c.index(c) if c in order_c else 99)
     parts = []
     for c in cols:
@@ -903,7 +953,7 @@ EQUIP_SHORT = {"DS": "부재검측", "RC": "철근탐사", "SH": "반발경도",
                "CD": "균열깊이", "MT": "자분탐상", "PT": "침투탐상", "UT": "초음파탐상", "VT": "용접육안", "BT": "볼트토크", "CT": "도막두께",
                "FP": "내화피복", "SC": "강재부식", "SDS": "강재규격", "ST": "강재강도", "TM": "판두께"}   # 어플 EQUIP_TYPES.k 와 같게 (사진 폴더 이름)
 # 도면 · 사진 이름에 쓰는 글자가 저장 열쇠와 다른 시험 (어플 eqMark)
-EQUIP_MARK = {"CS": "CT", "CG": "CW", "CO": "HCP", "CD": "CRD", "CT": "DFT", "FP": "FPT", "SDS": "S-DS"}
+EQUIP_MARK = {"CS": "CT", "CG": "CW", "CO": "HCP", "CD": "CRD", "CT": "DFT", "FP": "FPT", "SDS": "DS"}
 # 목록에 보일 대표 값 (키, 앞글자) — 어플 EQUIP_TYPES 의 s · sum 과 같게. 없으면 있는 값 모두
 EQUIP_SUM = {"UPV": [("fc", "추정 ")], "CL": [("loc", "")], "CS": [("core", "Ø"), ("h", "H")], "CG": [("wmax", "최대 "), ("dw", "변화 ")], "CO": [("mv", "")], "CD": [("d", "")], "MT": [("n", "지시 ")],
              "PT": [("n", "지시 ")], "UT": [("len", ""), ("eh", ""), ("db", "")], "VT": [("wl", "용접 "), ("n", "결함 ")],
@@ -912,14 +962,8 @@ EQUIP_SUM = {"UPV": [("fc", "추정 ")], "CL": [("loc", "")], "CS": [("core", "�
 EQUIP_OLD = {"CS": ("fc",), "CG": ("gauge",), "CO": ("grade",), "CD": ("w",), "PT": ("res",), "CT": ("req",), "FP": ("req",)}   # 예전 기록에만 있는 칸
 
 
-DS_MARK = {"RC": "RC-DS", "철골": "S-DS", "SRC": "SRC-DS"}      # (v2.102) 부재검측 = 구조별 표시 (구조를 안 고른 예전 기록 = RC)
-
-
-def eq_mark(code, rec=None):
-    """저장 열쇠 → 도면 표시 글자 (CS → CT, CT → DFT, CD → CRD …)"""
-    if code == "DS" and rec is not None:
-        e = ((rec.get("fields") or {}).get("eq") or {}).get("DS") or {}
-        return DS_MARK.get((e.get("v") or {}).get("mat"), "RC-DS")
+def eq_mark(code):
+    """저장 열쇠 → 도면 표시 글자 (CS → CT, CT → DFT, CD → CRD …) — (v2.111) 부재검측은 구조와 상관없이 DS"""
     return EQUIP_MARK.get(code, code)
 
 
@@ -933,7 +977,7 @@ def eq_labels(rec):
     eq = ((rec or {}).get("fields") or {}).get("eq") or {}
     if not isinstance(eq, dict):
         return []
-    return [f"{eq_mark(c, rec)}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
+    return [f"{eq_mark(c)}-{eq_no_txt(eq[c].get('no'))}" for c, _t, _f in EQUIP_TYPES if isinstance(eq.get(c), dict) and eq[c].get("no")]
 
 
 # (v2.79) 부재 치수 글자: 슬래브 · 바닥 · 내력벽 · 벽체 = 두께만 (THK200), 조적벽 = 0.5B THK90, 나머지 = B×H
@@ -975,11 +1019,17 @@ def eq_summary(rec):
                               rec.get("exist") if rec.get("exist") and rec.get("exist") != "존재" else "") if x]
         elif c == "RC":
             vs = ([f"피복 {v['cover']}mm"] if v.get("cover") else []) + (["철근 입력"] if rebar_filled(rec) else [])
-        out.append(f"{eq_mark(c, rec)}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
+        out.append(f"{eq_mark(c)}-{eq_no_txt(e['no'])}" + (" " + ("/" if c not in ("DS", "RC") else " ").join(vs) if vs else ""))
     return " · ".join(out)
 
 
 # ---- (v2.77) 검측점 번호 동그라미 크기 · 자동 정리 (DXF 와 같은 실제 크기 기준)
+def dev_color(sk):
+    """(v2.116) 평면도의 전개도 표시 색 = 초록. 예전에 빨강으로 저장된 것도 초록 (어플 sketch.js DEV_COL 과 같음)"""
+    c = (sk.get("color") or "").lower()
+    return "#16a34a" if c in ("", "#dc2626") else c
+
+
 def unit_h(res):
     """DXF 글자 · 번호 동그라미 기준 높이 (도면 크기 / 180, 최소 120mm)"""
     x0, y0, x1, y1 = res.extents

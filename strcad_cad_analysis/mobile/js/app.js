@@ -12,14 +12,16 @@ const KIND_COL = { c: "#d62828", g: "#1d4ed8", b: "#15803d", w: "#374151" };
 const EXIST = ["존재", "없음", "상이(도면과 다름)"];
 const DEFAULT_PURPOSES = {
   // (v2.70) 전경사진 = 위치 · 사진 · 추가사항 · 조사일만 (부재명 없음)
+  // (v2.114) 구분 = 외부(위치: 정면 …) / 내부(실 용도). side 가 없는 예전 기록 = 외부. PC survey.py 와 같게
   "전경사진": { color: "#7c3aed", photoOnly: true, size: false, length: false, rebar: false, exist: false, fields: [
-    ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]]] },
+    ["loc", "위치", "", ["전경", "정면", "배면", "좌측면", "우측면", "주출입구", "옥상", "주변"]],
+    ["side", "구분", "", ["외부", "내부"]], ["room", "실 용도", "", null]] },
   "부재검측": { color: "#d62828", size: true, length: true, rebar: true, exist: true, ndt: true, fields: [] },
   "균열검토": { color: "#dc2626", crack: true, size: false, length: false, rebar: false, exist: false, fields: [
     ["ctype", "손상종류", "", null], ["cmem", "부재", "", null], ["crack_w", "균열폭", "mm", null], ["crack_l", "균열길이", "m", null],
     ["leak_w", "누수폭", "m", null], ["leak_l", "누수길이", "m", null], ["ar_b", "범위 가로", "m", null], ["ar_l", "범위 세로", "m", null],
     ["dmg_b", "범위 B", "mm", null], ["dmg_d", "범위 D", "mm", null], ["gap_w", "이격폭", "mm", null], ["gap_l", "이격길이", "m", null],
-    ["rebar_l", "노출길이", "mm", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
+    ["rebar_l", "노출길이", "mm", null], ["rb_b", "B(노출폭)", "m", null], ["rb_d", "D(노출길이)", "m", null], ["cm_b", "B", "m", null], ["cm_d", "D", "m", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
     ["shape", "균열형태", "", ["수직", "수평", "경사", "망상", "기타"]], ["ckind", "종류", "", null],
     ["progress", "진행성", "", ["없음", "있음", "관찰필요"]], ["trace", "흔적", "", ["있음", "없음"]]] },
   // (v2.75) 장비조사 = 시험마다 번호(등록) · 입력 · 촬영 — 도면엔 'PH-10 / CO-10' 처럼 표시
@@ -78,7 +80,7 @@ const EQUIP_TYPES = [
     f: [["cl", "부식 범위 길이", "mm"], ["cw", "부식 범위 폭", "mm"], ["ar", "부식 면적", "m²", null, { auto: (n) => { const a = n("cl")[0], b = n("cw")[0]; return a && b ? eqRnd(a * b / 1e6, 4) : null; }, s: "부식 " }],
       ["t0", "원두께 (확인 시)", "mm"], ["dt", "두께 감소량 (최소 잔존 두께 기준)", "mm", null, { calc: (n) => eqDiff(n("t0")[0], eqMin(n("t"))) }],
       ["dr", "감소율", "%", null, { calc: (n) => { const p = eqPct(eqMin(n("t")), n("t0")[0]); return p == null ? null : eqRnd(-p, 1); }, s: "감소 " }]] },
-  { c: "SDS", code: "DS", mark: "S-DS", g: "강구조", legacy: true, k: "강재규격", t: "강재 규격 조사", f: [["shape", "종류", "", ["형강", "강판", "강관"], { def: "형강" }],
+  { c: "SDS", code: "DS", g: "강구조", legacy: true, k: "강재규격", t: "강재 규격 조사", f: [["shape", "종류", "", ["형강", "강판", "강관"], { def: "형강" }],
     ["H", "높이 H", "mm", null, { when: (v) => v.shape === "형강" }], ["B", "폭 B", "mm", null, { when: (v) => v.shape === "형강" }], ["tw", "웨브 두께 tw", "mm", null, { when: (v) => v.shape === "형강" }], ["tf", "플랜지 두께 tf", "mm", null, { when: (v) => v.shape === "형강" }],
     ["pt", "강판 두께", "mm", null, { when: (v) => v.shape === "강판" }], ["od", "강관 외경", "mm", null, { when: (v) => v.shape === "강관" }], ["pth", "강관 두께", "mm", null, { when: (v) => v.shape === "강관" }]],
     sumf: (v) => (v.shape === "강판" ? (v.pt ? `강판 ${v.pt}mm` : "") : v.shape === "강관" ? (v.od || v.pth ? `강관 ${v.od || "?"}×${v.pth || "?"}` : "") : ["H", "B", "tw", "tf"].some((k) => v[k]) ? `형강 ${["H", "B", "tw", "tf"].map((k) => v[k] || "?").join("×")}` : "") },
@@ -86,14 +88,11 @@ const EQUIP_TYPES = [
   { c: "TM", g: "강구조", legacy: true, k: "판두께", t: "판두께 측정", f: [["t", "측정 두께", "mm"], ["nom", "공칭 두께", "mm"]] },
 ];
 const EQUIP_BY = Object.fromEntries(EQUIP_TYPES.map((t) => [t.c, t]));
-const eqCode = (t) => t.code || t.c, eqMark = (t, rec) => (t.c === "DS" && rec ? DS_MARK[dsMat((rec.fields || {}).eq)] : t.mark || t.code || t.c);      // 표의 약어 · 도면 표시
-// (v2.102) 부재검측 도면 표시 = 구조별 RC-DS-01 · S-DS-01 · SRC-DS-01 (번호도 구조마다 1번부터, 구조를 안 고른 예전 기록 = RC)
-const DS_MARK = { RC: "RC-DS", "철골": "S-DS", SRC: "SRC-DS" };
-function dsMat(eq) { const m = (((eq || {}).DS || {}).v || {}).mat; return DS_MARK[m] ? m : "RC"; }
-// 그 시험(부재검측이면 그 구조)의 번호 글자들
-function eqNosIn(eq, code, mat) {
-  if (!eq) return []; if (code !== "DS") return [(eq[code] || {}).no];
-  return [dsMat(eq) === mat ? (eq.DS || {}).no : "", mat === "철골" ? (eq.SDS || {}).no : ""];      // 예전 '강재규격'(S-DS)도 같은 번호 묶음
+const eqCode = (t) => t.code || t.c, eqMark = (t) => t.mark || t.code || t.c;      // 표의 약어 · 도면 표시
+// (v2.111) 부재검측 도면 표시 = 구조(RC · 철골 · SRC)와 상관없이 DS-01, 번호도 하나로 이어서 (v2.102 의 RC-DS · S-DS · SRC-DS 를 없앰)
+// 그 시험의 번호 글자들 (부재검측은 예전 '강재규격'(SDS)도 같은 번호 묶음)
+function eqNosIn(eq, code) {
+  if (!eq) return []; return code === "DS" || code === "SDS" ? [(eq.DS || {}).no, (eq.SDS || {}).no] : [(eq[code] || {}).no];
 }
 // 초음파: 전달속도 km/s = mm ÷ μs · 추정 강도 MPa (평균 속도, 0 이하면 없음)
 function eqVel(r) { const L = eqNum(r.L), T = eqNum(r.T); return L > 0 && T > 0 ? L / T : null; }
@@ -135,24 +134,43 @@ function eqNoTxt(no) { return String(no || "").split(/[,\s]+/).filter(Boolean).m
 // 도면 표시 글자 ['PH-10', 'CO-10' …] (등록한 시험만)
 function eqLabels(rec) {
   const eq = ((rec || {}).fields || {}).eq; if (!eq) return [];
-  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t, rec)}-${eqNoTxt(eq[t.c].no)}`);
+  return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}`);
 }
-// 그 시험의 다음 번호 (이 파일 모든 도면의 가장 큰 번호 + 1)
-function eqNextNo(code, mat = dsMat(((S.edit || S.sel || {}).fields || {}).eq)) {
-  let mx = 0;
-  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code, mat)) for (const x of String(no || "").split(/[,\s]+/)) mx = Math.max(mx, parseInt(x) || 0); };
-  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  for (const r of S.recs) take(r);
-  if (S.edit) take(S.edit);
-  return mx + 1;
+// (v2.113) 번호는 도면마다 1번부터 — 지금 도면(촬영 목록에서는 그 기록의 도면)과 그 도면에 딸린 전개도의 기록들
+function numSheet() { return S.photoSheet || S.sheet; }
+// 전개도는 평면도 번호를 이어서 씀: Map(도면 id → 번호를 같이 쓰는 묶음 = 평면도 id)
+function numGroups() {
+  const L = q("SELECT id, origin FROM sheets"), dv = new Map(), out = new Map();
+  for (const s of L) { try { const d = (JSON.parse(s.origin || "{}") || {}).dev; if (d) dv.set(s.id, d); } catch (e) { /* 보통 도면으로 */ } }
+  for (const s of L) {
+    const d = dv.get(s.id); let p = null;
+    if (d) {                                           // 구간 표시(mk)를 그린 도면이 평면도 — 팀원 파일은 도면 번호(parent)가 다를 수 있음
+      const m = (d.mk || [])[0], r = m && q("SELECT sheet_id FROM sketches WHERE uid=?", [m])[0]; p = r ? r.sheet_id : d.parent;
+      if (dv.has(p) || !L.some((x) => x.id === p)) p = null;
+    }
+    out.set(s.id, p == null ? s.id : p);
+  }
+  return out;
 }
+function numIds() { const sh = numSheet(); if (!sh) return []; const G = numGroups(), g = G.get(sh.id); return [...G].filter(([, v]) => v === g).map(([id]) => id); }
+function numRecs() {
+  const sh = numSheet(); if (!sh) return S.recs;
+  const m = new Map(), ids = numIds();
+  try { for (const r of q(`SELECT uid, rec FROM surveys WHERE deleted=0 AND sheet_id IN (${ids.map(() => "?").join(",")})`, ids)) m.set(r.uid, JSON.parse(r.rec)); } catch (e) { /* ignore */ }
+  if (S.sheet && ids.includes(S.sheet.id)) for (const r of S.recs) m.set(r.uid, r);
+  return [...m.values()];
+}
+function eqNums(recs, code) {
+  const out = new Set();
+  for (const r of recs) for (const no of eqNosIn((r.fields || {}).eq, code)) for (const x of String(no || "").split(/[,\s]+/)) { const n = parseInt(x); if (n > 0) out.add(n); }
+  return out;
+}
+// 그 시험의 다음 번호 (이 도면의 가장 큰 번호 + 1)
+function eqNextNo(code) { return Math.max(0, ...eqNums(S.edit ? [...numRecs(), S.edit] : numRecs(), code)) + 1; }
 // (v2.78) 그 시험에서 쓰지 않은 번호 (1 ~ 가장 큰 번호 사이, 지워서 빠진 번호)
-function eqMissing(code, mat = dsMat(((S.edit || S.sel || {}).fields || {}).eq)) {
-  const used = new Set(); let mx = 0;
-  const take = (r) => { for (const no of eqNosIn((r.fields || {}).eq, code, mat)) for (const x of String(no || "").split(/[,\s]+/)) { const n = parseInt(x); if (n > 0) { used.add(n); mx = Math.max(mx, n); } } };
-  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  for (const r of S.recs) take(r);
-  const out = []; for (let n = 1; n < mx; n++) if (!used.has(n)) out.push(n);
+function eqMissing(code) {
+  const used = eqNums(numRecs(), code), mx = Math.max(0, ...used), out = [];
+  for (let n = 1; n < mx; n++) if (!used.has(n)) out.push(n);
   return out;
 }
 function eqVals(t, v, rec) {
@@ -169,7 +187,7 @@ function eqVals(t, v, rec) {
 function eqSummary(rec) {
   const eq = ((rec || {}).fields || {}).eq || {};
   return EQUIP_TYPES.filter((t) => eq[t.c] && eq[t.c].no).map((t) => { const vs = eqVals(t, eq[t.c].v || {}, rec);
-    return `${eqMark(t, rec)}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join(t.panel ? " " : "/") : ""}`; }).join(" · ");
+    return `${eqMark(t)}-${eqNoTxt(eq[t.c].no)}${vs.length ? " " + vs.join(t.panel ? " " : "/") : ""}`; }).join(" · ");
 }
 // (v2.78) 장비조사 › 부재검측(DS) · 철근탐사(RC) 입력 칸 — 예전 '부재검측' 입력창의 부재유무 · 부재명 · 치수 · 찾기 · 철근을 그대로
 //   값은 기록 자체(exist · name · size_b/h · rebar)에 — 일람표 [찾기] · 지금부재로 · PC 부재 비교가 그대로 씀
@@ -246,14 +264,10 @@ function eqMemberPanel(rec, code, editing, ro, vbtn) {
   const t = EQUIP_BY[code], ev = ((((rec.fields || {}).eq || {})[code]) || {}).v || {}, can = editing && !ro;
   const setV = (k, v) => { if (!beginEdit()) return; const E = (S.edit.fields = S.edit.fields || {}).eq = S.edit.fields.eq || {}; const x = E[code] = E[code] || {};
     x.v = x.v || {}; if (v === "" || v == null) delete x.v[k]; else x.v[k] = v; if (!x.no) x.no = String(eqNextNo(code)); renderForm(); draw(); };
-  // (v2.102) 구조를 바꾸면 그 구조의 번호로 (저장된 기록과 같은 구조로 되돌리면 원래 번호)
-  const setMat = (m) => { if (!beginEdit()) return; const E = (S.edit.fields = S.edit.fields || {}).eq = S.edit.fields.eq || {}, x = E[code] = E[code] || {}, was = dsMat(E);
-    x.v = x.v || {}; x.v.mat = m;
-    if (was !== m || !x.no) { const k = String(x.no || "1").split(/[,\s]+/).filter(Boolean).length, old = ((S.recs.find((r) => r.uid === S.edit.uid) || {}).fields || {}).eq;
-      x.no = ""; const n0 = eqNextNo(code, m); x.no = old && old.DS && old.DS.no && dsMat(old) === m ? old.DS.no : Array.from({ length: k }, (_, i) => n0 + i).join(","); }
-    renderForm(); draw(); };
+  // (v2.111) 구조를 바꿔도 번호는 그대로
+  const setMat = (m) => setV("mat", m);
   const no = ((((rec.fields || {}).eq || {})[code]) || {}).no;
-  const pan = el("div", { class: "eq-panel" }, el("div", { class: "eq-ph" }, el("b", {}, `${eqMark(t, rec)}${no ? "-" + eqNoTxt(no) : ""}`), el("span", {}, t.t),
+  const pan = el("div", { class: "eq-panel" }, el("div", { class: "eq-ph" }, el("b", {}, `${eqMark(t)}${no ? "-" + eqNoTxt(no) : ""}`), el("span", {}, t.t),
     el("button", { class: "eq-pclose", onclick: () => { S.eqPanel = null; renderForm(); } }, "닫기 ▲")));
   const prow = (label, ...vals) => pan.append(el("div", { class: vals.length > 1 ? "row two" : "row" }, el("div", { class: "lab" }, label), ...vals));
   const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");
@@ -301,7 +315,7 @@ function equipTable(rec, editing, ro) {
       if (!x.no) x.no = String(eqNextNo(t.c));                      // 촬영하면 등록도 같이 (사진 이름에 번호: 장비조사_SH-01)
       const ids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
       S.edit.photos.push(...ids); x.ph = [...(x.ph || []), ...ids];
-      renderForm(); draw(); toast(`${eqMark(t, S.edit)} 사진 ${ids.length}장 — 저장을 누르세요`); };
+      renderForm(); draw(); toast(`${eqMark(t)} 사진 ${ids.length}장 — 저장을 누르세요`); };
     box.append(el("div", { class: "eq-row" + (has ? " on" : "") },
       el("div", { class: "eq-nm" }, t.nm || t.k),
       el("div", { class: "eq-code" }, eqCode(t)),
@@ -331,7 +345,7 @@ function eqNoPick(t, cur, done) {
     const inp = el("input", { type: "text", inputmode: "numeric", value: cur || String(nx), placeholder: "번호 (여러 개 = 39,40)", class: "eq-noin" });
     // (v2.77) 번호 고르기 칩 = 지금 스타일 (누른 번호 강조, 직접 쳐도 맞으면 강조)
     const miss = eqMissing(t.c).filter((n) => String(n) !== String(cur || ""));
-    const chips = el("div", { class: "chips" }, [...miss.slice(0, 8), nx, nx + 1].map((n) => el("button", { class: "chip" + (miss.includes(n) ? " miss" : ""), "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${eqMark(t, S.edit || S.sel)}-${eqNoTxt(n)}`)));
+    const chips = el("div", { class: "chips" }, [...miss.slice(0, 8), nx, nx + 1].map((n) => el("button", { class: "chip" + (miss.includes(n) ? " miss" : ""), "data-v": String(n), onclick: () => { inp.value = String(n); paint(); } }, `${eqMark(t)}-${eqNoTxt(n)}`)));
     const paint = () => chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.v === inp.value.trim()));
     inp.addEventListener("input", paint); setTimeout(paint, 0);
     b.append(el("h3", {}, `${t.t} (${eqCode(t)}) 번호`), miss.length ? el("p", { class: "small miss-note" }, `빠진 번호 ${miss.length}개 — 주황 버튼을 누르면 그 번호로 채웁니다`) : "",
@@ -409,7 +423,7 @@ function eqPhotoStrips(rec, can) {
   const eq = ((rec.fields || {}).eq) || {}, box = el("div", { class: "eq-strips" }), used = new Set(), getT = () => (beginEdit() ? S.edit : null);
   for (const t of EQUIP_TYPES) {
     const e = eq[t.c]; if (!e || !(e.ph || []).length) continue;
-    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${eqMark(t, rec)}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
+    const row = el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, `${eqMark(t)}-${eqNoTxt(e.no) || "?"}`), el("span", {}, `${t.k} · ${e.ph.length}장`)));
     const g = el("div", { class: "photos" });
     for (const id of e.ph) { used.add(id); g.append(photoCell(rec, id, can, getT, renderForm)); }
     row.append(g); row.onclick = (ev) => { if (!ev.target.closest(".ph")) eqPhotos(t, rec, can); }; box.append(row);
@@ -420,12 +434,12 @@ function eqPhotoStrips(rec, can) {
     for (const id of rest) g.append(photoCell(rec, id, can, getT, renderForm));
     box.append(el("div", { class: "eq-strip" }, el("div", { class: "eq-sh" }, el("b", {}, "기타"), el("span", {}, `시험 없는 사진 ${rest.length}장`)), g));
   }
-  if (!box.children.length) box.append(el("p", { class: "small" }, "사진은 시험마다 [촬영] — 이름 장비조사_SH-01, 폴더 장비조사/SH_반발경도/"));
+  if (!box.children.length) box.append(el("p", { class: "small" }, "사진은 시험마다 [촬영] — 이름 도면_장비조사_SH-01, 폴더 장비조사/SH_반발경도/"));
   return box;
 }
 function eqPhotos(t, rec, can) {
   const e0 = (((rec.fields || {}).eq || {})[t.c]) || {}, ids = e0.ph || [];
-  if (!ids.length) { toast(`${eqMark(t, rec)} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
+  if (!ids.length) { toast(`${eqMark(t)} 촬영본이 없습니다 — [촬영] 을 누르세요`); return; }
   overlay((b, close) => {
     const g = el("div", { class: "eq-gal" });
     for (const id of ids) g.append(photoCell(rec, id, can, () => (beginEdit() ? S.edit : null),
@@ -435,7 +449,7 @@ function eqPhotos(t, rec, can) {
       if (!x.no) x.no = String(eqNextNo(t.c));
       const nids = await addPhotoFiles([...ev.target.files], S.edit, t.c); ev.target.value = "";
       S.edit.photos.push(...nids); x.ph = [...(x.ph || []), ...nids]; close(); renderForm(); draw(); eqPhotos(t, S.edit, can); };
-    b.append(el("h3", {}, `${t.t} (${eqMark(t, rec)}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
+    b.append(el("h3", {}, `${t.t} (${eqMark(t)}${e0.no ? "-" + eqNoTxt(e0.no) : ""}) 촬영본 ${ids.length}장`), g,
       el("div", { class: "btns" }, can ? el("button", { class: "b gray", onclick: () => gal.click() }, "🖼 앨범에서 추가") : "", gal,
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
   });
@@ -443,7 +457,7 @@ function eqPhotos(t, rec, can) {
 // ---- 균열검토: 종류별 번호 (CR1, LK1 …) · 입력 항목
 const CRACK_TYPES = [               // 손상종류 8개 (버튼 순서)
   { k: "균열", code: "CR", f: ["crack_w", "crack_l"] }, { k: "누수", code: "LK", f: ["leak_w", "leak_l"] },
-  { k: "백화", code: "EF", f: ["ar_b", "ar_l"] }, { k: "철근노출", code: "RB", f: ["rebar_l"] },
+  { k: "백화", code: "EF", f: ["ar_b", "ar_l"] }, { k: "철근노출", code: "RB", f: ["rb_b", "rb_d"] },
   { k: "박리/박락", code: "SP", f: ["dmg_b", "dmg_d"] }, { k: "열화", code: "DT", f: ["ar_b", "ar_l"] },
   { k: "이질재이격", code: "SG", f: ["gap_w", "gap_l"] }];       // 8번째 칸 = '다음 ›' (직접 추가한 종류, 최대 8개)
 const CRACK_LEGACY = [              // 예전 기록 표시용 (버튼에는 없음)
@@ -462,7 +476,27 @@ function setCrackKinds(a) { keepJ("crack_kinds", [...new Set(a.filter(Boolean))]
 function isCustomType(k) { return !!(CRACK_BY[k] && CRACK_BY[k].custom); }
 function refreshCrackBy() {
   for (const k of Object.keys(CRACK_BY)) if (CRACK_BY[k].custom) delete CRACK_BY[k];
-  for (const t of customTypes()) if (!CRACK_BY[t.k]) CRACK_BY[t.k] = { k: t.k, code: t.code, f: ["cx_b", "cx_d"], custom: true };
+  for (const t of customTypes()) if (!CRACK_BY[t.k]) CRACK_BY[t.k] = { k: t.k, code: t.code, f: ["cm_b", "cm_d"], custom: true };
+}
+// (v2.105) 직접 추가한 종류의 B · D = m (cm_b · cm_d). 예전에 mm 로 적은 기록(cx_b · cx_d)은 값의 뜻이 바뀌지 않게 mm 그대로 보임
+function isOldMm(fl) { const has = (k) => fl[k] !== "" && fl[k] != null; return !!fl && !fl.prev_key && (has("cx_b") || has("cx_d")) && !has("cm_b") && !has("cm_d"); }
+// (v2.114) 철근노출 = B(노출폭) · D(노출길이) m. 예전 기록(노출길이 mm)은 입력창을 열 때 D(m) 로 옮김 — 길이는 같음
+function rebarNew(fl) {
+  if (!fl || fl.ctype !== "철근노출" || fl.prev_key || fl.rebar_l == null || fl.rebar_l === "") return;
+  const n = parseFloat(fl.rebar_l); if (!Number.isFinite(n)) return;
+  if (fl.rb_d == null || fl.rb_d === "") fl.rb_d = String(+(n / 1000).toFixed(4)); delete fl.rebar_l;
+}
+function crackF(fl) {
+  if (fl && fl.ctype === "철근노출" && fl.rebar_l && !fl.rb_b && !fl.rb_d) return ["rebar_l"];
+  const t = CRACK_BY[(fl || {}).ctype]; if (t && !t.custom) return t.f;
+  if (fl && (fl.prev_key || isOldMm(fl))) return ["cx_b", "cx_d"];
+  return t || (fl && (fl.cm_b || fl.cm_d)) ? ["cm_b", "cm_d"] : [];
+}
+function oldMmBox(fl, set) {      // 예전 mm 기록 → m 로 바꾸기: 숫자 그대로(처음부터 m 로 적은 경우) / 1000 으로 나누기(정말 mm 로 적은 경우)
+  const v = (k, d) => { const n = parseFloat(fl[k]); return Number.isFinite(n) ? String(+(n / d).toFixed(4)) : ""; };
+  const b = (t, d) => el("button", { class: "b gray", onclick: () => set({ cm_b: v("cx_b", d), cm_d: v("cx_d", d) }) }, `${t} → ${v("cx_b", d) || "?"} × ${v("cx_d", d) || "?"} m`);
+  return el("div", { class: "load-box" }, el("b", {}, "예전에 mm 로 적은 값입니다"), el("small", {}, "m 로 바꾸려면 맞는 쪽을 누르고 저장하세요"),
+    el("div", { class: "btns" }, b("숫자 그대로", 1), b("1000 으로 나누기", 1000)));
 }
 function listOf(v) { return String(v || "").split(",").map((x) => x.trim()).filter(Boolean); }
 function toggleIn(v, x) { const a = listOf(v); const i = a.indexOf(x); if (i >= 0) a.splice(i, 1); else a.push(x); return a.join(","); }
@@ -563,27 +597,26 @@ function customTypePage(b, o) {     // '다음 ›' 화면 — 직접 추가한 
     b.append(el("div", { class: "grid crack-types" + (del ? " del" : "") }, list.map((t) => {
       const n = new Set(S.recs.filter((r) => r.label && (r.fields || {}).ctype === t.k).map((r) => r.label)).size;
       return el("button", { class: "opt" + (del ? " del" : ""), onclick: () => {
-        if (!del) { o.onPick(CRACK_BY[t.k] || { k: t.k, code: t.code, f: ["cx_b", "cx_d"], custom: true }); return; }
+        if (!del) { o.onPick(CRACK_BY[t.k] || { k: t.k, code: t.code, f: ["cm_b", "cm_d"], custom: true }); return; }
         const go = () => { setCustomTypes(customTypes().filter((x) => x.k !== t.k)); del = customTypes().length > 0; draw(); toast(`${t.k} 종류를 지웠습니다`); };
         if (!n || confirm(`${t.k} 기록이 ${n}개 있습니다. 종류만 목록에서 지울까요? (기록은 남습니다)`)) go();
-      } }, el("b", {}, (del ? "✕ " : "") + t.k), el("small", {}, n ? `${t.code} · 기존 ${n}개` : t.code));
+      } }, el("b", {}, (del ? "✕ " : "") + t.k), n ? el("small", {}, `기존 ${n}개`) : "");
     })));
-    if (!list.length) b.append(el("p", { class: "small" }, "＋ 추가로 종류를 만드세요 (예: 고정불량 / PX). 입력 칸은 B·D(mm) · 개소 · 종류입니다."));
+    if (!list.length) b.append(el("p", { class: "small" }, "＋ 추가로 종류를 만드세요 (예: 고정불량). 입력 칸은 B·D(m) · 개소 · 종류입니다."));
     const add = () => overlay((ob, close) => {
       const nm = el("input", { type: "text", class: "sk-input", placeholder: "종류 이름 (예: 고정불량)" });
-      const cd = el("input", { type: "text", class: "sk-input", placeholder: "번호 기호 영문 (예: PX)", maxlength: "3", style: "text-transform:uppercase" });
       const msg = el("p", { class: "small warn" }, "");
       const ok = () => {
-        const k = nm.value.trim(), c = cd.value.trim().toUpperCase();
+        const k = nm.value.trim();
         const used = new Set([...CRACK_TYPES, ...CRACK_LEGACY, ...customTypes()].map((t) => t.code));
         if (!k) { msg.textContent = "이름을 적으세요"; return; }
-        if (!/^[A-Z]{1,3}$/.test(c)) { msg.textContent = "기호는 영문 1~3자"; return; }
         if (CRACK_BY[k] || customTypes().some((t) => t.k === k)) { msg.textContent = "이미 있는 이름입니다"; return; }
-        if (used.has(c)) { msg.textContent = `${c} 는 이미 쓰는 기호입니다`; return; }
+        let c = "", i = 0; do { c = "U" + String.fromCharCode(65 + Math.floor(i / 26)) + String.fromCharCode(65 + i % 26); i++; } while (used.has(c));      // (v2.105) 기호는 화면에 안 나옴 — 저장용으로 자동
         setCustomTypes([...customTypes(), { k, code: c }]); close(); draw();
       };
-      ob.append(el("h3", {}, "종류 추가"), el("div", { class: "lab8" }, "이름"), nm, el("div", { class: "lab8" }, "기호 (번호 앞 글자: PX1, PX2 …)"), cd, msg,
+      ob.append(el("h3", {}, "종류 추가"), el("div", { class: "lab8" }, "이름"), nm, msg,
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소"), el("button", { class: "b ok", onclick: ok }, "추가")));
+      nm.onkeydown = (e) => { if (e.key === "Enter") ok(); };
       setTimeout(() => nm.focus(), 50);
     });
     b.append(el("div", { class: "btns" },
@@ -610,18 +643,22 @@ function memGrid(cur, can, set) {   // 부재 8 버튼 — '직접입력'은 이
 const CRACK_CHIPS = { crack_w: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 2.0], crack_l: [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0],
   leak_w: [0.1, 0.2, 0.3, 0.5, 1.0], leak_l: [0.3, 0.5, 1.0, 2.0, 3.0], dmg_b: [50, 100, 150, 200, 300, 500], dmg_d: [20, 30, 50, 100, 150],
   ar_b: [0.3, 0.5, 1.0, 2.0, 3.0], ar_l: [0.3, 0.5, 1.0, 2.0, 3.0], gap_w: [1, 2, 3, 5, 10], gap_l: [0.5, 1.0, 2.0, 3.0, 5.0],
-  rebar_l: [100, 200, 300, 500, 1000], cx_b: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], cx_d: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2] };
+  rb_b: [0.05, 0.1, 0.2, 0.3, 0.5, 1.0], rb_d: [0.1, 0.2, 0.3, 0.5, 1.0, 2.0], cm_b: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], cm_d: [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2],
+  cx_b: [100, 200, 300, 400, 500, 1000, 1500, 2000], cx_d: [100, 200, 300, 400, 500, 1000, 1500, 2000] };
 function crackSize(fl) {
   const t = CRACK_BY[(fl || {}).ctype];
   const v = (k) => (fl[k] !== "" && fl[k] != null ? fl[k] : "?");
   if (fl && fl.prev_key) return `${v("cx_b")} × ${v("cx_d")}mm`;          // 전차비교 (B·D mm)
-  if (!t || t.custom) return fl && (fl.cx_b || fl.cx_d) ? `${v("cx_b")} × ${v("cx_d")}mm` : "";
+  if (!t || t.custom) { if (!fl) return ""; if (fl.cm_b || fl.cm_d) return `${v("cm_b")} × ${v("cm_d")}m`; return fl.cx_b || fl.cx_d ? `${v("cx_b")} × ${v("cx_d")}mm` : ""; }
   if (t.f[0] === "crack_w") return `${v("crack_w")}mm × ${v("crack_l")}m`;
   if (t.f[0] === "leak_w") return `${v("leak_w")}m × ${v("leak_l")}m`;
   if (t.f[0] === "ar_b") return `${v("ar_b")}m × ${v("ar_l")}m`;
   if (t.f[0] === "gap_w") return `${v("gap_w")}mm × ${v("gap_l")}m`;
   if (t.f[0] === "dmg_b") return `${v("dmg_b")} × ${v("dmg_d")}mm`;
-  if (t.f[0] === "rebar_l") return `L=${v("rebar_l")}mm`;
+  if (t.f[0] === "rb_b") {
+    if (!fl.rb_b && !fl.rb_d && fl.rebar_l) return `L=${v("rebar_l")}mm`;          // 예전 기록
+    return !fl.rb_b && fl.rb_d ? `L=${v("rb_d")}m` : `${v("rb_b")}m × ${v("rb_d")}m`;
+  }
   return "";
 }
 // ---- 하중조사 참고값: 활하중 = KDS 41 12 00 표 3.2-1 기본등분포활하중 (kN/m²)
@@ -634,6 +671,11 @@ const LL_KDS = {
   "경공업 공장": 6.0, "중공업 공장": 12.0, "기계실·전기실·공조실": 5.0, "로비·1층 복도": 5.0, "복도(1층 외)": 4.0,
   "계단": 5.0, "계단(단독주택)": 2.0, "옥외광장": 12.0, "지붕(점유 안 함)": 1.0, "지붕(산책로)": 3.0, "지붕(정원·집회)": 5.0,
 };
+// (v2.114) 전경사진 '내부' 의 기본 목록 — 지금은 하중조사 실 용도와 같음 (목록을 바꿀 때 여기만 고치면 됨)
+const ROOM_USES = Object.keys(LL_KDS);
+const viewSide = (r) => (((r || {}).fields || {}).side === "내부" ? "내부" : "외부");
+function viewPlace(r) { const fl = (r || {}).fields || {}; return (viewSide(r) === "내부" ? fl.room : fl.loc) || ""; }      // 정면 / 일반 사무실
+const viewText = (r) => [viewSide(r), viewPlace(r)].filter(Boolean).join(" · ");
 // 마감 단위중량 (kN/m³) · 천장 (kN/m²) — 일반 설계 참고값, 현장 확인 후 조정
 const FIN_GAMMA = { "시멘트 모르타르": 20.0, "타일+모르타르": 21.0, "석재(화강석)": 26.0, "무근콘크리트(누름)": 23.0,
   "경량기포콘크리트(온돌층)": 5.0, "온돌(기포+모르타르)": 13.0, "목재 마루": 8.0, "아스팔트 방수+보호콘크리트": 22.0,
@@ -716,6 +758,8 @@ const IDB = {
     tx.objectStore("files").put(val, key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
   async get(key) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction("files", "readonly");
     const r = tx.objectStore("files").get(key); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async del(key) { const db = await this.open(); return new Promise((res, rej) => { const tx = db.transaction("files", "readwrite");
+    tx.objectStore("files").delete(key); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
 };
 function persistSoon() {
   if (!S.opening) S.changed = true;                    // (v2.93) 저장(내보내기) 뒤 바뀐 것 있음 → 새 조사 열 때 '저장할까요?'
@@ -723,9 +767,9 @@ function persistSoon() {
   S.dirtyPersist = setTimeout(async () => {
     if (!S.db) return;
     try {
-      const v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
-      await IDB.put("current", v);
-      if (S.cur && S.cur.bid) { await IDB.put("b:" + S.cur.bid, v); if (window.PJ) PJ.summarySoon(); }   // (v2.93) 프로젝트 · 건물마다 따로 보관
+      const w = LEAVE.write();                         // (v2.93) 프로젝트 · 건물마다 따로 보관 · (v2.109) 보관된 사진만 사진 보관함에서 지움 · (v2.112) leave.js
+      if (S.cur && window.PJ) PJ.summarySoon();
+      await w;
     } catch (e) { console.warn(e); }
   }, 600);
 }
@@ -733,8 +777,7 @@ function persistSoon() {
 async function persistNow() {
   clearTimeout(S.dirtyPersist);
   if (!S.db) return;
-  const v = { bytes: S.db.export(), name: S.fileName, saved: nowIso() };
-  try { await IDB.put("current", v); if (S.cur && S.cur.bid) await IDB.put("b:" + S.cur.bid, v); } catch (e) { console.warn(e); }
+  try { await LEAVE.write(); } catch (e) { console.warn(e); }
 }
 // (v2.93) 새 조사를 열기 전에: 저장(내보내기) 안 한 내용이 있으면 [저장하고 열기] [저장 안 하고 열기] [취소] → true = 계속
 function askSaveBefore(what) {
@@ -769,7 +812,7 @@ async function openBytes(bytes, name, bind) {
   let meta;
   try { meta = Object.fromEntries(db.exec("SELECT key, value FROM meta")[0].values); } catch (e) { meta = {}; }
   if (meta.format !== FORMAT) { db.close(); throw new Error("StrCAD 현장조사 파일(.strsv)이 아닙니다."); }
-  if (S.db) S.db.close();
+  if (S.db) { PHQ.leaving(); S.db.close(); }
   S.db = db; S.meta = meta; S.fileName = name || meta.project + ".strsv";
   S.purposes = Object.assign({}, DEFAULT_PURPOSES, JSON.parse(meta.purposes || "{}"));
   const OLD_COLOR = { "균열검토": "#ea580c", "장비조사": "#dc2626" };     // (v2.78) 균열검토 = 빨강 · 장비조사 = 파랑 (예전 기본색이면 바꿈)
@@ -804,9 +847,11 @@ async function openBytes(bytes, name, bind) {
   if (window.PJ) { try { PJ.onOpen(bt); } catch (e) { console.warn("프로젝트 묶기", e); } }
   persistSoon();
   S.opening = false; S.changed = false;
+  LEAVE.mark(bytes);                                  // (v2.112) 나갈 때 '고친 것 있음' 을 견줄 처음 모습
   toast(`${meta.project || ""} — 도면 ${S.sheets.length}장`);
   if (window.CO) CO.onOpen();
   if (window.FX) FX.onOpen();                         // (v2.80) 현장 공유: 바뀐 것 기록(트리거)
+  try { await PHQ.recover(); if (LEAVE.changed()) await LEAVE.commit(); } catch (e) { console.warn("사진 이어서 하기", e); }      // (v2.109) 등록하는 중에 앱이 꺼졌던 사진
 }
 
 // ---- DXF 없이 만든 도면(빈 도면·사진): 배경 이미지
@@ -939,6 +984,8 @@ function loadSheet(i) {
     members: JSON.parse(row.members), bg: JSON.parse(row.background), grid: JSON.parse(row.grid) };
   sh.byId = new Map(sh.members.map((m) => [m.i, m]));
   S.sheet = sh; S.sel = null; S.edit = null; S.spanStart = null;
+  if (S.leadAct) { S.leadAct = null; hint(""); buildPointOpts(); }      // 이동 · 복사하던 중에 도면을 바꾸면 끝
+  if (window.PO) PO.reset();
   loadSheetImage(sh);
   loadRecs();
   if (window.SK) SK.load();
@@ -964,20 +1011,20 @@ function saveRec(rec) {
   persistSoon();
 }
 
-function deleteRec(rec) {
+function deleteRec(rec, keepOrig) {
   run("UPDATE surveys SET deleted=1, updated=? WHERE uid=?", [nowIso(), rec.uid]);
-  dropPhotos(rec);                                  // (v2.76) 찍은 사진도 같이 삭제 (표시용 · 원본 기록)
+  dropPhotos(rec, keepOrig);                                  // (v2.76) 찍은 사진도 같이 삭제 (표시용 · 원본 기록)
   if (window.CO) CO.mark("rec", rec.uid);
   S.recs = S.recs.filter((r) => r.uid !== rec.uid);
   persistSoon();
 }
 
-function dropPhotos(rec) {
+function dropPhotos(rec, keepOrig) {      // keepOrig = 되돌리기용으로 원본 파일은 아직 안 지움 (js/pointops.js 가 나중에)
   const ids = new Set([...(rec.photos || []), ...q("SELECT uid FROM photos WHERE survey_uid=?", [rec.uid]).map((r) => r.uid)]);
   for (const id of ids) {
     if (S.recs.some((r) => r.uid !== rec.uid && (r.photos || []).includes(id))) continue;     // 다른 기록이 같이 쓰는 사진은 남김
-    run("DELETE FROM photos WHERE uid=?", [id]);
-    try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
+    run("DELETE FROM photos WHERE uid=?", [id]); if (!keepOrig) PHQ.cancel(id);
+    try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE && !keepOrig) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
     const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
   }
   return ids.size;
@@ -988,7 +1035,7 @@ function saveMeta(key, value) { run("INSERT OR REPLACE INTO meta (key, value) VA
 function photoURL(id) {
   if (S.photoURL.has(id)) return S.photoURL.get(id);
   const r = q("SELECT data, mime FROM photos WHERE uid=?", [id])[0];
-  if (!r) return null;
+  if (!r || !r.data) return null;
   const u = URL.createObjectURL(new Blob([r.data], { type: r.mime || "image/jpeg" }));
   S.photoURL.set(id, u); return u;
 }
@@ -999,21 +1046,49 @@ function purposeCode(p) { const P = S.purposes[p] || {}; return P.code || PURPOS
 function namePart(t) { return String(t || "").replace(/[\\/:*?"<>|\r\n\t]/g, "_").trim().split(/\s+/).join("-") || "미지정"; }
 function ymd(d) { return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`; }
 function photoBase(rec, f) {
-  if (rec.label && (S.purposes[rec.purpose] || {}).crack) {     // (v2.78) NO.1_CR_2026.12.17 (균열번호 · 종류 · 찍은 날)
-    const t = CRACK_BY[(rec.fields || {}).ctype], d = new Date(f && f.lastModified ? f.lastModified : Date.now());
-    const dd = `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`;
-    return { exact: `NO.${namePart(rec.label)}_${t ? t.code : "ET"}_${dd}` };
-  }
   const taken = new Date(f && f.lastModified ? f.lastModified : Date.now());
-  const shp = S.photoSheet || S.sheet;               // (v2.80) 촬영 목록에서는 그 기록의 도면
-  return [namePart(S.meta.project || "프로젝트"), namePart(shp ? shp.name : "도면"), ymd(taken),
+  return [namePart(S.meta.project || "프로젝트"), sheetTag(numSheet()), ymd(taken),
     String(rec.no).padStart(3, "0"), purposeCode(rec.purpose)].join("_");
 }
-function exactPhotoName(base) {                     // (v2.78) 첫 장 = 그 이름 그대로, 두 번째부터 _02 …
-  const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
-  if (!used.has(base)) return base;
-  let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
-  return `${base}_${String(k).padStart(2, "0")}`;
+// (v2.105) 균열 사진 이름 = No.01 · 두 장 이상이면 No.01-01, No.01-02 … (번호는 같은 균열번호 전체에서 이어짐)
+function crackStem(label) { const t = String(label || ""); return "No." + (/^\d+$/.test(t) ? t.padStart(2, "0") : namePart(t)); }
+// (v2.113) 번호가 도면마다 1번부터라서 앞에 도면 이름: 1F_No.01 · 1F_No.01-02 · 이름이 같은 도면은 먼저 넣은 순서로 1F, 1F(2), 1F(3)
+function sheetTag(sh) {
+  if (!sh) return "도면";
+  const nm = namePart(sh.name), k = q("SELECT id, name FROM sheets ORDER BY id").filter((s) => namePart(s.name) === nm).findIndex((s) => s.id === sh.id);
+  return k > 0 ? `${nm}(${k + 1})` : nm;
+}
+function sheetPart() { const sh = numSheet(); return sh ? sheetTag(sh) + "_" : ""; }
+function crackPhotoName(rec, moving) {                 // moving = 지금 이름을 바꾸는 중인 사진 (세지 않음)
+  const stem = sheetPart() + crackStem(rec.label), sufs = new Set(), skip = new Set(moving || []); let single = null, old = 0;
+  const mine = new Set([rec.uid, ...(rec.label ? crackSiblings(rec.label, rec.owner).map((r) => r.uid) : [])]);
+  for (const r of q("SELECT uid, survey_uid, name FROM photos")) {
+    if (skip.has(r.uid)) continue;
+    const nm = String(r.name).replace(/\.[A-Za-z0-9]+$/, "");
+    if (nm === stem) single = r.uid;
+    else if (nm.startsWith(stem + "-") && /^\d+$/.test(nm.slice(stem.length + 1))) sufs.add(+nm.slice(stem.length + 1));
+    else if (mine.has(r.survey_uid) && !nm.endsWith("_스케치")) old++;                       // 예전 이름(No.01 · NO.1_CR_날짜) — 이름은 그대로 두고 장수만 셈
+  }
+  if (!single && !sufs.size && !old) return stem;
+  const free = (k) => { while (sufs.has(k)) k++; sufs.add(k); return `${stem}-${String(k).padStart(2, "0")}`; };
+  if (single) renameCrackPhoto(single, free(old + 1), rec);                 // 두 번째 사진부터: 첫 장 No.01 → No.01-01
+  return free(old + 1);
+}
+// 사진 이름 바꾸기: 표시용 · 원본 파일 · 그 사진의 촬영본 스케치. 기록의 내용(notes)에 적힌 이름도 같이 (rec = 지금 고치는 중인 기록)
+function renameCrackPhoto(id, nm, rec) {
+  const p = q("SELECT name, survey_uid FROM photos WHERE uid=?", [id])[0]; if (!p) return;
+  const was = p.name.replace(/\.[^.]+$/, ""), sk0 = was + "_스케치"; if (was === nm) return;
+  const put = (u, name) => { run("UPDATE photos SET name=? WHERE uid=?", [name, u]); if (window.CO) CO.mark("ph", u); };
+  put(id, nm + p.name.slice(was.length)); origRename(id, nm);
+  for (const x of q("SELECT uid, name FROM photos WHERE survey_uid=?", [p.survey_uid])) if (x.name.startsWith(sk0)) put(x.uid, nm + x.name.slice(was.length));
+  const fix = (r) => { let ch = false;
+    for (const n of Array.isArray(r.notes) ? r.notes : []) if (n.t === "photo" && n.ph === id) { ch = true; n.pn = nm + p.name.slice(was.length); if (String(n.sn || "").startsWith(sk0)) n.sn = nm + n.sn.slice(was.length); }
+    return ch; };
+  if (rec) fix(rec);
+  for (const r of S.recs) if (r.uid === p.survey_uid) fix(r);
+  if (S.sel && S.sel.uid === p.survey_uid) fix(S.sel);
+  const row = q("SELECT rec FROM surveys WHERE uid=? AND deleted=0", [p.survey_uid])[0], o = row && JSON.parse(row.rec);
+  if (o && fix(o)) { run("UPDATE surveys SET rec=? WHERE uid=?", [JSON.stringify(o), o.uid]); if (window.CO) CO.mark("rec", o.uid); }
 }
 function nextPhotoName(base) {
   const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "_%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
@@ -1043,65 +1118,44 @@ function photoSub(rec, eqc) {                      // 용도별 폴더 · (v2.76
   const p = rec && rec.purpose ? safeName(rec.purpose) : ""; if (!p) return "";
   const t = eqc && EQUIP_BY[eqc]; return t ? `${p}/${safeName(eqMark(t) + "_" + t.k)}/` : p + "/";
 }
-// (v2.76) 장비조사 사진 이름 = 장비조사_SH-01 (두 번째부터 장비조사_SH-01_02 …)
+// (v2.76) 장비조사 사진 이름 = 1F_장비조사_SH-01 (두 번째부터 …_SH-01_02 …) — (v2.113) 앞에 도면 이름
 function eqPhotoName(rec, eqc) {
   const e = (((rec.fields || {}).eq || {})[eqc]) || {};
-  const base = `${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc], rec) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
+  const base = `${sheetPart()}${namePart(rec.purpose || "장비조사")}_${EQUIP_BY[eqc] ? eqMark(EQUIP_BY[eqc]) : eqc}-${namePart(eqNoTxt(e.no) || "00")}`;
   const used = new Set(q("SELECT name FROM photos WHERE name LIKE ?", [base + "%"]).map((r) => r.name.replace(/\.[^.]+$/, "")));
   if (!used.has(base)) return base;
   let k = 2; while (used.has(`${base}_${String(k).padStart(2, "0")}`)) k++;
   return `${base}_${String(k).padStart(2, "0")}`;
 }
+// (v2.109) 사진 등록 = 원본을 기기 안 보관함에 넣는 데까지만 기다림. 축소본 · 원본 파일 저장은 뒤에서 (js/photoq.js)
 async function addPhotoFiles(files, rec, eqc) {
   const imgs = [...files].filter((f) => f.type.startsWith("image/"));
   if (!imgs.length) return [];
-  return withBusy("사진 올리는 중…", async (b) => {
-  const ids = [];
-  for (const [i, f] of imgs.entries()) {
-    b.set("사진 올리는 중…", `${i + 1} / ${imgs.length}장`, i / imgs.length); await paint();
-    const id = "ph_" + uid().slice(0, 16);
-    const no3 = String(rec.no).padStart(3, "0");
+  return withBusy("사진 등록 중…", async (b) => {
+  const list = [];
+  for (const f of imgs) {
+    const id = "ph_" + uid().slice(0, 16), created = nowIso();
     const ext = ((f.name || "").match(/\.([A-Za-z0-9]{2,5})$/) || [, f.type === "image/png" ? "png" : "jpg"])[1].toLowerCase();
-    const pb = eqc ? null : photoBase(rec, f);
-    const nm = eqc ? eqPhotoName(rec, eqc) : pb && pb.exact ? exactPhotoName(pb.exact) : nextPhotoName(pb);     // 프로젝트_도면_날짜_번호_용도_순번 / 장비조사_SH-01 / NO.1_CR_날짜
-    // 원본은 휴대폰 저장소에 그대로, DB에는 화면 표시용 축소본 (원본은 PC로 보낼 때 따로 전송)
-    // (v2.93) 빨리: 축소본(긴 변 1280px · 탭에서 보기 충분)을 먼저 넣고, 원본 저장은 뒤에서 차례로 (사진 찍는 동안 안 기다림)
-    let origOk = false;
-    if (NATIVE) { origQueue({ id, rel: `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}${nm}.${ext}`, f, db: S.db }); origOk = true; }
-    const blob = await shrinkImage(f, 1280, 0.72);
-    const data = new Uint8Array(await blob.arrayBuffer());
-    run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,?,?)", [id, rec.uid, `${nm}.jpg`, "image/jpeg", data, nowIso()]);
+    const nm = eqc ? eqPhotoName(rec, eqc) : rec.label && (S.purposes[rec.purpose] || {}).crack ? crackPhotoName(rec) : nextPhotoName(photoBase(rec, f));     // 장비조사_SH-01 / No.01 · No.01-02 / 프로젝트_도면_날짜_번호_용도_순번
+    run("INSERT INTO photos (uid, survey_uid, name, mime, data, created) VALUES (?,?,?,?,NULL,?)", [id, rec.uid, `${nm}.jpg`, "image/jpeg", created]);      // 축소본(data)은 뒤에서 채움
     if (window.CO) CO.mark("ph", id);
-    if (origOk) S.origSaved = (S.origSaved || 0) + 1;
-    ids.push(id);
+    list.push({ id, file: f, survey_uid: rec.uid, nm, dir: `StrCAD/사진/${safeName(S.meta.project)}/${photoSub(rec, eqc)}`, ext, eqc, created });
   }
-  b.set("사진 올리는 중…", `${imgs.length} / ${imgs.length}장`, 1);
+  if (!(await PHQ.add(list))) {                              // 보관함에 못 넣음(공간 부족 등) → 예전처럼 축소본까지 기다림
+    b.set("사진 등록 중…", `${imgs.length}장 — 저장 공간을 확인하세요`); await PHQ.flush();
+  }
   persistSoon();
-  return ids;
+  return list.map((x) => x.id);
   });
 }
-
-// (v2.93) 원본 사진 저장 줄 — 사진을 찍는 흐름을 막지 않고 뒤에서 하나씩 (휴대폰 저장소 › StrCAD › 사진)
-const ORIGQ = { q: [], busy: false };
-function origQueue(job) { ORIGQ.q.push(job); origPump(); }
-async function origPump() {
-  if (ORIGQ.busy) return; ORIGQ.busy = true;
-  try {
-    while (ORIGQ.q.length) {
-      const j = ORIGQ.q.shift();
-      try {
-        const r = await saveToDevice(j.rel, new Uint8Array(await j.f.arrayBuffer()));
-        if (S.db === j.db) { run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [j.id, r.rel || j.rel, r.dir, j.f.size]); persistSoon(); }
-        else { try { j.db.run("INSERT OR REPLACE INTO orig (uid, path, dir, size, sent) VALUES (?,?,?,?,0)", [j.id, r.rel || j.rel, r.dir, j.f.size]); } catch (e) { /* 이미 닫힌 조사 */ } }
-      } catch (e) { toast("원본 사진 저장 실패 — 축소본은 있음: " + (e.message || e), 4000); }
-    }
-  } finally { ORIGQ.busy = false; }
-}
+// (v2.105) 원본 파일 이름 바꾸기 — 아직 저장을 기다리거나 저장하는 중이면 PHQ 가 새 이름으로 저장
+function origRename(id, nm) { PHQ.renamed(id, nm); if (!PHQ.hasOrig(id) && window.FX && FX.renameOrig) FX.renameOrig(id, nm + ".jpg"); }
 function shrinkImage(file, maxSide, quality) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
+      try { await img.decode(); } catch (e) { /* 그릴 때 풀림 */ }      // (v2.109) 사진 푸는 동안 화면이 멈추지 않게
       const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
       const c = document.createElement("canvas");
       c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
@@ -1175,13 +1229,14 @@ async function nativeShare(bytes, fname, title) {
 async function saveFile(opt) {
   if (!S.db) return;
   if (!guardEdit()) return;
+  if (PHQ.size) await withBusy("사진 정리 중…", () => PHQ.flushOrig());      // (v2.109)
   saveMeta("mobile_saved", nowIso());
   const bytes = opt && opt.keys ? filteredBytes(opt.keys) : S.db.export();
   const fname = `${(S.meta.project || "현장조사").replace(/[\\/:*?"<>|]/g, "_")}_현장조사${opt && opt.suffix ? "_" + opt.suffix.replace(/[\\/:*?"<>|\s]/g, "_") : ""}_${today()}.strsv`;
   if (NATIVE) {
     try {
       const r = await withBusy("저장하는 중…", () => saveToDevice(`StrCAD/${fname}`, bytes), fname);
-      if (!opt || !opt.keys) S.changed = false;
+      if (!opt || !opt.keys) { S.changed = false; LEAVE.commit(); }
       const no = q("SELECT COUNT(*) AS n FROM orig")[0].n;
       savedSheet(r, fname, no ? `원본 사진 ${no}장: ${r.where.split(" › StrCAD")[0]} › StrCAD › 사진 › ${safeName(S.meta.project)} — PC로 옮길 때 이 '사진' 폴더도 함께 옮기면 PC가 원본으로 바꿉니다. (Wi-Fi 'PC로 보내기'는 원본을 자동 전송)` : "");
     } catch (e) { alert("저장 실패: " + (e.message || e)); }
@@ -1194,7 +1249,7 @@ async function saveFile(opt) {
   }
   const a = el("a", { href: URL.createObjectURL(file), download: fname });
   document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-  if (!opt || !opt.keys) S.changed = false;
+  if (!opt || !opt.keys) { S.changed = false; LEAVE.commit(); }
   toast(`저장: ${fname}`);
 }
 
@@ -1270,7 +1325,7 @@ function locate(x, y, only) {     // sheet-relative point → {m, t, dxy, p, sk}
 function memberName(m) { if (!m) return ""; return m.n ? `${KIND_KO[m.k]} ${m.n}` : KIND_KO[m.k]; }
 function memberSize(m) { return m ? m.s : ""; }
 function nextNo(purpose) {
-  const own = window.CO && CO.active() ? S.recs.filter((r) => CO.mine(r)) : S.recs, g = noGroup(purpose || S.purpose);
+  const all = numRecs(), own = window.CO && CO.active() ? all.filter((r) => CO.mine(r)) : all, g = noGroup(purpose || S.purpose);
   return own.filter((r) => noGroup(r.purpose) === g).reduce((a, r) => Math.max(a, +r.no || 0), 0) + 1;
 }
 
@@ -1370,6 +1425,7 @@ function draw() {
   if (window.SK) SK.draw();
   // survey bubbles
   for (const rec of S.recs) if (recVisible(rec) && ownerVisible(rec) && isPlaced(cur && rec.uid === cur.uid ? (S.edit || rec) : rec)) drawRec(rec, cur && rec.uid === cur.uid ? (S.edit || rec) : rec, cur && rec.uid === cur.uid);
+  if (window.PO) PO.draw();
   drawLeadDraft();
   if (window.DV) DV.drawDraft(ctx);
   if (S.areaDraft) { const [x0, y0, x1, y1] = S.areaDraft, a = w2s(Math.min(x0, x1), Math.max(y0, y1)), b = w2s(Math.max(x0, x1), Math.min(y0, y1));
@@ -1482,6 +1538,9 @@ cv.addEventListener("pointerdown", (e) => {
   cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]); ptrType.set(e.pointerId, e.pointerType);
   const noInput = S.viewOnly || (S.penOnly && touch);
   if (ptrs.size === 1 && !noInput && S.mode === "sketch" && window.SK && !(window.NS && NS.calibrating)) { gesture = { type: "sketch", view: { ...S.view } }; SK.down(e.offsetX, e.offsetY); return; }
+  if (ptrs.size === 1 && !noInput && window.PO && PO.active() && !(window.NS && NS.calibrating)) { gesture = { type: "po" }; PO.down(e.offsetX, e.offsetY); return; }      // (v2.105) 검측점 영역선택 · 지우기
+  if (ptrs.size === 2 && gesture && gesture.type === "po") PO.cancel();
+  if (ptrs.size === 2 && gesture && (gesture.type === "lead" || gesture.type === "bubdrag")) S.leadDraft = null;
   if (ptrs.size === 2 && gesture && gesture.type === "sketch") SK.cancel();
   if (ptrs.size === 2 && gesture && gesture.type === "area") { S.areaDraft = null; }
   if (ptrs.size === 2 && gesture && gesture.type === "dev" && window.DV) { DV.up(true); }
@@ -1504,7 +1563,7 @@ cv.addEventListener("pointerdown", (e) => {
     if (bh && S.lastBubTap && S.lastBubTap.uid === bh.uid && Date.now() - S.lastBubTap.t < 500 && isMine(bh)) {   // 두 번째 터치 + 끌기 = 지시선(번호) 옮기기
       S.lastBubTap = null; gesture = { type: "bubdrag", rec: bh, x0: e.offsetX, y0: e.offsetY, moved: false }; S.leadDraft = { a: anchor(bh), b: [x, y], rec: bh }; return;
     }
-    if (S.leadAct && S.leadAct.kind === "bubble") { gesture = { type: "lead", x0: e.offsetX, y0: e.offsetY, moved: true }; S.leadDraft = { a: anchor(S.leadAct.rec), b: [x, y] }; draw(); return; }
+    if (S.leadAct && S.leadAct.kind === "bubble") { gesture = { type: "lead", x0: e.offsetX, y0: e.offsetY, moved: true }; S.leadDraft = { a: anchor(S.leadAct.rec), b: null }; S.leadDraft.b = leadEnd(e); draw(); return; }
     if (S.leadAct || !bubbleHit(x, y)) { gesture = { type: "lead", x0: e.offsetX, y0: e.offsetY, moved: false }; S.leadDraft = { a: [x, y], b: null }; return; }
   }
   if (ptrs.size === 1) {
@@ -1518,6 +1577,8 @@ cv.addEventListener("pointerdown", (e) => {
     gesture = { type: "pinch", d0: Math.hypot(a[0] - b[0], a[1] - b[1]), c0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], view: { ...S.view } };
   }
 });
+// (v2.105) 지시선 끝(번호 위치) — 직교를 켜면 점에서 가로 · 세로로만
+function leadEnd(e) { const p = s2w(e.offsetX, e.offsetY); return window.PO && S.leadDraft ? PO.orthoPt(S.leadDraft.a, p) : p; }
 cv.addEventListener("pointermove", (e) => {
   if (!ptrs.has(e.pointerId) || !gesture) return;
   ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
@@ -1528,17 +1589,18 @@ cv.addEventListener("pointermove", (e) => {
     setView(s, wx - c[0] / s, wy + c[1] / s); draw(); return;
   }
   if (gesture.type === "sketch") { SK.move(e.offsetX, e.offsetY); return; }
+  if (gesture.type === "po") { PO.move(e.offsetX, e.offsetY); return; }
   if (gesture.type === "dev") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 8) return;
     gesture.moved = true; DV.move(...s2w(e.offsetX, e.offsetY)); return;
   }
   if (gesture.type === "bubdrag") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 6) return;
-    gesture.moved = true; S.leadDraft.b = s2w(e.offsetX, e.offsetY); draw(); return;
+    gesture.moved = true; S.leadDraft.b = leadEnd(e); draw(); return;
   }
   if (gesture.type === "lead" || gesture.type === "placedrag") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 10) return;
-    gesture.moved = true; S.leadDraft.b = s2w(e.offsetX, e.offsetY); draw(); return;
+    gesture.moved = true; S.leadDraft.b = leadEnd(e); draw(); return;
   }
   if (gesture.type === "area") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 8) return;
@@ -1558,6 +1620,7 @@ function endPtr(e) {
   ptrs.delete(e.pointerId); ptrType.delete(e.pointerId);
   if (!gesture) return;
   if (gesture.type === "pinch") { if (ptrs.size === 0) gesture = null; return; }
+  if (gesture.type === "po") { gesture = null; PO.up(e.offsetX, e.offsetY, e.type === "pointercancel"); return; }
   if (gesture.type === "sketch") { gesture = null; SK.up(e.offsetX, e.offsetY, e.type === "pointercancel"); return; }
   if (gesture.type === "dev") { const g = gesture; gesture = null; DV.up(e.type === "pointercancel" && g.moved); return; }
   if (gesture.type === "bubdrag") {
@@ -1565,7 +1628,7 @@ function endPtr(e) {
     if (!g.moved && e.type !== "pointercancel") { if (window.SK) SK.clearSel(); showRec(g.rec.uid, true); return; }      // 두 번 누르기 = 선택 (도면을 가리지 않게 표시만, 수정은 길게)
     if (g.moved && d && e.type !== "pointercancel") {
       const rec = JSON.parse(JSON.stringify(S.recs.find((x) => x.uid === g.rec.uid) || g.rec));
-      applyLead(rec, { bub: d.b }); rec.updated = nowIso(); saveRec(rec);
+      applyLead(rec, { bub: d.b }); rec.updated = nowIso(); hist("번호 위치", () => saveRec(rec));
       if (S.sel && S.sel.uid === rec.uid && !S.edit) { S.sel = null; closePanel(); }      // 옮긴 뒤 선택 표시 없앰
       renderList();
     }
@@ -1670,8 +1733,9 @@ function startBubbleMove(r) {
 }
 function leadFinish(a, b) {
   const act = S.leadAct;
+  if (act && act.kind === "mcopy") { copyRecTo(act.rec, a, b, { multi: act, force: act.force }); return; }      // (v2.105) 다중복사: [✔ 완료] 까지 이어서
   if (act) { S.leadAct = null; buildPointOpts();
-    if (act.kind === "bubble") { const rec = JSON.parse(JSON.stringify(S.recs.find((x) => x.uid === act.rec.uid) || act.rec)); applyLead(rec, { bub: b || a }); rec.updated = nowIso(); saveRec(rec); hint(""); draw(); toast(`${listNo(rec)} 번호 위치 이동`); return; }
+    if (act.kind === "bubble") { const rec = JSON.parse(JSON.stringify(S.recs.find((x) => x.uid === act.rec.uid) || act.rec)); applyLead(rec, { bub: b || a }); rec.updated = nowIso(); hist("번호 위치", () => saveRec(rec)); hint(""); draw(); toast(`${listNo(rec)} 번호 위치 이동`); return; }
     (act.kind === "move" ? moveRecTo : copyRecTo)(act.rec, a, b); return; }
   if (!guardEdit()) { draw(); return; }
   S.leadPick = { a, b, mark: (() => { try { return localStorage.getItem("leadMark") || "dot"; } catch (e) { return "dot"; } })() };
@@ -1751,9 +1815,10 @@ function recActions(r) {
     if (!mine) { b.append(el("p", { class: "small" }, `👁 ${window.CO ? CO.ownerName(r) : r.inspector} 님 기록 — 보기만 가능합니다`),
       el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기"), el("button", { class: "b ok", onclick: () => { close(); selectRec(r.uid, true); } }, "👁 보기"))); return; }
     const big = (ic, t, sub, fn) => el("button", { class: "act-btn", onclick: () => { close(); if (S.mode === "load" && t !== "수정") setMode("point"); fn(); } }, el("b", {}, ic), el("span", {}, t), el("small", {}, sub));
-    b.append(el("div", { class: "act-row" },
+    b.append(el("div", { class: "act-row four" },
       big("✥", "이동", "누른 곳으로 옮김", () => { S.leadAct = { kind: "move", rec: r }; buildPointOpts(); hint("옮길 위치를 누르세요 (끌면 번호 위치도 새로)"); }),
       big("⧉", "복사", "같은 번호·내용으로 하나 더", () => { S.leadAct = { kind: "copy", rec: r }; buildPointOpts(); hint("복사할 위치를 누르고 끌어서 번호를 놓으세요"); }),
+      big("⧉⧉", "다중복사", "여러 곳에 이어서", () => { S.leadAct = { kind: "mcopy", rec: r, uids: [] }; buildPointOpts(); hint("복사할 곳을 차례로 누르세요 — 끝나면 [✔ 완료]"); }),
       big("✎", "수정", "조사 내용 고치기", () => { selectRec(r.uid, true); beginEdit(); renderForm(); })),
       el("div", { class: "btns" }, el("button", { class: "b danger", onclick: () => { close(); S.sel = r; delCurrent(); } }, "삭제"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
   });
@@ -1781,11 +1846,11 @@ function moveRecTo(r, a, b) {
   const rec = JSON.parse(JSON.stringify(S.recs.find((x) => x.uid === r.uid) || r));
   if (geom(rec).type === "span") { toast("구간 기록은 이동할 수 없습니다 — 삭제 후 다시 그리세요"); return; }
   placeAtPoint(rec, a, b, true); rec.updated = nowIso();
-  saveRec(rec); S.sel = rec; renderList(); draw(); toast(`${listNo(rec)} 이동`);
+  hist("이동", () => saveRec(rec)); S.sel = rec; renderList(); draw(); toast(`${listNo(rec)} 이동`);
 }
 function copyRecTo(r, a, b, opt = {}) {
   if ((S.purposes[r.purpose] || {}).crack && r.label) {       // 균열: 같은 번호 위치 추가 (개소 집계)
-    S.placing = r.uid; S.placingRec = r; S.placingAdd = true; placeRec(a[0], a[1], b ? { bub: b } : null); return; }
+    S.placing = r.uid; S.placingRec = r; S.placingAdd = true; const made = placeRec(a[0], a[1], b ? { bub: b } : null, !!(opt.multi || opt.quiet)); if (opt.multi) multiCopied(opt.multi, made); return made; }
   const src = S.recs.find((x) => x.uid === r.uid) || r;
   if (geom(src).type === "span") { toast("구간 기록은 복사할 수 없습니다"); return; }
   // 복사할 곳 부재 종류가 다르면 (예: 기둥을 보 위에) 물어봄 — 예: 내용 그대로 복사 / 아니요: 취소
@@ -1793,12 +1858,12 @@ function copyRecTo(r, a, b, opt = {}) {
   const tk = L0.sk ? (L0.sk.kind === "column" ? "c" : L0.sk.kind === "wall" ? "w" : "b") : L0.m ? (L0.m.k === "c" ? "c" : L0.m.k === "w" ? "w" : "b") : null;
   const sk0 = memberKind(src, S.sheet.byId.get(src.member));
   const srcKnown = !!(src.skm || src.member != null || nameParts(src)[0]);
-  if (!opt.force && tk && srcKnown && tk !== sk0 && (S.purposes[src.purpose] || {}).size) {
+  if (!opt.force && !opt.quiet && tk && srcKnown && sk0 !== "s" && tk !== sk0 && (S.purposes[src.purpose] || {}).size) {
     const tl = L0.sk ? L0.sk.label : memberName(L0.m);
     sheet((bx) => { const close = () => $("#modal").classList.remove("show");
       bx.append(el("h3", {}, "부재 종류가 다릅니다"), el("p", {}, `${tl || KN[tk]}(${KN[tk]})로 확인되는데 ${src.name || KN[sk0]}(${KN[sk0]}) 내용으로 복사를 진행하겠습니까?`),
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { close(); toast("복사 취소"); } }, "아니요"),
-          el("button", { class: "b ok", onclick: () => { close(); copyRecTo(r, a, b, { force: true }); } }, "예 — 그대로 복사"))); });
+          el("button", { class: "b ok", onclick: () => { close(); if (opt.multi) opt.multi.force = true; copyRecTo(r, a, b, Object.assign({}, opt, { force: true })); } }, "예 — 그대로 복사"))); });
     return;
   }
   const root = src.copyOf || src.uid;
@@ -1807,9 +1872,21 @@ function copyRecTo(r, a, b, opt = {}) {
   Object.assign(rec, { id: S.recs.reduce((m, x) => Math.max(m, x.id || 0), 0) + 1, uid: uid(), updated: nowIso(), copyOf: root, sub,
     photos: [], date: today(), inspector: inspector(), mobile: true });
   delete rec.owner; delete rec.calc; if (window.CO) CO.stamp(rec);
-  placeAtPoint(rec, a, b, true, !!opt.force);
-  saveRec(rec); S.sel = rec; renderList(); draw(); toast(`${listNo(rec)} 복사 — 도면에는 같은 번호 ${rec.no}`);
+  placeAtPoint(rec, a, b, true, !!(opt.force || opt.quiet));
+  hist("복사", () => saveRec(rec));
+  if (opt.quiet) return rec;
+  if (opt.multi) { multiCopied(opt.multi, rec); return rec; }
+  S.sel = rec; renderList(); draw(); toast(`${listNo(rec)} 복사 — 도면에는 같은 번호 ${rec.no}`);
 }
+// (v2.105) 다중복사 — 놓을 때마다 개수를 보여 주고, [✔ 완료] 를 누르면 끝
+function multiCount(act) { return act.uids.filter((u) => S.recs.some((x) => x.uid === u)).length; }
+function multiCopied(act, rec) {
+  if (rec) act.uids.push(rec.uid);
+  S.sel = null; renderList(); buildPointOpts(); draw(); toast(`${multiCount(act)}곳 복사 — 계속 누르거나 [✔ 완료]`, 1500);
+}
+function multiDone() { const act = S.leadAct; if (!act) return; const n = multiCount(act); S.leadAct = null; hint(""); buildPointOpts(); draw(); toast(n ? `다중복사 완료 — ${n}곳` : "다중복사를 끝냈습니다"); }
+// (v2.105) 검측점 되돌리기 목록에 남기기 — js/pointops.js
+function hist(name, fn) { return window.PO ? PO.track(name, fn) : fn(); }
 // 목록 번호: 복사본은 번호-01, -02 … (원본은 번호-00), 도면에는 같은 번호
 function listNo(r) {
   const pad = (n) => String(n).padStart(2, "0");
@@ -1839,7 +1916,8 @@ function polyFinish() {
 // 위치(locate 결과)에 바로 놓기 — 도면을 눌러 연 균열 창에서 기존 번호 고를 때
 function placeAt(L) { placeRec(L.p[0], L.p[1]); }
 // ---- 균열 목록에서 만든 번호를 도면에 놓기
-function placeRec(x, y, lead) {
+function placeRec(x, y, lead, quiet) { return hist(S.placingAdd ? "복사" : "배치", () => placeRec0(x, y, lead, quiet)); }
+function placeRec0(x, y, lead, quiet) {
   const src = S.recs.find((r) => r.uid === S.placing) || S.placingRec; S.placing = null; S.placingRec = null; hint("");
   if (!src) { draw(); return; }
   let rec = src;
@@ -1850,6 +1928,11 @@ function placeRec(x, y, lead) {
     if (window.CO) CO.stamp(rec);
   }
   S.placingAdd = false;
+  if (rec.label && (S.purposes[rec.purpose] || {}).crack && !numRecs().some((r) => r.uid === src.uid)) {      // (v2.113) 다른 도면의 균열 → 이 도면의 새 번호
+    const old = JSON.parse(JSON.stringify(rec)), m = /^([A-Z]+)\d+$/.exec(rec.label);
+    rec.label = m ? m[1] + crackNextNo(m[1]) : crackNew(); if (!m) rec.no = +rec.label;
+    renameCrackLabel(old, rec);
+  }
   const L = locate(x, y), [ax, ay] = A(...L.p);
   Object.assign(rec, { member: L.m ? L.m.i : null, t0: L.t ?? null, t1: null, x: ax, y: ay, bx: 26 / S.view.s, by: 30 / S.view.s });
   if (L.dxy) { rec.dx = L.dxy[0]; rec.dy = L.dxy[1]; } else { delete rec.dx; delete rec.dy; }
@@ -1857,14 +1940,16 @@ function placeRec(x, y, lead) {
   applyLead(rec, lead);
   saveRec(rec); if (S.edit && S.edit.uid === rec.uid) S.edit = JSON.parse(JSON.stringify(rec));
   const added = rec !== src;
+  if (quiet) return rec;
   renderList(); draw();
   if (added) { selectRec(rec.uid); toast(`${rec.label} 위치 추가 — 지금 ${crackCount(rec.label, rec.owner)}곳 · 이 위치 사진을 찍으세요`, 3000); return; }
   toast(rec.label ? `${rec.label} 배치 — 지금 ${crackCount(rec.label, rec.owner)}곳` : `#${rec.no} 배치 완료`);
 }
-// 같은 균열번호(같은 검토자)의 모든 위치 — 도면 전체
+// 같은 균열번호(같은 검토자)의 모든 위치 — (v2.113) 이 도면과 딸린 전개도 안에서만 (다른 도면의 같은 번호는 다른 균열)
 function crackSiblings(label, owner) {
   const out = [];
-  for (const r of q("SELECT sheet_id, rec FROM surveys WHERE deleted=0")) {
+  const ids = numIds();
+  for (const r of q(`SELECT sheet_id, rec FROM surveys WHERE deleted=0 AND sheet_id IN (${ids.map(() => "?").join(",")})`, ids)) {
     let o; try { o = JSON.parse(r.rec); } catch (e) { continue; }
     if (o.label === label && String(o.owner || "") === String(owner || "")) { o._sheet = r.sheet_id; out.push(o); }
   }
@@ -1889,21 +1974,21 @@ function startPlacing(rec, add) {
   if (!guardEdit()) return;
   if (!isMine(rec)) { notMineToast(rec); return; }
   if (S.mode === "sketch") $("#modeSeg").querySelector('[data-mode="point"]').click();
+  if (window.PO) PO.clearOp();
   S.placing = rec.uid; S.placingRec = rec; S.placingAdd = !!add; closePanel(); draw();
   if (add && rec.label) { hint(`${rec.label} 위치 추가: 점을 누른 채 끌어서 번호 위치에 놓으세요 (지금 ${crackCount(rec.label, rec.owner)}곳)`); return; }
   hint(`${rec.label || "#" + rec.no} 위치: 점을 누른 채 끌어서 번호 위치에 놓으세요 (그냥 누르면 점만)`);
 }
-function crackNextNo(code) {
-  let mx = 0;
-  for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) { try { const o = JSON.parse(r.rec); const m = new RegExp("^" + code + "(\\d+)$").exec(o.label || ""); if (m) mx = Math.max(mx, +m[1]); } catch (e) { /* ignore */ } }
-  for (const r of S.recs) { const m = new RegExp("^" + code + "(\\d+)$").exec(r.label || ""); if (m) mx = Math.max(mx, +m[1]); }
+function crackNextNo(code) {                          // 전차 손상 번호 (OCR1 …) — 이 도면에서 다음
+  const re = new RegExp("^" + code + "(\\d+)$"); let mx = 0;
+  for (const r of numRecs()) { const m = re.exec(r.label || ""); if (m) mx = Math.max(mx, +m[1]); }
   return mx + 1;
 }
-// (v2.78) 균열검토 번호 = 숫자만 (1, 2, 3 … 종류와 상관없이 한 줄) · 지워서 빠진 번호는 다음 조사에서 골라 채울 수 있게
+// (v2.78) 균열검토 번호 = 숫자만 (도면마다 1, 2, 3 … 종류와 상관없이 한 줄) · 지워서 빠진 번호는 다음 조사에서 골라 채울 수 있게
 function crackNoRow(rec, can) {
   const miss = crackMissing(), cur = String(rec.label || "");
   const set = (v) => { v = String(v).replace(/[^0-9]/g, ""); if (!v || !beginEdit()) return;
-    const e = S.edit, dup = S.recs.some((r) => r.uid !== e.uid && (S.purposes[r.purpose] || {}).crack && String(r.label) === v);
+    const e = S.edit, dup = numRecs().some((r) => r.uid !== e.uid && (S.purposes[r.purpose] || {}).crack && String(r.label) === v);
     e.label = v; e.no = +v; e._splitOk = true; renderForm(); draw();
     toast(dup ? `${v}번은 이미 있습니다 — 같은 번호(같은 균열의 다른 위치)로 묶입니다` : `균열번호 ${v}번 — 저장을 누르세요`, 2600); };
   const inp = el("input", { type: "number", class: "nu-num ck-noin", inputmode: "numeric", value: cur, ...(can ? {} : { disabled: "" }) });
@@ -1913,11 +1998,9 @@ function crackNoRow(rec, can) {
       can && miss.length ? el("div", { class: "nu-chips" }, el("small", { class: "miss-lab" }, "빠진 번호"), miss.slice(0, 12).map((n) =>
         el("button", { class: "miss", onclick: () => set(n) }, `${n}`))) : ""));
 }
-function crackNums() {
+function crackNums() {                              // (v2.113) 이 도면에서 쓴 균열번호
   const nums = new Set();
-  const take = (o) => { if (o && (S.purposes[o.purpose] || {}).crack && /^\d+$/.test(String(o.label || ""))) nums.add(+o.label); };
-  try { for (const r of q("SELECT rec FROM surveys WHERE deleted=0")) take(JSON.parse(r.rec)); } catch (e) { /* ignore */ }
-  for (const r of S.recs) take(r);
+  for (const o of numRecs()) if ((S.purposes[o.purpose] || {}).crack && /^\d+$/.test(String(o.label || ""))) nums.add(+o.label);
   return nums;
 }
 function crackNextNum() { let mx = 0; for (const n of crackNums()) mx = Math.max(mx, n); return mx + 1; }
@@ -1938,7 +2021,7 @@ function crackAdd(at, opt) {
   const drop = () => { for (const id of rec.photos) { run("DELETE FROM photos WHERE uid=?", [id]); run("DELETE FROM orig WHERE uid=?", [id]); } };
   const save = (place) => {
     if (at) { const [ax, ay] = A(...at.p); Object.assign(rec, { member: at.m ? at.m.i : null, t0: at.t ?? null, x: ax, y: ay, name: at.m ? memberName(at.m) : "" }); if (at.dxy) { rec.dx = at.dxy[0]; rec.dy = at.dxy[1]; } applyLead(rec, at.lead); if (at.sk) applySk(rec, at.sk); }
-    saveRec(rec); close(); renderList(); draw();
+    hist("추가", () => saveRec(rec)); close(); renderList(); draw();
     toast(`${rec.label} ${type.k} ${crackSize(rec.fields)} 저장` + (rec.photos.length ? ` · 사진 ${rec.photos.length}장` : ""));
     if (place) startPlacing(rec);
   };
@@ -1979,7 +2062,7 @@ function crackAdd(at, opt) {
         const nc = customTypes().length;
         b.append(el("h3", {}, "균열·손상 종류"), el("div", { class: "grid crack-types" }, CRACK_TYPES.map((t) => {
           const n = new Set(S.recs.filter((r) => r.label && isMine(r) && (r.fields || {}).ctype === t.k && !(r.fields || {}).prev_key).map((r) => r.label)).size;
-          return el("button", { class: "opt", onclick: () => { typePick = t; render(); } }, el("b", {}, t.k), el("small", {}, n ? `기존 ${n}개` : t.code));
+          return el("button", { class: "opt", onclick: () => { typePick = t; render(); } }, el("b", {}, t.k), n ? el("small", {}, `기존 ${n}개`) : "");
         }), el("button", { class: "opt next", onclick: () => { page2 = true; render(); } }, el("b", {}, "다음 ›"), el("small", {}, nc ? `직접 추가 ${nc}개` : "직접 추가"))),
           window.PV && PV.has() ? el("button", { class: "opt pv-entry", onclick: () => { prevPick = true; render(); } },
             el("b", {}, "전차보고서 내용 ›"), el("small", {}, `${PV.countFor()}개`)) : "",
@@ -2009,7 +2092,7 @@ function crackAdd(at, opt) {
         const s2 = b.querySelector(".ck-scroll"); if (s2) s2.scrollLeft = x; }));      // 종류 — 모든 종류 공통
       b.append(el("div", { class: "row two" }, el("div", { class: "lab" }, `사진 ${rec.photos.length}장`),
         el("button", { class: "val", onclick: () => cam.click() }, "📷 촬영"), el("div"), el("button", { class: "val", onclick: () => gal.click() }, "🖼 앨범")),
-        el("p", { class: "small" }, `사진 이름: NO.${rec.label}_${type.code || "CR"}_날짜, _02 …`), cam, gal, ph, notesBox(rec, true, () => rec, render));
+        el("p", { class: "small" }, `사진 이름: ${sheetPart()}${crackStem(rec.label)} · 두 장부터 …-01, …-02`), cam, gal, ph, notesBox(rec, true, () => rec, render));
       b.append(el("div", { class: "btns" },
         el("button", { class: "b gray", onclick: () => { page2 = !!type.custom; type = null; delete rec.label; render(); } }, "‹ 종류"),
         el("span", { class: "sp" }), el("button", { class: "b gray", onclick: () => { drop(); close(); } }, "취소"),
@@ -2036,7 +2119,7 @@ function newAreaRec(d, poly) {
   { const an = anchor(rec), ar = areaRect(rec);                      // 번호 위치 = 윗변 가운데 + 조금 위 (anchor = 왼쪽 위 모서리)
     if (ar) { rec.bx = (ar[0] + ar[2]) / 2 - an[0]; rec.by = ar[3] - an[1] + 18 / S.view.s; } }
   if (S.areaPending) { if (S.areaPending.bub) applyLead(rec, S.areaPending); S.areaPending = S.mode === "load" ? { purpose } : null; buildPointOpts(); }
-  saveRec(rec);
+  hist("추가", () => saveRec(rec));
   S.sel = rec; S.edit = JSON.parse(JSON.stringify(rec));
   openPanel(); renderForm(); renderList(); draw();
 }
@@ -2099,9 +2182,12 @@ function showLayers() {
           on ? hid.add(p) : hid.delete(p); try { localStorage.setItem("hidePurposes", JSON.stringify([...hid])); } catch (e) { /* ignore */ }
           render(); draw(); } }, el("i"), `${p}`, el("small", {}, `${n}건`)));
       }
+      if (window.SK) { const don = !SK.devHidden();           // (v2.116) 평면도의 전개도 표시 (굵은 선 + 삼각형) — 스케치와 따로 켜고 끔
+        box.append(el("button", { class: "lay" + (don ? " on" : ""), style: `--c:${SK.DEV_COL}`, onclick: () => { SK.setDevHidden(don); render(); } },
+          el("i"), "전개도", el("small", {}, `${SK.list.filter((x) => x.kind === "dim" && SK.isDevMark(x)).length}건`))); }
       if (window.SK) { const on = !SK.hidden(), npc = SK.list.filter((x) => x.src === "pc" && !x.deleted).length;
         box.append(el("button", { class: "lay" + (on ? " on" : ""), style: "--c:#e11d48", onclick: () => { SK.setHidden(on); render(); } },
-          el("i"), "✎ 스케치 전체 (휴대폰)", el("small", {}, `${SK.list.length - npc}개`)));
+          el("i"), "✎ 스케치 전체 (휴대폰)", el("small", {}, `${SK.list.filter((x) => !SK.isDevMark(x)).length - npc}개`)));
         if (npc) { const pon = !SK.pcHidden();                  // PC 인식부재 (회색조) — 따로 켜고 끔
           box.append(el("button", { class: "lay" + (pon ? " on" : ""), style: "--c:#475569", onclick: () => { SK.setPcHidden(pon); render(); } },
             el("i"), "🖥 PC 인식부재", el("small", {}, `${npc}개`))); }
@@ -2118,7 +2204,7 @@ function showLayers() {
     const box = el("div", { class: "lay-box" });
     b.append(el("h3", {}, "도면에 표시할 조사"), box,
       el("div", { class: "btns" },
-        el("button", { class: "b gray", onclick: () => { hid.clear(); try { localStorage.setItem("hidePurposes", "[]"); } catch (e) { /* ignore */ } if (window.SK) { SK.setHidden(false); SK.setPcHidden(false); SK.showAllLayers(); } render(); draw(); } }, "모두 보기"),
+        el("button", { class: "b gray", onclick: () => { hid.clear(); try { localStorage.setItem("hidePurposes", "[]"); } catch (e) { /* ignore */ } if (window.SK) { SK.setHidden(false); SK.setPcHidden(false); SK.setDevHidden(false); SK.showAllLayers(); } render(); draw(); } }, "모두 보기"),
         el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => $("#modal").classList.remove("show") }, "닫기")));
     render();
   });
@@ -2146,7 +2232,7 @@ function newRec(m, t0, t1, p, dxy, lead) {
   if (dxy) { rec.dx = dxy[0]; rec.dy = dxy[1]; }
   applyLead(rec, lead);
   if (lead && lead.sk) applySk(rec, lead.sk);
-  saveRec(rec);
+  hist("추가", () => saveRec(rec));
   S.sel = rec; S.edit = JSON.parse(JSON.stringify(rec));
   openPanel(); renderForm(); renderList(); draw();
   if (!m && !rec.skm && (S.sheet.members.length || (window.SK && SK.list.length))) toast("부재가 없는 위치 — 좌표만 기록합니다");
@@ -2207,9 +2293,11 @@ function guardEdit() {
   const orig = S.recs.find((r) => r.uid === S.edit.uid);
   if (orig && JSON.stringify(orig) === JSON.stringify(S.edit)) { S.edit = null; return true; }
   if (confirm(`#${S.edit.no} 편집 내용을 저장할까요?\n(취소 = 저장하지 않음)`)) { saveEdit(); return !S.edit; }   // 스케치 크기 확인 창이 뜨면 대기
-  S.edit = null;
+  dropEdit();
   return true;
 }
+// 저장하지 않고 편집을 버림 (v2.109: 새로 찍은 사진은 다시 열 때 기록에 붙이지 않게)
+function dropEdit() { const e = S.edit; S.edit = null; if (!e) return; const o = recPhotoIds(S.recs.find((r) => r.uid === e.uid)); PHQ.detach([...recPhotoIds(e)].filter((id) => !o.has(id))); }
 function isMine(r) { return !window.CO || CO.mine(r); }
 function notMineToast(r) { toast(`👁 ${window.CO ? CO.ownerName(r) : ""} 님 기록 — 보기만 가능합니다`); }
 function beginEdit() { if (!S.sel) return false; if (window.ACC && !ACC.canWork()) { ACC.lockedPrompt(); return false; } if (!isMine(S.sel)) { notMineToast(S.sel); return false; } if (!S.edit || S.edit.uid !== S.sel.uid) S.edit = JSON.parse(JSON.stringify(S.sel)); return true; }
@@ -2236,7 +2324,7 @@ function saveEdit() {
 function crackSplitAsk() {
   const e = S.edit; if (!e || !(S.purposes[e.purpose] || {}).crack || !e.label || e._splitOk) { if (e) delete e._splitOk; return false; }
   const orig = S.recs.find((r) => r.uid === e.uid); if (!orig) return false;
-  const sibs = S.recs.filter((r) => r.uid !== e.uid && r.label === e.label && (r.owner || "") === (e.owner || "") && (S.purposes[r.purpose] || {}).crack);
+  const sibs = numRecs().filter((r) => r.uid !== e.uid && r.label === e.label && (r.owner || "") === (e.owner || "") && (S.purposes[r.purpose] || {}).crack);
   const pick = (f) => JSON.stringify(Object.fromEntries(Object.entries(f || {}).filter(([k, v]) => k !== "trace" && v !== "" && v != null).sort()));
   if (!sibs.length || pick(orig.fields) === pick(e.fields)) return false;
   const t = CRACK_BY[(e.fields || {}).ctype] || CRACK_BY[(orig.fields || {}).ctype], code = t ? t.code : (e.label.match(/^[A-Z]+/) || ["CR"])[0];
@@ -2309,7 +2397,7 @@ function dropRemovedPhotos(oldRec, newRec) {
 }
 function dropPhoto(id, recUid) {                   // 사진 한 장을 조사 파일 · 기기에서 지움
   if (q("SELECT 1 FROM surveys WHERE deleted=0 AND uid<>? AND rec LIKE ? LIMIT 1", [recUid, `%${id}%`]).length) return false;   // 다른 기록이 같이 쓰는 사진은 남김
-  run("DELETE FROM photos WHERE uid=?", [id]);
+  run("DELETE FROM photos WHERE uid=?", [id]); PHQ.cancel(id);
   try { const o = q("SELECT path, dir FROM orig WHERE uid=?", [id])[0]; run("DELETE FROM orig WHERE uid=?", [id]); if (o && NATIVE) deleteOnDevice(o.path, o.dir); } catch (e) { /* 표 없음 */ }
   const u = S.photoURL.get(id); if (u) { URL.revokeObjectURL(u); S.photoURL.delete(id); }
   return true;
@@ -2341,15 +2429,21 @@ function photoZoom(u) { overlay((b, close) => b.append(el("img", { src: u, style
 function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.inspector) S.edit.inspector = inspector();
   if (inspector() && S.edit.inspector !== inspector()) S.edit.editor = inspector();      // (v2.94) 고친 사람
   let old = null; try { const r0 = q("SELECT rec FROM surveys WHERE uid=?", [S.edit.uid])[0]; old = r0 ? JSON.parse(r0.rec) : null; } catch (e) { old = null; }
-  if (window.FX && FX.renameDs) FX.renameDs(S.edit);           // (v2.102) 부재검측 구조 · 번호가 바뀌면 사진 이름도
+  if (window.FX && FX.renameDs) { FX.renameDs(S.edit); renameCrackLabel(old, S.edit); }           // (v2.102) 부재검측 구조 · 번호가 바뀌면 사진 이름도
   saveRec(S.edit); syncCrackSiblings(S.edit); dropRemovedPhotos(old, S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
-function cancelEdit() { S.edit = null; renderForm(); draw(); }
+function renameCrackLabel(old, r) {      // (v2.105) 균열번호를 고치면 그 위치 사진 이름도 새 번호로
+  if (!old || !old.label || !r.label || old.label === r.label || !(S.purposes[r.purpose] || {}).crack) return;
+  const re = new RegExp("(^|_)" + crackStem(old.label).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(-\\d+)?$");
+  const ids = (r.photos || []).filter((id) => re.test(photoName(id).replace(/\.[^.]+$/, "")));
+  ids.forEach((id, i) => renameCrackPhoto(id, crackPhotoName(r, ids.slice(i)), r));
+}
+function cancelEdit() { dropEdit(); renderForm(); draw(); }
 
 function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) — 줄을 누르면 전체 입력 내용
   const p = S.purposes[r.purpose] || {}, fl = r.fields || {};
   const n = (v) => String(v).replace(/\.0+$/, "");
   if (p.crack && fl.ctype) {
-    const t = CRACK_BY[fl.ctype], f = t ? t.f : (fl.cx_b || fl.cx_d ? ["cx_b", "cx_d"] : []);
+    const f = crackF(fl);
     const sz = f.length ? f.map((k) => fl[k]).filter((v) => v !== undefined && v !== "").map(n).join("×") : "";
     return `${fl.ctype}${sz ? " " + sz : ""}`;
   }
@@ -2370,6 +2464,7 @@ function summary(r) {
     if (fl.ea && +fl.ea > 1) parts.push(`${fl.ea}개소`); if (fl.progress) parts.push(`진행성 ${fl.progress}`);
     if (!isPlaced(r)) parts.push("📍미배치"); return parts.join(" · ");
   }
+  if (p.photoOnly) return viewText(r);
   if (p.size && (r.size_b || r.size_h)) parts.push(memSizeTxt(r));
   if (p.length && r.length) parts.push(`L=${r.length}m`);
   if (p.rebar && Object.values(r.rebar || {}).some(Boolean)) parts.push("철근 입력");
@@ -2405,6 +2500,7 @@ function renderForm() {
   const ro = !isMine(rec);
   if (ro) f.append(el("div", { class: "ro-box" }, `👁 ${CO.ownerName(rec)} 님 기록 — 보기만 가능 (고칠 수 없음)`));
   const P = S.purposes[rec.purpose] || DEFAULT_PURPOSES["부재검측"];
+  if (P.crack) rebarNew(rec.fields);
   const valTxt = (v, unit) => (v !== "" && v != null ? `${v}${unit && v ? unit : ""}` : "선택");
   const row = (label, ...vals) => f.append(el("div", { class: vals.length > 1 ? "row two" : "row" }, el("div", { class: "lab" }, label), ...vals));
   const vbtn = (key, opts = {}) => el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => pick(key, opts) },
@@ -2441,7 +2537,13 @@ function renderForm() {
     }
     f.append(el("div", { class: "lab8" }, "부재"), grid8("cmem", CRACK_MEMBERS));
   } else if (P.area) row("구역명", vbtn("name", { choices: ["사무실", "회의실", "복도", "화장실", "계단실", "기계실", "창고", "주거", "옥상"] }));
-  else if (P.photoOnly) { /* 전경사진: 부재명 없음 — 위치 · 사진 · 추가사항 · 조사일 */ }
+  else if (P.photoOnly) {                              // 전경사진: 부재명 없음 — 구분 · 위치 · 사진 · 추가사항 · 조사일
+    const side = viewSide(rec), inner = side === "내부";
+    row("구분", el("div", { class: "side2" }, ["외부", "내부"].map((t) => el("button", { class: (side === t ? "on" : "") + (editing ? "" : " dim"),
+      onclick: () => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields.side = t; renderForm(); draw(); } }, t))));
+    row("위치", inner ? vbtn("room", { field: true, choices: [...new Set([...ROOM_USES, ...(S.picklists["하중조사.use"] || [])])] })      // 하중조사에서 '목록에 추가' 한 것도 같이
+      : vbtn("loc", { field: true, choices: DEFAULT_PURPOSES["전경사진"].fields[0][3] }));
+  }
   else if (P.equip) {                                  // (v2.75) 장비조사: 시험 표 (등록 · 입력 · 촬영 · 촬영본 보기)
     f.append(el("div", { class: "lab8" }, "장비조사 — 시험마다 [등록] 으로 번호 · [입력] 값 · [촬영] 사진"), equipTable(rec, editing, ro));
     if (S.eqPanelFor !== rec.uid) { S.eqPanel = null; S.eqPanelFor = rec.uid; }
@@ -2474,8 +2576,8 @@ function renderForm() {
   if (rec.design) row("설계(일람표)", el("div", { class: "val dim", style: "white-space:normal;font-size:12px" },
     `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
   if (P.exist && (P.crack || P.area || P.photoOnly)) row("부재\n유무", vbtn("exist"));
-  const ctT = P.crack && !isPrev ? CRACK_BY[(rec.fields || {}).ctype] : null;
-  for (const [k, lab, unit, ch] of isPrev ? [] : P.fields || []) {
+  const ctT0 = P.crack && !isPrev ? CRACK_BY[(rec.fields || {}).ctype] : null, ctT = ctT0 && ctT0.custom ? Object.assign({}, ctT0, { f: crackF(rec.fields) }) : ctT0;
+  for (const [k, lab, unit, ch] of isPrev || P.photoOnly ? [] : P.fields || []) {
     if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
     if (newUI() && P.crack && !ro && (CRACK_CHIPS[k] || (ch && ch.length <= 5))) {
@@ -2485,6 +2587,7 @@ function renderForm() {
     }
     row(lab, vbtn(k, { field: true, unit, choices: ch || FIELD_CHOICES[k] || (CRACK_CHIPS[k] && CRACK_CHIPS[k].map(String)) }));
   }
+  if (ctT && ctT.custom && isOldMm(rec.fields) && !ro) f.append(oldMmBox(rec.fields, (v) => { if (!beginEdit()) return; const x = S.edit.fields; Object.assign(x, v); delete x.cx_b; delete x.cx_d; renderForm(); }));
   if (P.crack && ctT) {                            // 개소 · 형태(여러 개) · 종류 — 모든 균열·손상 공통
     const fl = rec.fields || {}, can = editing && !ro;
     const setF = (k) => (v) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields[k] = v;
@@ -2838,6 +2941,7 @@ function viewPhotoSketch(r, n, canEdit, onEdit, onDel) {
 }
 // 사진 위 그리기 판: 펜(색·굵기) · 글자 · 지우개(획 단위) · 되돌리기 — [저장] = 사진 크기 그대로 합쳐서 '원본이름_스케치.jpg'
 function photoSketchPad(t, phId, idx, after) {
+  if (PHQ.pending(phId)) { withBusy("사진 준비 중…", () => PHQ.ready([phId])).then(() => photoSketchPad(t, phId, idx, after)); return; }      // (v2.109) 축소본이 끝난 뒤에 그림
   const url = photoURL(phId); if (!url) { toast("사진을 열 수 없습니다"); return; }
   const old = idx != null ? notesOf(t)[idx] : null;
   const img = new Image();
@@ -2925,7 +3029,7 @@ function delCurrent() {
   const r = S.sel; if (!r) return;
   if (!isMine(r)) { notMineToast(r); return; }
   if (!confirm(`#${r.no} 검측위치를 삭제할까요?`)) return;
-  S.edit = null; deleteRec(r); S.sel = null; closePanel(); renderList(); draw(); toast(`#${r.no} 삭제`);
+  S.edit = null; if (window.PO) PO.removeRecs([r]); else deleteRec(r); S.sel = null; closePanel(); renderList(); draw(); toast(`#${r.no} 삭제`);
 }
 
 // ======================================================================= pickers
@@ -3053,6 +3157,7 @@ function pick(key, opts = {}) {
 function rebarLayout(k) {
   if (k === "c") return [["주근", "띠철근", "주근배치"], ["단부", "중앙"]];
   if (k === "w") return [["배근"], ["수직근", "수평근"]];
+  if (k === "s") return [["단변상부근", "단변하부근", "장변상부근", "장변하부근"], ["단부", "중앙"]];      // (v2.105) 슬래브
   return [["상부근", "상부근2", "하부근2", "하부근", "스터럽"], ["I단", "중앙", "J단"]];      // 하부 1단이 맨 아래 (단면 모양대로)
 }
 function parseBar(s) {
@@ -3086,18 +3191,22 @@ function rebarGrid(opts) {
       }
       const g = el("div", { class: "rb-grid", style: `grid-template-columns: 56px repeat(${cols.length}, 1fr)` });
       g.append(el("div"));
-      const CN = { 중앙: rows.includes("주근") ? "중앙부" : "중앙" };
+      const slab = kind === "s", CN = { 중앙: slab || rows.includes("주근") ? "중앙부" : "중앙" };
       for (const c of cols) g.append(el("div", { class: "h" }, CN[c] || c));
       for (const r of rows) {
-        g.append(el("div", { class: "r" }, ({ 상부근: "상부 1단", 상부근2: "상부 2단", 하부근: "하부 1단", 하부근2: "하부 2단", 주근배치: "배치" })[r] || r));
+        if (slab && r.endsWith("상부근")) g.append(el("div", { class: "rb-dir" }, `${r.slice(0, 2)} 방향`));
+        g.append(el("div", { class: "r" }, slab ? r.slice(2) : ({ 상부근: "상부 1단", 상부근2: "상부 2단", 하부근: "하부 1단", 하부근2: "하부 2단", 주근배치: "배치" })[r] || r));
         for (const c of cols) { const kk = `${r}|${c}`;
-          g.append(el("button", { class: ok[kk] ? "ok" : "", onclick: () => (r === "주근배치" ? layoutPick : barPick)(`${r === "주근배치" ? "배치" : r} · ${CN[c] || c}`, val[kk], /스터럽|띠철근|배근/.test(r) ? "spacing" : "count",
+          g.append(el("button", { class: ok[kk] ? "ok" : "", onclick: () => (r === "주근배치" ? layoutPick : barPick)(`${r === "주근배치" ? "배치" : slab ? `${r.slice(0, 2)} ${r.slice(2)}` : r} · ${CN[c] || c}`, val[kk], slab || /스터럽|띠철근|배근/.test(r) ? "spacing" : "count",
             (v) => { val[kk] = v; if (v) ok[kk] = 1; else delete ok[kk]; render(); }, () => { delete ok[kk]; render(); }) }, val[kk] || "선택")); }
       }
       b.append(g);
+      const oldK = slab ? Object.keys(val).filter((k2) => val[k2] && !rows.includes(k2.split("|")[0])) : [];      // 예전에 보 배근 칸에 적은 슬래브
+      if (oldK.length) b.append(el("div", { class: "load-box" }, el("b", {}, "예전에 보 배근 칸에 적은 값"), el("span", {}, oldK.map((k2) => `${k2.replace("|", " ")} ${val[k2]}`).join(" · ")),
+        el("small", {}, "위 칸에 옮겨 적은 뒤 지우세요"), el("button", { class: "b gray", onclick: () => { for (const k2 of oldK) { delete val[k2]; delete ok[k2]; } render(); } }, "예전 값 지우기")));
       b.append(el("div", { class: "btns" },
         el("button", { class: "b gray", onclick: () => {
-          const a0 = cols[0], z = cols[cols.length - 1]; for (const r of rows.concat(["주근배치"])) { const v = val[`${r}|${a0}`]; if (v) val[`${r}|${z}`] = v; } render(); } }, `${cols[0]} → ${cols[cols.length - 1]} 복사`),
+          const a0 = cols[0], z = cols[cols.length - 1]; for (const r of rows.concat(["주근배치"])) { const v = val[`${r}|${a0}`]; if (v) val[`${r}|${z}`] = v; } render(); } }, `${cols[0]} → ${CN[cols[cols.length - 1]] || cols[cols.length - 1]} 복사`),
         el("div", { class: "sp" }), el("button", { class: "b gray", onclick: () => close() }, "취소"),
         el("button", { class: "b ok", onclick: () => { const rb = Object.fromEntries(Object.entries(val).filter(([, v]) => v));
           const okk = Object.fromEntries(Object.entries(ok).filter(([k2, v]) => v && (k2 in val)));
@@ -3109,7 +3218,8 @@ function rebarGrid(opts) {
   if (opts && opts.overlay) overlay(body);
   else { const close = sheet((b) => body(b, () => close())); }
 }
-function memberKind(e, m) {        // 철근 입력 모양: 기둥 c · 벽 w · 그 밖 보
+function memberKind(e, m) {        // 철근 입력 모양: 기둥 c · 벽 w · 슬래브 s · 그 밖 보
+  if (/^(슬래브|바닥)/.test(nameParts(e)[0] || "")) return "s";      // (v2.105) 부재명 종류가 슬래브면 가까운 보 · 벽보다 먼저
   if (m) return m.k;
   const sk = e.skm && window.SK ? SK.get(e.skm) : null;
   if (sk) return sk.kind === "column" ? "c" : sk.kind === "wall" ? "w" : "b";
@@ -3165,7 +3275,11 @@ function buildPurposeSeg() {
 function buildPointOpts() {
   const box = $("#pointOpts"); if (!box) return; box.innerHTML = "";
   if (S.mode === "sketch" || !S.db) { box.classList.add("hidden"); return; }
-  if (S.leadAct) {
+  if (S.leadAct && window.PO) PO.clearOp();
+  if (S.leadAct && S.leadAct.kind === "mcopy") {
+    const n = multiCount(S.leadAct);
+    box.append(el("span", { class: "po-lab" }, `⧉⧉ 다중복사 ${listNo(S.leadAct.rec)} — ${n ? `${n}곳 복사함` : "놓을 곳을 차례로 누르세요"}`), el("button", { class: "go", onclick: multiDone }, "✔ 완료"));
+  } else if (S.leadAct) {
     box.append(el("span", { class: "po-lab" }, `${({ move: "✥ 이동", copy: "⧉ 복사", bubble: "↗ 지시선" })[S.leadAct.kind]} ${listNo(S.leadAct.rec)} — ${S.leadAct.kind === "bubble" ? "번호 놓을 곳을" : "위치를"} 누르세요`),
       el("button", { onclick: () => { S.leadAct = null; hint(""); buildPointOpts(); draw(); } }, "✕ 취소"));
   } else if (S.areaPending) {
@@ -3194,7 +3308,7 @@ function setMode(m) {
   if (m === "dev") {                                // (v2.75) 전개도 = 끌어서 구간 → A, B …
     S.leadAct = null; S.areaPending = null;
     if (window.DV && DV.isDev(S.sheet)) toast("지금은 전개도 안입니다 — 평면도로 돌아가서 구간을 그리세요", 2600);
-    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (치수가 같이 나옵니다)"); setTimeout(() => hint(""), 2600); }
+    else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (그리는 방향의 오른편에 삼각형)"); setTimeout(() => hint(""), 2600); }
   }
   const top = m === "sketch" ? "sketch" : m === "load" ? "load" : m === "dev" ? "dev" : "point";
   for (const b of $("#modeSeg").children) b.classList.toggle("on", b.dataset.mode === top);
@@ -3203,6 +3317,7 @@ function setMode(m) {
   if (m === "sketch") { S.leadAct = null; S.areaPending = null; }
   S.listTab = m === "dev" ? "dev" : null; paintListTabs();
   if (window.SK) SK.mode(m === "sketch");
+  if (window.PO) PO.mode();
   if (m === "span") { hint("구간: 보·거더·벽 위 시작점과 끝점을 누르세요"); setTimeout(() => hint(""), 2000); }
   buildPointOpts(); renderList(); draw();
 }
@@ -3225,7 +3340,7 @@ function listColumns() {
   c.push(["inspector", "검토자"], ["ph", "사진"]); return c;
 }
 function rebarText(r) { const rb = r.rebar || {}; const cols = ["I단", "단부", "중앙", "J단", "수직근", "수평근"].filter((c) => Object.keys(rb).some((k) => k.endsWith("|" + c)));
-  return cols.map((c) => `[${c}] ` + Object.entries(rb).filter(([k, v]) => k.endsWith("|" + c) && v).map(([k, v]) => (k.startsWith("주근배치") ? "배치" : k.split("|")[0].endsWith("2") ? k[0] + "2" : k[0]) + ":" + v).join(" ")).join(" "); }
+  return cols.map((c) => `[${c}] ` + Object.entries(rb).filter(([k, v]) => k.endsWith("|" + c) && v).map(([k, v]) => (k.startsWith("주근배치") ? "배치" : /^[단장]변/.test(k) ? k.slice(0, 1) + k.slice(2, 3) : k.split("|")[0].endsWith("2") ? k[0] + "2" : k[0]) + ":" + v).join(" ")).join(" "); }
 function listValue(r, k) {
   if (k === "no") return r.label && !r.copyOf ? r.label : listNo(r);
   if (k === "count") return r.label ? `${crackCount(r.label, r.owner)}곳` : "";
@@ -3628,19 +3743,60 @@ function exportCsv() {
 // ======================================================================= sheets / menu / PC link
 $("#pgPrev").onclick = () => S.db && loadSheet(S.sheetIdx - 1);
 $("#pgNext").onclick = () => S.db && loadSheet(S.sheetIdx + 1);
-// ---- 도면 LIST — 분류(미정·평면도(건축)·평면도(구조)·입면도·기타) 탭, 이름 변경·분류 지정
-const SHEET_CATS0 = ["미정", "평면도(건축)", "평면도(구조)", "입면도", "기타"];
+// ---- 도면 LIST — 분류(대분류) 탭, 이름 변경 · 분류 지정 · (v2.113) 분류 추가/삭제
+const SHEET_CATS0 = ["평면도(건축)", "평면도(구조)", "입면도", "기타"];
+const metaJson = (k) => { try { return JSON.parse((S.meta || {})[k] || "null"); } catch (e) { return null; } };
 // PC Works 와 같은 분류 (PC 가 보낸 meta sheet_cats = 구조평면도 · 건축평면도 · 일람표 · 입면도 … / sheet_levels = 층·종류 순서)
-function sheetCats() { try { const a = JSON.parse((S.meta || {}).sheet_cats || "null"); if (Array.isArray(a) && a.length) return [...a, "미정"]; } catch (e) { /* ignore */ } return SHEET_CATS0; }
+function pcCats() { const a = metaJson("sheet_cats"); return Array.isArray(a) && a.length ? a : null; }
+// 어플에서 추가 · 삭제한 분류 (meta sheet_cats_m = {add:[…], del:[…]}) — PC 가 보낸 목록은 그대로 두고 따로 적음
+function catEdits() { const o = metaJson("sheet_cats_m") || {}, L = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string" && x) : []); return { add: L(o.add), del: L(o.del) }; }
+function sheetCats() {                            // 고를 수 있는 분류 (맨 뒤 = 미정)
+  const { add, del } = catEdits();
+  return [...new Set([...(pcCats() || SHEET_CATS0).filter((c) => !del.includes(c)), ...add])].filter((c) => c !== "미정").concat("미정");
+}
+// 도면 LIST 위쪽 탭과 '분류' 고르기가 같이 쓰는 목록: 도면이 있는 분류 먼저, 빈 분류는 뒤
+function catTabs() { return [...new Set([...S.sheets.map((s) => s.cat || "미정"), ...sheetCats()])]; }
+function addSheetCat(name) {                      // → 잘못된 이름이면 까닭, 됐으면 ""
+  const v = String(name || "").trim(); if (!v) return "분류 이름을 넣으세요";
+  if (v === "전체" || catTabs().includes(v)) return `'${v}' 분류는 이미 있습니다`;
+  const e = catEdits(); e.del = e.del.filter((c) => c !== v); if (!(pcCats() || SHEET_CATS0).includes(v)) e.add.push(v);
+  saveMeta("sheet_cats_m", JSON.stringify(e)); S.sheets = sheetList(); persistSoon(); return "";
+}
+function delSheetCat(name) {                      // 그 분류의 도면은 지우지 않고 '미정' 으로
+  for (const s of S.sheets.filter((x) => x.cat === name)) setSheetMeta(s.id, { cat: "미정" });
+  const e = catEdits(); e.add = e.add.filter((c) => c !== name); if (!e.del.includes(name)) e.del.push(name);
+  saveMeta("sheet_cats_m", JSON.stringify(e)); S.sheets = sheetList(); persistSoon();
+}
+// 받은 파일의 추가한 분류를 합침 (내가 지운 분류는 되살리지 않음, 받은 쪽에서 지운 것은 내 목록에 그대로)
+function mergeSheetCats(txt) {
+  let o = null; try { o = JSON.parse(txt || "null"); } catch (e) { o = null; } if (!o || !Array.isArray(o.add)) return;
+  const e = catEdits(), have = new Set([...(pcCats() || SHEET_CATS0), ...e.add, ...e.del, "미정"]), nw = o.add.filter((c) => typeof c === "string" && c && !have.has(c));
+  if (nw.length) { e.add.push(...nw); saveMeta("sheet_cats_m", JSON.stringify(e)); }
+}
+function catDialog(after) {
+  overlay((b, close) => {
+    const inp = el("input", { type: "text", class: "sk-input", placeholder: "새 분류 이름 (예: 단면도)", maxlength: "20" }), box = el("div", { class: "cat-list" });
+    const add = () => { const err = addSheetCat(inp.value); if (err) { toast(err); return; } toast(`분류 추가: ${inp.value.trim()}`); inp.value = ""; paintL(); after(); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") add(); });
+    const paintL = () => box.replaceChildren(...catTabs().map((c) => {
+      const n = S.sheets.filter((s) => (s.cat || "미정") === c).length, fixed = c === "미정" || (n && (c === "전개도" || c === "전차도면"));      // 어플이 스스로 쓰는 분류
+      return el("div", { class: "cat-row" }, el("span", {}, c, el("small", {}, ` 도면 ${n}장`)),
+        fixed ? el("small", {}, c === "미정" ? "기본" : "사용 중") : el("button", { class: "b danger", "aria-label": `${c} 분류 삭제`, onclick: () => {
+          if (n && !confirm(`'${c}' 분류를 지울까요?\n이 분류의 도면 ${n}장은 지워지지 않고 '미정' 으로 옮깁니다.`)) return;
+          delSheetCat(c); toast(`분류 삭제: ${c}`); paintL(); after(); } }, "삭제"));
+    }));
+    paintL();
+    b.append(el("h3", {}, "도면 분류 추가 · 삭제"), el("div", { class: "sk-numrow" }, inp, el("button", { class: "b ok", onclick: add }, "＋ 추가")), box,
+      el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "닫기")));
+  });
+}
 function sheetOrigin(id) { try { return JSON.parse(q("SELECT origin FROM sheets WHERE id=?", [id])[0].origin) || {}; } catch (e) { return {}; } }
 function sheetCat(id) { return sheetOrigin(id).cat || "미정"; }
 function sheetList() {                            // 도면 목록 = 분류 순 → 층/종류 순 → 원래 순서 (PC 분류가 있을 때)
   const L = q("SELECT id, analysis_id, seq, name, origin FROM sheets ORDER BY seq, id");
-  let cats = null, lvs = {};
-  try { cats = JSON.parse((S.meta || {}).sheet_cats || "null"); lvs = JSON.parse((S.meta || {}).sheet_levels || "{}") || {}; } catch (e) { cats = null; }
+  const cats = sheetCats().slice(0, -1), lvs = metaJson("sheet_levels") || {};
   for (const s of L) { try { const o = JSON.parse(s.origin || "{}") || {}; s.cat = o.cat || "미정"; s.lv = o.lv || ""; s.devDel = !!(o.dev && o.dev.del); } catch (e) { s.cat = "미정"; s.lv = ""; } delete s.origin; }
   for (let i = L.length - 1; i >= 0; i--) if (L[i].devDel) L.splice(i, 1);      // (v2.75) 지운 전개도
-  if (!Array.isArray(cats) || !cats.length) cats = SHEET_CATS0.filter((c) => c !== "미정");
   // (v2.73) 어플에서 '↕ 순서' 로 바꾼 순서가 먼저 (분류 순서 · 도면 순서), 없으면 PC 분류 → 층/종류 → 원래 순서
   let ord = {}; try { ord = JSON.parse((S.meta || {}).sheet_order_m || "{}") || {}; } catch (e) { ord = {}; }
   const co = Array.isArray(ord.cats) ? ord.cats : [], io = Array.isArray(ord.ids) ? ord.ids : [];
@@ -3669,7 +3825,7 @@ function moveSheetOrder(kind, key, d) {
 function setSheetMeta(id, { name, cat }) {
   const row = q("SELECT name, origin FROM sheets WHERE id=?", [id])[0]; if (!row) return;
   let o; try { o = JSON.parse(row.origin) || {}; } catch (e) { o = { ox: 0, oy: 0 }; }
-  if (cat != null) { if (cat === "미정") delete o.cat; else o.cat = cat; }
+  if (cat != null) { o.cat = cat; if (cat === "미정") o.catm = 1; else delete o.catm; }      // catm = 어플에서 일부러 미정으로 (PC 도 같게)
   run("UPDATE sheets SET name=?, origin=? WHERE id=?", [name != null ? name : row.name, JSON.stringify(o), id]);
   if (window.CO) CO.mark("sheet", id);
   S.sheets = sheetList();
@@ -3682,13 +3838,14 @@ function showSheets() {
   let open; try { open = new Set(JSON.parse(localStorage.getItem("sheetOpen") || "null") || []); } catch (e) { open = new Set(); }
   const cur = S.sheets[S.sheetIdx]; if (cur) open.add(cur.cat || sheetCat(cur.id));          // 지금 도면의 분류는 펼쳐서
   const saveOpen = () => { try { localStorage.setItem("sheetOpen", JSON.stringify([...open])); } catch (e) { /* ignore */ } };
+  const cur0 = () => { if (window.SH && SH.isOpen && SH.isOpen()) SH.render(); };
   const close = sheet((b) => {
     const render = () => {
       b.innerHTML = "";
-      const SHEET_CATS = sheetCats(), works = SHEET_CATS !== SHEET_CATS0;
+      const works = !!pcCats();
       const cats = S.sheets.map((s) => sheetCat(s.id));
-      const has = (t) => cats.includes(t);                // 도면이 있는 분류 먼저, 빈 분류는 뒤
-      const tabOrder = [...new Set(cats), ...SHEET_CATS.filter((t) => !has(t))];
+      const has = (t) => cats.includes(t), tabOrder = catTabs();
+      if (tab !== "전체" && !tabOrder.includes(tab)) tab = "전체";      // 지운 분류를 보고 있었으면
       const tabs = el("div", { class: "sh-tabs" }, ["전체", ...tabOrder].map((t) => {
         const n = t === "전체" ? S.sheets.length : cats.filter((c) => c === t).length;
         return el("button", { class: (tab === t ? "on" : "") + (n ? "" : " empty"), onclick: () => { tab = t; try { localStorage.setItem("sheetTab", t); } catch (e) { /* ignore */ } menuFor = null; render(); } }, t, el("small", {}, String(n)));
@@ -3727,15 +3884,18 @@ function showSheets() {
             el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "이름"), inp,
               el("button", { class: "b ok", onclick: () => { const v = inp.value.trim(); if (!v) return; setSheetMeta(s.id, { name: v }); toast(`도면 이름: ${v}`); render(); } }, "변경")),
             el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "분류"),
-              el("div", { class: "sk-chips" }, SHEET_CATS.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); toast(`${s.name} → ${t}`); render(); } }, t))))));
+              el("div", { class: "sk-chips" }, tabOrder.map((t) => el("button", { class: t === c ? "on" : "", onclick: () => { setSheetMeta(s.id, { cat: t }); open.add(t); if (tab !== "전체") tab = t; toast(`${s.name} → ${t}`); render(); } }, t)),
+                el("button", { class: "cat-add", onclick: () => catDialog(render) }, "＋ 분류"))),
+            NS.turnRow(s.id, () => { cur0(); render(); })));
         }
       });
-      if (tab === "전체") for (const t of SHEET_CATS.filter((x) => !has(x) && x !== "미정")) l.append(el("div", { class: "sh-grp empty" }, t, el("small", {}, " 0")));   // 빈 분류는 맨 뒤
+      if (tab === "전체") for (const t of tabOrder.filter((x) => !has(x) && x !== "미정")) l.append(el("div", { class: "sh-grp empty" }, t, el("small", {}, " 0")));   // 빈 분류는 맨 뒤
       if (!l.children.length) l.append(el("p", { class: "small" }, `'${tab}' 도면이 없습니다. 다른 도면의 ⋯ 에서 분류를 지정하세요.`));
       b.append(el("div", { class: "sh-head" }, el("h3", {}, "도면 LIST"),
+        el("button", { class: "b gray sh-ordbtn", onclick: () => catDialog(render) }, "분류 ＋/－"),
         el("button", { class: "b gray sh-ordbtn" + (ordMode ? " on" : ""), onclick: () => { ordMode = !ordMode; if (ordMode) { tab = "전체"; } menuFor = null; render(); } }, ordMode ? "✓ 순서 끝" : "↕ 순서")),
         tabs, l,
-        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꿀 수 있습니다." : "⋯ 를 눌러 도면 이름·분류(평면도(건축)/평면도(구조)/입면도 …)를 정합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
+        el("p", { class: "small" }, works ? "PC Works 와 같은 분류(도면 종류 · 층/종류 순)입니다. ⋯ 로 이름·분류를 바꾸고 도면을 돌릴 수 있습니다." : "⋯ 를 눌러 도면 이름·분류를 정하고 도면을 돌립니다. 분류는 [분류 ＋/－] 로 추가 · 삭제합니다. PDF로 여러 장 올리면 처음엔 '미정'."),
         el("div", { class: "btns" }, el("button", { class: "b edit", onclick: () => { close(); NS.dialog(false); } }, "＋ 도면 추가 (PDF 여러 장 가능)"),
           el("span", { class: "sp" }), el("button", { class: "b ok", onclick: () => close() }, "닫기")));
     };
@@ -3821,6 +3981,7 @@ $("#btnPrevOv").onclick = () => { if (window.PV) PV.toggleOverlay(); };
 $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.toggleHidden(); };
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;
+  if (/\.strtask$/i.test(f.name || "")) { S.bindTo = null; TF.open(f); return; }              // (v2.108) 과업 파일 = 과업째 받기
   if (S.db && window.FX && await FX.isDeltaFile(f)) { FX.receiveFiles([f]); return; }      // (v2.80) 현장 공유 파일(.strsx) = 지금 조사에 합치기
   if (!(await askSaveBefore("새 조사 파일"))) { S.bindTo = null; return; }          // (v2.93) 저장하시겠습니까?
   if (S.cur) await persistNow();
@@ -3882,6 +4043,7 @@ async function pcPut() {
   try {
     saveMeta("mobile_saved", nowIso());
     const j = await withBusy("PC로 올리는 중…", async () => {
+      await PHQ.flushOrig();                           // (v2.109) 뒤에서 하던 사진을 마치고
       const r = await fetch(pcBase() + "api/upload", { method: "POST", body: S.db.export(), headers: { "Content-Type": "application/octet-stream" } });
       const jj = await r.json(); if (!r.ok) throw new Error(jj.error || r.status); return jj; }, "조사 내용 · 사진 축소본");
     toast(`PC 반영: 추가 ${j.added}, 수정 ${j.updated}, 삭제 ${j.deleted}, 사진 ${j.photos}`, 4000);
@@ -3892,6 +4054,7 @@ async function pcPut() {
 async function exportOriginals() {
   if (!S.db) return;
   if (!NATIVE) { alert("원본 사진은 설치한 어플에서만 따로 저장됩니다 (웹에서는 축소본만 있습니다)."); return; }
+  if (PHQ.size) await withBusy("원본 사진 저장 중…", () => PHQ.flushOrig());      // (v2.109)
   const all = q("SELECT uid, path, dir, sent FROM orig");
   if (!all.length) { toast("원본 사진이 없습니다"); return; }
   const unsent = all.filter((r) => !r.sent);
@@ -3998,10 +4161,10 @@ function backStep() {
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
   if (window.HOME && HOME.isShown()) return HOME.backInside();                        // (v2.94) 프로젝트 화면 → 메인, 메인에서는 두 번 눌러 종료
   if (S.leadAct || (S.areaPending && (S.mode !== "load" || S.polyDraft)) || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = S.mode === "load" ? { purpose: loadPurpose() } : null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
+  if (window.PO && PO.clearOp()) return true;                                        // (v2.105) 검측점 영역선택 · 지우기 끄기
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }
   if (S.sel) { S.sel = null; renderList(); draw(); return true; }
-  if (S.db && S.cur && window.HOME && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; persistNow(); HOME.show(); return true; }   // (v2.93) 프로젝트 조사 → 프로젝트 화면
-  if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { if (!guardEdit()) return true; $("#welcome").classList.add("show"); return true; }   // 작업 화면 → 시작 화면
+  if (S.db && !$("#welcome").classList.contains("show") && $("#login").classList.contains("hidden")) { LEAVE.go(); return true; }   // (v2.112) 도면 → 고친 것이 있으면 묻고 → 프로젝트 화면 (파일로만 연 조사는 시작 화면)
   if (window.HOME && $("#login").classList.contains("hidden")) { HOME.show(); return true; }   // 현장조사 시작 화면 → 홈
   return false;
 }

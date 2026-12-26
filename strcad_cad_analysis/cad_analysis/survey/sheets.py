@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
+import math
 import os
+import re
 import threading
 import uuid
 
@@ -163,6 +165,9 @@ def rescale(res, f: float, ox=0.0, oy=0.0):
         if sk.get("kind") == "column" and sk.get("b") and sk.get("h") and len(q) >= 4:     # 기둥 크기(mm) 유지
             cx, cy = (q[0] + q[2]) / 2, (q[1] + q[3]) / 2
             sk["pts"] = [round(cx - sk["b"] / 2), round(cy - sk["h"] / 2), round(cx + sk["b"] / 2), round(cy + sk["h"] / 2)]
+    for a in getattr(res, "axes", None) or []:                # (v2.111) 축도 같이 — 두 축 거리로 축척을 맞추면 그 거리가 되게
+        if a.get("p1") and a.get("p2"):
+            a["p1"], a["p2"] = P(*a["p1"]), P(*a["p2"])
     for n in res.nodes.values():
         n.x, n.y = P(n.x, n.y)
     for m in res.members:
@@ -176,6 +181,127 @@ def rescale(res, f: float, ox=0.0, oy=0.0):
             v = getattr(m, k, None)
             if isinstance(v, (int, float)) and v:
                 setattr(m, k, v * f)
+
+
+def turn_fn(extents, deg):
+    """도면을 시계 방향으로 deg(90 · 180 · 270) 돌릴 때 (점 함수, 방향 함수). 왼쪽 아래 모서리는 제자리 — 어플 newsheet.js applyTurn 과 같음"""
+    x0, y0, x1, y1 = extents
+    w, h = x1 - x0, y1 - y0
+    P = {90: lambda x, y: (x0 + (y - y0), y0 + w - (x - x0)), 180: lambda x, y: (x0 + w - (x - x0), y0 + h - (y - y0)),
+         270: lambda x, y: (x0 + h - (y - y0), y0 + (x - x0))}[deg]
+    V = {90: lambda x, y: (y, -x), 180: lambda x, y: (-x, -y), 270: lambda x, y: (-y, x)}[deg]
+    return P, V
+
+
+def _turn_png(path, deg):
+    """그림 파일을 시계 방향으로 돌려 새 파일로 → 경로 (원래 파일은 다른 도면이 쓸 수 있어 그대로 둠)"""
+    Image, _ = _pil()
+    root, ext = os.path.splitext(path)
+    dst = f"{re.sub(r'_t[0-9a-f]{6}$', '', root)}_t{uuid.uuid4().hex[:6]}{ext}"
+    with Image.open(path) as im:
+        fmt = im.format
+        out = im.transpose({90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}[deg])       # PIL 은 반시계 방향
+    out.save(dst, fmt, **({"quality": 92} if fmt == "JPEG" else {}))
+    return dst
+
+
+def turn(res, deg):
+    """(v2.111) 도면 돌리기 (시계 방향) — 그림 · PDF 원본 · 격자 · 검측점 · 스케치 · 축 · 부재 모두 같이"""
+    deg = int(deg) % 360
+    if deg not in (90, 180, 270):
+        return
+    P, V = turn_fn(res.extents, deg)
+    side = deg != 180
+
+    def box(a):
+        (ax, ay), (bx, by) = P(a[0], a[1]), P(a[2], a[3])
+        return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+
+    def flat(p, r=round):
+        return [r(v) for i in range(0, len(p) - 1, 2) for v in P(p[i], p[i + 1])]
+    if res.bg_image and image_ok(res.bg_image):              # 그림 먼저 (실패하면 아무것도 안 바뀌게)
+        pdf = pdf_source(res)
+        new = _turn_png(res.bg_image, deg)
+        if pdf:                                              # 확대할 때 쓰는 PDF 한 쪽도 같은 방향으로
+            _turn_pdf(pdf, os.path.splitext(new)[0] + ".pdf", deg)
+        res.bg_image = new
+    if res.bg_rect:
+        res.bg_rect = box(res.bg_rect)
+    if res.region and len(res.region) == 4:
+        res.region = box(res.region)
+    for lst in (res.background, res.grid):
+        for s in lst:
+            s.x1, s.y1 = P(s.x1, s.y1)
+            s.x2, s.y2 = P(s.x2, s.y2)
+    org = getattr(res, "orig", None) or {}
+    if org.get("l"):
+        org["l"] = flat(org["l"], float)
+    for k in ("t", "ax"):
+        for t in org.get(k) or []:
+            t[1], t[2] = P(t[1], t[2])
+            if len(t) > 4:
+                t[4] = ((t[4] or 0) - deg) % 360
+    for r in res.surveys:
+        if r.get("x") is not None and r.get("y") is not None:
+            r["x"], r["y"] = P(r["x"], r["y"])
+        for a, b in (("bx", "by"), ("dx", "dy")):
+            if isinstance(r.get(a), (int, float)) and isinstance(r.get(b), (int, float)):
+                r[a], r[b] = V(r[a], r[b])
+        if r.get("area") and len(r["area"]) == 4:
+            r["area"] = list(box(r["area"]))
+        if r.get("poly"):
+            r["poly"] = flat(r["poly"])
+    for sk in getattr(res, "sketches", []) or []:
+        p = sk.get("pts") or []
+        col = sk.get("kind") == "column" and len(p) == 4
+        sk["pts"] = [round(v) for v in box(p)] if col else flat(p)
+        if col and side and sk.get("b") and sk.get("h"):
+            sk["b"], sk["h"] = sk["h"], sk["b"]
+        if sk.get("kind") == "img":
+            sk["rot"] = ((sk.get("rot") or 0) - deg) % 360   # rot = 반시계 방향
+    for a in getattr(res, "axes", None) or []:
+        if a.get("p1") and a.get("p2"):
+            a["p1"], a["p2"] = P(*a["p1"]), P(*a["p2"])
+        if a.get("ang") is not None:
+            a["ang"] = round((a["ang"] - deg) % 180, 2)
+        if side and a.get("grp") in ("v", "h"):
+            a["grp"] = "h" if a["grp"] == "v" else "v"
+    for n in res.nodes.values():
+        n.x, n.y = P(n.x, n.y)
+    for m in res.members:
+        for k in ("p1", "p2", "c1", "c2", "center"):
+            if getattr(m, k, None):
+                setattr(m, k, P(*getattr(m, k)))
+        if m.polygon:
+            m.polygon = [P(*q) for q in m.polygon]
+        m.angle = ((m.angle or 0) - deg) % 180
+        if m.arc:
+            m.arc = {**m.arc, **dict(zip(("cx", "cy"), P(m.arc["cx"], m.arc["cy"]))), "a0": m.arc["a0"] - math.radians(deg), "a1": m.arc["a1"] - math.radians(deg)}
+    for sl in getattr(res, "slabs", None) or []:
+        sl["polygon"] = [P(*q) for q in sl.get("polygon", [])]
+        if sl.get("center"):
+            sl["center"] = P(*sl["center"])
+    x0, y0, x1, y1 = res.extents
+    if side:
+        res.extents = (x0, y0, x0 + (y1 - y0), y0 + (x1 - x0))
+    res.turn = (int(getattr(res, "turn", 0) or 0) + deg) % 360
+
+
+def _turn_pdf(src, dst, deg):
+    try:
+        import pypdfium2 as pdfium
+        d = pdfium.PdfDocument(src[0])
+        try:
+            n = pdfium.PdfDocument.new()
+            n.import_pages(d, [src[1]])
+            pg = n[0]
+            pg.set_rotation((pg.get_rotation() + deg) % 360)
+            n.save(dst)
+            n.close()
+        finally:
+            d.close()
+    except Exception:       # noqa: BLE001 — PDF 는 확대용이라 없어도 그림으로 보임
+        pass
 
 
 def keep_pdf_page(src, page, uid):
@@ -205,6 +331,8 @@ def pdf_source(res):
         q = os.path.splitext(p)[0] + ".pdf"
         if os.path.isfile(q):
             return q, 0
+    if getattr(res, "turn", 0):                              # 돌린 도면: 돌린 PDF 가 없으면 원본(안 돌린 방향)은 쓰지 않음
+        return None
     pg = getattr(res, "pdf_page", None)
     sf = getattr(res, "source_file", "") or ""
     if pg is not None and sf.lower().endswith(".pdf") and os.path.isfile(sf):

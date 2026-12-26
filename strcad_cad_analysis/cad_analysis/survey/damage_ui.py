@@ -25,7 +25,7 @@ class DamageMixin:
             return
         w = tk.Toplevel(self.root)
         w.title("손상물량표 · 현황조사 사진첩")
-        w.geometry("1360x760")
+        w.geometry("1360x800")
         w.minsize(1060, 600)
         w.transient(self.root)
         pw = ttk.PanedWindow(w, orient="horizontal")
@@ -34,6 +34,8 @@ class DamageMixin:
         right = ttk.Frame(pw, padding=(6, 12, 12, 12))
         pw.add(f, weight=0)
         pw.add(right, weight=1)
+        foot = ttk.Frame(f)                                     # [만들기] 는 창이 낮아도 늘 보이게 맨 아래 고정
+        foot.pack(side="bottom", fill="x")
         ON, OFF = (TH.SEL_BG, TH.SEL_INK), (TH.CHIP, TH.INK)
 
         def tbtn(parent, text, var, cmd=None, width=10):
@@ -58,7 +60,7 @@ class DamageMixin:
         pvars = {}
         names = list(self.P) + [RO.PREV_PURPOSE]
         for k, name in enumerate(names):
-            v = tk.BooleanVar(value=name in ("균열검토", "기타", RO.PREV_PURPOSE) or self.P.get(name, {}).get("crack", False))
+            v = tk.BooleanVar(value=name in ("균열검토", "기타", RO.PREV_PURPOSE) + RO.XL_SKIP or self.P.get(name, {}).get("crack", False))
             pvars[name] = v
             tbtn(pf, name, v, lambda: reload(), width=9).grid(row=k // 3, column=k % 3, padx=2, pady=2, sticky="ew")
         # ---- 넣을 범위 : 도면 목록 → (→) → 넣을 도면 → [보기]
@@ -68,22 +70,34 @@ class DamageMixin:
         sheets = list(db.project_sheets(self.project)) if self.project else []
         if not sheets or not any(a == self.db_id for a, _n in sheets):
             sheets = [(self.db_id, self.db_name or "도면")] + sheets
-        lb_l = tk.Listbox(rf, selectmode="extended", height=8, width=18, exportselection=False, font=TH.FONT)
-        lb_r = tk.Listbox(rf, selectmode="extended", height=8, width=18, exportselection=False, font=TH.FONT)
+        name_of = dict(sheets)
+        par_of = db.dev_parents(self.project) if self.project else {}     # (v2.114) 전개도는 평면도에 합침 — 목록에는 평면도만
+        devs = {}
+        for a, _n in sheets:
+            if a in par_of:
+                devs.setdefault(par_of[a], []).append(a)
+        used = {}                                                          # 이름이 같은 도면 = 1F, 1F(2) … (사진 이름과 같게)
+        for a, n in sheets:
+            if a not in par_of:
+                used.setdefault(n, []).append(a)
+        sheets = [(a, n if used[n][0] == a else f"{n}({used[n].index(a) + 1})") for a, n in sheets if a not in par_of]
+        label = {a: n + (f"  + 전개도 {len(devs[a])}" if a in devs else "") for a, n in sheets}
+        lb_l = tk.Listbox(rf, selectmode="extended", height=6, width=18, exportselection=False, font=TH.FONT)
+        lb_r = tk.Listbox(rf, selectmode="extended", height=6, width=18, exportselection=False, font=TH.FONT)
         mid = ttk.Frame(rf)
         lb_l.grid(row=0, column=0, sticky="nsew")
         mid.grid(row=0, column=1, padx=6)
         lb_r.grid(row=0, column=2, sticky="nsew")
-        chosen = [self.db_id]                                   # 처음 = 지금 도면
+        chosen = [par_of.get(self.db_id, self.db_id)]                                   # 처음 = 지금 도면
 
         def fill_lists():
             lb_l.delete(0, "end")
             lb_r.delete(0, "end")
             for aid, nm in sheets:
                 if aid not in chosen:
-                    lb_l.insert("end", nm)
+                    lb_l.insert("end", label[aid])
             for aid in chosen:
-                lb_r.insert("end", next((nm for a, nm in sheets if a == aid), "도면"))
+                lb_r.insert("end", label.get(aid, "도면"))
 
         def move(to_right):
             src, lst = (lb_l, [a for a, _n in sheets if a not in chosen]) if to_right else (lb_r, list(chosen))
@@ -118,19 +132,27 @@ class DamageMixin:
         ttk.Button(tf, text="…", width=3, command=lambda: tpl.set(filedialog.askopenfilename(
             parent=w, filetypes=[("엑셀", "*.xlsx")]) or tpl.get())).pack(side="left")
         tbtn(f, "현황조사 사진첩(한글) 뽑기", do_h, width=24).pack(anchor="w", pady=(6, 2))
-        ttk.Label(f, text="  한 쪽 6칸 · 칸마다 사진·위치·내용 · 넘치면 쪽 추가", foreground="#666", font=(TH.FAM, 8)).pack(anchor="w")
+        ttk.Label(f, text="  한 쪽 6칸 · 외부전경 → 내부전경 → 손상현황 → 장비조사 순서", foreground="#666", font=(TH.FAM, 8)).pack(anchor="w")
         hf = ttk.Frame(f)
         hf.pack(fill="x", pady=2)
         task = (getattr(self, "bd_task", None) or {}).get("name") if isinstance(getattr(self, "bd_task", None), dict) else None
         title = tk.StringVar(value=task or self.cfg.get("album_title") or f"{self.project or ''} 정밀안전진단 용역".strip())
         header = tk.StringVar(value=self.cfg.get("album_header") or "현황조사 사진첩")
-        sect = tk.StringVar(value=self.cfg.get("album_section") or "손상현황")
+        old = {"damage": self.cfg.get("album_section")} | (self.cfg.get("album_sections") or {})      # (v2.114) 구분 = 4가지 따로
+        sects = {k: tk.StringVar(value=old.get(k) or t) for k, t in RO.SECTIONS}
+        bld = RO.building_name((getattr(self, "bd_proj", None) or {}).get("name") or self.project, task)      # 건물명 (과업명 뺌)
         nophoto = tk.BooleanVar(value=False)
-        for i, (lab, var) in enumerate((("제목(●)", title), ("머리말", header), ("구 분", sect))):
+        for i, (lab, var) in enumerate((("제목(●)", title), ("머리말", header))):
             ttk.Label(hf, text=lab).grid(row=i, column=0, sticky="w", pady=1)
             ttk.Entry(hf, textvariable=var, width=30).grid(row=i, column=1, sticky="ew", pady=1)
+        sf = ttk.Frame(hf)
+        ttk.Label(hf, text="구 분").grid(row=2, column=0, sticky="nw", pady=3)
+        sf.grid(row=2, column=1, sticky="ew")
+        for i, ((k, _t), lab) in enumerate(zip(RO.SECTIONS, ("전경 외부", "전경 내부", "균열검토", "장비조사"))):
+            ttk.Label(sf, text=lab).grid(row=i // 2, column=i % 2 * 2, sticky="w", pady=1, padx=(8 if i % 2 else 0, 4))
+            ttk.Entry(sf, textvariable=sects[k], width=11).grid(row=i // 2, column=i % 2 * 2 + 1, sticky="ew", pady=1)
         ttk.Checkbutton(hf, text="사진 없는 항목도 칸 넣기", variable=nophoto).grid(row=3, column=1, sticky="w")
-        msg = ttk.Label(f, text="", foreground=TH.NAVY_L, wraplength=330)
+        msg = ttk.Label(foot, text="", foreground=TH.NAVY_L, wraplength=330)
 
         st = {"rows": [], "off": set(), "ph_off": set(), "cache": {}, "imgs": [],
               "sort": list(self.cfg.get("damage_sort") or ["도면", "용도", "번호"])}
@@ -141,7 +163,11 @@ class DamageMixin:
         cnt = ttk.Label(hd, text="", foreground=TH.NAVY)
         cnt.pack(side="left", padx=10)
         ttk.Checkbutton(hd, text="같은 균열 묶기", variable=group, command=lambda: reload()).pack(side="right")
-        bar = ttk.Frame(right)
+        nb = ttk.Notebook(right, style="Light.TNotebook")          # (v2.117) 탭: 조사 목록 | 장비조사 표
+        t1, t2 = ttk.Frame(nb), ttk.Frame(nb)
+        nb.add(t1, text="조사 목록")
+        nb.add(t2, text="장비조사 표")
+        bar = ttk.Frame(t1)
         bar.pack(fill="x", pady=(4, 4))
         cols = ("chk", "purpose", "sheet", "no", "member", "desc", "size", "count", "cmp", "repair", "ph", "axis")
         heads = {"chk": "✓", "purpose": "용도", "sheet": "도면", "no": "번호", "member": "부재", "desc": "손상내용", "size": "크기",
@@ -149,7 +175,7 @@ class DamageMixin:
         widths = {"chk": 34, "purpose": 70, "sheet": 100, "no": 60, "member": 70, "desc": 170, "size": 130, "count": 40, "cmp": 70,
                   "repair": 140, "ph": 50, "axis": 100}
         SORT_COLS = [heads[c] for c in cols if c != "chk"]
-        lf = ttk.Frame(right)
+        lf = ttk.Frame(t1)
         lf.pack(fill="both", expand=True)
         tv = ttk.Treeview(lf, columns=cols, show="headings", selectmode="extended", height=12)
         for c in cols:
@@ -162,6 +188,23 @@ class DamageMixin:
         vs.pack(side="right", fill="y")
         tv.tag_configure("off", foreground="#A0A7B4")
         tv.tag_configure("edited", background=TH.NOTE_BG)             # 직접 고친 줄 (고친 칸은 ✎ 표시)
+        # ---- 장비조사 표 — 사진 왼쪽 아래에 들어가는 표를 미리 보고 고침 (한 줄 = 한 시험)
+        bbar = ttk.Frame(t2)
+        bbar.pack(fill="x", pady=(4, 4))
+        bcols = ("chk", "sheet", "no", "site", "date", "item", "place", "ph")
+        bheads = {"chk": "✓", "sheet": "도면", "no": "번호", "site": "현장명", "date": "조사일시", "item": "조사항목", "place": "위치", "ph": "사진"}
+        bf = ttk.Frame(t2)
+        bf.pack(fill="both", expand=True)
+        bt = ttk.Treeview(bf, columns=bcols, show="headings", selectmode="extended", height=12)
+        for c, wd in zip(bcols, (34, 110, 80, 260, 80, 140, 110, 50)):
+            bt.heading(c, text=bheads[c])
+            bt.column(c, width=wd, anchor="center" if c in ("chk", "no", "date", "ph") else "w", stretch=c in ("site", "item", "place"))
+        bvs = ttk.Scrollbar(bf, orient="vertical", command=bt.yview)
+        bt.configure(yscrollcommand=bvs.set)
+        bt.pack(side="left", fill="both", expand=True)
+        bvs.pack(side="right", fill="y")
+        bt.tag_configure("off", foreground="#A0A7B4")
+        bt.tag_configure("edited", background=TH.NOTE_BG)
         # ---- 목록에서 직접 고치기 — 고친 값은 프로젝트에 기억 (다음에 열어도 그대로), 엑셀 · 사진첩에 그 값으로
         import json as _json
         EDIT_COLS = {"no": "no", "member": "member", "desc": "desc", "size": "size", "count": "count", "cmp": "cmp",
@@ -201,7 +244,8 @@ class DamageMixin:
             it["qty"] = RO.qty_of(it)
         # 사진 고르기
         phf = ttk.LabelFrame(right, text=" 사진 — 줄을 고르면 그 항목 사진이 보입니다. 넣을 사진만 체크 ", padding=6)
-        phf.pack(fill="x", pady=(8, 0))
+        phf.pack(side="bottom", fill="x", pady=(8, 0))
+        nb.pack(fill="both", expand=True, pady=(4, 0))
         phbar = ttk.Frame(phf)
         phbar.pack(fill="x")
         phinfo = ttk.Label(phbar, text="", foreground=TH.NAVY)
@@ -230,7 +274,7 @@ class DamageMixin:
             c = it["count"] if len(on_u) == len(it["uids"]) else f"{len(on_u)}/{it['count']}"
             rp = it.get("repair") or ""
             rp = f"{rp} ({'구' if it.get('struct') else '비'})" if rp else "-"
-            vals = ["☑" if is_on(it) else "☐", it.get("purpose") or "", nm, it["no"], it["member"], it["desc"], RO.size_text(it), c,
+            vals = ["☑" if is_on(it) else "☐", it.get("purpose") or "", nm + (f" · {name_of.get(it['_aid'])}" if it.get("_aid") in par_of else ""), it["no"], it["member"], it["desc"], RO.size_text(it), c,
                     it.get("cmp") or "", rp, f"{n_on}/{n_all}" if n_all else "-", it.get("axis") or ""]
             for f_ in it.get("_edited") or ():                       # 직접 고친 칸 = ✎ 표시
                 if f_ in cols:
@@ -243,7 +287,9 @@ class DamageMixin:
         def sort_key(row):
             nm, it = row
             vals = dict(zip(SORT_COLS, [str(v).replace("✎ ", "") for v in row_vals(nm, it)[1:]]))
-            vals["도면"] = [a for a, _n in sheets].index(it.get("_aid")) if it.get("_aid") in [a for a, _n in sheets] else 999
+            ids, a = [x for x, _n in sheets], it.get("_aid")
+            m = par_of.get(a, a)                                    # 평면도 다음에 그 전개도
+            vals["도면"] = (ids.index(m) if m in ids else 999, devs[m].index(a) + 1 if a in par_of else 0)
             vals["용도"] = names.index(it.get("purpose")) if it.get("purpose") in names else 99
             return [nat(vals.get(k)) if k not in ("도면", "용도") else vals.get(k) for k in st["sort"]]
 
@@ -252,29 +298,42 @@ class DamageMixin:
             nph = sum(len(ph_on(it)) for it in on)
             cnt.config(text=f"고른 항목 {len(on)} / {len(st['rows'])}  ·  사진 {nph}장")
 
+        def floor_of(aid, nm, res):
+            """사진첩에 적을 층 — 도면 이름 · Works 층에서. 전개도는 평면도의 층"""
+            par = par_of.get(aid)
+            tags = _pi.get("bdoi_sheets") or {}
+            names = []
+            for a, n in ((aid, nm), (par, name_of.get(par, ""))):
+                names += [n, (tags.get(str(a)) or {}).get("story")] if a is not None else []
+            return RO.floor_text(*names)
+
         def load_groups():
             purposes = [k for k, v in pvars.items() if v.get()]
             out = []
             if not purposes:
                 return out
             g = group.get()
-            for aid in list(chosen):
-                if aid == self.db_id:
-                    nm, res = self.db_name or "도면", self.res
-                else:
-                    if aid not in st["cache"]:
-                        try:
-                            st["cache"][aid] = db.load(aid)[:2]
-                        except Exception:  # noqa: BLE001
-                            st["cache"][aid] = None
-                    if not st["cache"][aid]:
-                        continue
-                    nm, res = st["cache"][aid]
-                its = RO.items(res, self.P, purposes, sheet=nm, group=g)
-                for it in its:
-                    it["_aid"] = aid
+            shown = dict(sheets)
+            for main in list(chosen):
+                its = []
+                for aid in [main] + devs.get(main, []):
+                    if aid == self.db_id:
+                        nm, res = self.db_name or "도면", self.res
+                    else:
+                        if aid not in st["cache"]:
+                            try:
+                                st["cache"][aid] = db.load(aid)[:2]
+                            except Exception:  # noqa: BLE001
+                                st["cache"][aid] = None
+                        if not st["cache"][aid]:
+                            continue
+                        nm, res = st["cache"][aid]
+                    part = RO.items(res, self.P, purposes, sheet=nm, group=g, floor=floor_of(aid, nm, res))
+                    for it in part:
+                        it["_aid"] = aid
+                    its = RO.merge_dev(its, part)
                 if its:
-                    out.append((nm, its))
+                    out.append((shown.get(main, "도면"), its))
             return out
 
         def paint_rows(sel_keys=()):
@@ -286,6 +345,7 @@ class DamageMixin:
             if again:
                 tv.selection_set(again)
                 tv.see(again[0])
+            paint_board()
             show_photos()
 
         def reload():
@@ -456,13 +516,23 @@ class DamageMixin:
                 d.bind("<Return>", lambda e: ok())
                 d.bind("<Escape>", lambda e: d.destroy())
                 return
-            bb = tv.bbox(i, col)
+            def got(v):
+                if f_ == "count":
+                    try:
+                        v = max(1, int(float(v)))
+                    except ValueError:
+                        return
+                commit(v)
+            cell_entry(tv, i, col, it.get(f_), got)
+
+        def cell_entry(tree, i, col, raw, commit):
+            """칸 자리에 입력칸 띄우기 — Enter · 다른 곳 클릭 = 확정, Esc = 취소"""
+            bb = tree.bbox(i, col)
             if not bb:
                 return
             x, y, cw, ch = bb
-            raw = it.get(f_)
             ev = tk.StringVar(value="" if raw is None else str(raw))
-            ent = tk.Entry(tv, textvariable=ev, font=TH.FONT, relief="solid", bd=1)
+            ent = tk.Entry(tree, textvariable=ev, font=TH.FONT, relief="solid", bd=1)
             ent.place(x=x, y=y, width=max(cw, 80), height=ch)
             ent.focus_set()
             ent.select_range(0, "end")
@@ -474,14 +544,8 @@ class DamageMixin:
                 done["v"] = True
                 v = ev.get().strip()
                 ent.destroy()
-                if not save:
-                    return
-                if f_ == "count":
-                    try:
-                        v = max(1, int(float(v)))
-                    except ValueError:
-                        return
-                commit(v)
+                if save:
+                    commit(v)
             ent.bind("<Return>", lambda e: fin(True))
             ent.bind("<Escape>", lambda e: fin(False))
             ent.bind("<FocusOut>", lambda e: fin(True))
@@ -548,41 +612,218 @@ class DamageMixin:
         tv.bind("<Alt-Up>", lambda e: (move_rows(-1), "break")[1])
         tv.bind("<Alt-Down>", lambda e: (move_rows(1), "break")[1])
 
+        # ---- 장비조사 표 탭
+        def board_on():
+            return nb.index("current") == 1
+
+        def board_site():
+            return title.get().strip() or bld
+
+        def b_photos(it, code):
+            return [p for p in it["photos"] if (it.get("tests") or {}).get(p, "") == code]
+
+        def b_row(b):
+            """탭의 줄 → (목록 줄 번호, 도면 이름, 항목, 시험)"""
+            i, code = st["board"][int(b)]
+            return (str(i),) + tuple(st["rows"][i]) + (code,)
+
+        def b_vals(nm, it, code):
+            v, mine = RO.board_vals(it, code, board_site(), nm), (it.get("board") or {}).get(code) or {}
+            phs = b_photos(it, code)
+            on = [p for p in phs if p not in st["ph_off"]] if is_on(it) else []
+            no = (it.get("eqno") or {}).get(code) or it["no"]
+            row = {"chk": "☑" if on else "☐", "sheet": nm, "no": no, "ph": f"{len(on)}/{len(phs)}", **{k: ("✎ " if k in mine else "") + v[k] for k in v}}
+            return [row[c] for c in bcols], (() if on else ("off",)) + (("edited",) if mine else ())
+
+        def paint_board(*_a):
+            keep = {st["board"][int(b)] for b in bt.selection()} if st.get("board") else set()
+            st["board"] = []
+            for i, (_nm, it) in enumerate(st["rows"]):
+                if it.get("sec") == "equip":
+                    st["board"] += [(i, c) for c in dict.fromkeys((it.get("tests") or {}).get(p, "") for p in it["photos"])]
+            bt.delete(*bt.get_children())
+            for b in range(len(st["board"])):
+                _i, nm, it, code = b_row(b)
+                vals, tags = b_vals(nm, it, code)
+                bt.insert("", "end", iid=str(b), values=vals, tags=tags)
+            nb.tab(1, text=f"장비조사 표 ({len(st['board'])})")
+            again = [str(b) for b, x in enumerate(st["board"]) if x in keep]
+            if again:
+                bt.selection_set(again)
+
+        def board_set(bs, f_, v):
+            """고른 줄들의 한 칸을 고침. 비우거나 처음 값과 같으면 표시를 지움"""
+            for b in bs:
+                _i, nm, it, code = b_row(b)
+                bd = {c: dict(x) for c, x in (it.get("board") or {}).items()}
+                mine = bd.setdefault(code, {})
+                if not v or v == RO.board_default(it, code, board_site(), nm)[f_]:
+                    mine.pop(f_, None)
+                else:
+                    mine[f_] = v
+                keep_board(it, {c: x for c, x in bd.items() if x})
+            save_edits()
+            paint_board()
+            show_photos()
+
+        def keep_board(it, bd):
+            k = ekey(it)
+            ov = edits.setdefault(k, {})
+            it["board"] = bd
+            if bd:
+                ov["board"] = bd
+            else:
+                ov.pop("board", None)
+            if not ov:
+                edits.pop(k, None)
+            it.setdefault("_orig", {}).setdefault("board", None)
+            it["_edited"] = set(ov)
+            i = next(str(n) for n, (_nm, x) in enumerate(st["rows"]) if x is it)
+            tv.item(i, tags=row_tags(it))
+
+        def board_undo():
+            for b in bt.selection():
+                _i, _nm, it, code = b_row(b)
+                keep_board(it, {c: x for c, x in (it.get("board") or {}).items() if c != code})
+            save_edits()
+            paint_board()
+            show_photos()
+
+        def board_toggle(b):
+            i, _nm, it, code = b_row(b)
+            phs = b_photos(it, code)
+            if is_on(it) and any(p not in st["ph_off"] for p in phs):
+                st["ph_off"].update(phs)
+            else:
+                if not is_on(it):                              # 뺀 항목을 다시 넣을 때는 이 시험 사진만
+                    st["off"].difference_update(it["uids"])
+                    st["ph_off"].update(it["photos"])
+                st["ph_off"].difference_update(phs)
+            update_row(i)
+
+        def b_click(e):
+            b = bt.identify_row(e.y)
+            if b and bt.identify_region(e.x, e.y) == "cell" and bt.identify_column(e.x) == "#1":
+                sel = bt.selection()
+                for x in (sel if b in sel and len(sel) > 1 else (b,)):
+                    board_toggle(x)
+                paint_board()
+                show_photos()
+                return "break"
+            return None
+
+        def board_edit(b, col):
+            _i, nm, it, code = b_row(b)
+            cell_entry(bt, b, col, RO.board_vals(it, code, board_site(), nm)[col], lambda v: board_set((b,), col, v))
+
+        def b_dbl(e):
+            b, c = bt.identify_row(e.y), bt.identify_column(e.x)
+            if b and c != "#1" and bcols[int(c[1:]) - 1] in dict(RO.BOARD):
+                board_edit(b, bcols[int(c[1:]) - 1])
+            return "break"
+
+        def board_all():
+            """고른 줄 모두 한꺼번에 — 칸을 골라 같은 글자로"""
+            sel = bt.selection()
+            if not sel:
+                msg.config(text="장비조사 표에서 줄을 고르세요 (Ctrl·Shift = 여러 줄)")
+                return None
+            d = tk.Toplevel(w)
+            d.title("고른 줄 한꺼번에 고치기")
+            d.transient(w)
+            fr = ttk.Frame(d, padding=12)
+            fr.pack()
+            ttk.Label(fr, text=f"고른 {len(sel)}줄 — 적은 칸만 바뀝니다").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
+            vs_ = {}
+            for r_, (k, _t) in enumerate(RO.BOARD, 1):
+                ttk.Label(fr, text=bheads[k]).grid(row=r_, column=0, sticky="w", pady=2)
+                vs_[k] = tk.StringVar()
+                ttk.Entry(fr, textvariable=vs_[k], width=34).grid(row=r_, column=1, padx=6, pady=2)
+
+            def ok():
+                for k, v_ in vs_.items():
+                    if v_.get().strip():
+                        board_set(sel, k, v_.get().strip())
+                d.destroy()
+            ttk.Button(fr, text="확인", style="Accent.TButton", command=ok).grid(row=5, column=1, sticky="e", pady=(8, 0))
+            d.bind("<Return>", lambda e: ok())
+            d.bind("<Escape>", lambda e: d.destroy())
+            return vs_, ok
+
+        def big_photo():
+            """고른 줄의 첫 사진을 표가 들어간 모습 그대로 크게"""
+            sel = bt.selection()
+            if not sel:
+                return
+            _i, nm, it, code = b_row(sel[0])
+            p = next((x for x in b_photos(it, code) if os.path.isfile(str(x))), None)
+            if p is None:
+                msg.config(text="사진 파일이 없습니다")
+                return
+            from PIL import Image, ImageTk
+            im = Image.open(RO._fit_image(p, 83, 60, RO.board_rows(RO.board_vals(it, code, board_site(), nm)), self.log)[0])
+            im.thumbnail((900, 640))
+            d = tk.Toplevel(w)
+            d.title("사진첩에 들어가는 모습")
+            d.transient(w)
+            pic = ImageTk.PhotoImage(im, master=d)
+            lab = tk.Label(d, image=pic, bg="white")
+            lab.image = pic
+            lab.pack()
+            d.bind("<Escape>", lambda e: d.destroy())
+
+        bt.bind("<Button-1>", b_click)
+        bt.bind("<Double-1>", b_dbl)
+        bt.bind("<<TreeviewSelect>>", lambda e: show_photos())
+        ttk.Button(bbar, text="고른 줄 한꺼번에 고치기", command=board_all).pack(side="left")
+        ttk.Button(bbar, text="직접 수정 되돌리기", command=board_undo).pack(side="left", padx=4)
+        ttk.Button(bbar, text="사진 크게 보기", command=big_photo).pack(side="left")
+        ttk.Label(bbar, text="칸 더블클릭 = 고치기(✎ 표시) · 비우면 처음 값", foreground="#666", font=(TH.FAM, 8)).pack(side="left", padx=8)
+        title.trace_add("write", paint_board)
+        nb.bind("<<NotebookTabChanged>>", lambda e: (paint_board(), show_photos()))
+
+        def cur_sel():
+            """지금 탭에서 고른 줄 → [(목록 줄 번호, 도면 이름, 항목, 사진들, 시험)]"""
+            if board_on():
+                return [(i, nm, it, b_photos(it, code), code) for i, nm, it, code in map(b_row, bt.selection())]
+            return [(i, *st["rows"][int(i)], st["rows"][int(i)][1]["photos"], None) for i in tv.selection()]
+
         def set_photos(on):
-            for i in tv.selection():
-                _nm, it = st["rows"][int(i)]
-                (st["ph_off"].difference_update if on else st["ph_off"].update)(it["photos"])
+            for i, _nm, _it, phs_, _c in cur_sel():
+                (st["ph_off"].difference_update if on else st["ph_off"].update)(phs_)
                 update_row(i)
+            paint_board()
             show_photos()
 
         def show_photos():
             for c in phin.winfo_children():
                 c.destroy()
             st["imgs"] = []
-            sel = tv.selection()
+            sel = cur_sel()
             if not sel:
                 phinfo.config(text="(줄을 고르세요)")
                 return
-            i = sel[0]
-            _nm, it = st["rows"][int(i)]
-            phinfo.config(text=f"[{it['no']}] {it['member']} {it['desc']} — 사진 {len(it['photos'])}장"
+            i, nm_, it, photos, code = sel[0]
+            board = RO.board_rows(RO.board_vals(it, code, board_site(), nm_)) if code is not None else None
+            phinfo.config(text=(f"{(it.get('eqno') or {}).get(code) or it['no']} — 사진 {len(photos)}장" if board else
+                                f"[{it['no']}] {it['member']} {it['desc']} — 사진 {len(photos)}장")
                                + (f"  (고른 줄 {len(sel)}개 — 첫 줄 사진)" if len(sel) > 1 else "")
                                + (" · 묶음: 사진첩에 넣을 사진을 고르세요" if len(it["uids"]) > 1 else ""))
-            if not it["photos"]:
+            if not photos:
                 tk.Label(phin, text="(사진 없음)", bg="white", fg="#888").pack(padx=20, pady=40)
                 return
             try:
                 from PIL import Image, ImageTk
             except ImportError:
                 Image = None
-            for k, ph in enumerate(it["photos"]):
+            for k, ph in enumerate(photos):
                 cell = tk.Frame(phin, bg="white", bd=1, relief="solid")
                 cell.grid(row=0, column=k, padx=4, pady=4, sticky="n")
                 img = None
                 src = self._photo_best(ph) if hasattr(self, "_photo_best") else ph
                 if Image is not None and os.path.isfile(str(src)):
                     try:
-                        im = Image.open(src)
+                        im = Image.open(RO._fit_image(src, 83, 60, board, self.log)[0] if board else src)
                         im.thumbnail((170, 120))
                         img = ImageTk.PhotoImage(im)
                         st["imgs"].append(img)
@@ -597,6 +838,8 @@ class DamageMixin:
                 def flip(p=ph, var=v):
                     (st["ph_off"].discard if var.get() else st["ph_off"].add)(p)
                     update_row(i)
+                    if board:
+                        paint_board()
 
                 cb = tk.Checkbutton(cell, text=RO.photo_stem(ph)[:24], variable=v, command=flip, bg="white",
                                     font=(TH.FAM, 8), anchor="w")
@@ -636,20 +879,26 @@ class DamageMixin:
             if not folder:
                 return
             self.cfg.update(damage_xlsx_template=tpl.get().strip(), album_title=title.get(), album_header=header.get(),
-                            album_section=sect.get(), damage_group=bool(group.get()))
+                            album_sections={k: v.get().strip() for k, v in sects.items()}, damage_group=bool(group.get()))
             S.save(self.cfg)
             base = os.path.join(folder, f"{self.project or self.db_name or '현장조사'}")
             done, n = [], sum(len(g[1]) for g in groups)
+            RO.number_photos(groups)                             # 손상 사진번호 NO.01 … (엑셀 · 사진첩 같은 번호)
+            lost = sum(not os.path.isfile(str(p)) for _nm, its in groups for it in its for p in it["photos"])
             try:
                 if do_x.get():
-                    path = base + "_손상물량표.xlsx"
-                    RO.write_excel(path, groups, template=tpl.get().strip() or None, log=self.log)
-                    done.append(path)
+                    dg = RO.damage_groups(groups)
+                    if dg:
+                        path = base + "_손상물량표.xlsx"
+                        RO.write_excel(path, dg, template=tpl.get().strip() or None, log=self.log)
+                        done.append(path)
+                    else:
+                        done.append("손상물량표: 넣을 손상이 없어 만들지 않음")
                 if do_h.get():
-                    blocks = RO.album_blocks(groups, with_nophoto=nophoto.get())
+                    secs = RO.album_sections(groups, project=bld, site=board_site(),
+                                             titles={k: v.get().strip() for k, v in sects.items()}, with_nophoto=nophoto.get())
                     dx = base + "_현황조사사진첩.docx"
-                    pages = RO.write_album_docx(dx, blocks, title=title.get().strip(), header=header.get().strip(),
-                                                section=sect.get().strip(), log=self.log)
+                    pages = RO.write_album_docx(dx, secs, title=title.get().strip(), header=header.get().strip(), log=self.log)
                     hw = base + "_현황조사사진첩.hwp"
                     msg.config(text="한글로 변환 중…")
                     w.update()
@@ -661,11 +910,13 @@ class DamageMixin:
                             pass
                     else:
                         done.append(dx + "  (한글 자동화를 쓸 수 없어 Word 파일로 저장 — 한글에서 열어 '다른 이름으로 저장 → 한글 문서')")
-                    self.log(f"사진첩: 사진 {len(blocks)}칸 · {pages}쪽")
+                    self.log("사진첩: " + " · ".join(f"{t} {len(b)}칸" for t, b in secs) + f" · {pages}쪽")
             except Exception as e:  # noqa: BLE001
                 messagebox.showerror("손상물량표·사진첩", str(e), parent=w)
                 return
             msg.config(text="")
+            if lost:
+                done.append(f"사진 파일을 찾지 못한 {lost}장은 사진첩에서 빠졌습니다 (번호도 매기지 않음)")
             self.log(f"손상물량표·사진첩: 항목 {n}개 → " + " / ".join(done))
             messagebox.showinfo("손상물량표·사진첩", f"항목 {n}개 (도면 {len(groups)}장)\n\n" + "\n".join(done), parent=w)
             try:
@@ -673,14 +924,18 @@ class DamageMixin:
             except Exception:  # noqa: BLE001
                 pass
 
-        ttk.Button(f, text="만들기", style="Accent.TButton", command=go).pack(anchor="e", pady=(12, 4))
+        ttk.Button(foot, text="만들기", style="Accent.TButton", command=go).pack(anchor="e", pady=(8, 4))
         msg.pack(anchor="w")
-        ttk.Label(f, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만, 목록 순서대로 들어갑니다\n"
+        ttk.Label(foot, text="· 오른쪽 목록에서 ✓한 항목·체크한 사진만, 목록 순서대로 들어갑니다\n"
+                          "· 전개도에서 조사한 것은 그 평면도(메인도면)에 합쳐서 정리합니다\n"
+                          "· 전경사진 · 장비조사는 사진첩에만 들어갑니다. 장비조사 사진 속 표는 오른쪽 [장비조사 표] 에서 고칩니다\n"
+                          "· 손상 사진번호는 사진첩 순서대로 NO.01 부터, 손상물량표 사진 칸도 같은 번호\n"
                           "· '같은 균열 묶기'를 켜면 같은 균열번호(CR1 등)는 한 줄, 개소 = 위치 수",
                   foreground="#666", font=(TH.FAM, 8), justify="left").pack(anchor="w", pady=(6, 0))
         reload()
         if tv.get_children():
             tv.selection_set(tv.get_children()[0])
         w._dr = {"tv": tv, "st": st, "reload": reload, "sorting": sorting, "move": move_rows, "move_sheet": move,
-                 "lb_l": lb_l, "lb_r": lb_r, "chosen": chosen, "pvars": pvars, "go": go, "title": title}      # (시험용)
+                 "lb_l": lb_l, "lb_r": lb_r, "chosen": chosen, "pvars": pvars, "go": go, "title": title, "sects": sects,
+                 "nb": nb, "bt": bt, "board_set": board_set, "board_undo": board_undo, "board_toggle": board_toggle, "board_edit": board_edit, "big": big_photo}      # (시험용)
         return w

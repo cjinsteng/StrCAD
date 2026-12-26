@@ -555,19 +555,59 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     if (!S.sheet) return;
     if (!S.sheet.extKind || S.sheet.members.length) { toast("DXF에서 만든 도면은 이미 실제 치수입니다"); return; }
     const dims = window.SK ? SK.list.filter((o) => o.kind === "dim" && !o.deleted && o.pts && o.pts.length >= 4) : [];
+    const axes = axisGroups();                       // (v2.111) 축이 있으면 두 축 사이 거리로
     const two = () => { calib = []; hint(dims.length ? "📏 치수선을 누르거나, 길이를 아는 두 점을 차례로 누르세요" : "📏 길이를 아는 두 점을 차례로 누르세요"); draw(); };
-    if (!dims.length) { two(); return; }
-    // 스케치 치수가 있으면: 치수를 골라 실제 길이만 적으면 됨 (두 점 찍기보다 정확)
+    if (!dims.length && !axes.length) { two(); return; }
+    // 축 · 스케치 치수가 있으면: 골라서 실제 길이만 적으면 됨 (두 점 찍기보다 정확)
     sheet((b) => {
       const close = () => $("#modal").classList.remove("show");
       b.append(el("h3", {}, "축척 맞추기"),
-        el("p", { class: "small" }, "길이를 아는 스케치 치수를 고르고 실제 길이를 적으세요. (도면에서 치수선을 직접 눌러도 됩니다)"),
+        ...(axes.length ? axisCalibBox(axes, close) : []),
+        dims.length ? el("div", { class: "cal-h" }, "치수로 맞추기") : "",
+        dims.length ? el("p", { class: "small" }, "길이를 아는 스케치 치수를 고르고 실제 길이를 적으세요. (도면에서 치수선을 직접 눌러도 됩니다)") : "",
         el("div", { class: "cal-dims" }, dims.map((d, i) => { const L = Math.round(Math.hypot(d.pts[2] - d.pts[0], d.pts[3] - d.pts[1]));
           return el("button", { class: "mi", onclick: () => { close(); SK.calibrateWith(d); } },
             el("b", {}, `치수 D${i + 1}`), el("small", {}, `지금 ${L.toLocaleString()} mm` + (d.val && Math.round(d.val) !== L ? ` · 적힌 값 ${Math.round(d.val).toLocaleString()} mm` : ""))); })),
         el("button", { class: "bigbtn", onclick: () => { close(); two(); } }, "두 점 찍어서 맞추기"),
         el("button", { class: "bigbtn ghost", onclick: close }, "취소"));
     });
+  }
+  // (v2.111) 축으로 축척 맞추기 — 나란한 축끼리 묶어 자리 순서대로 [[{name, off, p}] …] (2개 이상인 묶음만)
+  function axisGroups() {
+    const groups = [];
+    for (const a of window.SK ? SK.list : []) {
+      if (a.kind !== "axis" || a.deleted || !a.pts || a.pts.length < 4) continue;
+      const p = a.pts, L = Math.hypot(p[2] - p[0], p[3] - p[1]); if (L < 1) continue;
+      let ux = (p[2] - p[0]) / L, uy = (p[3] - p[1]) / L; if (ux < -1e-9 || (Math.abs(ux) < 1e-9 && uy < 0)) { ux = -ux; uy = -uy; }
+      let g = groups.find((G) => Math.abs(G.ux * uy - G.uy * ux) < 0.02);
+      if (!g) groups.push(g = { ux, uy, items: [] });
+      g.items.push({ name: a.text || "이름 없음", off: (p[1] + p[3]) / 2 * g.ux - (p[0] + p[2]) / 2 * g.uy, p: [p[0], p[1]] });
+    }
+    for (const g of groups) { g.items.sort((a, b) => a.off - b.off); if (g.items[0] && Math.abs(g.uy) > Math.abs(g.ux)) g.items.reverse(); }     // 세로축 = 왼쪽부터 · 가로축 = 아래부터
+    return groups.map((g) => g.items).filter((L) => Math.abs(L[L.length - 1].off - L[0].off) >= 10);
+  }
+  const wa = (n) => (/[0136-8LMNR]$/i.test(n) ? "과" : "와");      // C 와 D · X1 과 X2
+  function calibrateAxes(a, b) {
+    const cur = Math.abs(a.off - b.off); if (cur < 1) return;
+    const v = parseFloat(String(prompt(`${a.name} ${wa(a.name)} ${b.name} 사이 실제 거리 (mm)\n(지금 도면상 ${Math.round(cur).toLocaleString()} mm)`, "") || "").replace(/,/g, ""));
+    if (v > 0) rescale(v / cur, a.p[0], a.p[1]);
+  }
+  function axisCalibBox(groups, close) {
+    const go = (a, b) => { close(); calibrateAxes(a, b); }, dist = (a, b) => Math.round(Math.abs(a.off - b.off));
+    const pairs = groups.flatMap((L) => L.slice(1).map((b, i) => [L[i], b])).filter(([a, b]) => dist(a, b) >= 10);
+    const out = [el("div", { class: "cal-h" }, "축으로 맞추기"), el("p", { class: "small" }, "두 축을 고르고 도면에 적힌 실제 거리를 적으세요."),
+      el("div", { class: "cal-dims cal-ax" }, pairs.map(([a, b]) => el("button", { class: "mi", onclick: () => go(a, b) },
+        el("b", {}, `${a.name} ${wa(a.name)} ${b.name} 사이`), el("small", {}, `지금 ${dist(a, b).toLocaleString()} mm`))))];
+    if (groups.some((L) => L.length > 2)) {          // 떨어진 두 축 (예: 1 과 5)
+      const all = groups.filter((L) => L.length > 2).flatMap((L) => L.map((x) => ({ x, L })));
+      const s1 = el("select", { class: "ns-in" }, all.map((o, i) => el("option", { value: String(i) }, o.x.name))), s2 = el("select", { class: "ns-in" });
+      const fill = () => { const o = all[+s1.value], rest = all.filter((r) => r.L === o.L && r !== o && dist(r.x, o.x) >= 10);
+        s2.replaceChildren(...rest.map((r) => el("option", { value: String(all.indexOf(r)) }, r.x.name))); if (rest.length) s2.value = String(all.indexOf(rest[rest.length - 1])); };
+      s1.onchange = fill; fill();
+      out.push(el("div", { class: "ns-row cal-pick" }, el("small", {}, "떨어진 두 축"), s1, el("span", {}, "~"), s2,
+        el("button", { class: "b ok", onclick: () => { if (all[+s1.value] && s2.value !== "") go(all[+s1.value].x, all[+s2.value].x); } }, "거리 적기")));
+    }
+    return out;
   }
   function tapCalib(x, y) {                 // returns true if handled
     if (!calib) return false;
@@ -645,11 +685,166 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
     toast(`축척을 맞췄습니다 (×${f.toFixed(3)})`);
   }
 
+  // ---------------------------------------------------------------- (v2.111) 이미 넣은 도면 돌리기 (시계 방향 90 · 180 · 270)
+  //   그림 · 격자 · 검측점 · 스케치 · 축 · 전차 위치를 모두 같이 돌림. origin.turn = 지금까지 돌린 각도 → PC 가져오기가 같은 만큼 돌림 (link/sync.py _phone_turn)
+  const prevRep = () => { try { return JSON.parse(S.meta.prev_report || "null"); } catch (e) { return null; } };
+  function turnWhy(id) {                       // 돌릴 수 없으면 그 이유, 되면 ""
+    const s = q("SELECT analysis_id, members, origin FROM sheets WHERE id=?", [id])[0]; if (!s) return "도면이 없습니다";
+    if ((JSON.parse(s.origin || "{}") || {}).dev) return "전개도는 돌릴 수 없습니다";
+    if (!q("SELECT 1 FROM sheet_ext WHERE sheet_id=?", [id]).length || s.members !== "[]") return "PC 에서 부재를 인식한 도면(DXF)은 돌릴 수 없습니다";
+    if (s.analysis_id != null && ((prevRep() || {}).overlays || []).some((o) => o.dst === s.analysis_id || o.src === s.analysis_id)) return "전차도면을 겹쳐 둔 도면은 돌릴 수 없습니다";
+    if (window.CO && CO.active()) return "협업 서버에 연결된 조사에서는 돌릴 수 없습니다";
+    return "";
+  }
+  async function turnImage(bytes, mime, deg) {     // 크기는 그대로 돌림 (다시 줄이지 않음)
+    const im = await loadImg(new Blob([bytes], { type: mime || "image/jpeg" })), w = im.naturalWidth, h = im.naturalHeight, side = deg % 180 !== 0;
+    const c = document.createElement("canvas"); c.width = side ? h : w; c.height = side ? w : h;
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.translate(c.width / 2, c.height / 2); g.rotate(deg * Math.PI / 180); g.drawImage(im, -w / 2, -h / 2); URL.revokeObjectURL(im.src);
+    const b = await new Promise((res) => c.toBlob(res, "image/jpeg", 0.92)); if (!b) throw new Error("그림이 너무 큽니다");
+    return { data: new Uint8Array(await b.arrayBuffer()), w: c.width, h: c.height };
+  }
+  let turning = false;
+  async function turnSheet(id, deg) {
+    deg = ((deg % 360) + 360) % 360; if (!deg || turning) return false;
+    const why = turnWhy(id); if (why) { toast(why, 3500); return false; }
+    if (S.sheet && S.sheet.id === id && !guardEdit()) return false;
+    turning = true;
+    try {
+      await withBusy("도면 돌리는 중…", async () => {
+        const e0 = q("SELECT image, mime FROM sheet_ext WHERE sheet_id=?", [id])[0];
+        const img = e0 && e0.image ? await turnImage(e0.image, e0.mime, deg) : null;
+        applyTurn(id, deg, img);                   // 여기부터는 한 번에 (중간에 끊기지 않게)
+      });
+    } catch (e) { toast("돌리지 못했습니다: " + (e.message || e), 4000); return false; } finally { turning = false; }
+    persistSoon(); sheetBgCache.delete(id);
+    if (S.sheet && S.sheet.id === id) loadSheet(S.sheetIdx);
+    return true;
+  }
+  function applyTurn(id, deg, img) {
+    const s = q("SELECT * FROM sheets WHERE id=?", [id])[0], o = JSON.parse(s.origin || "{}"), { w, h } = JSON.parse(s.extents), ox = o.ox || 0, oy = o.oy || 0;
+    const P0 = (x, y) => (deg === 90 ? [y, w - x] : deg === 180 ? [w - x, h - y] : [h - y, x]);          // 도면 상대좌표 (왼쪽 아래 0,0)
+    const PA = (x, y) => { const [a, b] = P0(x - ox, y - oy); return [a + ox, b + oy]; };                  // 절대좌표
+    const V = (x, y) => (deg === 90 ? [y, -x] : deg === 180 ? [-x, -y] : [-y, x]);                         // 방향 (번호 자리)
+    const flat = (F, a) => { const out = []; for (let i = 0; i + 1 < a.length; i += 2) out.push(...F(a[i], a[i + 1]).map(Math.round)); return out; };
+    const box = (F, a) => { const [x0, y0] = F(a[0], a[1]), [x1, y1] = F(a[2], a[3]); return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)]; };
+    const side = deg !== 180, now = nowIso();
+    run("BEGIN");
+    try {
+      o.turn = ((o.turn || 0) + deg) % 360;
+      if (q("SELECT 1 FROM sheet_pdf WHERE sheet_id=?", [id]).length) o.pdfRot = ((+o.pdfRot || 0) + deg) % 360;
+      if (o.pdfAxes) {                             // 축 위치 비율: 세로축 [이름, x] · 가로축 [이름, y(아래 0)]
+        const inv = (L) => L.map(([n, f]) => [n, 1 - f]).reverse(), { v = [], h: hh = [] } = o.pdfAxes;
+        o.pdfAxes = deg === 90 ? { v: hh, h: inv(v) } : deg === 180 ? { v: inv(v), h: inv(hh) } : { v: inv(hh), h: v };
+      }
+      for (const k of ["bgt", "axt"]) if (o[k]) o[k] = o[k].map((t) => { const [x, y] = P0(t[1], t[2]), n = [t[0], x, y, ...t.slice(3)]; if (n.length > 4) n[4] = (((+n[4] || 0) - deg) % 360 + 360) % 360; return n; });
+      run("UPDATE sheets SET origin=?, extents=?, background=?, grid=? WHERE id=?", [JSON.stringify(o), JSON.stringify(side ? { w: h, h: w } : { w, h }),
+        JSON.stringify(flat(P0, JSON.parse(s.background || "[]"))), JSON.stringify(flat(P0, JSON.parse(s.grid || "[]"))), id]);
+      const ex = q("SELECT rect, iw, ih FROM sheet_ext WHERE sheet_id=?", [id])[0];
+      run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [ex.rect ? JSON.stringify(box(PA, JSON.parse(ex.rect))) : ex.rect, img ? img.w : ex.iw, img ? img.h : ex.ih, id]);
+      if (img) run("UPDATE sheet_ext SET image=?, mime='image/jpeg' WHERE sheet_id=?", [img.data, id]);
+      for (const r of q("SELECT uid, rec, deleted FROM surveys WHERE sheet_id=?", [id])) {
+        const d = JSON.parse(r.rec);
+        if (d.x != null) [d.x, d.y] = PA(d.x, d.y);
+        if (d.area && d.area.length === 4) d.area = box(PA, d.area);
+        if (d.poly) d.poly = flat(PA, d.poly);
+        for (const [a, b] of [["bx", "by"], ["dx", "dy"]]) if (typeof d[a] === "number" && typeof d[b] === "number") [d[a], d[b]] = V(d[a], d[b]);
+        if (!r.deleted) d.updated = now;
+        run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(d), d.updated || now, r.uid]);
+      }
+      for (const r of q("SELECT uid, data, deleted, updated FROM sketches WHERE sheet_id=?", [id])) {
+        const d = JSON.parse(r.data); if (!Array.isArray(d.pts)) continue;
+        d.pts = d.kind === "column" && d.pts.length === 4 ? box(PA, d.pts).map(Math.round) : flat(PA, d.pts);
+        if (d.kind === "column" && side && d.b && d.h) [d.b, d.h] = [d.h, d.b];
+        if (d.kind === "img") d.rot = ((((+d.rot || 0) - deg) % 360) + 360) % 360;       // rot = 반시계 방향
+        if (!r.deleted) d.updated = now;
+        run("UPDATE sketches SET data=?, updated=? WHERE uid=?", [JSON.stringify(d), r.deleted ? r.updated : now, r.uid]);
+      }
+      run("COMMIT");
+    } catch (e) { run("ROLLBACK"); throw e; }
+    const aid = s.analysis_id; if (aid == null) return;                    // 전차보고서 손상 · 외관사진 위치 (PC 도면)
+    const T = (x, y) => PA(x, y).map((v) => Math.round(v * 10) / 10);
+    try {
+      const pr = prevRep(); let n = 0;
+      if (pr) for (const it of pr.items || []) for (const z of it.pts || []) if (z[4] === aid) { [z[0], z[1]] = T(z[0], z[1]); [z[2], z[3]] = T(z[2], z[3]); n++; }
+      if (n) saveMeta("prev_report", JSON.stringify(pr));
+      const mk = JSON.parse(S.meta.prev_marks || "{}"); let m = 0;
+      for (const v of Object.values(mk)) if (v && v.aid === aid) { [v.x, v.y] = T(v.x, v.y); if (v.bx != null) [v.bx, v.by] = T(v.bx, v.by); m++; }
+      if (m) saveMeta("prev_marks", JSON.stringify(mk));
+    } catch (e) { console.warn("전차 위치 돌리기", e); }
+  }
+  // 도면 LIST ⋯ 안의 '현재도면 회전' 줄
+  function turnRow(id, done) {
+    const why = turnWhy(id), bg = why ? null : sheetBg(id);
+    const go = async (d) => { if (await turnSheet(id, d)) { const s = S.sheets.find((x) => x.id === id); toast(`${s ? s.name : "도면"} — ${d === 180 ? "180°" : d === 90 ? "오른쪽으로 90°" : "왼쪽으로 90°"} 돌렸습니다`); done(); } };
+    return el("div", { class: "sk-numrow sh-turn" }, el("span", { class: "sk-lab" }, "현재도면 회전"),
+      ...(why ? [el("small", {}, why)] : [el("button", { class: "b gray", title: "왼쪽으로 90° (반시계)", onclick: () => go(-90) }, "⟲ 90°"),
+        el("button", { class: "b gray", title: "오른쪽으로 90° (시계)", onclick: () => go(90) }, "⟳ 90°"),
+        el("button", { class: "b gray", title: "거꾸로 (180°)", onclick: () => go(180) }, "↕ 180°"),
+        bg ? el("img", { class: "sh-turn-pv", src: bg.img.src, alt: "" }) : ""]));
+  }
+
+  // ---------------------------------------------------------------- (v2.111) 도면 복사: 도면 그림 + 축 (고르면 스케치도) → '도면명-01'. 검측점 · 사진 · 전개도 표시는 복사하지 않음
+  function copyName(base) { const used = new Set(q("SELECT name FROM sheets").map((r) => r.name)); let k = 1, n; do n = `${base}-${String(k++).padStart(2, "0")}`; while (used.has(n)); return n; }
+  function copySheet(id, withSk) {
+    const s = q("SELECT * FROM sheets WHERE id=?", [id])[0]; if (!s) return null;
+    const o = JSON.parse(s.origin || "{}"); if (o.dev) return null;
+    const nid = q("SELECT MAX(id) AS m FROM sheets")[0].m + 1, seq = (q("SELECT MAX(seq) AS m FROM sheets")[0].m || 0) + 1, base = o.copyOf || s.name, name = copyName(base); o.copyOf = base;
+    run("CREATE TABLE IF NOT EXISTS sheet_uid (sheet_id INTEGER PRIMARY KEY, suid TEXT)");
+    run("BEGIN");
+    try {
+      run("INSERT INTO sheets (id, analysis_id, seq, name, origin, extents, members, background, grid) VALUES (?,?,?,?,?,?,?,?,?)", [nid, null, seq, name, JSON.stringify(o), s.extents, s.members, s.background, s.grid]);
+      if (q("SELECT 1 FROM sheet_ext WHERE sheet_id=?", [id]).length)
+        run("INSERT INTO sheet_ext (sheet_id, suid, kind, image, mime, iw, ih, rect) SELECT ?, ?, kind, image, mime, iw, ih, rect FROM sheet_ext WHERE sheet_id=?", [nid, "sh_" + uid().slice(0, 16), id]);
+      else run("INSERT OR REPLACE INTO sheet_uid (sheet_id, suid) VALUES (?,?)", [nid, "sh_" + uid().slice(0, 16)]);
+      run("INSERT INTO sheet_pdf (sheet_id, page, data, fid) SELECT ?, page, data, fid FROM sheet_pdf WHERE sheet_id=?", [nid, id]);
+      for (const r of q("SELECT data FROM sketches WHERE sheet_id=? AND deleted=0", [id])) {
+        const d = JSON.parse(r.data), ax = d.kind === "axis"; if (d.dev || d.gen || (!ax && (!withSk || d.src === "pc"))) continue;      // PC 부재는 도면(members)에 같이 들어 있음
+        for (const k of ["src", "ax", "mid", "pck", "pc_ax", "pc_mid", "owner"]) delete d[k];
+        d.uid = uid(); d.updated = nowIso(); d.inspector = inspector(); d.date = today(); if (window.CO) CO.stamp(d);
+        run("INSERT INTO sketches (uid, sheet_id, updated, deleted, data) VALUES (?,?,?,0,?)", [d.uid, nid, d.updated, JSON.stringify(d)]);
+        if (window.CO) CO.mark("sk", d.uid);
+      }
+      run("COMMIT");
+    } catch (e) { run("ROLLBACK"); throw e; }
+    if (window.CO) CO.mark("sheet", nid);
+    try {                                          // '↕ 순서' 로 정한 순서가 있으면 원본 바로 아래로
+      const ord = JSON.parse(S.meta.sheet_order_m || "null"), i = ord && Array.isArray(ord.ids) ? ord.ids.indexOf(id) : -1;
+      if (i >= 0) { ord.ids.splice(i + 1, 0, nid); saveMeta("sheet_order_m", JSON.stringify(ord)); }
+    } catch (e) { /* 순서 없음 */ }
+    S.sheets = sheetList(); persistSoon();
+    return { id: nid, name };
+  }
+  function copyDialog() {
+    if (!S.db) { toast("조사 파일을 먼저 여세요"); return; }
+    if (!guardEdit()) return;
+    const L = S.sheets.filter((s) => !sheetOrigin(s.id).dev); if (!L.length) { toast("복사할 도면이 없습니다"); return; }
+    let sel = S.sheet && L.some((s) => s.id === S.sheet.id) ? S.sheet.id : L[0].id, withSk = false;
+    sheet((b) => {
+      const close = () => $("#modal").classList.remove("show");
+      const render = () => {
+        const top = b.querySelector(".cp-list") ? b.querySelector(".cp-list").scrollTop : null, one = L.find((s) => s.id === sel);
+        const list = el("div", { class: "sheets-list cp-list" }, L.map((s) => el("button", { class: "sh-main" + (s.id === sel ? " cur" : ""), "aria-pressed": String(s.id === sel), onclick: () => { sel = s.id; render(); } },
+          el("span", {}, s.name), el("span", {}, el("em", { class: "sh-cat" }, s.cat || "미정")))));
+        b.replaceChildren(el("h3", {}, "도면 복사"), el("p", { class: "small" }, "복사할 도면을 고르세요. 도면과 축을 복사하고, 검측점 · 사진 · 전개도는 복사하지 않습니다."), list,
+          el("label", { class: "cp-sk" }, (() => { const c = el("input", { type: "checkbox" }); c.checked = withSk; c.onchange = () => { withSk = c.checked; }; return c; })(), " 스케치도 같이 복사"),
+          el("p", { class: "cp-to" }, "새 도면 이름: ", el("b", {}, copyName(sheetOrigin(one.id).copyOf || one.name))),
+          el("div", { class: "btns" }, el("button", { class: "b gray", onclick: close }, "취소"), el("span", { class: "sp" }),
+            el("button", { class: "b ok", onclick: () => { close();
+              try { const r = copySheet(sel, withSk); if (!r) return; loadSheet(S.sheets.findIndex((s) => s.id === r.id)); if (window.SH && SH.isOpen()) SH.render(); toast(`'${r.name}' 도면을 만들었습니다`); }
+              catch (e) { toast("복사하지 못했습니다: " + (e.message || e), 4000); } } }, "복사")));
+        if (top != null) list.scrollTop = top; else { const c = list.querySelector(".cur"); if (c) setTimeout(() => c.scrollIntoView({ block: "nearest" }), 0); }
+      };
+      render();
+    });
+  }
+
   // ---------------------------------------------------------------- buttons
+  $("#miCopy").onclick = () => { $("#menu").classList.remove("show"); copyDialog(); };
   $("#btnNew").onclick = () => dialog(true);
   $("#miNew").onclick = () => { $("#menu").classList.remove("show"); dialog(!S.db); };
   $("#miCalib").onclick = () => { $("#menu").classList.remove("show"); startCalib(); };
 
-  return { pdfAxes, axesFromItems, sheetAxisItems, recognizeAxes, axesMenu, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
+  return { turnSheet, turnRow, copySheet, copyDialog, axisGroups, pdfAxes, axesFromItems, sheetAxisItems, recognizeAxes, axesMenu, dialog, addSheet, createProject, startCalib, tapCalib, drawCalib, rescale, get calibrating() { return !!calib; } };
 })();
 window.NS = NS;

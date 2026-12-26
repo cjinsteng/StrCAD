@@ -24,7 +24,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.util.concurrent.TimeUnit;
 
 /**
- * (v2.104) 관리자 수정요청 휴대폰 알림 — 앱이 꺼져 있어도 NoticeWorker 가 15분쯤마다 서버에 물어보고 알림줄에 띄움.
+ * (v2.123) 관리자 수정요청 휴대폰 알림 — 앱이 꺼져 있어도 NoticeWorker 가 15분쯤마다 서버에 물어보고 알림줄에 띄움.
  * JS (mobile/js/account.js › setupNotice): Capacitor.Plugins.StrNotice.start({url, key, token}) · stop() · state() · ask() · openSettings() · takeTap()
  */
 @CapacitorPlugin(name = "StrNotice", permissions = {

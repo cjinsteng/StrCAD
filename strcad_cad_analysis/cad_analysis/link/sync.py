@@ -302,9 +302,35 @@ def _sheet_from_package(con, sid, row, project, log):
         _fill_background(con, sid, ext, row, res, log)
     if not ext and not res.members and not res.background and not res.grid:
         return None
+    res.turn = int(o.get("turn") or 0) % 360           # (v2.111) 이미 돌려서 온 도면
     aid = db.save(res, None, name, None, project=project)
     log(f"PC DB 에 없던 도면 '{name}' — 가져온 파일 안의 도면으로 새로 만듦 (id {aid}, 부재 {len(res.members)}개)")
     return aid
+
+
+def _phone_turn(res, aid, project, origin, log):
+    """(v2.111) 어플 도면 LIST '현재도면 회전' — 조사 파일의 돌린 각도(origin.turn)와 PC 도면이 다르면 PC 도면 · 전차 위치도 같은 만큼 돌림
+    (그다음 기록 · 스케치를 합쳐야 자리가 맞음). → 돌렸으면 True"""
+    if not (getattr(res, "bg_image", "") or getattr(res, "kind", "") in ("photo", "blank")):
+        return False
+    try:
+        want = int(json.loads(origin or "{}").get("turn") or 0)
+    except (ValueError, TypeError):
+        return False
+    deg = (want - int(getattr(res, "turn", 0) or 0)) % 360
+    if deg not in (90, 180, 270):
+        return False
+    from cad_analysis.survey import prev_report as PR
+    from cad_analysis.survey import sheets as SH
+    old = tuple(res.extents)
+    SH.turn(res, deg)
+    info = db.project_info(project) if project else {}
+    if info.get("prev_report"):
+        n = PR.turn(info["prev_report"], aid, deg, old)
+        db.save_project_info(project, info)
+        log(f"  전차보고서 위치 {n}곳도 같이 돌림")
+    log(f"어플에서 돌린 도면 — PC 도면도 시계 방향 {deg}°")
+    return True
 
 
 def _phone_rescale(res, aid, project, origin, extents, log):
@@ -472,8 +498,27 @@ def _schedule_rows(project, sheet_ids, files=None):
     return rows
 
 
-def export_package(path, project, cfg, sheet_ids=None, log=print):
-    """Write all saved floors of `project` (or the given analysis ids) to a .strsv file."""
+def _small_photo(path, side):
+    """사진을 긴 변 side px 로 줄인 JPEG (못 줄이면 원본 그대로) — 어플 메모리에 맞게"""
+    try:
+        import io
+        from PIL import Image, ImageOps
+        with Image.open(path) as im:
+            if max(im.size) > side:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((side, side), Image.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=78)
+                return buf.getvalue(), "image/jpeg"
+    except Exception:       # noqa: BLE001
+        pass
+    with open(path, "rb") as f:
+        return f.read(), mimetypes.guess_type(path)[0] or "image/jpeg"
+
+
+def export_package(path, project, cfg, sheet_ids=None, log=print, photo_side=0):
+    """Write all saved floors of `project` (or the given analysis ids) to a .strsv file.
+    photo_side: 0 = 사진 원본 그대로, 숫자 = 긴 변을 그만큼으로 줄여서 (과업 보내기)"""
     if sheet_ids is None:
         sheet_ids = [i for i, _ in db.project_sheets(project)]
     if os.path.exists(path):
@@ -510,6 +555,8 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
         levels["구조평면도"] = sts + [x for x in levels.get("구조평면도", []) if x not in sts]
         meta["sheet_cats"] = json.dumps(types, ensure_ascii=False)
         meta["sheet_levels"] = json.dumps(levels, ensure_ascii=False)
+    if pinfo2.get("sheet_cats_m"):          # 어플에서 추가 · 삭제한 분류
+        meta["sheet_cats_m"] = json.dumps(pinfo2["sheet_cats_m"], ensure_ascii=False)
     n_prev = _prev_export(con, pinfo2, meta)
     con.executemany("INSERT INTO meta VALUES (?,?)", list(meta.items()))
     n_rec = n_ph = n_sk = 0
@@ -518,6 +565,8 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
         name, res, cs = db.load(aid)
         mt = db.meta(aid)
         origin, ext, mem, bg, gr = _sheet_geometry(res)
+        if getattr(res, "turn", 0):
+            origin["turn"] = res.turn
         tg = tags.get(str(aid)) if tags else None
         if tg and ST.norm(tg.get("type")) != ST.UNSET:
             origin["cat"], origin["lv"] = tg["type"], tg.get("story", "")
@@ -543,17 +592,20 @@ def export_package(path, project, cfg, sheet_ids=None, log=print):
         for r in res.surveys:
             rec = dict(r)
             uids = []
-            for p in r.get("photos", []):
-                if not os.path.exists(p):
-                    continue
-                u = photo_uid(p)
+            phs = [p for p in r.get("photos", []) if os.path.exists(p)]
+            keep = db.photo_uids(phs)                          # 어플에서 온 사진은 어플 고유값 그대로 (같은 사진이 두 장이 되지 않게)
+            for p in phs:
+                u = keep.get(p) or photo_uid(p)
                 uids.append(u)
                 if not con.execute("SELECT 1 FROM photos WHERE uid=?", (u,)).fetchone():
-                    with open(p, "rb") as f:
-                        data = f.read()
+                    if photo_side:
+                        data, mime = _small_photo(p, photo_side)
+                    else:
+                        with open(p, "rb") as f:
+                            data = f.read()
+                        mime = mimetypes.guess_type(p)[0] or "image/jpeg"
                     con.execute("INSERT INTO photos VALUES (?,?,?,?,?,?)",
-                                (u, r["uid"], os.path.basename(p), mimetypes.guess_type(p)[0] or "image/jpeg",
-                                 data, r.get("updated", "")))
+                                (u, r["uid"], os.path.basename(p), mime, data, r.get("updated", "")))
                     n_ph += 1
             rec["photos"] = uids
             con.execute("INSERT INTO surveys VALUES (?,?,?,?,?)",
@@ -772,8 +824,9 @@ def _repoint_photo(project, old, new):
                     seq=mt[2] if mt else None)
 
 
-def merge_sketches(con, sid, res, report):
-    """휴대폰 스케치를 PC 도면에 합침 (uid별 최신 updated 우선, 삭제는 표시만 남김)."""
+def merge_sketches(con, sid, res, report, over=False, skip=()):
+    """휴대폰 스케치를 PC 도면에 합침 (uid별 최신 updated 우선, 삭제는 표시만 남김).
+    over=True: 받은 파일과 같게 (PC 가 더 나중이어도 바꾸고, 받은 파일에 없는 스케치는 지움 표시)"""
     try:
         rows = con.execute("SELECT uid, updated, deleted, data FROM sketches WHERE sheet_id=?", (sid,)).fetchall()
     except sqlite3.OperationalError:        # 스케치 기능 이전 파일
@@ -786,8 +839,12 @@ def merge_sketches(con, sid, res, report):
         if (uid or "").startswith(("pcm-", "pcx-")):
             continue                                 # PC 부재·축 스케치 → link_sketches 에서
         i = have.get(uid)
-        if i is not None and (res.sketches[i].get("updated") or "") >= (updated or ""):
+        if uid in skip:
             continue
+        if i is not None:
+            t = res.sketches[i].get("updated") or ""
+            if t == (updated or "") or (t > (updated or "") and not over):
+                continue
         try:
             sk = json.loads(data)
         except ValueError:
@@ -796,6 +853,8 @@ def merge_sketches(con, sid, res, report):
         sk["updated"] = updated
         if deleted:
             sk["deleted"] = 1
+        if i is not None and not deleted:
+            _keep_link(res, res.sketches[i], sk)
         if i is None:
             have[uid] = len(res.sketches)
             res.sketches.append(sk)
@@ -803,10 +862,53 @@ def merge_sketches(con, sid, res, report):
             res.sketches[i] = sk
         report["sketches"] += 1
         changed = True
+    if over:
+        inc = {r[0] for r in rows}
+        for s in res.sketches:
+            if s.get("uid") not in inc and not s.get("deleted"):
+                s["deleted"], s["updated"] = 1, SV.now_iso()
+                report["sketches"] += 1
+                changed = True
     return changed
 
 
-def link_sketches(con, sid, aid, res, report, log=print, promote=True):
+def _same_axis(a, b, tol=100.0):
+    """이름 · 방향이 같고 같은 자리(가운데가 tol mm 안)에 있는 축인가"""
+    if a.get("name") != b["name"] or a.get("grp") != b["grp"] or not (a.get("p1") and a.get("p2")):
+        return False
+    i = 0 if b["grp"] == "v" else 1
+    return abs(a["p1"][i] + a["p2"][i] - b["p1"][i] - b["p2"][i]) / 2 < tol
+
+
+def _keep_link(res, old, sk):
+    """(v2.111) 이미 PC 축 · 부재로 등록한 스케치가 어플에서 바뀌어(축척 · 회전 · 이름) 다시 왔을 때:
+    또 등록하면 같은 축 · 부재가 두 개가 되므로, 전에 등록한 축 · 부재를 고치고 '등록됨' 표시를 이어 감"""
+    p, q = old.get("pts") or [], sk.get("pts") or []
+    if len(p) < 4 or len(q) < 4:
+        return
+    if old.get("pc_ax"):
+        ax = next((a for a in getattr(res, "axes", None) or [] if a.get("name") == old.get("text") and a.get("p1") and a.get("p2")
+                   and math.dist((*a["p1"], *a["p2"]), p[:4]) < 20), None)
+        if ax is None:                                # PC 에서 지웠거나 옮긴 축 → 예전처럼 새로 등록
+            return
+        ang = math.degrees(math.atan2(q[3] - q[1], q[2] - q[0])) % 180.0
+        ax.update(name=sk.get("text") or ax["name"], p1=(q[0], q[1]), p2=(q[2], q[3]), ang=round(ang, 2), grp="v" if 45 <= ang < 135 else "h")
+        sk["pc_ax"], sk["deleted"] = 1, 1
+    elif old.get("pc_mid"):
+        m = next((m for m in res.members if m.id == old["pc_mid"]), None)
+        if m is None:
+            return
+        keys = ("name", "b", "h", "w", "t")
+        if math.dist(p[:4], q[:4]) > 5 or any((old.get(k) or "") != (sk.get(k) or "") for k in keys):
+            d = dict(sk)
+            if m.kind == "column" and sk.get("b") and sk.get("h"):
+                d["b"], d["h"] = max(sk["b"], sk["h"]), min(sk["b"], sk["h"])
+                m.angle = 0.0 if sk["b"] >= sk["h"] else 90.0
+            _apply_sk(res, m, d)
+        sk["pc_mid"], sk["deleted"] = m.id, 1
+
+
+def link_sketches(con, sid, aid, res, report, log=print, promote=True, skip=()):
     """휴대폰 스케치 ↔ PC 부재·축 연동
     · PC 에서 보낸 부재·축(pcm-/pcx-)을 휴대폰에서 고쳤으면 → PC 부재·축에 반영 (이름·크기·위치), 지웠으면 → 지움
     · 휴대폰에서 새로 그린 보·기둥·벽체·축 → PC 부재·축으로 등록 (그 스케치는 '등록됨'으로 숨기고, 그 스케치에 단 검측 기록은 새 부재로)
@@ -820,7 +922,7 @@ def link_sketches(con, sid, aid, res, report, log=print, promote=True):
     changed = False
     ax_del = []
     for uid, updated, deleted, data in rows:
-        if not (uid or "").startswith(("pcm-", "pcx-")) or (updated or "") == PC_STAMP:
+        if not (uid or "").startswith(("pcm-", "pcx-")) or (updated or "") == PC_STAMP or uid in skip:
             continue
         try:
             sk = json.loads(data)
@@ -859,7 +961,8 @@ def link_sketches(con, sid, aid, res, report, log=print, promote=True):
     for i in sorted(set(ax_del), reverse=True):
         del res.axes[i]
     # 휴대폰에서 새로 그린 부재·축 → PC 로 등록
-    new_map = {}
+    alive = {m.id for m in res.members}
+    new_map = {s.get("uid"): s["pc_mid"] for s in getattr(res, "sketches", []) or [] if s.get("pc_mid") in alive}      # 전에 등록한 부재에 단 기록도
     for sk in (list(getattr(res, "sketches", []) or []) if promote else []):     # (v2.75) 전개도 도면은 그림 그대로 (부재 등록 안 함)
         if sk.get("deleted") or sk.get("pc_mid") or sk.get("pc_ax") or sk.get("dev"):
             continue                                 # (v2.75) 전개도 축 · 구간 표시는 스케치 그대로 (어플에서 크기 고치면 다시 그림)
@@ -868,8 +971,13 @@ def link_sketches(con, sid, aid, res, report, log=print, promote=True):
         if k == "axis" and len(p) >= 4:
             res.axes = list(getattr(res, "axes", []) or [])
             ang = math.degrees(math.atan2(p[3] - p[1], p[2] - p[0])) % 180.0
-            res.axes.append({"name": sk.get("text") or f"S{len(res.axes) + 1}", "p1": (p[0], p[1]), "p2": (p[2], p[3]),
-                             "ang": round(ang, 2), "grp": "v" if 45 <= ang < 135 else "h"})
+            ax = {"name": sk.get("text") or f"S{len(res.axes) + 1}", "p1": (p[0], p[1]), "p2": (p[2], p[3]),
+                  "ang": round(ang, 2), "grp": "v" if 45 <= ang < 135 else "h"}
+            same = next((a for a in res.axes if _same_axis(a, ax)), None)
+            if same is not None:                      # (v2.111) 어플에서 축을 다시 인식함 → 두 개로 만들지 않고 고침
+                same.update(ax)
+            else:
+                res.axes.append(ax)
             sk["pc_ax"], sk["deleted"] = 1, 1
             report["promoted"] = report.get("promoted", 0) + 1
             changed = True
@@ -1045,11 +1153,13 @@ def apply_sched_edits(project, edits, log=print):
     return n
 
 
-def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_new_sheet=None):
+def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_new_sheet=None, over=False, skip=(), trash=True):
     """Merge a .strsv edited on the phone back into the local DB. Returns a report dict.
     originals_dir: 휴대폰 원본 사진을 찾을 폴더 ('auto' = .strsv 가 있는 폴더, None = 찾지 않음)
     project: 넣을 프로젝트 (BDOI 는 지금 연 프로젝트 — 다른 PC 에서 프로젝트 이름이 달라도 여기로)
-    on_new_sheet(aid, name, cat, lv): 이 PC 에 없어 새로 만든 도면마다 (BDOI → Works 도면 종류·층 표시)"""
+    on_new_sheet(aid, name, cat, lv): 이 PC 에 없어 새로 만든 도면마다 (BDOI → Works 도면 종류·층 표시)
+    over: False = 합치기(나중에 고친 쪽), True = 덮어쓰기(받은 도면의 기록 · 스케치를 받은 파일과 같게) — survey/task_file.py
+    skip: 건드리지 않을 기록 · 스케치 고유값   trash: 지운 검측의 사진 파일을 '_삭제사진' 으로 옮김 (False = 그대로 둠)"""
     if is_originals_package(path):              # 어플 '원본 사진 따로 내보내기' 파일
         r = import_originals([path], cfg, log=log)
         return {"originals": r["ok"], "added": 0, "updated": 0, "deleted": 0, "photos": r["ok"], "sheets": 0, "only_originals": True}
@@ -1065,12 +1175,32 @@ def import_package(path, cfg, log=print, originals_dir="auto", project=None, on_
         con.close()
         raise ValueError("StrCAD 현장조사 파일(.strsv)이 아닙니다.")
     try:
-        return _import_open(con, meta, cfg, log, originals, project, on_new_sheet)
+        return _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over, set(skip), trash)
     finally:
         con.close()
 
 
-def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
+def _merge_sheet_cats(meta, cfg, project):
+    """(v2.113) 어플 도면 LIST 에서 추가 · 삭제한 분류 → 추가한 것은 PC 도면 종류에도, 추가 · 삭제 목록은 다음에 내보낼 때 다시 어플로"""
+    try:
+        d = json.loads(meta.get("sheet_cats_m") or "null")
+    except ValueError:
+        return
+    if not isinstance(d, dict):
+        return
+    lst = cfg.setdefault("bdoi_types", [])
+    for c in d.get("add") or []:
+        t = ST.norm(c) if isinstance(c, str) else ST.UNSET
+        if t != ST.UNSET and t not in lst and t not in ST.SHEET_TYPES:
+            lst.append(t)
+    if project:
+        info = db.project_info(project)
+        if info.get("sheet_cats_m") != d:
+            info["sheet_cats_m"] = d
+            db.save_project_info(project, info)
+
+
+def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=False, skip=frozenset(), trash=True):
     """열어 둔 조사 파일(con) → PC DB. 도면 하나가 잘못돼도 나머지 도면은 계속 가져옴 (import_package 에서 부름)"""
     project = project or meta.get("project", "")
     # purposes / pick lists added on the phone → keep them on the PC too
@@ -1083,6 +1213,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
                 SV.add_pick(cfg, k, v)
     except ValueError:
         pass
+    _merge_sheet_cats(meta, cfg, project)
     report = {"sheets": 0, "added": 0, "updated": 0, "deleted": 0, "kept": 0, "photos": 0, "renumbered": 0,
               "missing": [], "originals": 0, "sketches": 0,
               "no_image": [], "failed": []}         # 바탕 그림이 없는 도면 이름 · 못 가져온 도면 '이름: 이유'
@@ -1122,7 +1253,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
         elif on_new_sheet:                               # 어플 도면 LIST 에서 분류 · 층을 바꿨으면 PC Works 도 같게
             try:
                 o = json.loads(origin or "{}")
-                if o.get("cat") and o["cat"] != "미정":
+                if o.get("cat") and (o["cat"] != ST.UNSET or o.get("catm")):      # catm = 어플에서 일부러 '미정' 으로 (분류 삭제 …)
                     on_new_sheet(aid, name, o["cat"], o.get("lv") or "", existing=True)
             except Exception as ex:     # noqa: BLE001
                 log(f"도면 분류 맞추기 실패: {ex}")
@@ -1135,6 +1266,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
         if isinstance(_dv, dict):
             devs.append((aid, _dv))
         report.setdefault("aids", []).append(aid)
+        turned = _phone_turn(res, aid, project, origin, log)                 # 어플에서 돌린 도면 → PC 도면도 같이 (맨 먼저)
         filled = _fill_background(con, sid, ext, row, res, log)              # PC 에 바탕 그림이 없으면 조사 파일 것으로
         if (res.bg_image or (ext and ext["kind"] == "photo")) and not _has_background(res):
             report["no_image"].append(name)
@@ -1145,29 +1277,44 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
         for r in res.surveys:
             SV.migrate(r)
             local[r["uid"]] = r
-        known_paths = {}
-        for r in res.surveys:
-            for p in r.get("photos", []):
-                if os.path.exists(p):
-                    known_paths[photo_uid(p)] = p
+        known_paths, ph_new = {}, {}                          # ph_new: 이번에 꺼낸 사진 {파일: 어플 고유값}
+        mine = [p for r in res.surveys for p in r.get("photos", []) if os.path.exists(p)]
+        for p in mine:
+            known_paths[photo_uid(p)] = p
+        for p, u in db.photo_uids(mine).items():
+            known_paths[u] = p
         changed = False
+
+        def drop(cur):
+            res.surveys.remove(cur)
+            report["deleted"] += 1
+            if not trash:
+                return
+            try:                                        # (v2.76) 어플에서 지운 검측 → 그 사진도 '_삭제사진' 으로
+                keep = [p for r in res.surveys for p in r.get("photos", [])]
+                report["photos_trashed"] = report.get("photos_trashed", 0) + SV.trash_photos(
+                    cfg, mt[1] if mt else project, cur.get("photos", []), keep)
+            except Exception:       # noqa: BLE001
+                pass
+        if over:                                         # 덮어쓰기: 받은 파일에 없는 검측은 지움 (번호가 겹쳐 바뀌지 않게 먼저)
+            inc = {r[0] for r in con.execute("SELECT uid FROM surveys WHERE sheet_id=?", (sid,))}
+            for cur in [r for r in res.surveys if r["uid"] not in inc]:
+                drop(cur)
+                changed = True
         for uid, updated, deleted, rj in con.execute(
                 "SELECT uid, updated, deleted, rec FROM surveys WHERE sheet_id=?", (sid,)).fetchall():
             cur = local.get(uid)
-            if cur is not None and (cur.get("updated") or "") >= (updated or ""):
-                report["kept"] += 1
+            if uid in skip:
                 continue
+            if cur is not None:
+                t = cur.get("updated") or ""
+                if (t == (updated or "") and not deleted) or (t > (updated or "") and not over):
+                    report["kept"] += 1
+                    continue
             if deleted:
                 if cur is not None:
-                    res.surveys.remove(cur)
-                    report["deleted"] += 1
+                    drop(cur)
                     changed = True
-                    try:                                # (v2.76) 어플에서 지운 검측 → 그 사진도 '_삭제사진' 으로
-                        keep = [p for r in res.surveys for p in r.get("photos", [])]
-                        report["photos_trashed"] = report.get("photos_trashed", 0) + SV.trash_photos(
-                            cfg, mt[1] if mt else project, cur.get("photos", []), keep)
-                    except Exception:       # noqa: BLE001
-                        pass
                 continue
             rec = json.loads(rj)
             if cur is None and any(int(x.get("no") or 0) == int(rec.get("no") or 0)
@@ -1223,7 +1370,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
                         report["photos"] += 1
                     known_paths[u] = dst
                     paths.append(dst)
-            rec["photos"] = paths
+            rec_uids, rec["photos"] = rec.get("photos", []), paths
             if cur is not None:
                 rec["id"] = cur["id"]
                 res.surveys[res.surveys.index(cur)] = rec
@@ -1233,12 +1380,14 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet):
                 res.surveys.append(rec)
                 report["added"] += 1
             local[uid] = rec
+            ph_new.update((known_paths[u], u) for u in rec_uids if PH_RE.fullmatch(u or "") and u in known_paths)
             changed = True
-        if merge_sketches(con, sid, res, report):
+        db.set_photo_uids(ph_new)
+        if merge_sketches(con, sid, res, report, over, skip):
             changed = True
-        if link_sketches(con, sid, aid, res, report, log=log, promote=not isinstance(_dv, dict) and not getattr(res, "dev", None)):
+        if link_sketches(con, sid, aid, res, report, log=log, skip=skip, promote=not isinstance(_dv, dict) and not getattr(res, "dev", None)):
             changed = True
-        if changed or scaled or filled:
+        if changed or scaled or filled or turned:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)
         report["sheets"] += 1

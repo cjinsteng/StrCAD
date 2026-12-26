@@ -12,18 +12,6 @@ import strsv_util as U
 SAMPLE = os.path.join(os.path.dirname(__file__), "..", "samples", "건축평면_예제.dxf")
 
 
-@pytest.fixture(scope="module")
-def tkroot():
-    """프로그램처럼 Tk 는 하나만 (아이콘을 한 번만 읽어 같이 씀)"""
-    try:
-        r = tk.Tk()
-    except tk.TclError:
-        pytest.skip("화면(DISPLAY) 없음")
-    r.withdraw()
-    yield r
-    r.destroy()
-
-
 @pytest.fixture
 def root(home, monkeypatch, tkroot):
     r = tkroot
@@ -385,3 +373,60 @@ def test_old_project_is_repaired_on_open(bdoi):
     pump(bdoi, sec=0.3)
     assert tops(bdoi)[0] == "구조평면도 (2)" and tops(bdoi)[-1] == "미정 (1)"
     assert all(bdoi.trees[1].exists(f"B2:SH:{x}") for x in (a, b, c))
+
+
+def _add_sk(path, sid, **sk):
+    """어플 스케치 하나를 .strsv 에 (mobile/js/devview.js putSk 와 같은 모양)"""
+    import json
+    import sqlite3
+    con = sqlite3.connect(path)
+    sk = dict({"updated": "2026-12-01T00:00:00.000Z", "inspector": "홍길동", "date": "2026-12-01"}, **sk)
+    con.execute("INSERT INTO sketches (uid, sheet_id, updated, deleted, data) VALUES (?,?,?,0,?)", (sk["uid"], sid, sk["updated"], json.dumps(sk, ensure_ascii=False)))
+    con.commit()
+    con.close()
+
+
+def test_phone_devview_square_and_letter(bdoi, home):
+    """(v2.110) 어플 전개도: 빨간 사각형은 네모 그대로, 평면의 구간 표시에는 전개도 이름(A) 삼각형"""
+    import json
+    import sqlite3
+    red, base, X, Y = "#dc2626", 3000, 2400, 3000
+    p = U.make(home / "d.strsv", [dict(name="1F", suid="s1", image=U.png(), cat="구조평면도", lv="1F"),
+                                  dict(name="1F 전개도 A", suid="s2", kind="blank", w=X + 6000, h=Y + 6000, cat="전개도")])
+    line = [10000, 10000, 10000 + X, 10000]
+    con = sqlite3.connect(p)
+    o = json.loads(con.execute("SELECT origin FROM sheets WHERE id=2").fetchone()[0])
+    o["dev"] = {"parent": 1, "pname": "1F", "label": "A", "X": X, "Y": Y, "names": ["X1", "X2", "Y1", "Y2"], "base": [base, base], "mk": ["m1"], "line": line}
+    con.execute("UPDATE sheets SET origin=? WHERE id=2", (json.dumps(o),))
+    con.commit()
+    con.close()
+    _add_sk(p, 1, uid="m1", kind="dim", color=red, pts=line, val=X, dev="A")
+    _add_sk(p, 1, uid="m0", kind="text", color=red, pts=[11200, 11000], text="A", dev="A")      # 예전(v2.75) 글자 — 겹쳐 그리지 않음
+    x1, y1, e = base + X, base + Y, 1800
+    for k, (t, pts) in enumerate((("X1", [base, base - e, base, y1 + e]), ("X2", [x1, base - e, x1, y1 + e]),
+                                  ("Y1", [base - e, base, x1 + e, base]), ("Y2", [base - e, y1, x1 + e, y1]))):
+        _add_sk(p, 2, uid=f"a{k}", kind="axis", color="#111827", text=t, pts=pts, gen=1, dev="A")
+    _add_sk(p, 2, uid="box", kind="free", color=red, pts=[base, base, x1, base, x1, y1, base, y1, base, base], gen=1, dev="A")
+    bdoi.mobile_import(p)
+    pump(bdoi, sec=0.5)
+    ids = {n: a for a, n in db.project_sheets(bdoi.bd_project)}
+    cv = bdoi.cv
+
+    def show(name):
+        bdoi.open_sheet_id(ids[name]) if hasattr(bdoi, "open_sheet_id") else dbl(bdoi, f"B2:SH:{ids[name]}")
+        pump(bdoi, sec=0.5)
+        shot = os.environ.get("STRCAD_SHOT")
+        if shot:
+            from PIL import ImageGrab
+            ImageGrab.grab().save(os.path.join(shot, name + ".png"))
+        return [i for i in cv.find_withtag("sketch")]
+    its = show("1F")
+    letters = [i for i in its if cv.type(i) == "text" and cv.itemcget(i, "text") == "A"]
+    assert len(letters) == 1
+    x, y = cv.coords(letters[0])
+    tri = [cv.coords(i) for i in its if cv.type(i) == "polygon" and len(cv.coords(i)) == 6]      # (v2.116) 이름은 삼각형 안
+    assert len(tri) == 1 and min(tri[0][::2]) < x < max(tri[0][::2]) and min(tri[0][1::2]) < y < max(tri[0][1::2])
+    its = show("1F 전개도 A")
+    box = [i for i in its if cv.type(i) == "line" and len(cv.coords(i)) == 10]
+    assert len(box) == 1 and cv.itemcget(box[0], "smooth") == "0"
+    assert not any("홍길동" in cv.itemcget(i, "text") for i in its if cv.type(i) == "text")     # 바탕 네모에는 서명 없음

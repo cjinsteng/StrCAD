@@ -10,9 +10,10 @@ import tkinter as tk
 from tkinter import simpledialog
 
 from cad_analysis import theme as TH
+from cad_analysis.survey import survey as SV
 
 CRACK_TYPES = [("균열", "CR", ["crack_w", "crack_l"]), ("누수", "LK", ["leak_w", "leak_l"]), ("백화", "EF", ["ar_b", "ar_l"]),
-               ("철근노출", "RB", ["rebar_l"]), ("박리/박락", "SP", ["dmg_b", "dmg_d"]), ("열화", "DT", ["ar_b", "ar_l"]),
+               ("철근노출", "RB", ["rb_b", "rb_d"]), ("박리/박락", "SP", ["dmg_b", "dmg_d"]), ("열화", "DT", ["ar_b", "ar_l"]),
                ("이질재이격", "SG", ["gap_w", "gap_l"])]
 LEGACY = {"기타": [], "보 미장균열": ["crack_w", "crack_l"], "기둥 미장균열": ["crack_w", "crack_l"], "벽 미장균열": ["crack_w", "crack_l"],
           "파손": ["dmg_b", "dmg_d"]}
@@ -20,13 +21,15 @@ FIELDS_OF = {k: f for k, _c, f in CRACK_TYPES}
 FIELDS_OF.update(LEGACY)
 MEMBERS = ["기둥", "큰보", "작은보", "슬래브", "바닥", "내력벽", "조적벽", "직접입력"]
 LABEL = {"crack_w": ("균열폭", "mm"), "crack_l": ("균열길이", "m"), "leak_w": ("누수 폭", "m"), "leak_l": ("누수 길이", "m"),
-         "ar_b": ("범위 가로", "m"), "ar_l": ("범위 세로", "m"), "rebar_l": ("노출 길이", "mm"), "dmg_b": ("B", "mm"),
-         "dmg_d": ("D", "mm"), "gap_w": ("이격 폭", "mm"), "gap_l": ("이격 길이", "m"), "cx_b": ("B", "mm"), "cx_d": ("D", "mm")}
+         "ar_b": ("범위 가로", "m"), "ar_l": ("범위 세로", "m"), "rb_b": ("B(노출폭)", "m"), "rb_d": ("D(노출길이)", "m"), "dmg_b": ("B", "mm"),
+         "dmg_d": ("D", "mm"), "gap_w": ("이격 폭", "mm"), "gap_l": ("이격 길이", "m"), "cx_b": ("B", "mm"), "cx_d": ("D", "mm"),
+         "cm_b": ("B", "m"), "cm_d": ("D", "m")}
 CHIPS = {"crack_w": [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1.0, 2.0], "crack_l": [0.2, 0.5, 1.0, 1.5, 2.0, 3.0, 5.0],
          "leak_w": [0.1, 0.2, 0.3, 0.5, 1.0], "leak_l": [0.3, 0.5, 1.0, 2.0, 3.0], "dmg_b": [50, 100, 150, 200, 300, 500],
          "dmg_d": [20, 30, 50, 100, 150], "ar_b": [0.3, 0.5, 1.0, 2.0, 3.0], "ar_l": [0.3, 0.5, 1.0, 2.0, 3.0],
-         "gap_w": [1, 2, 3, 5, 10], "gap_l": [0.5, 1.0, 2.0, 3.0, 5.0], "rebar_l": [100, 200, 300, 500, 1000],
-         "cx_b": [100, 200, 300, 400, 500, 1000, 1500, 2000], "cx_d": [100, 200, 300, 400, 500, 1000, 1500, 2000]}
+         "gap_w": [1, 2, 3, 5, 10], "gap_l": [0.5, 1.0, 2.0, 3.0, 5.0], "rb_b": [0.05, 0.1, 0.2, 0.3, 0.5, 1.0], "rb_d": [0.1, 0.2, 0.3, 0.5, 1.0, 2.0],
+         "cx_b": [100, 200, 300, 400, 500, 1000, 1500, 2000], "cx_d": [100, 200, 300, 400, 500, 1000, 1500, 2000],
+         "cm_b": [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2], "cm_d": [0.1, 0.2, 0.3, 0.4, 0.5, 0.7, 1, 2]}
 PREV_CHIPS_CW = {"cx_b": [0.1, 0.2, 0.3, 0.5, 1.0, 2.0], "cx_d": [300, 500, 1000, 1500, 2000, 3000]}
 SHAPES = ["수직", "수평", "경사", "망상", "기타"]
 PROGRESS = ["없음", "있음", "관찰필요"]
@@ -97,6 +100,9 @@ def build(app, f, rec, editing, r):
     """균열검토 입력 (어플과 같게) → 다음 줄 번호"""
     fl = rec.get("fields") or {}
     prev = fl.get("prev_key")
+    if not prev and SV.rebar_old(fl) is not None:      # (v2.114) 예전 철근노출(노출길이 mm) → D(m)
+        fl["rb_d"] = SV.rebar_old(fl)
+        fl.pop("rebar_l")
 
     def setf(k, v, refill=True):
         app._sv_set_field(k, v)
@@ -139,7 +145,8 @@ def build(app, f, rec, editing, r):
     r = _grid(f, r, mem, cm, pick_mem, editing)
     # 크기
     ct = fl.get("ctype") or ""
-    keys = ["cx_b", "cx_d"] if prev else FIELDS_OF.get(ct, ["cx_b", "cx_d"] if (fl.get("cx_b") or fl.get("cx_d") or ct) else [])
+    old_mm = (fl.get("cx_b") or fl.get("cx_d")) and not (fl.get("cm_b") or fl.get("cm_d"))      # 직접 추가한 종류: v2.105 부터 m, 예전 기록은 mm 그대로
+    keys = ["cx_b", "cx_d"] if prev else FIELDS_OF.get(ct, ["cx_b", "cx_d"] if old_mm else ["cm_b", "cm_d"] if (ct or fl.get("cm_b") or fl.get("cm_d")) else [])
     cw = prev and fl.get("prev_skind") == "cw"
     for k in keys:
         lab, unit = LABEL.get(k, (k, ""))
@@ -213,6 +220,7 @@ _IMGS = {}
 def _thumb(path_or_bytes, size):
     from PIL import Image, ImageTk
     im = Image.open(io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, (bytes, bytearray)) else path_or_bytes)
+    im.draft("RGB", size)                                   # 큰 JPG 는 작게 읽어서 빠르게
     im = im.convert("RGB")
     im.thumbnail(size)
     return ImageTk.PhotoImage(im)
@@ -307,7 +315,7 @@ def notes_view(app, f, rec, r):
     sks = [n for n in notes if n.get("t") == "sketch" and n.get("img")]
     pss = [n for n in notes if n.get("t") == "photo"]
     for n in texts:
-        tk.Label(f, text="✍ " + n["text"][:300], bg=TH.INPUT, fg=TH.INK, font=(TH.FAM, 10), wraplength=340, justify="left",
+        tk.Label(f, text="✍ " + n["text"], bg=TH.INPUT, fg=TH.INK, font=(TH.FAM, 10), wraplength=340, justify="left",
                  anchor="w", padx=6, pady=3).grid(row=r, column=0, columnspan=4, sticky="ew", pady=1)
         r += 1
     if sks:
