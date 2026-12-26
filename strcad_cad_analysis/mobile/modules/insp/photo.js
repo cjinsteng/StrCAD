@@ -34,16 +34,21 @@ const PREP = (() => {
     }
     if (un) o.push(`아직 평가하지 않은 항목이 ${un}개 있습니다.`); return o.filter(Boolean).join("\n");
   }
+  // 점검 시기: 처음에는 회차를 보고 고르고(IFORM.guess), 화면에서 바꾸면 그 시기의 항목만 보임. 다른 시기에만 있는 항목의 사진은 [남은 사진]으로 감
+  const stageOf = (x, d) => { const L = x.job ? T.rounds(x.job).filter((y) => y.data.l === x.data.l && y.data.t === x.data.t).sort((a, b) => a.data.i - b.data.i) : [x], i = L.findIndex((y) => y.id === x.id); return (d && d.stage) || IFORM.guess(x.data.l, L.length > 1 ? i : (parseInt(x.data.r, 10) || 1) - 1, L.length); };
+  const formOf = (x, d) => IFORM.of(x.data.l, stageOf(x, d));
+  function setStage(k) { if (!mut((d) => { d.stage = k; })) { paint(); return; } R.F = formOf(round(), R.d); if (!item(R.cur)) R.cur = R.F.checks[0].id; if (!R.oc.startsWith("c:") && !item(R.oc)) R.oc = R.F.checks[0].id; paint(); toast(`점검 시기: ${R.F.stageN} · 점검 항목 ${R.F.checks.length}개`); }
+  const stageIn = (after) => h("div", { class: "stg" }, h("label", { for: "stgSel" }, "점검 시기"), h("select", { class: "in", id: "stgSel", disabled: locked(), onchange: (e) => { setStage(e.target.value); if (after) after(); } }, R.F.stages.map(([k, n]) => h("option", { value: k, selected: k === R.F.stage }, n))));
   const con = (k) => (R.d.con[k] != null ? R.d.con[k] : conAuto(k));
   const round = () => S.items.get(R.id), owner = (id) => (S.mode === "demo" ? "demo" : S.uid) + "|" + id;
   const locked = () => { const x = round(); return !x || x.data.rep >= 2 || !!x.data.del; };                // 검토 요청 뒤에는 보기만
 
   // ------------------------------------------------------------------ 열기 · 닫기 · 저장
   async function open(id) {
-    const x = S.items.get(id), F = x && IFORM.of(x.data.l); if (!F) return;
+    const x = S.items.get(id), ok = x && IFORM.of(x.data.l); if (!ok) return;
     const own = owner(id); let ph, d;
     try { [ph, d] = await Promise.all([PST.photos(own), PST.draft(own)]); } catch (e) { toast("이 기기의 사진 저장소를 열지 못했습니다"); return; }
-    if (R) close(); for (const k of ["con", "rep", "inf"]) d[k] = d[k] || {};
+    if (R) close(); for (const k of ["con", "rep", "inf"]) d[k] = d[k] || {}; d.stage = stageOf(x, d); const F = formOf(x, d);
     R = { id, own, F, d, ph, view: F.checks.every((i) => d.rate[i.id]) ? "draft" : "put", cur: (F.checks.find((i) => !d.rate[i.id]) || F.checks[0]).id, oc: F.checks[0].id, tray: "un", tab: "pv", hist: [], url: new Map(), img: new Map(), busy: 0 };
     box = h("div", { class: "pr", role: "dialog", "aria-modal": "true", "aria-label": "현장 사진 보고서" }); document.body.append(box); paint();
     for (const p of ph) if (p.raw) queue(() => settle(p));                                                    // 지난번에 다 줄이지 못한 사진
@@ -110,7 +115,7 @@ const PREP = (() => {
     if (!R) return; const x = round(); if (!x) { close(); return; }
     const pos = {}; box.querySelectorAll("[data-k]").forEach((e) => { pos[e.dataset.k] = [e.scrollTop, e.scrollLeft]; }); const f = document.activeElement, fk = f && box.contains(f) && f.dataset.f, ro = locked();
     box.replaceChildren(
-      h("header", { class: "pr-top" }, h("button", { class: "bk", onclick: close }, "← 닫기"), h("div", { class: "g1" }, h("b", { class: "el" }, (T.jobOf(x) || { data: {} }).data.s || ""), h("small", { class: "el" }, T.rName(x.data), " ", h("span", { class: "pr-busy", role: "status" }))),
+      h("header", { class: "pr-top" }, h("button", { class: "bk", onclick: close }, "← 닫기"), h("div", { class: "g1" }, h("b", { class: "el" }, (T.jobOf(x) || { data: {} }).data.s || ""), h("small", { class: "el" }, T.rName(x.data) + " · " + R.F.stageN, " ", h("span", { class: "pr-busy", role: "status" }))),
         R.view === "draft" ? h("button", { class: "bt p mk", "aria-label": "보고서 파일 만들기", onclick: outSheet }, h("span", { class: "mkl" }, "보고서 "), "파일 만들기") : "",
         h("div", { class: "seg" }, [["shoot", "1 사진 찍기"], ["put", "2 사진 · 평가"], ["draft", "3 초안 확인"]].map(([k, t]) => h("button", { class: R.view === k ? "on" : "", "aria-pressed": String(R.view === k), onclick: () => (k === "shoot" ? shoot() : k === "draft" && R.view === "put" ? toDraft(R.cur) : go(k)) }, t)))),
       ro ? h("div", { class: "net" }, "검토를 요청했거나 끝난 보고서입니다. 볼 수만 있습니다.") : "",
@@ -156,19 +161,19 @@ const PREP = (() => {
     const a = noPhoto().length, b = noRate().length, x = item(R.cur);
     const foot = h("footer", { class: "pr-ft" }, tag(`사진 빠짐 ${a}`, a ? "r" : "g"), tag(`평가 전 ${b}`, b ? "y" : "g"), h("span", { class: "sp" }), h("button", { class: "bt", disabled: !R.hist.length, onclick: () => { const m = R.hist.pop(); if (mut((d) => { d.m = JSON.parse(m); for (const i of Object.keys(d.m)) if (!R.ph.some((p) => p.id === i)) delete d.m[i]; })) paint(); } }, "되돌리기"), h("button", { class: "bt p", onclick: () => toDraft(R.cur) }, "초안 보기"));
     if (!wide()) return h("div", { class: "pr-b col" }, h("section", { class: "pr-cur" }, h("div", { class: "row" }, h("button", { class: "bt sq", "aria-label": "앞 항목", onclick: () => step(-1) }, "‹"), h("button", { class: "g1 nm2", "aria-label": "항목 고르기", onclick: pickItem }, h("small", { class: "mu" }, `보고서 항목 ${x.i + 1} / ${R.F.items.length} ▾`), h("b", { class: "el" }, x.n)), h("button", { class: "bt p", onclick: () => step(1) }, "다음 ›")), put1(x), rates(x), noteIn(x, "n")), tray(), foot);
-    return h("div", { class: "pr-b" }, tray(), h("div", { class: "pr-r" }, h("div", { class: "pr-sc", "data-k": "items" }, R.F.tabs.map(([sec, L]) => [h("h3", {}, sec), L.map(itemCard)])), foot));
+    return h("div", { class: "pr-b" }, tray(), h("div", { class: "pr-r" }, h("div", { class: "pr-sc", "data-k": "items" }, stageIn(), R.F.tabs.map(([sec, L]) => [h("h3", {}, sec), L.map(itemCard)])), foot));
   }
   // 휴대폰: 항목 이름을 누르면 전체 목록
-  function pickItem() { sheet("보고서 항목", ({ close: c }) => ({ foot: [h("button", { class: "bt", onclick: () => { c(); shoot(R.cur); } }, "지금 항목 바로 찍기")], body: h("section", { class: "cd" }, R.F.items.map((x) => h("button", { class: "it", onclick: () => { R.cur = x.id; c(); paint(); } }, h("span", { class: "g1" }, h("b", {}, x.n)), tags(x)))) })); }
+  function pickItem() { sheet("보고서 항목", ({ close: c, paint: again }) => ({ foot: [h("button", { class: "bt", onclick: () => { c(); shoot(R.cur); } }, "지금 항목 바로 찍기")], body: [stageIn(again), h("section", { class: "cd" }, R.F.items.map((x) => h("button", { class: "it", onclick: () => { R.cur = x.id; c(); paint(); } }, h("span", { class: "g1" }, h("b", {}, x.n)), tags(x))))] })); }
 
   // ------------------------------------------------------------------ 3 초안 확인
   const info = () => { const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data; return [["현장명", j.s || ""], ["점검 대상", [d.l, d.t].filter(Boolean).join(" ")], ["점검 회차", d.r || ""], ["점검일", d.act || d.plan || T.today()], ["작성자", (d.au || [])[1] || S.me.name]]; };
   const pics = () => R.F.items.flatMap((x) => inIt(x.id).map((p, i) => ({ p, cap: x.n, id: x.id, i })));
   // 보고서에 넣을 내용 → report.js
   function data() {
-    const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = S.people.find((p) => p.lead), au = (d.au || [])[1] || S.me.name, n = parseInt(d.r, 10), mon = (m) => (m ? `${+m.slice(0, 4)}. ${+m.slice(5, 7)}.` : "");
+    const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = S.people.find((p) => p.lead), au = (d.au || [])[1] || S.me.name, mon = (m) => (m ? `${+m.slice(0, 4)}. ${+m.slice(5, 7)}.` : "");
     return { F: R.F, secs: R.F.secs.map((s) => ({ id: s.id, n: s.n, h: s.h, items: CK().filter((c) => c.sec === s.id) })), checks: CK(), con_: con, inf: Object.assign({ term: j.a ? `${mon(j.a)} ~ ${mon(j.b)}` : "" }, org(), R.d.inf),
-      site: j.s || "", con: j.con || "", obj: [d.l, d.t].filter(Boolean).join(" "), r: d.r || "", when: R.F.when[n] || "", act: d.act || d.plan || "", org: S.org && S.mode !== "demo" ? S.org : org().org || "", lead: boss ? boss.name : "", men: [au, ...T.names(d.w).filter((y) => y !== au && !(boss && y === boss.name))], view: inIt("x-view")[0], map: inIt("x-map")[0] };
+      site: j.s || "", con: j.con || "", obj: [d.l, d.t].filter(Boolean).join(" "), r: d.r || "", when: R.F.when, act: d.act || d.plan || "", org: S.org && S.mode !== "demo" ? S.org : org().org || "", lead: boss ? boss.name : "", men: [au, ...T.names(d.w).filter((y) => y !== au && !(boss && y === boss.name))], view: inIt("x-view")[0], map: inIt("x-map")[0] };
   }
   const CK = () => R.F.checks.map((c) => ({ id: c.id, no: c.no, n: c.n, sec: c.sec, fix: c.fix, rate: R.d.rate[c.id] || "", text: text(c), ph: R.d.rate[c.id] === "해당 없음" ? [] : inIt(c.id) }));
   // 보고서에서 그 항목(또는 결론)이 있는 자리로 가서 잠깐 표시함
@@ -197,7 +202,7 @@ const PREP = (() => {
   // ------------------------------------------------------------------ 보고서 정보: 표지 · 제출문 · 개요에 들어갈 값. 회사 값은 이 기기가 기억해 다음 보고서에도 씀
   const ORG = [["org", "점검기관 이름"], ["orgNo", "점검기관 등록번호"], ["orgAddr", "점검기관 주소"], ["ceo", "대표자"], ["licLead", "책임기술자 자격"], ["licAu", "작성자 자격"]], okey = () => "insp.org." + (S.mode === "demo" ? "demo" : S.uid);
   function org() { try { return JSON.parse(localStorage.getItem(okey()) || "{}") || {}; } catch (e) { return {}; } }
-  const fields = () => [["date", "제출일", "date"], ["addr", "공사 위치"], ["client", "발주자"], ["term", "공사 기간"], ...R.F.spec];
+  const fields = () => [["date", "제출일", "date"], ["addr", "공사 위치"], ["client", "발주자"], ["term", "공사 기간"], ...R.F.spec, ...R.F.meas];
   const orgF = () => (S.org && S.mode !== "demo" ? ORG.slice(1) : ORG);
   const blanks = () => { const D = data().inf; return [...fields(), ...orgF()].filter(([k]) => !(D[k] || "").trim()).length; };
   function infoSheet() {
@@ -223,7 +228,7 @@ const PREP = (() => {
   // PC 프로그램용 자료: 보고서에 넣은 사진 + report.json (항목별 평가 · 의견 · 사진 이름)
   async function pcFiles() {
     const P = pics(), f = [], names = new Map(); for (let i = 0; i < P.length; i++) { const n = `photos/${String(i + 1).padStart(3, "0")}.jpg`; names.set(P[i].p.id, n); f.push([n, new Uint8Array(await P[i].p.blob.arrayBuffer())]); }
-    const j = { format: "strcad-insp-report", v: 2, form: R.F.id, info: Object.fromEntries(info()), more: data().inf, conclusions: Object.fromEntries([...R.F.secs.map((s) => s.id), "all", "care"].map((k) => [k, con(k)])), items: R.F.items.map((x) => ({ id: x.id, no: x.no || 0, sec: x.sec || "front", name: x.n, q: x.q, rate: R.d.rate[x.id] || "", note: R.d.note[x.id] || "", text: x.ph ? "" : text(x), photos: inIt(x.id).map((p) => ({ file: names.get(p.id), at: new Date(p.at).toISOString() })) })) };
+    const j = { format: "strcad-insp-report", v: 2, form: R.F.id, stage: R.F.stageN, info: Object.fromEntries(info()), more: data().inf, conclusions: Object.fromEntries([...R.F.secs.map((s) => s.id), "all", "care"].map((k) => [k, con(k)])), items: R.F.items.map((x) => ({ id: x.id, no: x.no || 0, sec: x.sec || "front", name: x.n, q: x.q, rate: R.d.rate[x.id] || "", note: R.d.note[x.id] || "", text: x.ph ? "" : text(x), photos: inIt(x.id).map((p) => ({ file: names.get(p.id), at: new Date(p.at).toISOString() })) })) };
     return [["report.json", new TextEncoder().encode(JSON.stringify(j, null, 1))], ...f];
   }
   function outSheet() {
@@ -231,7 +236,7 @@ const PREP = (() => {
     sheet("어떤 파일로 만들까요", ({ close: c, paint: again, fail: err }) => {
       const make = (ext, mime, fn) => async () => {
         if (busy) return; busy = true; msg = "만드는 중"; again(); const say = (t) => { msg = t; const e = document.getElementById("omsg"); if (e) e.textContent = t; };
-        try { await job; const I = Object.fromEntries(info()), name = [I["현장명"], I["점검 대상"], I["점검 회차"], ext === "zip" ? "PC자료" : "보고서"].filter(Boolean).join("_") + "." + ext, bytes = await fn(say); say("파일을 여는 중"); await save(name, bytes, mime); busy = false; c(); }
+        try { await job; const I = Object.fromEntries(info()), name = [I["현장명"], I["점검 대상"], I["점검 회차"], ext === "zip" ? "PC자료" : "보고서"].filter(Boolean).join("_").replace(/[\\/:*?"<>|]/g, "·") + "." + ext, bytes = await fn(say); say("파일을 여는 중"); await save(name, bytes, mime); busy = false; c(); }
         catch (e) { busy = false; msg = ""; again(); if (!/cancel/i.test((e && e.message) || "")) err("파일을 만들지 못했습니다: " + ((e && e.message) || e)); }
       };
       const o = (t, s, fn) => h("button", { class: "op o3", disabled: busy, onclick: fn }, h("span", {}, h("b", {}, t), h("small", { class: "mu" }, s)));
@@ -246,8 +251,8 @@ const PREP = (() => {
 
   // ------------------------------------------------------------------ 보고서 창(app.js repSheet)에 들어가는 칸
   function card(x, go2) {
-    const own = owner(x.id), F = IFORM.of(x.data.l), s = h("small", { class: "mu" }, "사진은 이 기기에만 저장됩니다"), e = h("section", { class: "cd" }, h("div", { class: "it" }, h("span", { class: "g1" }, h("b", {}, "현장 사진 보고서"), s), h("button", { class: "bt" + ((x.data.rep || 0) < 2 && !x.data.del ? " p" : ""), onclick: go2 }, (x.data.rep || 0) < 2 && !x.data.del ? "사진으로 쓰기" : "보기")));
-    Promise.all([PST.count(own), PST.draft(own)]).then(([n, d]) => { if (!n) return; s.textContent = `이 기기에 사진 ${n}장 · 평가 ${F.checks.filter((i) => d.rate[i.id]).length} / ${F.checks.length}`;
+    const own = owner(x.id), s = h("small", { class: "mu" }, "사진은 이 기기에만 저장됩니다"), e = h("section", { class: "cd" }, h("div", { class: "it" }, h("span", { class: "g1" }, h("b", {}, "현장 사진 보고서"), s), h("button", { class: "bt" + ((x.data.rep || 0) < 2 && !x.data.del ? " p" : ""), onclick: go2 }, (x.data.rep || 0) < 2 && !x.data.del ? "사진으로 쓰기" : "보기")));
+    Promise.all([PST.count(own), PST.draft(own)]).then(([n, d]) => { if (!n) return; const F = formOf(x, d); s.textContent = `이 기기에 사진 ${n}장 · 평가 ${F.checks.filter((i) => d.rate[i.id]).length} / ${F.checks.length}`;
       if (x.data.del) e.append(h("button", { class: "more", onclick: () => { if (can() && confirm(`이 기기에 남은 사진 ${n}장을 지울까요?\n되돌릴 수 없습니다. 보고서 파일을 먼저 챙겨 두세요.`)) PST.wipe(own).then(() => { e.querySelector(".more").remove(); s.textContent = "이 기기에 사진이 없습니다"; toast("사진을 지웠습니다"); }).catch(fail); } }, "이 기기에서 사진 지우기")); }).catch(() => {});
     return e;
   }

@@ -9,13 +9,13 @@
 const REPORT = (() => {
   const PAGE = { w: 210, h: 297, side: 20, top: 25, bottom: 23, head: 12 }, TW = PAGE.w - PAGE.side * 2, FULL = PAGE.h - PAGE.top - PAGE.bottom - 11;   // mm. 11 = 글꼴이 달라도 넘치지 않게 남기는 자리
   // 사진 칸 높이 [가장 작게, 가장 크게]: 가로 · 세로(서류) 두 장씩, 한 줄에 석 장일 때, 위치도 · 전경, 조치 전후, 목차 줄. 이 안에서 쪽의 빈 자리가 가장 적게 저절로 정함
-  const PH = { wide: [46, 62], tall: [86, 118], wide3: [38, 44], tall3: [68, 80], view: [88, 108], act: [44, 62], toc: [6, 8.4] }, LINE = 1.6, CELL = 2.6, PT = 0.3528;                          // 사진 칸 높이 (가로 · 세로 사진 · 전경) · 줄 간격 · 칸 위아래 여백
+  const PH = { wide: [46, 62], tall: [86, 118], wide3: [38, 44], tall3: [68, 80], view: [88, 108], act: [44, 62], toc: [5.6, 8.4] }, LINE = 1.6, CELL = 2.6, PT = 0.3528;                          // 사진 칸 높이 (가로 · 세로 사진 · 전경) · 줄 간격 · 칸 위아래 여백
   const NAVY = "#1F3A5F", RED = "#B42318", GRAY = "#5B6675", HEAD = "#EAF0F7", BLANK = "○○○○";
   // 글자 모양: [크기 pt, 굵게, 색, 맞춤, 위 간격 mm, 아래 간격 mm]
   const ST = {
     body: [11, 0, "", "LEFT", 0, 2], list: [11, 0, "", "LEFT", 0, 1], h1: [18, 1, NAVY, "LEFT", 0, 4], h2: [13, 1, "", "LEFT", 4, 2], h3: [12, 1, "", "LEFT", 3, 1.5],
     title: [28, 1, NAVY, "CENTER", 5, 5], name: [18, 1, "", "CENTER", 0, 0], big: [15, 1, "", "CENTER", 0, 0], mid: [13, 0, "", "CENTER", 0, 0], to: [14, 1, "", "LEFT", 0, 6], small: [9.5, 0, GRAY, "LEFT", 0, 0],
-    th: [10, 1, "", "CENTER", 0, 0], td: [10, 0, "", "LEFT", 0, 0], tc: [10, 0, "", "CENTER", 0, 0], tb: [10, 1, "", "CENTER", 0, 0], bad: [10, 1, RED, "CENTER", 0, 0], ph: [10, 0, GRAY, "CENTER", 0, 0], toc1: [11, 1, "", "LEFT", 0, 0], toc2: [10.5, 0, "", "LEFT", 0, 0], tocn: [10.5, 0, "", "RIGHT", 0, 0], gap: [5, 0, "", "LEFT", 0, 0],
+    th: [10, 1, "", "CENTER", 0, 0], td: [10, 0, "", "LEFT", 0, 0], tc: [10, 0, "", "CENTER", 0, 0], tb: [10, 1, "", "CENTER", 0, 0], bad: [10, 1, RED, "CENTER", 0, 0], ph: [10, 0, GRAY, "CENTER", 0, 0], toc1: [10, 1, "", "LEFT", 0, 0], toc2: [9.5, 0, "", "LEFT", 0, 0], tocn: [9.5, 0, "", "RIGHT", 0, 0], gap: [5, 0, "", "LEFT", 0, 0],
   };
 
   // ------------------------------------------------------------------ 높이 어림 (mm)
@@ -87,18 +87,19 @@ const REPORT = (() => {
       t([60, 25, 25, 25, 25], ["분야", "항목 수", "양호", "보완", "해당 없음"], [...D.secs.map((s) => [s.n, String(s.items.length), ...cnt(s.items)]), [{ x: "합계", s: "tb" }, ...[String(C.length), ...cnt(C)].map((x) => ({ x, s: "tb" }))]], ["td", "tc", "tc", "tc", "tc"]));
     if (bad.length) add(p("보완이 필요한 사항", "h3", { keep: 1 }), t([11, 53, 55, 51], ["번호", "항목", "확인된 상태", "조치 방법"], bad.map((x) => ({ go: x.id, c: [String(x.no), x.n, x.text, x.fix] })), ["tc"]));
     // 1장
-    let k = 0; const H2 = (n, x, o) => h(`${n}.${++k} ${x}`, 2, o), F = D.F, sp = F.spec.filter(([a]) => a !== "tilt").map(([a, l]) => [l, V(a)]), pr = []; for (let i = 0; i < sp.length; i += 2) pr.push([...sp[i], ...(sp[i + 1] || ["", ""])]);
+    let k = 0; const H2 = (n, x, o) => h(`${n}.${++k} ${x}`, 2, o), F = D.F, MS = F.meas.filter(([a]) => (D.inf[a] || "").trim()), sp = F.spec.map(([a, l]) => [l, V(a)]), pr = []; for (let i = 0; i < sp.length; i += 2) pr.push([...sp[i], ...(sp[i + 1] || ["", ""])]);
     add(h("제1장 정기안전점검의 개요", 1, { brk: 2 }), H2(1, "점검대상물 개요"), kv([["공사명", D.site || BLANK, "공사 위치", V("addr")], ["발주자", V("client"), "시공자", D.con || BLANK], ["공사 기간", V("term"), "점검대상", obj], ...pr]),
-      H2(1, "점검 목적과 근거"), p(F.why + (D.when ? ` ${D.r} 점검은 ${D.when}에 실시합니다.` : "")), p("· 「건설기술 진흥법」 제62조, 같은 법 시행령 제98조와 제100조", "list"), p("· 「건설공사 안전관리 업무수행 지침」 제21조, 제23조와 별표 1, 별표 4", "list"),
+      H2(1, "점검 목적과 근거"), p(F.why + (D.when ? ` 이번 점검 시기는 ${D.when}입니다.` : "")), p("· 「건설기술 진흥법」 제62조, 같은 법 시행령 제98조와 제100조", "list"), p("· 「건설공사 안전관리 업무수행 지침」 제21조, 제23조와 별표 1, 별표 4", "list"),
       H2(1, "점검 범위"), t([40, 120], ["구분", "점검 내용"], D.secs.map((s) => [{ x: s.n, s: "th", bg: 1 }, s.items.map((x) => x.n).join(", ")])),
-      H2(1, "사용장비"), t([53, 54, 53], ["장비", "용도", "비고"], [["카메라", "외관 상태 기록", ""], ...((D.inf.tilt || "").trim() ? [["경사계", "기울기 측정", ""]] : [])]),
+      H2(1, "사용장비"), t([53, 54, 53], ["장비", "용도", "비고"], [["카메라", "외관 상태 기록", ""], ...MS.map((m) => [m[3], m[4], ""])]),
       H2(1, "점검 수행 일정"), t([53, 54, 53], ["단계", "날짜", "담당"], [["현장조사", ymd(D.act), D.men.filter(Boolean).join(", ")], ["보고서 작성", `~ ${ymd(out)}`, D.men[0] || BLANK], ["검토와 제출", ymd(out), D.lead || BLANK]]));
     // 2장: 표 → 결론 → 항목마다 대표사진
     k = 0; const shot = (x) => ({ img: x.ph[0], tall: x.sec === "doc", go: x.id, bad: x.rate === "보완", cap: `사진 ${x.no}. ${x.n}${x.rate ? ` (${x.rate})` : ""}` }), more = C.flatMap((x) => x.ph.slice(1).map((q, i) => ({ img: q, go: x.id, bad: x.rate === "보완", cap: `사진 ${x.no}-${i + 1}. ${x.n}` })));
     add(h("제2장 점검대상물의 평가", 1, { brk: 2 }), p("평가는 현장에서 확인한 상태에 따라 양호, 보완, 해당 없음으로 나누었습니다. 표 아래에는 결론과 점검 항목마다 대표사진을 한 장씩 실었고, 사진 번호는 항목 번호와 같습니다."));
-    const table = (s) => add(H2(2, s.h), t([11, 54, 74, 20, 11], ["번호", "점검 항목", "조사 결과", "평가", "사진"], s.items.map((x) => ({ go: x.id, at: x.id, c: [String(x.no), x.n, x.text, { x: x.rate, s: x.rate === "보완" ? "bad" : "tc" }, x.ph.length ? String(x.no) : "-"] })), ["tc", "td", "td", "tc", "tc"], { keep: 1 }), g(3), t([20, 150], null, [{ go: "c:" + s.id, c: [{ x: "결론", s: "th", bg: 1 }, D.con_(s.id)] }]), g(3), ...photos(s.items.filter((x) => x.rate !== "해당 없음").map(shot), "대표사진 넣는 자리"));
-    D.secs.forEach((s, i) => { if (i === D.secs.length - 1) add(H2(2, "임시시설과 가설공법의 안전성"), t([11, 54, 85, 20], ["번호", "점검 항목", "조사 결과", "평가"], F.temp.map((id) => C.find((x) => x.id === id)).map((x) => ({ go: x.id, c: [String(x.no), x.n, x.text, { x: x.rate, s: x.rate === "보완" ? "bad" : "tc" }] })), ["tc"])); table(s); });
-    add(H2(2, "기본조사 결과"), p(((D.inf.tilt || "").trim() ? `리더 기울기는 ${D.inf.tilt.trim()}로 측정되었습니다. ` : "") + F.basic));
+    const table = (s) => add(H2(2, s.h), t([11, 54, 74, 20, 11], ["번호", "점검 항목", "조사 결과", "평가", "사진"], s.items.map((x) => ({ go: x.id, at: x.id, c: [String(x.no), x.n, x.text, { x: x.rate, s: x.rate === "보완" ? "bad" : "tc" }, x.ph.length ? String(x.no) : "-"] })), ["tc", "td", "td", "tc", "tc"], { keep: 1 }), Object.assign(g(3), { keep: 1 }), t([20, 150], null, [{ go: "c:" + s.id, c: [{ x: "결론", s: "th", bg: 1 }, D.con_(s.id)] }]), g(3), ...photos(s.items.filter((x) => x.rate !== "해당 없음").map(shot), "대표사진 넣는 자리"));
+    D.secs.forEach((s, i) => { if (i === D.secs.length - 1) add(H2(2, "임시시설과 가설공법의 안전성"), t([11, 54, 85, 20], ["번호", "점검 항목", "조사 결과", "평가"], F.temp.map((id) => C.find((x) => x.id === id)).filter(Boolean).map((x) => ({ go: x.id, c: [String(x.no), x.n, x.text, { x: x.rate, s: x.rate === "보완" ? "bad" : "tc" }] })), ["tc"])); table(s); });
+    add(H2(2, "기본조사 결과"), p([...MS.map((m) => `${m[2]} 측정값은 ${D.inf[m[0]].trim()}입니다.`), F.basic].join(" ")));
+    for (const [id, x, n] of F.sheets) add(p(x, "h3", { keep: 1 }), C.some((c) => c.id === id && c.rate === "해당 없음") ? p("이번 점검에 해당하지 않습니다.") : t([14, 56, 34, 34, 32], ["번호", "측정 위치", "설계값", "측정값", "판정"], Array.from({ length: n }, (_, i) => [String(i + 1), "", "", "", ""]), ["tc"]));
     // 3장
     k = 0; add(h("제3장 종합결론", 1, { brk: 2 }), H2(3, "점검 결과 종합결론"), ...D.con_("all").split("\n").map((x) => p(x, "body", { go: "c:all" })), H2(3, "시공할 때 특별히 관리할 사항"), ...D.con_("care").split("\n").filter(Boolean).map((x) => p("· " + x, "list", { go: "c:care" })));
     if (bad.length) add(H2(3, "그 밖에 필요한 사항"), p("시공자는 보완 사항을 조치한 뒤 부록의 조치 확인서에 사진을 붙여 보관하고, 점검기관에 결과를 알려 주시기 바랍니다."));
@@ -108,6 +109,8 @@ const REPORT = (() => {
     if (bad.length) { add(ap("보완사항 조치 확인서")); bad.forEach((x) => add(kv([["항목", `${x.no}. ${x.n}`, "조치할 내용", x.fix], ["조치한 날", "", "확인한 사람", ""]], [22, 62, 26, 60], { keep: 1 }), Object.assign(g(2), { keep: 1 }), t([1, 1], null, [{ fx: "act", c: ["조치 전 사진", "조치 후 사진"].map((y) => ({ x: y, s: "ph", bg: 1, h: PH.act[0] })) }]), g(6))); }
     add(ap("참고자료 목록", { room: 30 }), t([16, 94, 50], ["번호", "자료", "붙임 여부"], F.refs.map((x, i) => [String(i + 1), x, ""]), ["tc", "td", "tc"]));
 
+    // 목차는 한 쪽에: 줄이 많으면 제3장의 작은 제목은 뺌
+    if (TOC.length > 27) { const c3 = TOC.findIndex(([x]) => x.startsWith("제3장")); for (let i = c3 + 1; i < TOC.length && TOC[i][1] > 1;) TOC.splice(i, 1); }
     toc.rows = TOC.map(([x, lv]) => ({ fx: "toc", c: [{ x: (lv > 1 ? "    " : "") + x, s: lv > 1 ? "toc2" : "toc1" }, { x: "00", s: "tocn" }] }));
     const pages = fit(B); TOC.forEach(([, , b], i) => { toc.rows[i].c[1].x = String(b.page); });
     const imgs = []; for (const P of pages) for (const b of P) if (b.k === "t") for (const r of b.rows) for (const c of r.c) if (c.img && !imgs.includes(c.img)) imgs.push(c.img);

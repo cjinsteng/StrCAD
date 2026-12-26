@@ -117,7 +117,7 @@
         h("div", { class: "inf" }, inf("조사일", mdw(d.act)), inf(d.del ? "납품한 날" : "납품 기한", mdw(d.del || d.due)), inf("작성", who(d.au)), inf("검토", boss ? boss.name : "팀장")),
         d.note && r < 3 ? h("div", { class: "nt y" }, "팀장 수정 의견: " + d.note) : "",
         r === 2 && !lead ? h("div", { class: "nt" }, "팀장이 검토하고 있습니다. 승인되면 납품 대기로 바뀝니다.") : r === 3 && !d.del ? h("div", { class: "nt" }, "검토가 끝났습니다. 납품한 뒤 완료로 바꿔 주세요.") : "",
-        IFORM.of(d.l) ? PREP.card(x, () => { close(); PREP.open(id); }, paint) : h("div", { class: "mu" }, "현장 사진으로 초안 만들기는 지금 천공기만 됩니다. 다른 공종은 양식을 준비하고 있습니다."),
+        IFORM.of(d.l) ? PREP.card(x, () => { close(); PREP.open(id); }, paint) : h("div", { class: "mu" }, `이 공종은 아직 사진 보고서 양식이 없습니다. 쓸 수 있는 공종: ${IFORM.FORMS.map((f) => f.name).join(", ")}`),
         h("div", { class: "row", style: "align-items:flex-end" }, h("div", { class: "g1" }, field("보고서 파일 주소 (드라이브 · 회사 서버 링크)", input(F, "link", { type: "url", placeholder: "https://", maxlength: 500, readonly: !!d.del }))), h("button", { class: "bt", style: "min-height:46px", onclick: () => { if (!F.link.trim()) return fail("파일 주소가 없습니다"); if (!url()) return fail("파일 주소는 http 로 시작해야 합니다"); STR.openUrl(F.link.trim()); } }, "열기")),
         r === 2 && lead ? field("검토 의견", h("textarea", { class: "in", maxlength: 500, placeholder: "수정을 요청할 때 고칠 부분을 적습니다", oninput: (e) => { F.note = e.target.value; } }, F.note)) : "",
         r === 3 && !d.del ? field("납품한 날", input(F, "del", { type: "date", max: T.today(), min: d.act })) : ""] };
