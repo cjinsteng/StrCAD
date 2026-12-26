@@ -1,0 +1,115 @@
+"""(v2.122) 스케치 연속직선 · 다각형 = 끌어서 첫 직선 → 끌다 떼는 곳에 다음 점 → 완료, 아래 줄 · 왼쪽 도구창 밀기 — 어플 화면(브라우저)"""
+import base64
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+
+import strsv_util as U
+from test_task_file_app import browser, phone, shot  # noqa: F401
+
+
+@pytest.fixture(params=[(360, 740), (1280, 800)], ids=["phone", "tab"])
+def app(browser, tmp_path, request):  # noqa: F811
+    pg = phone(browser, *request.param)
+    pg.tag = request.node.callspec.id
+    f = U.make(tmp_path / "a.strsv", [dict(name="1F", suid="s1", image=U.png())], recs=[])
+    pg.evaluate("async (b) => { await openBytes(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), 'a.strsv'); HOME.hide && HOME.hide(); }",
+                base64.b64encode(open(f, "rb").read()).decode())
+    pg.wait_for_function("S.db && S.sheets.length === 1")
+    pg.evaluate("() => { document.querySelector('#home').classList.add('hidden'); S.penOnly = false; loadSheet(0); setMode('sketch'); }")
+    pg.wait_for_timeout(300)
+    yield pg
+    assert not pg.errs, pg.errs
+    pg.context.close()
+
+
+def at(pg, x, y):
+    b = pg.locator("#cv").bounding_box()
+    return b["x"] + b["width"] * x, b["y"] + b["height"] * y
+
+
+def drag(pg, a, b, up=True):
+    pg.mouse.move(*at(pg, *a))
+    pg.mouse.down()
+    pg.mouse.move(*at(pg, *b), steps=5)
+    if up:
+        pg.mouse.up()
+
+
+def pick(pg, t):
+    pg.locator("#skSub button", has_text=t).click()                       # 화면 밖이면 밀어서 누름
+    assert "on" in pg.locator("#skSub button", has_text=t).get_attribute("class")
+
+
+N = "SK.list.length"
+
+
+def done(pg):
+    pg.locator("#skSub .sub-fix button", has_text="완료").click()
+
+
+def test_pline(app):
+    pg = app
+    pick(pg, "연속직선")
+    v = pg.evaluate("JSON.stringify(S.view)")
+    drag(pg, (.4, .55), (.6, .55))
+    assert pg.locator("#skSub .sub-fix").inner_text().startswith("✔ 완료 (2점)")
+    drag(pg, (.75, .8), (.6, .75), up=False)                               # 아무 데나 눌러 끌기 → 손을 뗀 곳
+    shot(pg, f"pline_{pg.tag}")
+    assert "3점" not in pg.locator("#skSub").inner_text() and "mm" in pg.locator("#hint").inner_text()
+    pg.mouse.up()
+    drag(pg, (.6, .75), (.8, .75))
+    drag(pg, (.8, .75), (.8, .6))
+    pg.evaluate("SK.undo()")                                               # ↶ = 마지막 점
+    assert pg.evaluate(N) == 0 and "4점" in pg.locator("#skSub").inner_text()
+    done(pg)
+    sk = pg.evaluate("SK.list[0]")
+    assert len(sk["pts"]) == 8 and "to" not in sk and "fill" not in sk and pg.evaluate("SK.freeName(SK.list[0])") == "연속직선"
+    p = sk["pts"]
+    assert p[1] == p[3] and p[2] == p[4] and p[5] == p[7]                      # 직교
+    assert pg.locator("#skSub .sub-fix").count() == 0 and pg.evaluate("JSON.stringify(S.view)") == v
+    drag(pg, (.4, .6), (.5, .6))                                            # 완료 뒤에는 새 선
+    assert "2점" in pg.locator("#skSub").inner_text() and pg.evaluate(N) == 1
+
+
+def test_polygon_closes_on_first_point(app):
+    pg = app
+    pick(pg, "다각형")
+    drag(pg, (.45, .55), (.7, .55))
+    done(pg)                                                              # 점 2개로는 끝나지 않고 그대로
+    assert pg.evaluate(N) == 0 and "2점" in pg.locator("#skSub").inner_text()
+    drag(pg, (.7, .55), (.7, .75))
+    drag(pg, (.7, .75), (.45, .75))
+    shot(pg, f"poly_{pg.tag}")
+    drag(pg, (.45, .75), (.452, .552))
+    sk = pg.evaluate("SK.list[0]")
+    assert len(sk["pts"]) == 8 and sk["fill"] is True and pg.locator("#skSub .sub-fix").count() == 0
+
+
+def test_pinch_keeps_points(app):
+    pg = app
+    pick(pg, "연속직선")
+    drag(pg, (.4, .55), (.6, .55))
+    pg.evaluate("() => { SK.down(100, 300); SK.move(160, 340); SK.cancel(); }")
+    assert "2점" in pg.locator("#skSub").inner_text()
+    pg.evaluate("() => { SK.down(100, 300); SK.move(160, 340); SK.up(160, 340, true); }")
+    assert "2점" in pg.locator("#skSub").inner_text()
+
+
+def test_menus_scroll(app):
+    pg = app
+    pick(pg, "다각형")
+    m = pg.evaluate("() => { const e = document.querySelector('#skSub .sub-scroll'); e.scrollLeft = 9999; return [e.scrollWidth, e.clientWidth, e.scrollLeft, getComputedStyle(e).overflowX]; }")
+    assert m[3] == "auto" and m[2] == m[0] - m[1] and (pg.tag == "tab" or m[2] > 50)
+    b = pg.locator("#skSub button").last.bounding_box()
+    assert b["x"] + b["width"] <= pg.viewport_size["width"]
+    shot(pg, f"menu_{pg.tag}")
+    pg.locator("#skSub button", has_text="자유형").click()
+    assert pg.evaluate("document.querySelector('#skSub .sub-scroll').scrollLeft") == m[2]      # 고른 뒤에도 그 자리
+    o, s = pg.locator("#skOps").bounding_box(), pg.locator("#stage").bounding_box()
+    assert o["y"] + o["height"] <= s["y"] + s["height"]
+    pg.locator("#skOps button[title=격자]").click()
+    for t in ("member", "axis", "text"):
+        pg.locator(f"#skTools [data-tool={t}]").click()
+        assert pg.locator("#skSub > .sub-scroll > button").count() >= 2

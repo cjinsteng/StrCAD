@@ -1,6 +1,7 @@
 // StrCAD 현장조사 — 현장 스케치
 //  도구: 부재(보·기둥·벽체, 자동네임) · 축 · 자유선 · 치수 · 글자
 //  아래 줄: 색깔 · 이동 · 지우기 · 되돌리기 · 직교 · 스냅
+//  (v2.122) 연속직선 · 다각형: 끌어서 첫 직선 → 끌다가 떼는 곳에 다음 점 → 완료
 //  (v2.105) 스케치를 누르면 자유선 › 자유선으로 시작 (mode)
 //  (v2.94) 왼쪽 도구창 ◀ 숨기기 / ▶ 보이기 (opsHidden), ↷ 앞으로가기(redo), ⬚ 영역선택(끌어서 여러 개 고르기 → 끌어서 이동 · 꾹 눌러 복사/지우기)
 //  한 손가락: 그리기 · 두 손가락: 이동/확대 · 그린 것을 꾹 누른 채 끌면 복사, 꾹 눌렀다 떼면 수정
@@ -96,6 +97,7 @@ const SK = (() => {
   function setTo(o) { const c = clone(o), i = idxOf(c.uid); if (i >= 0) st.list[i] = c; else st.list.push(c); write(c, false); }
   // 되돌리기: add(그림) · del(지움) · mod(고침) · multi(여러 개 그림) · mmod(여러 개 옮김) · mdel(여러 개 지움)
   function undo() {
+    if (st.draft) { draftPop(); return; }          // 연속직선·다각형 그리는 중: 마지막 점부터
     const a = st.undo.pop();
     if (!a) { toast("되돌릴 스케치가 없습니다"); return; }
     if (a.t === "add") remove(a.sk, false);
@@ -307,6 +309,7 @@ const SK = (() => {
     }
     const p = st.pend = { sx, sy, x, y, hit: st.op === "erase" ? hitItem(x, y) : hitItem(x, y), moved: false, mode: null };
     clearTimeout(st.lpT);
+    if (st.draft && tapDraft() && !st.op && !st.act) { segStart(p); segMove(x, y); draw(); return; }      // (v2.122) 이어 그리는 중: 누르는 순간부터 다음 선 미리보기
     if (st.op === "erase") return;
     if (st.op === "area") { areaDown(p, x, y); return; }
     if (st.tf) {                                    // 그림 수정 중: 손잡이(크기·회전) / 안쪽(이동)만
@@ -341,7 +344,8 @@ const SK = (() => {
     if (!p.moved && Math.hypot(sx - p.sx, sy - p.sy) < 8) return;
     if (!p.moved) { p.moved = true; clearTimeout(st.lpT);
       if (!p.mode && st.op !== "erase") {
-        if (!st.tool || tapDraft()) { p.mode = "pan"; p.v0 = { ox: S.view.ox, oy: S.view.oy }; }      // 도구 없음 · 연속직선/다각형 그리는 중: 끌면 화면 이동
+        if (!st.tool) { p.mode = "pan"; p.v0 = { ox: S.view.ox, oy: S.view.oy }; }      // 도구 없음: 끌면 화면 이동
+        else if (tapDraft()) segStart(p);
         else { p.mode = "draw"; beginDraw(p); }
       } }
     if (p.mode === "pan") { S.view.ox = p.v0.ox - (sx - p.sx) / S.view.s; S.view.oy = p.v0.oy + (sy - p.sy) / S.view.s; draw(); return; }
@@ -350,6 +354,7 @@ const SK = (() => {
     if (p.mode === "tf" || p.mode === "tfmove") { tfDrag(p, x, y); draw(); return; }
     if (p.mode === "tfnone") return;
     if (p.mode === "grip") { updGrip(p, x, y); draw(); return; }
+    if (p.mode === "seg") { segMove(x, y); draw(); return; }
     if (p.mode === "draw") updDraw(x, y);
     else if (p.mode === "move" || p.mode === "copy") updDrag(p, x, y);
     draw();
@@ -362,6 +367,7 @@ const SK = (() => {
     const fin = () => { st.cur = null; st.ghost = null; st.snapMark = null; hint(""); draw(); };
     if (p && (p.mode === "arect" || p.mode === "amove" || p.mode === "acopy")) { areaUp(p, cancelled); return; }
     if (p && (p.mode === "tf" || p.mode === "tfmove" || p.mode === "tfnone")) { if (cancelled && p.mode !== "tfnone") restore(p); hint(""); draw(); return; }
+    if (p && p.mode === "seg") { segEnd(cancelled); fin(); return; }
     if (!p || cancelled) { if (p && (p.mode === "move" || p.mode === "grip")) restore(p); fin(); return; }
     if (p.mode === "grip") { if (p.moved) finishGrip(p); fin(); return; }
     if (!p.moved) { fin(); if (p.mode === "move" || p.mode === "copy") { hint(`${p.mode === "move" ? "이동" : "복사"}: 끌어서 놓으세요`); st.act = { kind: p.mode, uid: p.orig.uid }; buildOps(); return; } tapAt(p); return; }
@@ -372,6 +378,7 @@ const SK = (() => {
     fin();
   }
   function cancel() { const p = st.pend; st.pend = null; if (p && p.ink) { st.ink.cur = null; draw(); return; }
+    if (p && p.mode === "seg") segEnd(true);                           // 두 손가락 = 화면 이동 · 확대: 끌던 점만 취소하고 찍은 점은 그대로
     if (p && (p.mode === "arect" || p.mode === "amove" || p.mode === "acopy")) { areaUp(p, true); return; } clearTimeout(st.lpT); if (p && (p.mode === "move" || p.mode === "grip")) restore(p); st.cur = null; st.ghost = null; st.snapMark = null; draw(); }
   function restore(p) { const i = st.list.findIndex((o) => o.uid === p.orig.uid); if (i >= 0) st.list[i] = clone(p.orig); }
 
@@ -474,13 +481,11 @@ const SK = (() => {
   function tapAt(p) {
     let { x, y, hit } = p;
     if (hit && hit.kind === "axis" && st.op !== "erase") hit = null;   // 축은 눌러도 반응 없음 (목록에서 선택 · 꾹 = 축 창)
-    if (tapDraft() && st.op !== "erase") hit = null;                    // 연속직선·다각형: 눌러서 점 찍기
     if (st.op === "erase") { if (hit) { remove(hit); toast(`${KIND_NM[hit.kind]} 삭제 — ↶ 되돌리기 가능`); } else hint("지울 스케치를 누르세요"); return; }
     if (hit) { toggleSel(hit); return; }                                // 한 번 = 선택, 또 한 번 = 해제 (길게 = 이동·복사·수정)
     if (st.op === "move") { hint("옮길 스케치를 끌거나, 길게 눌러 이동·복사·수정"); return; }
     if (st.sel || st.selSet) { st.sel = null; st.selSet = null; draw(); renderList(); }
     if (!st.tool) { hint("위 도구(부재·축·자유선…)를 고르면 그립니다"); setTimeout(() => hint(""), 1400); return; }
-    if (tapDraft()) { draftTap(x, y); return; }
     if (st.tool === "text") { askText([x, y]); return; }
     if (st.tool === "member" && st.mem === "column") {
       const [cx, cy] = startPoint(x, y); st.snapMark = null;
@@ -491,26 +496,44 @@ const SK = (() => {
     hint({ dim: "길이를 잴 두 점을 끌어서 이으세요", axis: "끌어서 축선을 그리세요", free: "끌어서 그리세요" }[st.tool] || "끌어서 그리세요");
     setTimeout(() => hint(""), 1400);
   }
-  // ---- 연속직선 · 다각형: 눌러서 점을 찍고 '완료' (끌면 화면 이동)
   function freeName(sk) {                          // 채운 자유선 이름: 사각형 · 자유형 · 다각형
-    if (!sk.fill) return sk.pts.length === 4 ? "직선" : "자유선";
+    if (!sk.fill) return sk.pts.length === 4 ? "직선" : sk.shape === "pline" ? "연속직선" : "자유선";
     if (sk.shape === "rect" || (sk.pts.length === 10 && sk.pts[0] === sk.pts[8] && sk.pts[1] === sk.pts[9] && (sk.pts[1] === sk.pts[3] || sk.pts[0] === sk.pts[2]))) return "사각형";
     return sk.shape === "ffill" ? "자유형" : "다각형";
   }
   function tapDraft() { return st.tool === "free" && (st.freeMode === "pline" || st.freeMode === "poly"); }
-  function draftTap(x, y) {
-    const d = st.draft || (st.draft = Object.assign({ kind: "free", color: colorFor("free"), pts: [], fill: st.freeMode === "poly" }, st.freeMode === "poly" && st.hatch ? { hatch: st.hatch } : {}));
-    let q = d.pts.length ? endPoint(d.pts[d.pts.length - 2], d.pts[d.pts.length - 1], x, y) : startPoint(x, y);
-    st.snapMark = null;
-    if (d.fill && d.pts.length >= 6 && Math.hypot(q[0] - d.pts[0], q[1] - d.pts[1]) * S.view.s < 14) { draftFinish(); return; }   // 첫 점 다시 누르면 닫기
-    d.pts.push(q[0], q[1]); buildSub(); draw();
-    hint(d.fill ? "다각형: 점을 찍고 '완료' (첫 점을 누르면 닫힘)" : "연속직선: 점을 이어 찍고 '완료'"); setTimeout(() => hint(""), 1500);
+  // ---- 연속직선 · 다각형 (v2.122): 끌어서 첫 직선 → 다음부터는 누른 채 끌다가 손을 떼는 곳에 점 → [✔ 완료]
+  //   st.draft = 찍은 점들, draft.to = 지금 끌고 있는 끝 (저장 안 함). 화면 이동 · 확대는 두 손가락
+  function segStart(p) {
+    p.mode = "seg"; st.sel = null; st.selSet = null;
+    if (st.draft) return;
+    const poly = st.freeMode === "poly", q = startPoint(p.x, p.y);
+    st.draft = Object.assign({ kind: "free", color: colorFor("free"), pts: [q[0], q[1]], shape: poly ? "poly" : "pline" }, poly ? { fill: true } : {}, poly && st.hatch ? { hatch: st.hatch } : {});
   }
+  const nearFirst = (d, x, y) => d.pts.length >= 6 && Math.hypot(x - d.pts[0], y - d.pts[1]) * S.view.s < 16;
+  function segMove(x, y) {
+    const d = st.draft; if (!d) return;
+    const n = d.pts.length, x0 = d.pts[n - 2], y0 = d.pts[n - 1];
+    if (nearFirst(d, x, y)) { d.to = [d.pts[0], d.pts[1]]; st.snapMark = { p: d.to, type: "end" }; }      // 첫 점에 붙음
+    else d.to = endPoint(x0, y0, x, y);
+    hint(d.fill && d.to[0] === d.pts[0] && d.to[1] === d.pts[1] ? "손을 떼면 첫 점과 이어져 다각형 완성" : `${Math.round(Math.hypot(d.to[0] - x0, d.to[1] - y0)).toLocaleString()} mm`);
+  }
+  function segEnd(cancelled) {
+    const d = st.draft; if (!d) return;
+    const q = d.to, n = d.pts.length; delete d.to;
+    if (!cancelled && q && Math.hypot(q[0] - d.pts[n - 2], q[1] - d.pts[n - 1]) * S.view.s >= 6) {
+      if (d.fill && n >= 6 && q[0] === d.pts[0] && q[1] === d.pts[1]) { draftFinish(); return; }           // 다각형: 첫 점에서 떼면 닫고 끝
+      d.pts.push(q[0], q[1]);
+    }
+    if (d.pts.length < 4) st.draft = null;                              // 첫 직선이 안 만들어짐
+    buildSub();
+  }
+  function draftPop() { const d = st.draft; if (d) { d.pts.splice(-2); if (d.pts.length < 4) st.draft = null; } buildSub(); draw(); }
   function draftFinish() {
-    const d = st.draft; st.draft = null;
-    if (!d || d.pts.length < (d.fill ? 6 : 4)) { toast(d && d.fill ? "다각형은 점 3개 이상" : "점을 2개 이상 찍으세요"); buildSub(); draw(); return; }
-    if (!d.fill) delete d.fill;
-    add(d); buildSub(); toast(d.fill ? `다각형 ${d.pts.length / 2}점` : `연속직선 ${d.pts.length / 2}점`);
+    const d = st.draft;
+    if (!d || d.pts.length < (d.fill ? 6 : 4)) { toast(d && d.fill ? "다각형은 점 3개 이상 — 한 번 더 끌어서 점을 놓으세요" : "끌어서 첫 직선을 그리세요"); return; }
+    st.draft = null; delete d.to; if (d.fill) delete d.shape;
+    add(d); buildSub(); draw(); toast(d.fill ? `다각형 ${d.pts.length / 2}점` : `연속직선 ${d.pts.length / 2}점`);
   }
   // 가로/세로 축: 도면 전체 폭·높이로
   function axisSpan(x, y) {
@@ -1251,7 +1274,7 @@ const SK = (() => {
     if (st.ghost) { ctx.save(); ctx.globalAlpha = 0.6; drawOne(st.ghost, true); ctx.restore(); }
     if (st.cur) drawOne(st.cur, true);
     if (st.draft && st.draft.pts.length) {          // 연속직선·다각형 그리는 중: 찍은 점
-      const d = st.draft; if (d.pts.length >= 4) drawOne(Object.assign({}, d, { fill: d.fill && d.pts.length >= 6 }), true);
+      const d = st.draft, pts = d.to ? [...d.pts, ...d.to] : d.pts; if (pts.length >= 4) drawOne(Object.assign({}, d, { pts, fill: d.fill && pts.length >= 6 }), true);
       ctx.save(); ctx.fillStyle = d.color; for (let i = 0; i < d.pts.length; i += 2) { const v = w2s(d.pts[i], d.pts[i + 1]); ctx.beginPath(); ctx.arc(v[0], v[1], i ? 4 : 6, 0, 7); ctx.fill(); } ctx.restore();
     }
     if (st.tf) tfDraw();
@@ -1533,7 +1556,7 @@ const SK = (() => {
     if (st.op === "area") return "끌어서 네모 → 그 안의 스케치를 고름 · 고른 것을 끌면 이동 · 꾹 누르면 복사/지우기";
     return { member: { beam: `끌어서 ${st.beamKind === "B" ? "보" : "거더"} 그리기 (${st.dbl ? "복선" : "단선"} B${st.beamW})`, column: `누르면 ${st.colB}×${st.colH} 기둥 · 끌면 ${st.colStep}단위 크기`,
       wall: `끌어서 벽 그리기 (두께 ${st.wallT})` }[st.mem],
-      axis: st.axisMode === "free" ? "끌어서 축선 → 이름 · 꾹 누르면 간격·평행 복사" : `누르면 도면 전체 ${st.axisMode === "v" ? "세로" : "가로"} 축 → 이름 · 꾹 누르면 간격·평행 복사`, free: st.freeMode === "line" ? "끌어서 직선 그리기 (직교·스냅 적용)" : st.freeMode === "rect" ? "끌어서 사각형 (안 채움 · ▦ 무늬)" : st.freeMode === "poly" ? "눌러서 점 찍기 → 완료 (안 채움 · ▦ 무늬)" : st.freeMode === "ffill" ? "자유선처럼 그리면 안이 채워짐 (▦ 무늬)" : "자유롭게 그리기", dim: "끌어서 거리 재기 · 치수를 누르면 수정/축척 맞추기",
+      axis: st.axisMode === "free" ? "끌어서 축선 → 이름 · 꾹 누르면 간격·평행 복사" : `누르면 도면 전체 ${st.axisMode === "v" ? "세로" : "가로"} 축 → 이름 · 꾹 누르면 간격·평행 복사`, free: st.freeMode === "line" ? "끌어서 직선 그리기 (직교·스냅 적용)" : st.freeMode === "rect" ? "끌어서 사각형 (안 채움 · ▦ 무늬)" : st.freeMode === "pline" ? "끌어서 첫 직선 → 이어서 끌다 떼면 다음 점 → 완료" : st.freeMode === "poly" ? "끌어서 첫 변 → 이어서 끌다 떼면 다음 점 → 완료" : st.freeMode === "ffill" ? "자유선처럼 그리면 안이 채워짐 (▦ 무늬)" : "자유롭게 그리기", dim: "끌어서 거리 재기 · 치수를 누르면 수정/축척 맞추기",
       text: st.textMode === "ink" ? "도면 위에 펜으로 글자를 쓰고 [✔ 변환] — 쓴 자리 · 크기대로 글자가 들어갑니다" : "글자 넣을 곳을 누르세요" }[st.tool];
   }
   function chip(text, on, fn, cls = "") { return el("button", { class: (on ? "on " : "") + cls, onclick: fn }, text); }
@@ -1549,8 +1572,15 @@ const SK = (() => {
   }
   const MEM_CHIPS = [["G", "━ 거더", "beam"], ["B", "─ 보", "beam"], ["C", "■ 기둥", "column"], ["W", "▬ 벽체", "wall"]];
   function buildSub() {
-    const box = $("#skSub"); if (!box) return; box.innerHTML = "";
-    box.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis" && st.tool !== "text");
+    const wrap = $("#skSub"); if (!wrap) return;
+    // (v2.122) 모든 도구의 아래 줄을 좌우로 밀어서 봄 (작은 화면) — 다시 그려도 밀어 둔 자리 그대로
+    const was = wrap.querySelector(".sub-scroll"), left = was && wrap.dataset.tool === st.tool ? was.scrollLeft : 0, box = el("div", { class: "sub-scroll" });
+    fillSub(wrap, box);
+    wrap.replaceChildren(...wrap.querySelectorAll(":scope > .sub-fix"), box); wrap.dataset.tool = st.tool || ""; box.scrollLeft = left;
+  }
+  function fillSub(wrap, box) {
+    wrap.innerHTML = "";
+    wrap.classList.toggle("hidden", st.tool !== "member" && st.tool !== "free" && st.tool !== "axis" && st.tool !== "text");
     paintTools();
     const set = (k, v) => { st[k] = v; if (["mem", "beamW", "colB", "wallT", "autoName"].includes(k)) st.preset = null;     // 직접 바꾸면 일람표 단면 해제
       saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1600); };
@@ -1572,8 +1602,7 @@ const SK = (() => {
     }
     if (st.tool === "free") {
       const fm = (m) => () => { st.draft = null; set("freeMode", m); draw(); };
-      if (st.freeMode === "pline") st.freeMode = "free";            // 연속직선은 뺌 (예전 기록은 그대로 보임)
-      box.append(chip("〰 자유선", !["line", "rect", "poly", "ffill"].includes(st.freeMode), fm("free")), chip("╱ 직선", st.freeMode === "line", fm("line")),
+      box.append(chip("〰 자유선", !["line", "pline", "rect", "poly", "ffill"].includes(st.freeMode), fm("free")), chip("╱ 직선", st.freeMode === "line", fm("line")), chip("⌇ 연속직선", st.freeMode === "pline", fm("pline")),
         chip("▭ 사각형", st.freeMode === "rect", fm("rect")), chip("⬠ 다각형", st.freeMode === "poly", fm("poly")), chip("◌ 자유형", st.freeMode === "ffill", fm("ffill")));
       if (fillShape()) {                            // 채움 무늬 고르기 (기본 반투명 솔리드)
         const h = HATCHES.find((x) => x[0] === (st.hatch || "")) || HATCHES[0];
@@ -1588,15 +1617,15 @@ const SK = (() => {
       }
       if (tapDraft() && st.draft) {
         const n = st.draft.pts.length / 2;
-        box.append(el("button", { class: "on", onclick: draftFinish }, `✔ 완료${n ? ` (${n}점)` : ""}`),
-          el("button", { onclick: () => { if (st.draft) { st.draft.pts.splice(-2); if (!st.draft.pts.length) st.draft = null; } buildSub(); draw(); } }, "↶ 점"),
-          el("button", { onclick: () => { st.draft = null; buildSub(); draw(); } }, "✕"));
+        wrap.append(el("div", { class: "sub-fix" }, el("button", { class: "on", onclick: draftFinish }, `✔ 완료${n ? ` (${n}점)` : ""}`),
+          el("button", { onclick: draftPop }, "↶ 점"),
+          el("button", { title: "그리던 것 지우기", onclick: () => { st.draft = null; buildSub(); draw(); } }, "✕")));
       }
       return;
     }
     if (st.tool !== "member") return;
     // (v2.70) 체험판처럼: 위 줄 = 도구(부재·축·자유선·치수·글자) 그대로, 이 줄 맨 앞 = 거더·보·기둥·벽체 + 크기 등
-    const sc = el("div", { class: "sub-scroll" });
+    const sc = box;
     for (const [k, t, mem] of MEM_CHIPS) {
       const on = st.mem === mem && (mem !== "beam" || (st.beamKind === "B" ? "B" : "G") === k);
       sc.append(chip(t, on, () => { st.mem = mem; if (mem === "beam") st.beamKind = k; st.preset = null; saveOpts(); buildSub(); hint(hintFor()); setTimeout(() => hint(""), 1400); }));
@@ -1610,7 +1639,6 @@ const SK = (() => {
     if (st.mem === "wall") sc.append(chip(`두께 ${st.wallT}`, false, () => pickNum("벽 두께 (mm)", st.wallT, [150, 180, 200, 250, 300, 350, 400, 500], (v) => set("wallT", v)), "val"));
     sc.append(chip(`자동네임 ${st.autoName ? "유" : "무"}`, st.autoName, () => set("autoName", !st.autoName)));
     if (st.mem !== "column") sc.append(chip(st.split ? "분리" : "분리안함", !!st.split, () => set("split", !st.split)));      // 겹치는 곳에서 나누기
-    box.append(sc);
   }
   // ---- 위 도구줄: '🏗 부재'를 누르면 축·자유선·치수·글자 대신 거더·보·기둥·벽체, 다시 누르면 원래대로
   function paintTools() {
@@ -1762,3 +1790,5 @@ const SK = (() => {
 })();
 window.SK = SK;
 if (S.db && S.sheet) { SK.load(); draw(); }
+// (v2.122) 작은 화면: 왼쪽 도구창이 도면 높이를 넘으면 위아래로 밀어서 (css/design.css #skOps max-height)
+if (window.ResizeObserver) new ResizeObserver(([e]) => e.target.style.setProperty("--stage-h", `${Math.round(e.contentRect.height)}px`)).observe($("#stage"));
