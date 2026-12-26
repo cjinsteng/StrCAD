@@ -67,7 +67,7 @@ const REPORT = (() => {
     // 사진 칸: 두 장씩, 홀수면 마지막 줄만 석 장(빈칸이 남지 않게). 세로로 긴 사진(서류 캡쳐)이 있는 줄은 칸도 세로로 길게. 돌려주는 것 = 표 여러 개
     const isTall = (q) => q && q.h > q.w * 1.15, photos = (L, empty) => {
       const two = L.length === 1 ? 0 : L.length % 2 ? L.length - 3 : L.length;
-      const grid = (Q, n) => { const rows = []; for (let i = 0; i < Q.length; i += n) { const q = Q.slice(i, i + n), fx = (q.some((x) => (x.img ? isTall(x.img) : x.tall)) ? "tall" : "wide") + (n === 3 ? 3 : ""); rows.push({ with: 1, fx, c: q.map((x) => ({ img: x.img, x: x.img ? "" : empty, s: "ph", h: PH[fx][0], bg: x.img ? 0 : 1, go: x.go })) }, { c: q.map((x) => ({ x: n === 3 ? x.cap.replace(" (양호)", "") : x.cap, s: x.bad ? "bad" : "tb" })) }); } return t(Array(n).fill(1), null, rows, null, { split: 1 }); };
+      const grid = (Q, n) => { const rows = []; for (let i = 0; i < Q.length; i += n) { const q = Q.slice(i, i + n), fx = (q.some((x) => (x.img ? isTall(x.img) : x.tall)) ? "tall" : "wide") + (n === 3 ? 3 : ""); rows.push({ with: 1, fx, c: q.map((x) => ({ img: x.img, x: x.img ? "" : x.empty || empty, s: "ph", h: PH[fx][0], bg: x.img ? 0 : 1, go: x.go })) }, { c: q.map((x) => ({ x: n === 3 ? x.cap.replace(" (양호)", "") : x.cap, s: x.bad ? "bad" : "tb" })) }); } return t(Array(n).fill(1), null, rows, null, { split: 1 }); };
       return [...(two ? [grid(L.slice(0, two), 2)] : []), ...(two && two < L.length ? [g(2)] : []), ...(two < L.length ? [grid(L.slice(two), L.length - two)] : [])];
     };
     const one = (img, empty, go) => t([TW], null, [{ fx: "view", c: [{ img, x: img ? "" : empty, s: "ph", h: PH.view[0], bg: img ? 0 : 1, go, at: go }] }]);
@@ -96,6 +96,12 @@ const REPORT = (() => {
     // 2장: 표 → 결론 → 항목마다 대표사진
     k = 0; const shot = (x) => ({ img: x.ph[0], tall: x.sec === "doc", go: x.id, bad: x.rate === "보완", cap: `사진 ${x.no}. ${x.n}${x.rate ? ` (${x.rate})` : ""}` }), more = C.flatMap((x) => x.ph.slice(1).map((q, i) => ({ img: q, go: x.id, bad: x.rate === "보완", cap: `사진 ${x.no}-${i + 1}. ${x.n}` })));
     add(h("제2장 점검대상물의 평가", 1, { brk: 2 }), p("평가는 현장에서 확인한 상태에 따라 양호, 보완, 해당 없음으로 나누었습니다. 표 아래에는 결론과 점검 항목마다 대표사진을 한 장씩 실었고, 사진 번호는 항목 번호와 같습니다."));
+    // 지난 회차에 보완이던 항목: 조치 결과 표 → 지난 사진과 이번 사진을 나란히
+    if (D.prev) {
+      const O = D.prev.list, done = O.filter((x) => x.fix === "조치됨").length, left = O.filter((x) => x.fix === "아직").length, res = (x) => (x.fix === "조치됨" ? { x: "조치됨", s: "tc" } : x.fix ? { x: "조치 안 됨", s: "bad" } : { x: "", s: "tc" });
+      add(H2(2, "이전 점검 지적사항 조치 결과", { keep: 1 }), p(`${D.prev.r} 점검${D.prev.act ? `(${ymd(D.prev.act)})` : ""}에서 보완이 필요했던 ${O.length}개 항목을 다시 확인했습니다. ${[done ? `${done}개는 조치되었습니다` : "", left ? `${left}개는 조치가 더 필요합니다` : ""].filter(Boolean).join(". ")}${done || left ? "." : ""}`.trim(), "body", { keep: 1 }),
+        t([11, 49, 82, 28], ["번호", "점검 항목", "지난 점검 지적 내용", "조치 결과"], O.map((x, i) => ({ go: x.id, at: x.id, c: [String(i + 1), x.n, x.was, res(x)] })), ["tc"]), g(3), ...photos(O.flatMap((x, i) => [{ img: x.before, go: x.id, cap: `${i + 1}. ${x.n} (지난)`, empty: "지난 사진 넣는 자리" }, { img: x.after, go: x.id, cap: `${i + 1}. ${x.n} (이번)` }]), "이번 사진 넣는 자리"));
+    }
     const table = (s) => add(H2(2, s.h), t([11, 54, 74, 20, 11], ["번호", "점검 항목", "조사 결과", "평가", "사진"], s.items.map((x) => ({ go: x.id, at: x.id, c: [String(x.no), x.n, x.text, { x: x.rate, s: x.rate === "보완" ? "bad" : "tc" }, x.ph.length ? String(x.no) : "-"] })), ["tc", "td", "td", "tc", "tc"], { keep: 1 }), Object.assign(g(3), { keep: 1 }), t([20, 150], null, [{ go: "c:" + s.id, c: [{ x: "결론", s: "th", bg: 1 }, D.con_(s.id)] }]), g(3), ...photos(s.items.filter((x) => x.rate !== "해당 없음").map(shot), "대표사진 넣는 자리"));
     D.secs.forEach((s, i) => { if (i === D.secs.length - 1) add(H2(2, "임시시설과 가설공법의 안전성"), t([11, 54, 85, 20], ["번호", "점검 항목", "조사 결과", "평가"], F.temp.map((id) => C.find((x) => x.id === id)).filter(Boolean).map((x) => ({ go: x.id, c: [String(x.no), x.n, x.text, { x: x.rate, s: x.rate === "보완" ? "bad" : "tc" }] })), ["tc"])); table(s); });
     add(H2(2, "기본조사 결과"), p([...MS.map((m) => `${m[2]} 측정값은 ${D.inf[m[0]].trim()}입니다.`), F.basic].join(" ")));

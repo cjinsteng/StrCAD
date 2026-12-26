@@ -3,8 +3,8 @@
 //   · 누가 무엇을 볼 수 있는지는 서버(server/supabase/04_team.sql 의 team_sync)가 정함 — 여기는 받은 것만 보여 줌
 //   · 인터넷이 없으면 고친 것을 기기(IndexedDB "strcad-team")에 두었다가 연결되면 보냄
 //   줄(item) = {id, kind, team, job, data, at, rev, sup?}
-//     job   용역   data {s 이름, con 회사, own [번호, 이름], a, b 기간(YYYY-MM), k 계약금액(부가세 포함), q 계약 회수, stop 공사 중지, ct [[회사, 이름, 전화]], memo}
-//     round 회차   data {l 공종, t 대상, r 회차, pr 금액(부가세 별도), plan, tm, w [[번호, 이름]], act 조사일, due 납품 기한, rep 0~3, note 수정 의견, link, del 납품일, cl 청구 번호}
+//     job   용역   data {s 이름, con 회사, own [번호, 이름], a, b 기간(YYYY-MM), k 계약금액(부가세 포함), q 계약 회수, stop 공사 중지, ct [[회사, 이름, 전화]], memo, addr 현장 주소}
+//     round 회차   data {l 공종, t 대상, r 회차, pr 금액(부가세 별도), plan, tm, w [[번호, 이름]], act 조사일, due 납품 기한, rep 0~3, note 수정 의견, link, del 납품일, cl 청구 번호, bad [[항목 id, 항목 이름, 지적 내용]] 보완 항목(다음 회차가 이어받음, 사진은 없음)}
 //     claim 청구   data {no, date, a 금액(부가세 포함), pays [{d, a}]}
 //     ev    일정   data {type 현장 · 납품 · 휴가 · 교육 · 회의 · 기타, s 제목, sub, d0, d1, tm, w}     team 0 = 부서 전체
 "use strict";
@@ -149,8 +149,32 @@ const TEAM = (() => {
     }
     return o.sort((a, b) => a.d.localeCompare(b.d) || (ORD[a.tm] || a.tm).localeCompare(ORD[b.tm] || b.tm));
   }
-  const HOL = { "01-01": "신정", "03-01": "삼일절", "05-05": "어린이날", "06-06": "현충일", "08-15": "광복절", "10-03": "개천절", "10-09": "한글날", "12-25": "성탄절" };   // 날짜가 늘 같은 공휴일만
-  const holiday = (d) => HOL[d.slice(5)] || "";
+  // 공휴일 (「관공서의 공휴일에 관한 규정」 2026. 4. 30. 개정까지). 선거일 · 임시공휴일은 그때그때 정해지므로 없음
+  //   LUNAR = 해마다 [설날, 부처님오신날, 추석] 양력 날짜. 2036년 뒤를 쓰려면 여기에 더하기
+  const LUNAR = { 2025: ["01-29", "05-05", "10-06"], 2026: ["02-17", "05-24", "09-25"], 2027: ["02-07", "05-13", "09-15"], 2028: ["01-27", "05-02", "10-03"], 2029: ["02-13", "05-20", "09-22"], 2030: ["02-03", "05-09", "09-12"], 2031: ["01-23", "05-28", "10-01"], 2032: ["02-11", "05-16", "09-19"], 2033: ["01-31", "05-06", "09-08"], 2034: ["02-19", "05-25", "09-27"], 2035: ["02-08", "05-15", "09-16"], 2036: ["01-28", "05-03", "10-04"] };
+  const hol = {};
+  function holidays(y) {
+    if (hol[y]) return hol[y]; const M = {}, add = (d, n, sub) => { (M[d] = M[d] || []).push([n, sub]); };      // sub: "" 대체 없음 · "w" 토 · 일과 겹치면 · "s" 일요일과 겹치면 (둘 다 다른 공휴일과 겹쳐도)
+    for (const [d, n, sub, from] of [["01-01", "신정", ""], ["03-01", "삼일절", "w"], ["05-01", "노동절", "w", 2026], ["05-05", "어린이날", "w"], ["06-06", "현충일", ""], ["07-17", "제헌절", "w", 2026], ["08-15", "광복절", "w"], ["10-03", "개천절", "w"], ["10-09", "한글날", "w"], ["12-25", "성탄절", "w"]]) if (!from || y >= from) add(`${y}-${d}`, n, sub);
+    const L = LUNAR[y]; if (L) { add(`${y}-${L[1]}`, "부처님오신날", "w"); for (const [d, n] of [[L[0], "설날"], [L[2], "추석"]]) for (const k of [-1, 0, 1]) add(addDay(`${y}-${d}`, k), k ? n + " 연휴" : n, "s"); }
+    const out = Object.fromEntries(Object.entries(M).map(([d, X]) => [d, X.map((x) => x[0]).join(" · ")])), dow = (d) => D_(d).getDay();
+    for (const d of Object.keys(M).sort()) { const X = M[d], w = dow(d); if (!X.some(([, s]) => s && (X.length > 1 || w === 0 || (s === "w" && w === 6)))) continue; let t = addDay(d, 1); while (out[t] || dow(t) % 6 === 0) t = addDay(t, 1); out[t] = "대체공휴일"; }
+    return (hol[y] = out);
+  }
+  const holiday = (d) => holidays(+d.slice(0, 4))[d] || "", rest = (d) => D_(d).getDay() % 6 === 0 || !!holiday(d);      // rest = 토 · 일 · 공휴일
+
+  // ------------------------------------------------------------------ 아침 알림 글 (js/morning.js 가 휴대폰에 맡기고, 업무홈이 미리 보여 줌)
+  //   그날 갈 현장 · 회의, 납품 3일 전 · 오늘 · 지남.  알릴 것이 없으면 null.  기한 지남만 있으면 쉬는 날에는 안 알림
+  function morning(d) {
+    if (!S.me) return null; const lead = S.me.lead, E = events(teams()).filter((e) => e.d === d && !e.due && !e.done && (lead ? !e.off : isMe(e.w) || (e.off && !e.w.length))), F = E.filter((e) => !e.off), O = E.filter((e) => e.off);
+    const R = reports(teams()).filter((x) => (lead || isMe(x.data.au)) && x.data.due).map((x) => [diff(x.data.due, d), ((jobOf(x) || { data: {} }).data.s || "") + " " + rName(x.data)]), at = (n) => R.filter((x) => x[0] === n), old = R.filter((x) => x[0] < 0), rv = lead && diff(d, today()) <= 1 ? reports(teams()).filter((x) => x.data.rep === 2).length : 0;
+    const head = [], text = [], put1 = (L, h1, f) => { if (L.length) { head.push(h1(L.length)); for (const x of L.slice(0, 5)) text.push(f(x)); if (L.length > 5) text.push(`외 ${L.length - 5}건`); } };
+    put1(F, () => `현장 ${new Set(F.map((e) => e.s)).size}곳`, (e) => `${e.tm} ${e.s}${lead ? " · " + names(e.w).join(", ") : e.sub && e.sub !== e.s ? " · " + e.sub : ""}`); put1(O, (n) => `일정 ${n}건`, (e) => `${e.tm} ${e.s}`);
+    put1(at(0), (n) => `오늘 납품 ${n}건`, (x) => "오늘 납품: " + x[1]); put1(at(3), (n) => `납품 3일 전 ${n}건`, (x) => "3일 뒤 납품: " + x[1]);
+    if (rv) { head.push(`검토할 것 ${rv}건`); text.push(`검토를 기다리는 보고서 ${rv}건`); }
+    if (old.length && (head.length || !rest(d))) { head.push(`기한 지남 ${old.length}건`); text.push(`납품 기한이 지난 보고서 ${old.length}건`); }
+    return head.length ? { title: head.join(" · "), text: text.join("\n") } : null;
+  }
 
   // ------------------------------------------------------------------ 연습 (예시 자료 — 저장되지 않음)
   const DEMO = [["D1a", "오하늘", "D", 1], ["D1b", "서지안", "D", 1], ["D2a", "민도윤", "D", 2], ["D2b", "윤서우", "D", 2], ["DL", "강팀장", "D", 0], ["I1a", "김가온", "I", 1], ["I1b", "이나래", "I", 1], ["I1c", "정마루", "I", 1], ["I2a", "박다솔", "I", 2], ["I2b", "최라온", "I", 2], ["IL", "한팀장", "I", 0]];
@@ -160,7 +184,7 @@ const TEAM = (() => {
     const T0 = today(), o = [], P = (id) => { const x = DEMO.find((y) => y[0] === id); return [x[0], x[1]]; }, add = (kind, dept_, team, job, data, id) => { id = id || `x${o.length}`; o.push({ id, kind, dept: dept_, team, job: job || "", data, at: 1, rev: 1 }); return id; };
     // 회차 글: c-90 청구 끝(90일 전 조사) · d-40 납품 · a-20:1 조사 끝(보고서 단계 1) · p0 예정(0일 뒤) · - 날짜 미정.  @09:30 시간 · +I1b 같이 가는 사람
     const J = (s, con, team, own, q, lines, more = {}) => {
-      const jid = add("job", "I", team, "", Object.assign({ s, con, own: P(own), a: addMonth(T0, -8).slice(0, 7), b: addMonth(T0, 16).slice(0, 7), q, k: 0, ct: [[con, "문가상 안전관리자", "010-0000-0101"], ["예시장비", "오보기 소장", "010-0000-0102"]] }, more));
+      const jid = add("job", "I", team, "", Object.assign({ s, con, own: P(own), a: addMonth(T0, -8).slice(0, 7), b: addMonth(T0, 16).slice(0, 7), q, k: 0, ct: [[con, "문가상 안전관리자", "010-0000-0101"], ["예시장비", "오보기 소장", "010-0000-0102"]], addr: "서울특별시 중구 세종대로 110" }, more));
       let i = 0, k = 0, cs = [];
       for (const [l, t, pr, spec] of lines) spec.split(" ").forEach((z, n) => {
         const m = /^([cdap-])(-?\d+)?(?::(\d))?(?:@([^+]+))?(?:\+(\w+))?$/.exec(z), day = m[2] != null ? addDay(T0, +m[2]) : "";
@@ -180,13 +204,14 @@ const TEAM = (() => {
     J("새봄 물류센터", "견본산업개발", 2, "I2a", 6, [["거푸집/동바리", "", 34e5, "c-130 d-65 a-27:2"], ["비계", "B동", 34e5, "p0@10:00 - -"]]);
     J("누리 업무단지", "모형건설", 2, "I2b", 7, [["천공기", "2호기", 16e5, "d-50 a-9:1 p0@오후"], ["항타 및 항발기", "2호기", 16e5, "a-16:1 p5 -"], ["굴착공사", "", 16e5, "a-2:0+I1c"]]);
     J("은하 복합시설", "가상종합건설", 2, "I2b", 4, [["건축물", "", 3e6, "c-140 d-90 - -"]], { stop: true, half: 1 });
+    const old = o.find((x) => x.kind === "round" && x.data.l === "타워크레인" && x.data.t === "1호기" && x.data.r === "2차"); old.data.bad = [["tc-7", "연결 볼트 · 핀", "마스트 3단 연결 볼트 2개가 풀려 있음"], ["tc-13", "신호수 · 출입 통제", "작업구역 출입 통제 줄이 끊어져 있음"]];      // 3차에서 이어받기 연습
     const E = (dept_, team, type, s, sub, a, b, w, tm) => add("ev", dept_, team, "", { type, s, sub, d0: addDay(T0, a), d1: addDay(T0, b), tm: tm || "종일", w: w.map(P) });
     E("I", 0, "회의", "연말 안전 회의", "", 7, 7, [], "15:00"); E("I", 1, "교육", "보수교육", "", 4, 5, ["I1c"]); E("I", 2, "휴가", "휴가", "", 5, 6, ["I2a"]); E("I", 1, "휴가", "휴가", "", 6, 6, ["I1b"], "오후");
     E("D", 0, "회의", "주간 업무 회의", "", 4, 4, [], "09:00"); E("D", 1, "현장", "가온빌딩 별관", "외관조사", -1, 0, ["D1a", "D1b"]); E("D", 1, "현장", "솔빛도서관", "재료시험", 4, 5, ["D1a", "D1b"]); E("D", 1, "현장", "가온빌딩 본관", "정밀안전진단", -16, -14, ["D1a"]);
     E("D", 2, "현장", "해솔중학교", "재료시험", 0, 0, ["D2a"]); E("D", 2, "현장", "늘봄아파트 102동", "내진성능평가", 4, 6, ["D2a", "D2b"]); E("D", 2, "휴가", "휴가", "", 3, 3, ["D2b"]);
     return o;
   }
-  const DSUR = () => [["가온빌딩 본관", 72, 86, 120, "오하늘", 20], ["솔빛도서관", 45, 27, 60, "서지안", 40], ["솔빛도서관 서고동", 0, 0, 40, "서지안", 40], ["해솔중학교", 60, 48, 80, "민도윤", 6], ["늘봄아파트 101동", 90, 72, 80, "윤서우", 33], ["늘봄아파트 102동", 0, 0, 80, "민도윤", 33]].map(([s, pct, n, target, who, e], i) => ({ pid: "x", bid: "x" + i, s, pct, n, target, st: n ? "진행중" : "작업전", who: [who], end: addDay(today(), e) }));
+  const DSUR = () => [["가온빌딩 본관", 72, 86, 120, "오하늘", 20], ["솔빛도서관", 45, 27, 60, "서지안", 40], ["솔빛도서관 서고동", 0, 0, 40, "서지안", 40], ["해솔중학교", 60, 48, 80, "민도윤", 6], ["늘봄아파트 101동", 90, 72, 80, "윤서우", 33], ["늘봄아파트 102동", 0, 0, 80, "민도윤", 33]].map(([s, pct, n, target, who, e], i) => ({ pid: "x", bid: "x" + i, s, pct, n, target, st: n ? "진행중" : "작업전", who: [who], addr: "서울특별시 중구 세종대로 110", end: addDay(today(), e) }));
   const pick = (id) => { const d = DEMO.find((x) => x[0] === id), lead = d[3] === 0, me = { id, name: d[1], dept: d[2], team: d[3], lead };
     if (demoAll) for (const x of S.items.values()) if (!x.sup) { const i = demoAll.findIndex((y) => y.id === x.id), v = Object.assign({ dept: S.me.dept }, x); if (i < 0) demoAll.push(v); else demoAll[i] = v; }      // 방금 고친 것 기억
     if (demoAll && S.me) demoAll = demoAll.filter((x) => x.dept !== S.me.dept || !(S.me.lead || x.team === 0 || x.team === S.me.team) || S.items.has(x.id)); else demoAll = sample();
@@ -198,7 +223,7 @@ const TEAM = (() => {
   // 진단팀 업무홈: 현장조사의 건물 목록 중 우리 팀 이름이 담당 · 작업자로 들어 있는 것
   function surveys(ts) {
     const L = S.mode === "demo" ? DSUR() : window.PJ && window.TS ? PJ.data.projects.filter((p) => !["완료", "중지"].includes(TS.stateOf(PJ.data, p))).flatMap((p) => p.buildings.map((b) => { const g = TS.bProg(PJ.data, b);
-      return { pid: p.id, bid: b.id, s: [p.name, b.name].filter(Boolean).join(" "), pct: g.pct, st: g.st, n: TS.nRec(PJ.data, b), target: parseInt(b.target) || 0, who: b.owners && b.owners.length ? b.owners : p.members || [], end: p.end || "" }; })) : [];
+      return { pid: p.id, bid: b.id, s: [p.name, b.name].filter(Boolean).join(" "), pct: g.pct, st: g.st, addr: b.addr || "", n: TS.nRec(PJ.data, b), target: parseInt(b.target) || 0, who: b.owners && b.owners.length ? b.owners : p.members || [], end: p.end || "" }; })) : [];
     const N = {}; for (const p of S.people) if (!p.lead) N[p.name] = p.team;
     return L.map((x) => Object.assign(x, { teams: [...new Set(x.who.map((n) => N[n]).filter(Boolean))] })).filter((x) => x.st !== "완료" && x.teams.some((t) => ts.includes(t)));
   }
@@ -208,6 +233,6 @@ const TEAM = (() => {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { start(); if (wantUid) soon(500); } });
     window.addEventListener("online", () => soon(500));
   }
-  return { S, NM, ROLES, on, start, sync, put, edit, del, demo, endDemo, dept, today, addDay, addMonth, diff, holiday, nid, all, teams, nameOf, staff, isMe, names, jobOf, rName, rounds, claims, jobs, sum, left, vat, reports, stat, events, surveys, D_ };
+  return { S, NM, ROLES, on, start, sync, put, edit, del, demo, endDemo, dept, today, addDay, addMonth, diff, holiday, rest, morning, nid, all, teams, nameOf, staff, isMe, names, jobOf, rName, rounds, claims, jobs, sum, left, vat, reports, stat, events, surveys, D_ };
 })();
 window.TEAM = TEAM;

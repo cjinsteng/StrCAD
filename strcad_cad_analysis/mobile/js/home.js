@@ -114,6 +114,7 @@ const HOME = (() => {
     },
     // 일정관리 · 정기점검이 같이 쓰는 팀 자료 (js/team.js)
     get team() { return window.TEAM || null; },
+    get morning() { return window.MORN || null; },                                     // 아침 알림 (js/morning.js)
     // 현장조사 메인에서 그 건물을 골라 엶
     openSurvey(pid, bid) { if (!window.PJ || !PJ.data.projects.some((p) => p.id === pid)) return false; setTimeout(() => { closeModule(true); PJ.focus({ pid, bid }); view = "pj"; cur = null; paint(); $h().classList.remove("hidden"); }, 0); return true; },
     // 모듈에서 앱 안 연속 촬영 카메라 열기 (js/camera.js burst) → File[] 또는 null(카메라를 못 씀)

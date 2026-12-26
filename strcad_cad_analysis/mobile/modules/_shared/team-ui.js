@@ -23,7 +23,7 @@ const TU = (() => {
 
   // ------------------------------------------------------------------ 화면 틀
   const app = document.getElementById("app"); let M = null, last = "";
-  const V = { tab: "", f: 0 };                                  // f: 팀장이 고른 팀 (0 전체)
+  const V = { tab: "", f: 0, hold: false };                     // f: 팀장이 고른 팀 (0 전체) · hold: 일정을 끄는 동안에는 다시 그리지 않음
   const vis = () => (S.me && S.me.lead && V.f ? [V.f] : T.teams());
   function mount(m) { M = m; V.tab = m.tabs[0][0]; const off = T.on(draw); window.addEventListener("pagehide", off); window.addEventListener("resize", () => { const w = String(wide()); if (w !== mount.w) { mount.w = w; draw(); } }); mount.w = String(wide()); STR.onBack(back); if (STR.standalone && S.mode === "none") T.demo(); draw(); T.sync(); }
   function go(tab, o) { Object.assign(V, o || {}, { tab }); draw(); }
@@ -31,6 +31,8 @@ const TU = (() => {
   const NONE = { login: ["로그인이 필요합니다", "로그인하면 우리 팀 자료가 나옵니다."], load: ["불러오는 중", "잠시만 기다려 주세요."], wait: ["회사 확인을 기다리는 중입니다", "관리자가 회사를 확인하고 팀을 정하면 쓸 수 있습니다."], team: ["아직 팀이 정해지지 않았습니다", "관리자가 관리자 화면의 회원 정보에서 팀을 정하면 쓸 수 있습니다."],
     server: ["서버 준비 전입니다", "계정 서버에 팀 기능이 아직 들어가지 않았습니다."], offline: ["인터넷 연결이 필요합니다", "처음 한 번은 인터넷이 있어야 자료를 받습니다."], error: ["자료를 받지 못했습니다", "잠시 뒤 다시 열어 주세요."] };
   function draw() {
+    if (V.hold) return;
+    const foc = document.activeElement, fk = foc && app.contains(foc) && foc.dataset.f, sel = fk && foc.selectionStart;
     const mn0 = app.querySelector(".mn"), key = V.tab + V.f + (S.me && S.me.id), top = mn0 && last === key ? mn0.scrollTop : 0, dr0 = app.querySelector("[data-keep]"), dt = dr0 ? dr0.scrollTop : 0;
     const bar = h("div", { class: "tt" }, h("button", { class: "bk", "data-str-close": true }, "← 홈"), h("h1", {}, M.title));
     const deptBad = S.me && M.dept && S.me.dept !== M.dept, ok = S.mode !== "none" && !deptBad;
@@ -46,6 +48,7 @@ const TU = (() => {
     else out.push(...[M.render(V.tab)].flat().filter(Boolean));
     app.replaceChildren(...out); last = key;
     const mn = app.querySelector(".mn"), dr = app.querySelector("[data-keep]"); if (mn && top) mn.scrollTop = top; if (dr && dr0 && dr.dataset.keep === dr0.dataset.keep) dr.scrollTop = dt;
+    if (fk) { const e = app.querySelector(`[data-f="${fk}"]`); if (e) { e.focus(); if (sel != null) e.setSelectionRange(sel, sel); } }
   }
 
   // ------------------------------------------------------------------ 창.  build(닫기, 다시 그리기) → {body, foot, submit}
@@ -62,6 +65,13 @@ const TU = (() => {
     paint(); document.body.append(ov); sheets.push(close); return close;
   }
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sheets.length) sheets[sheets.length - 1](); });
+  // 바꾼 뒤 아래에 잠깐 뜨는 [되돌리기]
+  let ub = null, ut = null;
+  function undo(text, fn, warn) { if (ub) ub.remove(); clearTimeout(ut); const off = () => { if (ub) ub.remove(); ub = null; }; ub = h("div", { class: "undo", role: "status" }, h("span", { class: "g1" }, text, warn ? h("b", {}, warn) : ""), h("button", { class: "bt", onclick: () => { off(); fn(); } }, "되돌리기")); document.body.append(ub); ut = setTimeout(off, 8000); }
+  // 전화 걸기: 번호가 하나면 바로, 여럿이면 고르는 창.  L = [[회사, 이름, 전화]]
+  const tel = (n) => "tel:" + String(n).replace(/[^\d+]/g, ""), link = (href, t, c) => h("a", { class: "bt lk " + (c || ""), href }, t);
+  function callBtn(L) { L = (L || []).filter((c) => c[2]); return !L.length ? "" : L.length === 1 ? link(tel(L[0][2]), "전화") : h("button", { class: "bt", onclick: () => sheet("누구에게 전화할까요", ({ close }) => ({ foot: h("button", { class: "bt", onclick: close }, "닫기"), body: h("section", { class: "cd" }, L.map((c) => h("div", { class: "it" }, h("span", { class: "g1" }, h("b", {}, c[1] || c[0]), h("small", {}, c[1] ? c[0] : "")), link(tel(c[2]), c[2], "p")))) })) }, "전화"); }
+  const mapBtn = (addr) => h("button", { class: "bt", onclick: () => STR.openUrl("https://map.kakao.com/?q=" + encodeURIComponent(addr)) }, "길찾기");      // 카카오맵에서 주소 찾기 (현장조사의 지도 버튼과 같은 곳)
   let fid = 0;
   const field = (lb, input) => { const id = "f" + ++fid; input.id = id; return h("div", { class: "f" }, h("label", { for: id }, lb), input); };
   const group = (lb, ...k) => h("div", { class: "f", role: "group", "aria-label": lb }, h("span", { class: "lb" }, lb), k);
@@ -117,5 +127,5 @@ const TU = (() => {
       return { body, foot, submit };
     });
   }
-  return { T, S, V, h, wide, won, wd, md, mdw, tag, ttag, dtag, STG, chips, can, toast, vis, mount, go, draw, sheet, field, group, input, ok, opt, ck, schedule };
+  return { T, S, V, h, wide, won, wd, md, mdw, tag, ttag, dtag, STG, chips, can, toast, vis, mount, go, draw, sheet, field, group, input, ok, opt, ck, schedule, busy, undo, callBtn, mapBtn };
 })();
