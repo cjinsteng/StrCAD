@@ -269,7 +269,8 @@ const CO = (() => {
     const off = !navigator.onLine || !!st.err;
     b.className = "pill share" + (st.busy ? " busy" : off ? " off" : n ? " wait" : " ok");
     b.innerHTML = "";
-    b.append(st.busy ? "⟳ 공유 중" : off ? `⚠ ${navigator.onLine ? st.err : "오프라인"}` : "🔄 공유", n ? el("i", { class: "badge" }, String(n)) : "");
+    const [mk, tx] = st.busy ? ["⟳", "공유 중"] : off ? ["⚠", navigator.onLine ? st.err : "오프라인"] : ["🔄", "공유"];   // 휴대폰은 그림만 (.tx 숨김)
+    b.append(mk, el("span", { class: "tx" }, tx), n ? el("i", { class: "badge" }, String(n)) : "");
     b.title = st.last ? `마지막 공유 ${st.last.toLocaleTimeString()}` : "";
   }
 

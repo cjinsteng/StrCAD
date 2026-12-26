@@ -378,7 +378,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                 msp.add_lwpolyline([g[1], g[2]], dxfattribs={**L, "const_width": WL * 1.8})
                 for q in (g[1], g[2]):
                     solid_dot(L, q, Rb * 0.22)
-            elif rec.get("mark") != "arrow":
+            elif rec.get("mark") not in ("arrow", "none"):
                 solid_dot(L, g[1], Rb * 0.32)
             if not SV.leader_free(rec):                        # 지시선 — 번호가 점에 겹쳐도 밀어서 선을 보이게
                 d = math.hypot(bb[0] - an[0], bb[1] - an[1])

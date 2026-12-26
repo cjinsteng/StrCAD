@@ -370,15 +370,15 @@ const LV = (() => {
     b.classList.toggle("hidden", !active());
     if (!active()) return;
     const n = okPeers().length, wait = st.inbox.length;
-    let t;
-    if (st.prog) t = `⚡ ${st.prog}`;
-    else if (st.role === "host") t = `⚡ 방 ${st.room} · ${n}명`;
-    else if (st.hostId && n) t = `⚡ ${st.room} 연결`;
-    else if (st.hostId && !st.pjOk) t = `⚡ 방장 조사 받는 중`;
-    else if (st.room) t = `⚡ 끊김 · 찾는 중`;
-    else t = "⚡ 방 찾는 중";
+    let t;                                                                  // 휴대폰은 ⚡ 만 (.tx 숨김)
+    if (st.prog) t = st.prog;
+    else if (st.role === "host") t = `방 ${st.room} · ${n}명`;
+    else if (st.hostId && n) t = `${st.room} 연결`;
+    else if (st.hostId && !st.pjOk) t = "방장 조사 받는 중";
+    else if (st.room) t = "끊김 · 찾는 중";
+    else t = "방 찾는 중";
     b.className = "pill live" + ((st.role === "host" || (st.hostId && n)) ? " ok" : " off") + (st.sending || st.busy || st.prog ? " busy" : "");
-    b.replaceChildren(t, wait ? el("i", { class: "badge" }, String(wait)) : "");
+    b.replaceChildren("⚡", el("span", { class: "tx" }, t), wait ? el("i", { class: "badge" }, String(wait)) : "");
     b.title = wait ? `받은 것 ${wait}개 — 입력창을 저장하면 합칩니다` : (st.lastErr || "");
   }
   function paint() { paintPill(); if (panelOpen && $("#modal").classList.contains("show") && $("#modalBody .lv-panel")) render(); else panelOpen = false; }

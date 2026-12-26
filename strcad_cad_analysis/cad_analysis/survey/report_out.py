@@ -238,7 +238,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
             else:
                 it["desc"] = " ".join(x for x in (kinds, ct, f"({shape})" if shape else "") if x)
             if ct in CRACKISH:
-                it.update(E="cw=", F=_num(fl.get("crack_w")), H="/", I=_num(fl.get("crack_l")), kind="crack")
+                it.update(E="cw=", F=_num(SV.crack_width(fl)[0]), H="/", I=_num(fl.get("crack_l")), kind="crack")
             elif ct == "이질재이격":
                 it.update(E="cw=", F=_num(fl.get("gap_w")), H="/", I=_num(fl.get("gap_l")), kind="crack")
             elif ct == "누수":
@@ -260,7 +260,7 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
                 it.update(E="A=", F=mm(fl.get("cx_b")), H="x", I=mm(fl.get("cx_d")), kind="area")
             else:
                 it.update(J=None, kind="etc")
-            it["repair"], it["cause"] = classify(ct, it["member"], _num(fl.get("crack_w")), kinds)
+            it["repair"], it["cause"] = classify(ct, it["member"], SV.crack_width(fl)[1], kinds)      # 균열폭 범위(0.1~0.3)는 최대값으로
             if fl.get("progress") and fl["progress"] != "없음":
                 it["desc"] += f" 진행성 {fl['progress']}"
         elif p.get("photo_only"):                          # (v2.114) 전경사진: 외부 = 정면 …, 내부 = 실 용도
@@ -377,6 +377,8 @@ def scale_text(it):
     t = lambda v, u: f"{_dec(v)}{u}" if isinstance(v, (int, float)) else ""        # noqa: E731
     a, b = it.get("F"), it.get("I")
     if it["kind"] == "crack":
+        if isinstance(a, str) and "~" in a:                    # 균열폭 범위 '0.1~0.3'
+            return ", ".join(x for x in (f"cw={a}mm", t(b, "m") and "L=" + t(b, "m")) if x)
         return ", ".join(x for x in (t(a, "mm") and "cw=" + t(a, "mm"), t(b, "m") and "L=" + t(b, "m")) if x)
     if it["kind"] == "area":
         return " X ".join(x for x in (t(a, "m"), t(b, "m")) if x)
@@ -475,6 +477,8 @@ def write_excel(path, groups, template=None, log=print):
             wv = widths.get(_src_col(col)) or widths.get(_src_col(min(col, XL_PH)))
             if col == 13:
                 wv = max(wv or 0, 10)
+            if col == 6 and any(isinstance(it["F"], str) and "~" in it["F"] for it in its):      # 균열폭 범위 '0.1~0.3' 이 잘리지 않게
+                wv = max(wv or 0, 8.5)
             if wv:
                 ws.column_dimensions[CL(col)].width = wv
         # 머리줄

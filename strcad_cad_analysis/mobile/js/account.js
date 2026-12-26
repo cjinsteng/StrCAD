@@ -163,6 +163,7 @@ const ACC = (() => {
     if (loggedIn()) { try { await refreshLicense(); } catch (e) { /* 오프라인 = 저장된 이용권 */ } }
     else await fetchPublic();
     applyLock();
+    setupNotice();
   }
 
   // ------------------------------------------------------------------ 로그인 · 로그아웃
@@ -217,6 +218,7 @@ const ACC = (() => {
     }
   }
   function clearLogin() {
+    dropNotice();
     sess = null; licTok = null; status = null; devBlock = null;
     LS.set("acc_sess", null); LS.set("acc_lic", null); LS.set("acc_status", null);
     paintBadge();
@@ -557,6 +559,55 @@ const ACC = (() => {
           prop ? el("button", { class: "b ok", onclick: () => answer(true) }, "네, 바꿀게요") : ""));
     });
   }
+  // (v2.124) 휴대폰 알림: 앱이 꺼져 있어도 15분쯤마다 서버에 물어봄 (안드로이드 NoticePlugin · NoticeWorker, 서버 04_notice.sql)
+  const ntc = () => hooks.notice || (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.StrNotice) || null;
+  let ntcTok = LS.get("acc_ntc"), ntcBusy = false, ntcSeen = null;      // {uid, dev, token}
+  async function setupNotice() {
+    const N = ntc(); if (!loggedIn() || needProfile() || ntcBusy) return;
+    ntcBusy = true;
+    try {
+      const d = await myDev(), uid = sess.user.id;
+      if (!ntcTok || ntcTok.uid !== uid || ntcTok.dev !== d.id) {
+        const r = await rpc("my_notice_token", { p_dev: d.id });           // 옛 서버(04 SQL 전)면 오류 → 조용히 넘어감
+        if (!r || !r.token || !loggedIn() || sess.user.id !== uid) return;
+        ntcTok = { uid, dev: d.id, token: r.token }; LS.set("acc_ntc", ntcTok);
+      }
+      if (!N) return;
+      const st = await N.start({ url: CFG.url, key: CFG.key, token: ntcTok.token });
+      if (st && !st.enabled && !LS.get("acc_ntc_ask")) { LS.set("acc_ntc_ask", 1); await N.ask(); }     // 알림 허용은 한 번만 물어봄
+    } catch (e) { /* 다음에 다시 */ } finally { ntcBusy = false; }
+  }
+  function dropNotice() {
+    const N = ntc(), t = ntcTok; ntcTok = null; ntcSeen = null; LS.set("acc_ntc", null);
+    if (N) N.stop().catch(() => {});
+    if (t) http("/rest/v1/rpc/drop_notice_token", { auth: false, body: { p_token: t.token } }).catch(() => {});
+  }
+  // 앱을 켜 둔 동안: 3분마다 가볍게 확인, 새 요청이면 상태를 다시 받아 창을 띄움
+  async function pollNotice() {
+    if (!ntcTok || !loggedIn() || document.visibilityState !== "visible") return;
+    try {
+      const t = ntcTok, r = await http("/rest/v1/rpc/poll_notice", { auth: false, body: { p_token: t.token } });
+      if (ntcTok !== t) return;
+      if (!r || !r.ok) { ntcTok = null; LS.set("acc_ntc", null); setupNotice(); return; }
+      const er = status && status.edit_request, cur = er && er.status === "pending" ? er.id : null;
+      if ((r.id || null) !== cur && ntcSeen !== (r.id || 0)) { ntcSeen = r.id || 0; await background(); } else maybeSuggest();
+    } catch (e) { /* 오프라인 */ }
+  }
+  // 알림을 눌러 들어왔으면 바로 새로 받아서 창을 다시 띄움
+  async function noticeTap() {
+    const N = ntc(); if (!N) return false;
+    try { const r = await N.takeTap(); if (!r || !r.tapped) return false; } catch (e) { return false; }
+    sugShownId = null; await background(); return true;
+  }
+  // 홈 아래 띠: 창을 닫았어도 답하기 전까지 보임
+  function paintErBar() {
+    const er = loggedIn() && status && status.edit_request, on = !!er && er.status === "pending", h = $("#home");
+    let bar = $("#erBar");
+    if (!on) { if (bar) bar.remove(); const N = ntc(); if (N && N.clear && loggedIn()) N.clear().catch(() => {}); return; }
+    if (!h) return;
+    if (!bar) { bar = el("button", { id: "erBar", onclick: () => editRequestPrompt() }); h.after(bar); }
+    bar.replaceChildren(el("b", {}, "✏️ 관리자 수정요청"), el("span", {}, `${fieldsTxt(er)} 확인`), el("i", {}, "확인하기 ›"));
+  }
   function maybeSuggest() {
     const er = status && status.edit_request, isEr = !!er && er.status === "pending";
     const g = isEr ? { id: "e" + er.id, status: er.status } : status && status.org_suggest, login = $("#login");
@@ -610,6 +661,7 @@ const ACC = (() => {
     const mi = $("#miAcc"); if (mi) { const s = mi.querySelector("small"); if (s) s.textContent = loggedIn() ? `${(status && status.email) || sess.user.email} · ${planTxt()}` : "구글 로그인 · 쿠폰 · 등급"; }
     const ma = $("#miAdmin"); if (ma) ma.classList.toggle("hidden", !isAdmin());
     if (window.HOME) HOME.paint();
+    paintErBar();
   }
 
   // ------------------------------------------------------------------ 시작 화면 (앱을 열면)
@@ -717,6 +769,9 @@ const ACC = (() => {
               d.dev_id === me.id ? "" : el("div", { class: "adm-acts" }, el("button", { class: "b gray", onclick: async () => { try { if (await swapTo(d.dev_id, d.label)) { closeModal(); myInfo(); toast("기기를 뺐습니다"); } } catch (e) { alert(e.message || e); } } }, "빼기")))));
         } catch (e) { devBox.replaceChildren(el("small", {}, e.offline ? "기기 목록은 인터넷이 필요합니다" : e.message || String(e))); }
       })();
+      const ntfBox = el("div", {});            // (v2.124) 휴대폰 알림이 꺼져 있으면 켜는 단추
+      if (ntc()) ntc().state().then((r) => { if (!r.enabled) ntfBox.replaceChildren(el("div", { class: "acc-chg no" }, "🔕 휴대폰 알림이 꺼져 있어 관리자 요청을 바로 못 받습니다 — ",
+        el("button", { class: "lg-link", onclick: async () => { try { const a = await ntc().ask(); if (a.enabled) { ntfBox.replaceChildren(); toast("알림을 켰습니다"); } else await ntc().openSettings(); } catch (e) { alert(e.message || e); } } }, "알림 켜기"))); }).catch(() => {});
       const pro = isPro();
       b.append(el("div", { class: "acc-card" + (pro ? " pro" : "") },
           el("div", { class: "acc-plan" }, pro ? "⭐ 프로" : L && L.plan === "trial" ? "베이직 (무료 체험)" : L ? "뷰어 (입력 잠김)" : "베이직", el("small", {}, planTxt())),
@@ -729,7 +784,7 @@ const ACC = (() => {
           el("button", { class: "lg-link", onclick: editRequestPrompt }, "확인하기")) : "",
         st0.org_suggest && st0.org_suggest.status === "pending" ? el("div", { class: "acc-chg" }, `🏢 소속 이름 확인 요청: '${st0.org_suggest.new_org}' — `,
           el("button", { class: "lg-link", onclick: orgSuggestPrompt }, "확인하기")) : "",
-        el("div", { class: "grp" }, "내 기기"), devBox,
+        ntfBox, el("div", { class: "grp" }, "내 기기"), devBox,
         el("div", { class: "btns acc-btns" },
           isAdmin() ? el("button", { class: "b edit", onclick: () => { closeModal(); admin(); } }, "🛠 관리자") : "",
           el("button", { class: "b gray", onclick: async () => { try { await withBusy("확인 중…", () => refreshLicense()); closeModal(); myInfo(); toast(planTxt()); } catch (e) { alert(e.message || e); } } }, "다시 확인"),
@@ -901,7 +956,7 @@ const ACC = (() => {
       };
       b.append(el("h3", {}, "✏️ 수정요청"), el("p", {}, el("b", {}, u.name || "(이름 없음)"), " 님 · 지금 소속: " + (orgTxt(u.org_type, u.org, u.org_dept) || "-")),
         el("div", { class: "grp" }, "확인할 항목"), chips, orgBox, el("div", { class: "grp" }, "전할 말 (선택)"), msg, err,
-        el("p", { class: "small" }, "회원이 앱을 열면 확인 창이 뜹니다. 회원이 수락하거나 직접 고치기 전에는 바뀌지 않습니다."),
+        el("p", { class: "small" }, "회원이 앱을 열면 확인 창이 뜨고, 앱이 꺼져 있으면 휴대폰 알림이 갑니다 (보통 15분 안, 절전 중이면 더 늦을 수 있음 · v2.124 이상 앱). 회원이 수락하거나 직접 고치기 전에는 바뀌지 않습니다."),
         el("div", { class: "btns" }, backBtn(back), el("span", { class: "sp" }), el("button", { class: "b ok", onclick: send }, "수정요청 보내기")));
       setBack(back);
     });
@@ -1200,9 +1255,12 @@ const ACC = (() => {
   const ma = $("#miAdmin"); if (ma) ma.onclick = () => admin();
   setTimeout(background, 1500);
   setInterval(() => { if (document.visibilityState === "visible") background(); }, 3600 * 1000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && (sess.expires_at < nowSec() || Date.now() - lastBg > 10 * 60 * 1000)) background(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && loggedIn() && (sess.expires_at < nowSec() || Date.now() - lastBg > 60 * 1000)) background(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") setTimeout(noticeTap, 300); });
+  setTimeout(noticeTap, 2500);
+  setInterval(pollNotice, 3 * 60 * 1000);
 
-  return { orgSimilar, orgCore, orgSuggestPrompt, editRequestPrompt, adminPick, wheelDate, couponSheet, editInfo, editForm, pwForm, signInPw, profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
+  return { orgSimilar, orgCore, orgSuggestPrompt, editRequestPrompt, setupNotice, pollNotice, noticeTap, adminPick, wheelDate, couponSheet, editInfo, editForm, pwForm, signInPw, profileForm, deviceChooser, myDev, canWork, applyLock, lockedPrompt, startScreen, signIn, signOut, myInfo, admin, need, isPro, enforced, loggedIn, isAdmin, planTxt, refreshLicense, background, paintBadge, rpc, hooks, CFG,
     get status() { return status; }, get lic() { return lic(); } };
 })();
 window.ACC = ACC;

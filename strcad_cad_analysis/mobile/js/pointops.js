@@ -87,7 +87,7 @@ const PO = (() => {
   function hitAt(x, y) {                           // 번호 또는 점
     const h = bubbleHit(x, y); if (h) return h;
     let best = null, bd = 16 / S.view.s;
-    for (const r of S.recs) if (seen(r)) { const a = anchor(r), d = Math.hypot(a[0] - x, a[1] - y); if (d < bd) { bd = d; best = r; } }
+    for (const r of S.recs) if (seen(r) && r.mark !== "none") { const a = anchor(r), d = Math.hypot(a[0] - x, a[1] - y); if (d < bd) { bd = d; best = r; } }
     return best;
   }
   const orthoPt = (a, p) => (!st.ortho || !a ? p : Math.abs(p[0] - a[0]) >= Math.abs(p[1] - a[1]) ? [p[0], a[1]] : [a[0], p[1]]);
@@ -119,7 +119,7 @@ const PO = (() => {
     if (p.mode === "rect") {
       if (!p.moved || !r) { if (st.sel) { st.sel = null; draw(); } else flash("끌어서 네모를 그리면 그 안의 검측점을 고릅니다"); return; }
       const inR = ([x, y]) => x >= Math.min(r[0], r[2]) && x <= Math.max(r[0], r[2]) && y >= Math.min(r[1], r[3]) && y <= Math.max(r[1], r[3]);
-      const got = S.recs.filter((o) => seen(o) && (inR(anchor(o)) || inR(bubble(o))));
+      const got = S.recs.filter((o) => seen(o) && ((o.mark !== "none" && inR(anchor(o))) || inR(bubble(o))));
       st.sel = got.length ? new Set(got.map((o) => o.uid)) : null; st.act = null; S.sel = null; closePanel(); renderList(); draw();
       toast(got.length ? `${got.length}개 선택 — 끌어서 이동 · 꾹 눌러 복사/지우기` : "고른 검측점이 없습니다", 2200); return;
     }

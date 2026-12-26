@@ -222,11 +222,10 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       for (const x of all) {
         const th = el("div", { class: "pp-th" }, el("span", { class: "pp-load" }, "…"));
         const card = el("button", { class: "pp-card" }, th, el("i", { class: "pp-chk" }, "✓"), el("small", {}, nameOf(x)));
-        card.onclick = () => { if (focus === x || !wide()) { sel.has(x.key) ? sel.delete(x.key) : sel.add(x.key); } setFocus(x); paintCards(); };
+        card.onclick = () => { sel.has(x.key) ? sel.delete(x.key) : sel.add(x.key); if (focus !== x) setFocus(x); paintCards(); };      // (v2.122) 한 번 누르면 바로 고르기/빼기
         cards.set(x.key, card); grid.append(card);
       }
       const paintCards = () => { for (const x of all) { const c = cards.get(x.key); c.classList.toggle("on", sel.has(x.key)); c.classList.toggle("focus", focus === x); } paintCount(); };
-      const wide = () => window.innerWidth >= 700;
       async function setFocus(x) {
         focus = x; paintCount(); const tok = ++prevTok;
         bigLab.textContent = nameOf(x);
@@ -259,7 +258,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         el("div", { class: "pp-head" }, el("b", {}, "📄 PDF 쪽 고르기"), el("small", {}, " 도면으로 넣을 쪽을 여러 개 고르세요"), el("span", { class: "sp" }), cnt),
         el("div", { class: "pp-tools" }, el("button", { class: "b gray", onclick: () => { all.forEach((x) => sel.add(x.key)); paintCards(); } }, "모두 고르기"),
           el("button", { class: "b gray", onclick: () => { sel.clear(); paintCards(); } }, "모두 빼기"),
-          el("small", {}, "작은 그림을 누르면 고르기/빼기 · 오른쪽에 크게")),
+          el("small", {}, "작은 그림을 한 번 누르면 고르기/빼기")),
         el("div", { class: "pp-main" }, grid, el("div", { class: "pp-right" }, bigLab, big, rotBar, bigTog)),
         el("div", { class: "pp-foot" }, el("button", { class: "b gray", onclick: () => done(null) }, "취소"), el("span", { class: "sp" }), okBtn)));
       document.body.append(ov);
