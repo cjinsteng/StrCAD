@@ -134,3 +134,33 @@ def test_menu_rows_close(browser, w, h):  # noqa: F811
             assert v[2] >= r[i][3] or v[0] >= r[i][1] or v[1] <= r[i][0], (mode, i, r)
     assert not pg.errs, pg.errs
     pg.context.close()
+
+
+@pytest.mark.parametrize("w,extra", [(360, False), (403, False), (403, True), (770, False)])
+def test_phone_top_shows_sheet_name(browser, tmp_path, w, extra):  # noqa: F811
+    """휴대폰 위쪽 줄 = 화살표 · 사람 모양만 남고 도면명이 보임 (탭은 9/11 · PRO 그대로)"""
+    pg = phone(browser, w, 850)
+    f = U.make(tmp_path / "a.strsv", [dict(name="지하1층", suid="s1", image=U.png()), dict(name="2층 평면도", suid="s2", image=U.png())], recs=[])
+    pg.evaluate("async (b) => { await openBytes(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), 'a.strsv'); HOME.hide && HOME.hide(); }",
+                base64.b64encode(open(f, "rb").read()).decode())
+    pg.evaluate("""(x) => { document.querySelector('#home').classList.add('hidden'); loadSheet(1); loadSheet(0);
+        const i = document.createElement('i'); i.className = 'acc-badge'; i.textContent = 'PRO'; document.querySelector('#btnInsp').append(i);
+        if (x) for (const [q, m, t] of [['#btnLive', '⚡', '방 1234 · 3명'], ['#btnShare', '🔄', '공유']]) {
+            const b = document.querySelector(q), s = document.createElement('span'); s.className = 'tx'; s.textContent = t; b.classList.remove('hidden'); b.replaceChildren(m, s); } }""", extra)
+    phone_w = w <= 560
+    assert pg.locator("#pgLbl").is_visible() != phone_w and pg.locator("#btnInsp .acc-badge").is_visible() != phone_w
+    assert pg.locator("#btnInsp svg").is_visible()
+    pg.locator("#pgNext").click()
+    assert "2층" in pg.locator("#floorBtn").inner_text()
+    r = pg.evaluate("""() => { const f = document.querySelector('#floorBtn'), t = document.querySelector('#top');
+        const k = [...t.children].map((e) => e.getBoundingClientRect()).filter((b) => b.width);
+        return { cut: Math.max(f.scrollWidth - f.clientWidth, f.scrollHeight - f.clientHeight), w: f.clientWidth,
+                 over: k.some((b, i) => i && b.left < k[i - 1].right - 1) || k[k.length - 1].right > innerWidth }; }""")
+    shot(pg, f"top_{w}_{extra}")
+    assert not r["over"] and r["cut"] <= 0, r
+    pg.locator("#pgPrev").click()
+    assert "지하1층" in pg.locator("#floorBtn").inner_text()
+    pg.locator("#floorBtn").click()                                        # 도면명을 누르면 도면 목록 (몇 번째인지는 여기서)
+    assert "2층" in pg.locator("#modal").inner_text()
+    assert not pg.errs, pg.errs
+    pg.context.close()
