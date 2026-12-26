@@ -18,7 +18,7 @@ const DEFAULT_PURPOSES = {
     ["side", "구분", "", ["외부", "내부"]], ["room", "실 용도", "", null]] },
   "부재검측": { color: "#d62828", size: true, length: true, rebar: true, exist: true, ndt: true, fields: [] },
   "균열검토": { color: "#dc2626", crack: true, size: false, length: false, rebar: false, exist: false, fields: [
-    ["ctype", "손상종류", "", null], ["cmem", "부재", "", null], ["crack_w", "균열폭", "mm", null], ["crack_l", "균열길이", "m", null],
+    ["ctype", "손상종류", "", null], ["cmem", "부재", "", null], ["crack_w", "균열폭", "mm", null], ["crack_w2", "균열폭 최대", "mm", null], ["crack_l", "균열길이", "m", null],
     ["leak_w", "누수폭", "m", null], ["leak_l", "누수길이", "m", null], ["ar_b", "범위 가로", "m", null], ["ar_l", "범위 세로", "m", null],
     ["dmg_b", "범위 B", "mm", null], ["dmg_d", "범위 D", "mm", null], ["gap_w", "이격폭", "mm", null], ["gap_l", "이격길이", "m", null],
     ["rebar_l", "노출길이", "mm", null], ["rb_b", "B(노출폭)", "m", null], ["rb_d", "D(노출길이)", "m", null], ["cm_b", "B", "m", null], ["cm_d", "D", "m", null], ["cx_b", "B", "mm", null], ["cx_d", "D", "mm", null], ["ea", "개소", "EA", null],
@@ -516,6 +516,34 @@ function nuNumRow(lab, unit, val, chips, set) {
     el("div", { class: "nu-numwrap" }, inp, el("span", { class: "nu-unit" }, unit || ""),
       el("div", { class: "nu-chips" }, chips.map((c) => el("button", { class: String(c) === String(val) ? "on" : "", onclick: () => set(String(c), true) }, String(c))))));
 }
+// (v2.122) 균열폭 = [처음] ~ [최대] — 최대는 선택. 적으면 0.1~0.3 처럼 표시하고 보수방안은 큰 값으로 정함 (PC survey.py crack_width 와 같게)
+function crackW(fl) {
+  const has = (v) => v !== "" && v != null, a = (fl || {}).crack_w, b = (fl || {}).crack_w2;
+  if (!has(b) || (has(a) && +a === +b)) return has(a) ? String(a) : "";
+  if (!has(a)) return String(b);
+  return +a > +b ? `${b}~${a}` : `${a}~${b}`;
+}
+//   아래 버튼은 파란 테두리 칸에 들어감. 최대 칸은 처음 누르면 고르기만(키보드 안 뜸), 한 번 더 누르면 직접 입력.  set(칸, 값, 다시 그리기)
+function crackWRow(rec, set, nu) {
+  const fl = rec.fields || {}, isMax = () => S.cwMax === rec.uid, val = (k) => fl[k] ?? "";
+  const mk = (k, max) => {
+    const i = el("input", { type: "number", class: (nu ? "nu-num" : "sk-num") + " cw-in", inputmode: "decimal", step: "any", value: val(k), placeholder: max ? "최대" : "", "aria-label": max ? "균열폭 최대 (선택)" : "균열폭" });
+    if (nu) i.onchange = () => set(k, i.value, false); else i.oninput = () => set(k, i.value, false);
+    i.onclick = () => { if (isMax() !== max) { S.cwMax = max ? rec.uid : null; paint(); } };
+    return i;
+  };
+  const a = mk("crack_w", false), b = mk("crack_w2", true), chips = el("div", { class: nu ? "nu-chips" : "sk-chips" });
+  const paint = () => {
+    const max = isMax(), k = max ? "crack_w2" : "crack_w", cur = (max ? b : a).value;
+    a.classList.toggle("tgt", !max); b.classList.toggle("tgt", max); a.readOnly = max; b.readOnly = !max;
+    chips.replaceChildren(...CRACK_CHIPS.crack_w.map((c) => { const on = cur !== "" && +cur === c;
+      return el("button", { class: on ? "on" : "", onclick: () => set(k, max && on ? "" : String(c), true) }, String(c)); }));      // 최대는 선택이라 같은 값을 다시 누르면 비움
+  };
+  paint();
+  const pair = el("div", { class: "cw-pair" }, a, el("b", {}, "~"), b, el("small", {}, "최대는 선택"));
+  return nu ? el("div", { class: "row nu-numrow cw-row" }, el("div", { class: "lab" }, "균열폭"), el("div", { class: "cw-col" }, pair, chips))
+    : el("div", { class: "sk-numrow cw-row" }, el("span", { class: "sk-lab" }, "균열폭 (mm)"), pair, chips);
+}
 function nuChipRow(lab, val, choices, set) {
   return el("div", { class: "row nu-numrow" }, el("div", { class: "lab" }, lab),
     el("div", { class: "nu-chips wide" }, choices.map((c) => el("button", { class: String(c) === String(val) ? "on" : "", onclick: () => set(val === c ? "" : c) }, c))));
@@ -650,7 +678,7 @@ function crackSize(fl) {
   const v = (k) => (fl[k] !== "" && fl[k] != null ? fl[k] : "?");
   if (fl && fl.prev_key) return `${v("cx_b")} × ${v("cx_d")}mm`;          // 전차비교 (B·D mm)
   if (!t || t.custom) { if (!fl) return ""; if (fl.cm_b || fl.cm_d) return `${v("cm_b")} × ${v("cm_d")}m`; return fl.cx_b || fl.cx_d ? `${v("cx_b")} × ${v("cx_d")}mm` : ""; }
-  if (t.f[0] === "crack_w") return `${v("crack_w")}mm × ${v("crack_l")}m`;
+  if (t.f[0] === "crack_w") return `${crackW(fl) || "?"}mm × ${v("crack_l")}m`;
   if (t.f[0] === "leak_w") return `${v("leak_w")}m × ${v("leak_l")}m`;
   if (t.f[0] === "ar_b") return `${v("ar_b")}m × ${v("ar_l")}m`;
   if (t.f[0] === "gap_w") return `${v("gap_w")}mm × ${v("gap_l")}m`;
@@ -814,6 +842,7 @@ async function openBytes(bytes, name, bind) {
   if (meta.format !== FORMAT) { db.close(); throw new Error("StrCAD 현장조사 파일(.strsv)이 아닙니다."); }
   if (S.db) { PHQ.leaving(); S.db.close(); }
   S.db = db; S.meta = meta; S.fileName = name || meta.project + ".strsv";
+  S.preSurvey = null;
   S.purposes = Object.assign({}, DEFAULT_PURPOSES, JSON.parse(meta.purposes || "{}"));
   const OLD_COLOR = { "균열검토": "#ea580c", "장비조사": "#dc2626" };     // (v2.78) 균열검토 = 빨강 · 장비조사 = 파랑 (예전 기본색이면 바꿈)
   for (const k of Object.keys(DEFAULT_PURPOSES)) { const c0 = (S.purposes[k] || {}).color;
@@ -1453,9 +1482,10 @@ function drawLeadDraft() {
   const [ax, ay] = w2s(...d.a), [bx, by] = d.b ? w2s(...d.b) : [ax + 26, ay - 30];
   const col = S.leadAct || d.rec ? "#f28c28" : "#334155", R = 14, L = Math.hypot(ax - bx, ay - by);
   ctx.save(); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
-  if (L > R) { ctx.beginPath(); ctx.moveTo(bx + (ax - bx) * R / L, by + (ay - by) * R / L); ctx.lineTo(ax, ay); ctx.stroke(); }
+  const bare = d === S.leadPick && d.mark === "none";                  // 지시선없음 = 번호만
+  if (L > R && !bare) { ctx.beginPath(); ctx.moveTo(bx + (ax - bx) * R / L, by + (ay - by) * R / L); ctx.lineTo(ax, ay); ctx.stroke(); }
   ctx.setLineDash([]);
-  if (S.leadPick && S.leadPick.mark === "arrow" && L > R) arrowHead(ax, ay, (ax - bx) / L, (ay - by) / L); else { ctx.beginPath(); ctx.arc(ax, ay, 4, 0, 7); ctx.fill(); }
+  if (bare) { /* 점도 없음 */ } else if (S.leadPick && S.leadPick.mark === "arrow" && L > R) arrowHead(ax, ay, (ax - bx) / L, (ay - by) / L); else { ctx.beginPath(); ctx.arc(ax, ay, 4, 0, 7); ctx.fill(); }
   ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(bx, by, R, 0, 7); ctx.fill(); ctx.setLineDash([4, 3]); ctx.stroke(); ctx.setLineDash([]);
   ctx.fillStyle = col; ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
   const lr = d.rec || (S.leadAct && S.leadAct.rec);
@@ -1483,9 +1513,9 @@ function drawRec(_r, rec, hl) {
     ctx.restore(); ctx.strokeStyle = col; ctx.fillStyle = col; [px, py] = w2s(...anchor(rec));
   } else if (g.type === "span") { const a = w2s(...g.a), b = w2s(...g.b); ctx.lineWidth = hl ? 11 : 7; ctx.lineCap = "round";
     ctx.beginPath(); segTo(a, b); ctx.stroke(); ctx.lineCap = "butt"; px = (a[0] + b[0]) / 2; py = (a[1] + b[1]) / 2; }
-  else { [px, py] = w2s(...g.p); if (onScreen(px, py) && rec.mark !== "arrow") { ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 7); ctx.fill(); } }
+  else { [px, py] = w2s(...g.p); if (onScreen(px, py) && rec.mark !== "arrow" && rec.mark !== "none") { ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 7); ctx.fill(); } }
   if (!onScreen(bx, by) && !onScreen(px, py)) return;
-  const d = g.type === "area" && rec.mark === "top" ? 0 : Math.hypot(px - bx, py - by);     // 하중조사: 번호는 영역 위, 지시선 없음
+  const d = rec.mark === "none" || (g.type === "area" && rec.mark === "top") ? 0 : Math.hypot(px - bx, py - by);     // 지시선없음(v2.122) · 하중조사(번호는 영역 위)
   if (d > R) { ctx.lineWidth = 2; ctx.beginPath(); segTo([bx + (px - bx) * R / d, by + (py - by) * R / d], [px, py]); ctx.stroke();
     if (rec.mark === "arrow") arrowHead(px, py, (px - bx) / d, (py - by) / d); }
   const eqL = (S.purposes[rec.purpose] || {}).equip ? eqLabels(rec) : [];
@@ -1741,6 +1771,13 @@ function leadFinish(a, b) {
   S.leadPick = { a, b, mark: (() => { try { return localStorage.getItem("leadMark") || "dot"; } catch (e) { return "dot"; } })() };
   askLead();
 }
+// (v2.122) 검측점 아래 [균열검토] [장비조사] — 미리 골라 두면 '어떤 조사인가요?' 를 건너뜀 (기본 = 고르지 않음)
+const PRE_SURVEYS = ["균열검토", "장비조사"];
+function preSurvey() { return S.preSurvey && S.purposes[S.preSurvey] ? S.preSurvey : null; }
+function setPreSurvey(p) {
+  S.preSurvey = S.preSurvey === p ? null : p; buildPointOpts();
+  hint(S.preSurvey ? `${p}: 도면에 검측점을 놓으면 바로 ${p} 입력창이 열립니다` : "검측점을 놓을 때마다 조사를 고릅니다"); setTimeout(() => hint(""), 2200);
+}
 function askLead() {
   const pk = S.leadPick; if (!pk) return;
   let step = 1;
@@ -1749,9 +1786,9 @@ function askLead() {
     const render = () => {
       b.innerHTML = "";
       if (step === 1) {
-        b.append(el("h3", {}, "지시선 끝 모양"),
-          el("div", { class: "lead-marks" }, [["dot", "●", "점"], ["arrow", "➤", "화살표"]].map(([k, ic, t]) => el("button", { class: "lead-mk" + (pk.mark === k ? " on" : ""),
-            onclick: () => { pk.mark = k; try { localStorage.setItem("leadMark", k); } catch (e) { /* ignore */ } step = 2; render(); draw(); } }, el("b", {}, ic), t))),
+        b.append(el("h3", {}, "지시선 모양" + (preSurvey() ? ` — ${preSurvey()}` : "")),
+          el("div", { class: "lead-marks" }, [["dot", "●", "점"], ["arrow", "➤", "화살표"], ["none", "①", "지시선없음"]].map(([k, ic, t]) => el("button", { class: "lead-mk" + (pk.mark === k ? " on" : ""),
+            onclick: () => { pk.mark = k; try { localStorage.setItem("leadMark", k); } catch (e) { /* ignore */ } if (preSurvey()) { $("#modal").classList.remove("show"); leadCreate(preSurvey()); return; } step = 2; render(); draw(); } }, el("b", {}, ic), t))),
           el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
@@ -1787,7 +1824,7 @@ function askLead() {
           el("button", { class: "lp-cell lp-next", onclick: () => { step = 3; render(); } }, el("b", {}, "추가 ›"),
             el("small", {}, added.length ? `추가한 조사 ${added.length}개` : "새 조사 만들기"))),
         el("p", { class: "small" }, "하중조사는 위쪽 [하중조사] 버튼에서 영역으로 그립니다."),
-        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { step = 1; render(); } }, "‹ 끝 모양"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
+        el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { step = 1; render(); } }, "‹ 지시선 모양"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
     };
     render();
   });
@@ -2072,6 +2109,7 @@ function crackAdd(at, opt) {
       b.append(el("h3", {}, `${rec.label} · ${type.k}`), el("div", { class: "lab8" }, "부재"),
         memGrid(rec.fields.cmem, true, (v) => { rec.fields.cmem = v; render(); }));
       for (const k of type.f) {
+        if (k === "crack_w") { b.append(crackWRow(rec, (f, v, re) => { if (v === "" && f === "crack_w2") delete rec.fields[f]; else rec.fields[f] = v; if (re) render(); })); continue; }
         const def = DEFAULT_PURPOSES["균열검토"].fields.find((f) => f[0] === k) || [k, k, ""];
         const inp = el("input", { type: "number", class: "sk-num", inputmode: "decimal", step: "any", value: rec.fields[k] ?? "" });
         inp.oninput = () => { rec.fields[k] = inp.value; };
@@ -2215,7 +2253,7 @@ function applySk(rec, info) {      // 스케치 부재 연결: 이름·크기 �
   rec.skm = info.uid; rec.name = info.label; clearNameParts(rec); rec.exist = rec.exist || "존재";
   if ((S.purposes[rec.purpose] || {}).size) { rec.size_b = info.b; if (info.kind === "column") rec.size_h = info.h; }
 }
-function applyLead(rec, o) {      // 끌어서 정한 번호 위치(sheet-relative) · 점/화살표
+function applyLead(rec, o) {      // 끌어서 정한 번호 위치(sheet-relative) · 점/화살표/지시선없음
   if (!o) return;
   if (o.bub) { const an = anchor(rec); rec.bx = o.bub[0] - an[0]; rec.by = o.bub[1] - an[1]; }
   if (o.mark) rec.mark = o.mark;
@@ -2580,6 +2618,11 @@ function renderForm() {
   for (const [k, lab, unit, ch] of isPrev || P.photoOnly ? [] : P.fields || []) {
     if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
+    if (P.crack && k === "crack_w") {                // (v2.122) 처음 ~ 최대
+      if (ro) { row(lab, el("div", { class: "val dim" }, crackW(rec.fields) ? `${crackW(rec.fields)} mm` : "-")); continue; }
+      f.append(crackWRow(rec, (fk, v, re) => { if (!beginEdit()) return; const x = S.edit.fields = S.edit.fields || {}; if (v === "" && fk === "crack_w2") delete x[fk]; else x[fk] = v; if (re) renderForm(); }, true));
+      continue;
+    }
     if (newUI() && P.crack && !ro && (CRACK_CHIPS[k] || (ch && ch.length <= 5))) {
       const fl0 = rec.fields || {}, setK = (v, re) => { if (!beginEdit()) return; S.edit.fields = S.edit.fields || {}; S.edit.fields[k] = v; if (re !== false) renderForm(); };
       f.append(CRACK_CHIPS[k] ? nuNumRow(lab, unit, fl0[k], CRACK_CHIPS[k], setK) : nuChipRow(lab, fl0[k], ch, setK));
@@ -3294,12 +3337,15 @@ function buildPointOpts() {
   } else {
     // (v2.70) '↔ 구간' 버튼은 뺌 — 검측점/스케치 옆이 복잡해서. 구간 검측은 그대로 (S.mode === "span" 은 다른 곳에서만)
     if (S.mode === "span") box.append(el("button", { class: "on", onclick: () => setMode("point") }, "↔ 구간 끝"));
+    if (S.mode === "point" && S.sheet) for (const p of PRE_SURVEYS) if (S.purposes[p]) { const on = S.preSurvey === p;
+      box.append(el("button", { class: "pre" + (on ? " on" : ""), "aria-pressed": String(on), style: `--c:${purposeColor(p)}`, onclick: () => setPreSurvey(p) }, p)); }
   }
+  box.classList.toggle("pres", !!box.querySelector(".pre"));
   box.classList.toggle("hidden", !box.children.length);
 }
 function setMode(m) {
   const was = S.mode;
-  S.mode = m; S.spanStart = null; S.polyDraft = null; S.placing = null; hint("");
+  S.mode = m; S.spanStart = null; S.polyDraft = null; S.placing = null; hint(""); if (m !== "point" && m !== "view") S.preSurvey = null;
   if (m === "span" || (was === "load" && m !== "load")) S.areaPending = null;
   if (m === "load") {                               // (v2.73) 하중조사 = 위 버튼: 끌어서 영역 → 번호는 영역 위 (하중조사 번호는 따로)
     S.leadAct = null; S.purpose = loadPurpose(); S.areaPending = { purpose: S.purpose };

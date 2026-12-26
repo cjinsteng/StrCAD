@@ -25,7 +25,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 /**
- * (v2.123) 앱이 꺼져 있을 때 대기 중인 수정요청 확인 (서버 poll_notice) → 새 요청이면 알림 한 번.
+ * (v2.124) 앱이 꺼져 있을 때 대기 중인 수정요청 확인 (서버 poll_notice) → 새 요청이면 알림 한 번.
  * 휴대폰이 절전 중이면 안드로이드가 확인을 늦출 수 있음 (즉시 알림이 아님).
  */
 public class NoticeWorker extends Worker {

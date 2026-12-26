@@ -12,7 +12,7 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
-    static volatile boolean visible = false;         // (v2.123) 앱을 보는 중이면 알림줄 대신 앱 안 창 (NoticeWorker)
+    static volatile boolean visible = false;         // (v2.124) 앱을 보는 중이면 알림줄 대신 앱 안 창 (NoticeWorker)
 
     @Override public void onStart() { super.onStart(); visible = true; }
     @Override public void onStop() { visible = false; super.onStop(); }
@@ -21,7 +21,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NearbyPlugin.class);          // (v2.81) 현장 실시간 협업 — 근처 기기 연결 (Nearby Connections)
         registerPlugin(GoogleAuthPlugin.class);      // (v2.82) 구글 로그인 (Credential Manager)
-        registerPlugin(NoticePlugin.class);          // (v2.123) 관리자 수정요청 휴대폰 알림
+        registerPlugin(NoticePlugin.class);          // (v2.124) 관리자 수정요청 휴대폰 알림
         super.onCreate(savedInstanceState);
         fitSystemBars();
     }

@@ -559,7 +559,7 @@ const ACC = (() => {
           prop ? el("button", { class: "b ok", onclick: () => answer(true) }, "네, 바꿀게요") : ""));
     });
   }
-  // (v2.123) 휴대폰 알림: 앱이 꺼져 있어도 15분쯤마다 서버에 물어봄 (안드로이드 NoticePlugin · NoticeWorker, 서버 04_notice.sql)
+  // (v2.124) 휴대폰 알림: 앱이 꺼져 있어도 15분쯤마다 서버에 물어봄 (안드로이드 NoticePlugin · NoticeWorker, 서버 04_notice.sql)
   const ntc = () => hooks.notice || (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.StrNotice) || null;
   let ntcTok = LS.get("acc_ntc"), ntcBusy = false, ntcSeen = null;      // {uid, dev, token}
   async function setupNotice() {
@@ -769,7 +769,7 @@ const ACC = (() => {
               d.dev_id === me.id ? "" : el("div", { class: "adm-acts" }, el("button", { class: "b gray", onclick: async () => { try { if (await swapTo(d.dev_id, d.label)) { closeModal(); myInfo(); toast("기기를 뺐습니다"); } } catch (e) { alert(e.message || e); } } }, "빼기")))));
         } catch (e) { devBox.replaceChildren(el("small", {}, e.offline ? "기기 목록은 인터넷이 필요합니다" : e.message || String(e))); }
       })();
-      const ntfBox = el("div", {});            // (v2.123) 휴대폰 알림이 꺼져 있으면 켜는 단추
+      const ntfBox = el("div", {});            // (v2.124) 휴대폰 알림이 꺼져 있으면 켜는 단추
       if (ntc()) ntc().state().then((r) => { if (!r.enabled) ntfBox.replaceChildren(el("div", { class: "acc-chg no" }, "🔕 휴대폰 알림이 꺼져 있어 관리자 요청을 바로 못 받습니다 — ",
         el("button", { class: "lg-link", onclick: async () => { try { const a = await ntc().ask(); if (a.enabled) { ntfBox.replaceChildren(); toast("알림을 켰습니다"); } else await ntc().openSettings(); } catch (e) { alert(e.message || e); } } }, "알림 켜기"))); }).catch(() => {});
       const pro = isPro();
@@ -956,7 +956,7 @@ const ACC = (() => {
       };
       b.append(el("h3", {}, "✏️ 수정요청"), el("p", {}, el("b", {}, u.name || "(이름 없음)"), " 님 · 지금 소속: " + (orgTxt(u.org_type, u.org, u.org_dept) || "-")),
         el("div", { class: "grp" }, "확인할 항목"), chips, orgBox, el("div", { class: "grp" }, "전할 말 (선택)"), msg, err,
-        el("p", { class: "small" }, "회원이 앱을 열면 확인 창이 뜨고, 앱이 꺼져 있으면 휴대폰 알림이 갑니다 (보통 15분 안, 절전 중이면 더 늦을 수 있음 · v2.123 이상 앱). 회원이 수락하거나 직접 고치기 전에는 바뀌지 않습니다."),
+        el("p", { class: "small" }, "회원이 앱을 열면 확인 창이 뜨고, 앱이 꺼져 있으면 휴대폰 알림이 갑니다 (보통 15분 안, 절전 중이면 더 늦을 수 있음 · v2.124 이상 앱). 회원이 수락하거나 직접 고치기 전에는 바뀌지 않습니다."),
         el("div", { class: "btns" }, backBtn(back), el("span", { class: "sp" }), el("button", { class: "b ok", onclick: send }, "수정요청 보내기")));
       setBack(back);
     });

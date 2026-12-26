@@ -258,7 +258,7 @@ body.sketching #skTools { margin-left: -8px; border-radius: 0 11px 11px 0; backg
 .tools-br { order: 4; flex-basis: 100%; height: 0; }
 #skSub { order: 5; max-width: 100%; }
 #skOps { top: 118px; left: 0; }
-@media (min-width: 821px) { #skSub { margin-left: 70px; max-width: calc(100% - 70px); } }    /* (v2.76) 왼쪽 도구판(색깔·이동…)에 첫 칩이 가리지 않게 */
+@media (min-width: 821px) { #skSub { margin-left: 76px; max-width: calc(100% - 76px); } }    /* (v2.76) 왼쪽 도구판(색깔·이동…)에 첫 칩이 가리지 않게 */
 @media (max-width: 820px) {
   body.sketching #skTools { margin-left: 0; border-radius: 11px; }
   body.sketching #modeSeg { border-radius: 11px; padding-right: 3px; }
@@ -954,7 +954,51 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 .tf-pick.some { border-color: #93c5fd; } .some > .tf-chk { border-color: #2563eb; } .some > .tf-chk::after { content: ""; width: 12px; height: 3px; border-radius: 2px; background: #2563eb; }
 .tf-card > small.tf-part { color: #1d4ed8; font-weight: 700; }
 
-/* v2.123 홈 아래 띠: 관리자 수정요청 (답하기 전까지) */
+/* (v2.122) 균열폭 처음 ~ 최대 · 검측점 아래 미리 고르는 조사 */
+.cw-pair { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cw-pair b { color: var(--muted); font-size: 18px; }
+.cw-pair small { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.cw-row .cw-in { background: #fff; border: 1px solid var(--line); }
+.cw-row .cw-in.tgt { border-color: var(--sel-line); box-shadow: 0 0 0 1px var(--sel-line); }
+.cw-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lead-marks { grid-template-columns: repeat(3, 1fr); }
+#pointOpts.pres { order: 2; }                                      /* 휴대폰: 둘째 줄 왼쪽 (보기 버튼과 한 줄) */
+@media (min-width: 600px) { #pointOpts.pres { order: 5; } }           /* 넓은 화면: 검측점 바로 아래 줄 */
+@media (min-width: 821px) { #skOps.pt { top: 142px; } }              /* 왼쪽 도구판이 그 줄에 닿지 않게 */
+#pointOpts .pre { min-height: 44px; font-weight: 600; color: var(--ink); }
+#pointOpts .pre.on { background: var(--c); color: #fff; font-weight: 700; box-shadow: none; }
+/* 스케치 아래 줄: 모든 도구에서 좌우로 밀기 · 왼쪽 도구창: 넘치면 위아래로 밀기 */
+#skSub .sub-scroll { overscroll-behavior-x: contain; touch-action: pan-x; }
+#skSub .sub-scroll button, #skSub .sub-fix button { min-height: 44px; }
+#skOps { overflow-x: hidden; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; --ops-top: 118px; max-height: max(170px, calc(var(--stage-h, 100vh) - var(--ops-top) - 18px)); }
+#skOps button { flex: none; }
+@media (min-width: 821px) { #skOps.pt { --ops-top: 142px; } }
+@media (max-width: 820px) { #skOps { --ops-top: 240px; } }
+/* (v2.122) 도면 위 메뉴 줄 사이 간격 줄이기 — 줄 간격은 아래 row-gap 하나로 조절 (전엔 .seg 여백까지 더해져 16px).
+   줄 높이가 바뀌면 왼쪽 도구창 위치 --ops-top 도 같이 */
+#tools { row-gap: 4px; }
+#tools .seg { margin-top: 0; margin-bottom: 0; }
+@media (min-width: 600px) { #tools #skSub, #tools #pointOpts.pres { margin-top: -4px; } }   /* 줄바꿈용 빈 칸(.tools-br)이 간격을 한 번 더 더하는 만큼 빼기 */
+#skOps { --ops-top: 104px; }
+#skOps.pt { --ops-top: 106px; }
+#skOps, #skOps.pt { top: var(--ops-top); }
+@media (max-width: 820px) { #skOps:not(.pt) { --ops-top: 156px; } }
+@media (max-width: 599px) { #skSub { order: 2; max-width: calc(100% - 52px); } }   /* 휴대폰: 셋째 줄 오른쪽에 보기 버튼을 같이 (빈 줄 없애기) */
+/* (v2.122) 휴대폰 위쪽 줄: 도면 넘기기 = 화살표만, 검토자 = 사람 모양만 → 남는 자리는 모두 도면명 */
+@media (max-width: 560px) {
+  #pgLbl, #btnInsp .acc-badge { display: none; }
+  #top { gap: 5px; padding-left: 6px; padding-right: 8px; }
+  #top > .icon, #pager, #top .pill { flex: none; }
+  #top #btnMenu { padding: 0; }
+  #top #btnEditMode, #top #btnPen, #top #btnInsp { width: 40px; padding: 0; justify-content: center; }
+  #top #btnLive, #top #btnShare { width: 32px; padding: 0; justify-content: center; }
+  #top #floorBtn { flex: 1 1 0; min-width: 0; max-width: none; padding: 0 6px; font-size: 14px; line-height: 19px; justify-content: center; align-items: safe center;
+    text-align: center; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }   /* 긴 이름은 두 줄 */
+  #top:has(.live:not(.hidden)) .icon, #top:has(.share:not(.hidden)) .icon { min-width: 33px; padding: 0; }   /* 공유 · 실시간 버튼이 있을 때 */
+  #top:has(.live:not(.hidden)) #floorBtn, #top:has(.share:not(.hidden)) #floorBtn { font-size: 12px; padding: 0 3px; }
+}
+
+/* v2.124 홈 아래 띠: 관리자 수정요청 (답하기 전까지) */
 #erBar { position: fixed; left: 12px; right: 12px; bottom: 14px; margin: 0 auto; max-width: 560px; z-index: 23; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 16px;
   border: 0; border-radius: 14px; background: #f59e0b; color: #422006; font-size: 15px; box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
 #erBar span { flex: 1; text-align: left; font-size: 13.5px; } #erBar i { font-style: normal; font-weight: 800; }

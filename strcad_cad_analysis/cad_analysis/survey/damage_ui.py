@@ -509,8 +509,16 @@ class DamageMixin:
                     except ValueError:
                         return None
 
+                def width(v_):                                # 균열폭: '0.1~0.3' 도 됨
+                    p_ = [x.strip() for x in v_.get().split("~")]
+                    try:
+                        [float(x) for x in p_]
+                    except ValueError:
+                        return None
+                    return RO.SV.width_range(*p_)[0] if len(p_) == 2 and p_[0] != p_[1] else float(p_[0])
+
                 def ok():
-                    commit((num(vs_[0]), num(vs_[1]) if vs_[1] is not None else it.get("I")))
+                    commit((width(vs_[0]) if it["kind"] == "crack" else num(vs_[0]), num(vs_[1]) if vs_[1] is not None else it.get("I")))
                     d.destroy()
                 ttk.Button(fr, text="확인", style="Accent.TButton", command=ok).grid(row=3, column=1, sticky="e", pady=(8, 0))
                 d.bind("<Return>", lambda e: ok())
