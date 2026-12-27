@@ -412,4 +412,4 @@ def build(D):
                         had.add(id(q))
                         imgs.append(q)
     return {"title": f"{D['site'] or ''} 정기안전점검 보고서".strip(), "pages": pages, "imgs": imgs, "none": len(none),
-            "toc": [(x, lv, b["page"]) for x, lv, b in TOC]}
+            "toc": [(x, lv, b["page"]) for x, lv, b in TOC], "blocks": B}      # blocks = 쪽으로 나누기 전의 덩어리 (hwp_work.py 가 씀)

@@ -217,7 +217,8 @@ def _zero(k):
     return f'<hp:{k} left="0" right="0" top="0" bottom="0"/>'
 
 
-def hwpx_parts(M, pics):
+def hwpx_parts(M, pics, part=False):
+    """part = 한글 문서에 끼워 넣을 조각 (쪽 번호 · 표지 숨김 없이)"""
     pid, oid, zo = 0, 1000, 0
 
     def cid(k):
@@ -290,7 +291,7 @@ def hwpx_parts(M, pics):
            f'<hp:margin header="{HU(PAGE["head"])}" footer="{HU(PAGE["head"])}" gutter="0" left="{HU(PAGE["side"])}" right="{HU(PAGE["side"])}" top="{HU(PAGE["top"] - PAGE["head"])}" bottom="{HU(PAGE["bottom"] - PAGE["head"])}"/></hp:pagePr>'
            f'{note("footNotePr", 1)}{note("endNotePr", 0)}{fills}</hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>')
     # 첫 문단에 쪽 모양 · 쪽 번호(표지에는 숨김)를 함께 넣음
-    top = run(cid("gap"), sec + '<hp:ctrl><hp:pageNum pos="BOTTOM_CENTER" formatType="DIGIT" sideChar=""/></hp:ctrl><hp:ctrl><hp:pageHiding hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/></hp:ctrl>')
+    top = run(cid("gap"), sec + ("" if part else '<hp:ctrl><hp:pageNum pos="BOTTOM_CENTER" formatType="DIGIT" sideChar=""/></hp:ctrl><hp:ctrl><hp:pageHiding hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/></hp:ctrl>'))
     unit, body = ST["gap"][0] * LINE * 0.3528, [T("", "gap", 1, 0, top)]
     for pi, pg in enumerate(M["pages"]):
         for i, x in enumerate(pg):
@@ -319,5 +320,5 @@ def docx(M, path):
     _pack(docx_parts(M, _pics(M)), path)
 
 
-def hwpx(M, path):
-    _pack(hwpx_parts(M, _pics(M)), path)
+def hwpx(M, path, part=False):
+    _pack(hwpx_parts(M, _pics(M), part), path)

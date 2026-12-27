@@ -324,6 +324,8 @@ class Store:
                     o.write(b)
             if self.has(key):
                 self._carry(self.open(key).d, d, self.path(key), tmp)
+                if os.path.isdir(os.path.join(self.path(key), "hwp")):      # 한글에서 고치던 최종본 (hwp_work.py)
+                    shutil.copytree(os.path.join(self.path(key), "hwp"), os.path.join(tmp, "hwp"))
             self._fill(d)
             _write(os.path.join(tmp, "report.json"), d)
             bak = None

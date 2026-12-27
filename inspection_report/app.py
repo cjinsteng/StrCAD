@@ -2,15 +2,17 @@
 """정기점검 최종보고서 화면 (StrCAD 런처 첫 화면의 '정기점검')
 
 목록  : [초안 받기] 어플의 PC 프로그램용 자료(.zip) → 보고서 목록 → 두 번 누르면 열림.  ListPage
-보고서: 왼쪽 목차와 빠진 것 · 가운데 미리보기(누르면 그 자리를 고침) · 오른쪽 입력칸 · 위 [한글] [워드] [PDF].  EditPage
+보고서: 왼쪽 목차와 빠진 것 · 가운데 미리보기(누르면 그 자리를 고침) · 오른쪽 입력칸 · 위 [한글에서 마무리] [한글] [워드] [PDF].  EditPage
     오른쪽 입력칸은 go(고칠 곳)마다 form_…():  항목 id → form_item · old-… → form_old · x-… → form_front · c:… → form_con · a:… → form_act
                                                i:info · i:org · i:men · i:refs · i:sheet → form_info · form_org · form_men · form_refs · form_sheet
+    [한글에서 마무리] → in_hangul(): 최종본(.hwpx)을 한글로 열고 도우미 창(hwp_side.py)을 붙임. 그 뒤로는 그 한글 파일이 원본
     고치면 changed() → 0.5초 뒤 저장하고 미리보기를 다시 그림
 """
 import copy
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tkinter as tk
@@ -20,7 +22,7 @@ from tkinter import filedialog, messagebox, ttk
 from cad_analysis import theme as TH
 
 from . import content as CT
-from . import out_doc, out_pdf
+from . import hwp_work, out_doc, out_pdf
 from .draft import DONE, WORK, DraftError, Store, read_zip
 from .report import PAGE
 
@@ -257,7 +259,7 @@ class EditPage(tk.Frame):
     def __init__(self, app, R):
         super().__init__(app.root, bg=TH.SURFACE)
         self.app, self.R, self.go = app, R, "i:info"
-        self.job = self.pdf = None                            # 저장 예약 · 미리보기 PDF
+        self.job = self.pdf = self.side_win = None            # 저장 예약 · 미리보기 PDF
         self.hist, self.last = [], copy.deepcopy(R.d)
         self.hits, self.tops, self.shown, self.imgs, self.scale, self.busy = [], [], {}, [], 1.0, False
         rep = R.d["report"]
@@ -268,7 +270,9 @@ class EditPage(tk.Frame):
         self.undo_b.pack(side="left", padx=(0, 12))
         self.done_b = ttk.Button(right, command=self.toggle_done)
         self.done_b.pack(side="left", padx=(0, 12))
-        self.out_b = [ttk.Button(right, text=t, command=lambda e=e: self.export(e), style="Accent.TButton") for t, e in (("한글", "hwpx"), ("워드", "docx"), ("PDF", "pdf"))]
+        self.han_b = ttk.Button(right, text="한글에서 마무리", command=self.in_hangul, style="Accent.TButton")
+        self.han_b.pack(side="left", padx=(0, 12))
+        self.out_b = [ttk.Button(right, text=t, command=lambda e=e: self.export(e)) for t, e in (("한글", "hwpx"), ("워드", "docx"), ("PDF", "pdf"))]
         for b in self.out_b:
             b.pack(side="left", padx=2)
 
@@ -349,6 +353,8 @@ class EditPage(tk.Frame):
             del self.hist[:-50]
             self.last = copy.deepcopy(self.R.d)
         self.rebuild()
+        if self.side_win is not None:
+            self.side_win.refresh()
         return True
 
     def undo(self):
@@ -362,6 +368,8 @@ class EditPage(tk.Frame):
         self.last = copy.deepcopy(self.R.d)
         self.rebuild()
         self.form()
+        if self.side_win is not None:
+            self.side_win.refresh()
 
     def leave(self):
         """닫기 전에: 저장하고 True.  저장이 안 되면 물어봄"""
@@ -370,6 +378,9 @@ class EditPage(tk.Frame):
             return False
         self.focus_set()
         self.update_idletasks()
+        if self.side_win is not None:
+            if not messagebox.askyesno("한글", "한글에서 고치던 최종본을 저장하고 한글을 닫을까요?", parent=self) or not self.side_win.finish():
+                return False
         return self.flush() or messagebox.askyesno("보고서", "저장하지 못한 내용이 있습니다. 그대로 닫을까요?", parent=self)
 
     def to_list(self):
@@ -913,15 +924,67 @@ class EditPage(tk.Frame):
             r = self.row(pady=4)
             ttk.Button(r, text="+ 줄", command=lambda V=V, name=name: (V.append([""] * 4), d["sheets"].__setitem__(name, V), self.redo())).pack(side="left")
 
+    # ------------------------------------------------------------------ 한글에서 마무리
+    def in_hangul(self):
+        """최종본을 한글로 열고 도우미 창을 붙임"""
+        if self.side_win is not None:
+            self.side_win.lift()
+            self.side_win.han.front()
+            return
+        if self.busy or not self.flush():
+            return
+        W, fresh, n = hwp_work.Work(self.R), True, len(CT.missing(self.R))
+        if W.exists():
+            a = messagebox.askyesnocancel("한글에서 마무리", "한글에서 고치던 최종본이 있습니다. 이어서 고칠까요?\n\n예: 고치던 파일을 이어서 엽니다.\n아니요: 지금 화면의 내용으로 새로 만듭니다. 고치던 파일은 [예전 파일]에 남습니다.", parent=self)
+            if a is None:
+                return
+            fresh = not a
+        elif n and not messagebox.askyesno("한글에서 마무리", f"빠진 것이 {n}개 있습니다. 여기서 먼저 채우면 보고서의 여러 곳에 한 번에 들어갑니다.\n그대로 한글에서 시작할까요?", parent=self):
+            return
+        self.sub.config(text="한글을 여는 중")
+        self.config(cursor="watch")
+        self.update()
+        han = None
+        try:
+            han = hwp_work.Hangul()                           # 한글이 없는 PC 면 여기서 멈춤 (파일은 그대로)
+            W.make() if fresh else W.backup()
+            han.open(W.file)
+        except (DraftError, OSError) as e:
+            if han is not None:
+                han.quit()
+            messagebox.showerror("한글에서 마무리", str(e), parent=self)
+            return
+        finally:
+            self.config(cursor="")
+            self.rebuild()
+        from .hwp_side import WIDTH, Side
+        self.side_win = Side(self, han)
+        han.place(0, 0, self.winfo_screenwidth() - WIDTH - 16, self.winfo_screenheight() - 48)
+        han.front()
+
+    def side_closed(self):
+        """도우미 창이 닫힘 (hwp_side.py 가 부름)"""
+        self.side_win = None
+
+    def out_name(self):
+        rep = self.R.d["report"]
+        return re.sub(r'[\\/:*?"<>|\r\n]', "·", "_".join(x for x in (rep["site"], rep["obj"], rep["r"], "정기안전점검보고서") if x))
+
     # ------------------------------------------------------------------ 내보내기
     def export(self, ext, path=None):
         if self.busy or not self.flush():
             return
-        n, rep = len(CT.missing(self.R)), self.R.d["report"]
+        W = hwp_work.Work(self.R)
+        if W.exists():                                        # 한글에서 고친 최종본이 있으면 그것이 원본
+            if ext != "docx":
+                self.export_final(ext, W, path)
+                return
+            if not messagebox.askyesno("보고서 만들기", "워드 파일은 이 화면의 내용으로 만듭니다. 한글에서 고친 것은 들어가지 않습니다.\n그대로 만들까요?", parent=self):
+                return
+        n = len(CT.missing(self.R))
         if n and not messagebox.askyesno("보고서 만들기", f"빠진 것이 {n}개 있습니다. 왼쪽 위 목록에서 볼 수 있습니다.\n그대로 만들까요?", parent=self):
             return
-        name = re.sub(r'[\\/:*?"<>|\r\n]', "·", "_".join(x for x in (rep["site"], rep["obj"], rep["r"], "정기안전점검보고서") if x))
-        path = path or filedialog.asksaveasfilename(parent=self, title="보고서 저장", initialfile=f"{name}.{ext}", defaultextension="." + ext,
+        path = path or filedialog.asksaveasfilename(parent=self, title="보고서 저장", initialfile=f"{self.out_name()}.{ext}", defaultextension="." + ext,
                                                     filetypes=[({"hwpx": "한글 파일", "docx": "워드 파일", "pdf": "PDF"}[ext], "*." + ext)])
         if not path:
             return
@@ -959,6 +1022,39 @@ class EditPage(tk.Frame):
                 except OSError as e:
                     messagebox.showerror("보고서 만들기", f"파일을 열 프로그램이 없습니다.\n({e})", parent=self)
         bg(self, work, done)
+
+    def export_final(self, ext, W, path=None):
+        """한글에서 고친 최종본으로 한글 · PDF 만들기"""
+        if self.side_win is not None:
+            (self.side_win.to_pdf if ext == "pdf" else self.side_win.to_hwp)(path)
+            return
+        path = path or filedialog.asksaveasfilename(parent=self, title="최종본 저장 (한글에서 고친 것)", initialfile=f"{self.out_name()}.{ext}", defaultextension="." + ext,
+                                                    filetypes=[({"hwpx": "한글 파일", "pdf": "PDF"}[ext], "*." + ext)])
+        if not path:
+            return
+        han = None
+        self.config(cursor="watch")
+        self.update_idletasks()
+        try:
+            if ext == "hwpx":
+                shutil.copyfile(W.file, path)
+            else:
+                han, t = hwp_work.Hangul(visible=False), W.tmp("out.pdf")
+                han.open(W.file)
+                han.pdf(t)
+                shutil.copyfile(t, path)
+                os.remove(t)
+        except PermissionError:
+            messagebox.showerror("보고서 만들기", "같은 이름의 파일이 열려 있습니다. 그 파일을 닫고 다시 눌러 주세요.", parent=self)
+            return
+        except (DraftError, OSError) as e:
+            messagebox.showerror("보고서 만들기", str(e), parent=self)
+            return
+        finally:
+            if han is not None:
+                han.quit()
+            self.config(cursor="")
+        messagebox.showinfo("보고서 만들기", f"한글에서 고친 최종본으로 만들었습니다.\n{path}", parent=self)
 
 
 def open_inspection_report(parent=None, username=""):
