@@ -10,7 +10,7 @@
 
 const HOME = (() => {
   const APPS = [
-    { id: "survey", name: "현장조사", sub: "검측점 · 사진 · 스케치 · 하중조사 · 전개도", tone: "blue", dept: "D",
+    { id: "survey", name: "현장조사", sub: "검측점 · 사진 · 스케치 · 하중조사 · 기울기 · 전개도", tone: "blue", dept: "D",
       svg: '<path d="M9 4h6l1 2h3v14H5V6h3z"/><path d="M9 11h6M9 15h4"/>' },
     { id: "plan", name: "일정관리", sub: "업무홈 · 캘린더", tone: "teal", src: "modules/plan/index.html",
       svg: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h3M8 17h6"/>' },

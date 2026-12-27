@@ -339,6 +339,31 @@ class SurveyMixin:
         self.cv.create_rectangle(x - w, y - 14, x + w, y + 14, fill="white", outline=col, width=2, tags=tag)
         self.cv.create_text(x, y, text=str(name), fill=col, font=(TH.FAM, 12, "bold"), tags=tag)
 
+    def _draw_sv_line(self, rec, col, tag, hl):
+        """(v2.125) 어플 기울기(굵은 화살표 · 1/n 등급) · 부동침하(점 · 높이 · 거리 · 기울기 1/n)"""
+        cv, v, (hs, seg, res_t) = self.cv, [self.w2s(*q) for q in SV.line_pts(rec)], SV.line_labels(rec)
+        if rec.get("purpose") == "기울기":
+            cv.create_line(*v[0], *v[-1], fill=col, width=10 if hl else 8, arrow="last", arrowshape=(22, 24, 9), tags=tag)
+            if res_t:
+                cv.create_text(v[-1][0], v[-1][1] + (-16 if v[-1][1] <= v[0][1] else 18), text=res_t, fill=col, font=(TH.FAM, 11, "bold"), tags=tag)
+            return
+        cv.create_line(*[c for q in v for c in q], fill=col, width=4 if hl else 2, tags=tag)
+        for (a, b), (t, dh) in zip(zip(v, v[1:]), seg):
+            if math.hypot(b[0] - a[0], b[1] - a[1]) < 62:
+                continue
+            an = math.degrees(math.atan2(a[1] - b[1], b[0] - a[0]))
+            an = an - 180 if an > 90 else an + 180 if an <= -90 else an
+            nx, ny = math.sin(math.radians(an)), math.cos(math.radians(an))      # 선 아래쪽 (화면)
+            cx, cy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            cv.create_text(cx - nx * 10, cy - ny * 10, text=t, angle=an, fill=col, font=(TH.FAM, 9, "bold"), tags=tag)
+            if dh:
+                cv.create_text(cx + nx * 11, cy + ny * 11, text=dh, angle=an, fill="#b91c1c", font=(TH.FAM, 9, "bold"), tags=tag)
+        for i, (x, y) in enumerate(v):
+            cv.create_oval(x - 8, y - 8, x + 8, y + 8, fill=col, outline="white", tags=tag)
+            cv.create_text(x, y, text=str(i + 1), fill="white", font=(TH.FAM, 8, "bold"), tags=tag)
+            if hs[i]:
+                cv.create_text(x, y - 18, text=hs[i], fill="#111827", font=(TH.FAM, 10, "bold"), tags=tag)
+
     def _draw_survey(self, rec, byid, hl=False):
         cv = self.cv
         col = self.P.get(rec.get("purpose"), {}).get("color", "#d62828")
@@ -346,6 +371,8 @@ class SurveyMixin:
             return
         g = SV.geometry(rec, byid)
         tag = ("survey", f"sv{rec['id']}") + (("sel",) if hl else ())
+        if SV.line_pts(rec):
+            self._draw_sv_line(rec, col, tag, hl)
         if g[0] == "area":
             x0, y0, x1, y1 = g[1]
             a, b = self.w2s(x0, y1), self.w2s(x1, y0)
@@ -838,12 +865,18 @@ class SurveyMixin:
             self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
             val_btn("exist", r)
             r += 1
-        if not P.get("photo_only") and not P.get("equip"):                 # 전경사진 · 장비조사는 부재명 없음
+        ln = bool(P.get("line"))                              # (v2.125) 기울기 · 부동침하 = 어플에서 계산한 값 보기만
+        if not P.get("photo_only") and not P.get("equip") and not ln:      # 전경사진 · 장비조사는 부재명 없음
             self._pill(f, "구역명" if area else "부재명", r, lambda: self._sv_pick("name", choices=nch))
             val_btn("name", r, choices=nch)
             r += 1
-        self._pill(f, "용도", r, lambda: self._sv_pick("purpose", choices=list(self.P)))
-        val_btn("purpose", r, choices=list(self.P))
+        if ln:
+            self._pill(f, "용도", r)
+            tk.Label(f, text=rec["purpose"], bg=SV_BG, font=(TH.FAM, 12, "bold")).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
+        else:
+            pus = [k for k, v in self.P.items() if not v.get("line")]
+            self._pill(f, "용도", r, lambda: self._sv_pick("purpose", choices=pus))
+            val_btn("purpose", r, choices=pus)
         r += 1
         insp = [self.cfg["inspector"]] if self.cfg.get("inspector") else []
         self._pill(f, "검토자", r, lambda: self._sv_pick("inspector", choices=insp))
@@ -856,7 +889,7 @@ class SurveyMixin:
                                                   "#dc2626" if calc else "#111"),
                        font=(TH.FAM, 13 if not calc else 11, "bold"), relief="flat", height=2,
                        cursor="hand2", command=self._sv_detail)
-        if not area and not P.get("crack") and not P.get("photo_only") and not P.get("equip"):
+        if not area and not P.get("crack") and not P.get("photo_only") and not P.get("equip") and not ln:
             ib.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=4)
             r += 1
         if P.get("size"):
@@ -894,6 +927,19 @@ class SurveyMixin:
                           command=lambda v=t: self._sv_side(v)).grid(row=r, column=col, sticky="nsew", pady=3)
             r += 1
             fields = [("room", "위치", "", SV.room_choices(self.cfg)) if side == "내부" else next(x for x in SV.DEFAULT_PURPOSES["전경사진"]["fields"] if x[0] == "loc")]
+        if ln:
+            for key, lab, unit, _c in fields:
+                v = (rec.get("fields") or {}).get(key) or ""
+                self._pill(f, lab, r)
+                tk.Label(f, text=f"{v}{unit}" if v else "-", bg=SV_BG, font=(TH.FAM, 12)).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
+                r += 1
+            hs, seg, _t = SV.line_labels(rec)
+            for i, h in enumerate(hs):                       # 점마다 높이 · 앞 점과의 거리 · 기울기
+                t = f"높이 {h or '-'} mm" + (f"   (앞 점과 {seg[i - 1][0]} mm{', 기울기 ' + seg[i - 1][1] if seg[i - 1][1] else ''})" if i else "")
+                self._pill(f, f"점 {i + 1}", r)
+                tk.Label(f, text=t, bg=SV_BG, font=(TH.FAM, 10), justify="left", wraplength=300).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
+                r += 1
+            fields = []
         for key, lab, unit, choices in fields:
             self._pill(f, lab, r, lambda k=key, c=choices: self._sv_pick(k, True, c))
             v = rec.get("fields", {}).get(key, "")
@@ -1142,7 +1188,7 @@ class SurveyMixin:
             SV.add_purpose(self.cfg, name, fields, **flags)
             S.save(self.cfg)
             self.P = SV.purposes(self.cfg)
-            self.sv_purpose_cb["values"] = list(self.P)
+            self.sv_purpose_cb["values"] = [k for k, v in self.P.items() if not v.get("line")]
             self.sv_purpose.set(name)
             self._sv_fill_form()
             self.log(f"용도 추가: {name}")

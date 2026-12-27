@@ -30,6 +30,11 @@ const DEFAULT_PURPOSES = {
     ["use", "실 용도", "", null], ["fin", "바닥 마감", "", null], ["fin_t", "마감 두께", "mm", null],
     ["ceil", "천장", "", null], ["ceil_h", "천장고", "m", null], ["part", "칸막이", "", ["없음", "가동 경량칸막이", "조적·고정벽"]],
     ["equip", "설비·장비", "", ["없음", "있음(경량)", "있음(중량)"]]] },
+  // (v2.125) 기울기 · 부동침하 — 도면에 선(rec.line)으로 그림 (js/tiltsettle.js)
+  "기울기": { color: "#be185d", line: true, size: false, length: false, rebar: false, exist: false, fields: [
+    ["L", "수평거리 L", "m", null], ["thH", "θH", "°", null], ["thL", "θL", "°", null], ["thd", "θd", "°", null], ["slope", "기울기", "", null], ["grade", "등급", "", null]] },
+  "부동침하": { color: "#0e7490", line: true, size: false, length: false, rebar: false, exist: false, fields: [
+    ["npt", "측정점", "개", null], ["diff", "높이차(최대−최소)", "mm", null], ["slope", "최대 기울기", "", null], ["grade", "등급", "", null]] },
   "기타": { color: "#64748b", size: false, length: false, rebar: false, exist: false, fields: [
     ["item", "구분", "", ["외관", "마감", "설비", "누수흔적", "변형", "기타"]], ["desc", "내용", "", null]] },
 };
@@ -840,6 +845,7 @@ async function openBytes(bytes, name, bind) {
   let meta;
   try { meta = Object.fromEntries(db.exec("SELECT key, value FROM meta")[0].values); } catch (e) { meta = {}; }
   if (meta.format !== FORMAT) { db.close(); throw new Error("StrCAD 현장조사 파일(.strsv)이 아닙니다."); }
+  if (window.TLS) TLS.leave();
   if (S.db) { PHQ.leaving(); S.db.close(); }
   S.db = db; S.meta = meta; S.fileName = name || meta.project + ".strsv";
   S.preSurvey = null;
@@ -848,7 +854,7 @@ async function openBytes(bytes, name, bind) {
   for (const k of Object.keys(DEFAULT_PURPOSES)) { const c0 = (S.purposes[k] || {}).color;
     S.purposes[k] = Object.assign({}, DEFAULT_PURPOSES[k], { color: c0 && c0 !== OLD_COLOR[k] ? c0 : DEFAULT_PURPOSES[k].color }); }   // 기본 용도는 최신 입력 항목
   for (const k of Object.keys(DEFAULT_PURPOSES)) S.purposes[k] = Object.assign({}, S.purposes[k], { fields: DEFAULT_PURPOSES[k].fields,
-    area: !!DEFAULT_PURPOSES[k].area, crack: !!DEFAULT_PURPOSES[k].crack, photoOnly: !!DEFAULT_PURPOSES[k].photoOnly, ndt: !!DEFAULT_PURPOSES[k].ndt, equip: !!DEFAULT_PURPOSES[k].equip });
+    area: !!DEFAULT_PURPOSES[k].area, crack: !!DEFAULT_PURPOSES[k].crack, photoOnly: !!DEFAULT_PURPOSES[k].photoOnly, ndt: !!DEFAULT_PURPOSES[k].ndt, equip: !!DEFAULT_PURPOSES[k].equip, line: !!DEFAULT_PURPOSES[k].line });
   // 순서: 기본 용도(전경사진 · 부재검측 · 균열검토 · 하중조사 · 기타) 먼저, 추가한 용도는 뒤
   S.purposes = Object.fromEntries([...Object.keys(DEFAULT_PURPOSES), ...Object.keys(S.purposes).filter((k) => !DEFAULT_PURPOSES[k])].map((k) => [k, S.purposes[k]]));
   S.picklists = JSON.parse(meta.picklists || "{}");
@@ -1007,6 +1013,7 @@ function sheetBg(sheetId) {
 
 function loadSheet(i) {
   if (!guardEdit()) return;
+  if (window.TLS && !S.opening) TLS.leave();             // (v2.125) 찍던 부동침하는 이 도면에서 마무리
   S.sheetIdx = Math.max(0, Math.min(S.sheets.length - 1, i));
   const row = q("SELECT * FROM sheets WHERE id=?", [S.sheets[S.sheetIdx].id])[0];
   const sh = { id: row.id, name: row.name, origin: JSON.parse(row.origin), ext: JSON.parse(row.extents),
@@ -1070,7 +1077,7 @@ function photoURL(id) {
 }
 
 // ---- 사진 파일 이름: 프로젝트_도면_찍은날짜_검측번호_용도코드_순번 (예: 현장A_2F_20261030_003_sec_01.jpg)
-const PURPOSE_CODE = { "부재검측": "sec", "균열검토": "cra", "하중조사": "load" };
+const PURPOSE_CODE = { "부재검측": "sec", "균열검토": "cra", "하중조사": "load", "기울기": "tilt", "부동침하": "settle" };
 function purposeCode(p) { const P = S.purposes[p] || {}; return P.code || PURPOSE_CODE[p] || namePart(p || "etc"); }
 function namePart(t) { return String(t || "").replace(/[\\/:*?"<>|\r\n\t]/g, "_").trim().split(/\s+/).join("-") || "미지정"; }
 function ymd(d) { return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`; }
@@ -1457,6 +1464,7 @@ function draw() {
   if (window.PO) PO.draw();
   drawLeadDraft();
   if (window.DV) DV.drawDraft(ctx);
+  if (window.TLS) { if (TLS.rec && !S.recs.some((r) => r.uid === TLS.rec.uid)) drawRec(TLS.rec, TLS.rec, true); TLS.drawDraft(); }
   if (S.areaDraft) { const [x0, y0, x1, y1] = S.areaDraft, a = w2s(Math.min(x0, x1), Math.max(y0, y1)), b = w2s(Math.max(x0, x1), Math.min(y0, y1));
     ctx.save(); ctx.strokeStyle = purposeColor(S.purpose); ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
     const A = Math.abs((x1 - x0) * (y1 - y0)) / 1e6; ctx.setLineDash([]); ctx.font = "bold 12px sans-serif"; ctx.fillStyle = purposeColor(S.purpose);
@@ -1496,6 +1504,7 @@ function drawRec(_r, rec, hl) {
   if (!hl && sel && rec.label && sel.label === rec.label && String(sel.owner || "") === String(rec.owner || "")) hl = "sib";
   const col = window.PV && PV.isPrev(rec) ? PV.recColor(rec) : purposeColor(rec.purpose), g = geom(rec);     // 전차검토: 초록(검측) · 빨강(범위확대)
   let px, py;
+  if (window.TLS && TLS.isLine(rec)) TLS.drawLine(rec, col, hl);      // (v2.125) 기울기 화살표 · 부동침하 측정선
   ctx.strokeStyle = col; ctx.fillStyle = col;
   const [bx, by] = w2s(...bubble(rec)), R = hl ? 15 : 13;
   if (g.type === "area") {
@@ -1574,6 +1583,10 @@ cv.addEventListener("pointerdown", (e) => {
   if (ptrs.size === 2 && gesture && gesture.type === "sketch") SK.cancel();
   if (ptrs.size === 2 && gesture && gesture.type === "area") { S.areaDraft = null; }
   if (ptrs.size === 2 && gesture && gesture.type === "dev" && window.DV) { DV.up(true); }
+  if (ptrs.size === 2 && gesture && gesture.type === "ts") TLS.up(true);
+  if (ptrs.size === 1 && !noInput && S.mode === "tilt" && window.TLS && !(window.NS && NS.calibrating)) {     // (v2.125) 기울기 화살표 · 부동침하 점
+    gesture = { type: "ts", x0: e.offsetX, y0: e.offsetY, moved: false }; TLS.down(...s2w(e.offsetX, e.offsetY)); return;
+  }
   if (ptrs.size === 1 && !noInput && S.mode === "dev" && window.DV && !(window.NS && NS.calibrating)) {     // (v2.75) 전개도: 끌어서 구간
     const [x, y] = s2w(e.offsetX, e.offsetY);
     if (DV.down(x, y)) { gesture = { type: "dev", x0: e.offsetX, y0: e.offsetY, moved: false }; return; }
@@ -1624,6 +1637,10 @@ cv.addEventListener("pointermove", (e) => {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 8) return;
     gesture.moved = true; DV.move(...s2w(e.offsetX, e.offsetY)); return;
   }
+  if (gesture.type === "ts") {
+    if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 8) return;
+    gesture.moved = true; TLS.move(...s2w(e.offsetX, e.offsetY)); return;
+  }
   if (gesture.type === "bubdrag") {
     if (!gesture.moved && Math.hypot(e.offsetX - gesture.x0, e.offsetY - gesture.y0) < 6) return;
     gesture.moved = true; S.leadDraft.b = leadEnd(e); draw(); return;
@@ -1652,6 +1669,7 @@ function endPtr(e) {
   if (gesture.type === "pinch") { if (ptrs.size === 0) gesture = null; return; }
   if (gesture.type === "po") { gesture = null; PO.up(e.offsetX, e.offsetY, e.type === "pointercancel"); return; }
   if (gesture.type === "sketch") { gesture = null; SK.up(e.offsetX, e.offsetY, e.type === "pointercancel"); return; }
+  if (gesture.type === "ts") { gesture = null; TLS.up(e.type === "pointercancel"); return; }
   if (gesture.type === "dev") { const g = gesture; gesture = null; DV.up(e.type === "pointercancel" && g.moved); return; }
   if (gesture.type === "bubdrag") {
     const g = gesture; gesture = null; const d = S.leadDraft; S.leadDraft = null;
@@ -1794,7 +1812,7 @@ function askLead() {
       }
       const go = (p) => { $("#modal").classList.remove("show"); leadCreate(p); };
       // (v2.73) 조사 방법 = 6칸 (3×2, 창 크기에 맞게) · 6번째 칸 '추가 ›' = 다음 장 (균열 종류 고르기처럼 — 추가한 조사 + ＋ 추가)
-      const pts = Object.keys(S.purposes).filter((p) => !(S.purposes[p] || {}).area && !HIDDEN_PURPOSES.includes(p));
+      const pts = Object.keys(S.purposes).filter((p) => !(S.purposes[p] || {}).area && !(S.purposes[p] || {}).line && !HIDDEN_PURPOSES.includes(p));
       // (v2.75) 첫 장 = 전경사진 · 부재검측 · 균열검토 · 장비조사 (+ 추가한 조사) · 추가 › — '기타' 등 나머지는 다음 장
       const base = MAIN_PURPOSES.filter((p) => pts.includes(p)), user = pts.filter((p) => !DEFAULT_PURPOSES[p]);
       const shown1 = [...base, ...user].slice(0, 5), added = pts.filter((p) => !shown1.includes(p) || !DEFAULT_PURPOSES[p]);
@@ -1823,7 +1841,7 @@ function askLead() {
         el("div", { class: "lead-grid" }, first.map(cell),
           el("button", { class: "lp-cell lp-next", onclick: () => { step = 3; render(); } }, el("b", {}, "추가 ›"),
             el("small", {}, added.length ? `추가한 조사 ${added.length}개` : "새 조사 만들기"))),
-        el("p", { class: "small" }, "하중조사는 위쪽 [하중조사] 버튼에서 영역으로 그립니다."),
+        el("p", { class: "small" }, "하중조사 · 기울기/부동침하는 위쪽 메뉴의 ▸ 를 눌러 고릅니다."),
         el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { step = 1; render(); } }, "‹ 지시선 모양"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
     };
     render();
@@ -1862,6 +1880,7 @@ function recActions(r) {
 }
 function placeAtPoint(rec, a, b, keepBubble, keepContent) {     // 점 위치(+번호 위치)로 rec 옮기기 — 사본에도 씀
   const g0 = geom(rec), an0 = anchor(rec), off = [rec.bx || 0, rec.by || 0];
+  if (window.TLS && TLS.isLine(rec)) { TLS.shift(rec, a[0] - an0[0], a[1] - an0[1]); if (b) applyLead(rec, { bub: b }); return; }
   if (g0.type === "area") {
     const dx = a[0] - an0[0], dy = a[1] - an0[1];
     if (rec.area) rec.area = [rec.area[0] + dx, rec.area[1] + dy, rec.area[2] + dx, rec.area[3] + dy];
@@ -2353,6 +2372,7 @@ function skMismatch(e) {
   return bOk && hOk ? null : { sk, info };
 }
 function saveEdit() {
+  if (S.edit && window.TLS && !TLS.beforeSave(S.edit)) return;
   const mm = skMismatch(S.edit);
   if (mm) { askSkSize(mm.sk, mm.info); return; }
   if (crackSplitAsk()) return;
@@ -2480,6 +2500,7 @@ function cancelEdit() { dropEdit(); renderForm(); draw(); }
 function shortSum(r) {              // 목록 '내용': 짧게 (균열 0.3×1) — 줄을 누르면 전체 입력 내용
   const p = S.purposes[r.purpose] || {}, fl = r.fields || {};
   const n = (v) => String(v).replace(/\.0+$/, "");
+  if (window.TLS && TLS.isLine(r)) return TLS.short(r);
   if (p.crack && fl.ctype) {
     const f = crackF(fl);
     const sz = f.length ? f.map((k) => fl[k]).filter((v) => v !== undefined && v !== "").map(n).join("×") : "";
@@ -2496,6 +2517,7 @@ function detailRow(r, ncol) {       // 선택한 줄 아래: 입력 내용 전�
 }
 function summary(r) {
   const p = S.purposes[r.purpose] || {}; const parts = [];
+  if (window.TLS && TLS.isLine(r)) return TLS.text(r);
   if (p.equip) { const t = eqSummary(r); return t || "시험 등록 전 ([등록] 을 눌러 번호)"; }
   if (p.crack && (r.fields || {}).ctype) {
     const fl = r.fields; parts.push(`${fl.ctype} ${crackSize(fl)}`); if (fl.shape) parts.push(shapeTxt(fl.shape)); if (fl.ckind) parts.push(listOf(fl.ckind).join("·"));
@@ -2514,6 +2536,7 @@ function summary(r) {
   return parts.join(" · ");
 }
 function positionText(r) {
+  if (window.TLS && TLS.isLine(r)) return "";
   const m = S.sheet.byId.get(r.member);
   if (r.poly) return `다각형 영역 · 꼭짓점 ${r.poly.length / 2}개 · ${areaOf(r).toFixed(1)} m²`;
   if (r.area) { const [a, b, c, d] = r.area; return `영역 ${((c - a) / 1000).toFixed(2)} × ${((d - b) / 1000).toFixed(2)} m · ${areaOf(r).toFixed(1)} m²`; }
@@ -2544,7 +2567,9 @@ function renderForm() {
   const vbtn = (key, opts = {}) => el("button", { class: "val" + (editing ? "" : " dim"), onclick: () => pick(key, opts) },
     valTxt(opts.field ? (rec.fields || {})[key] : rec[key], opts.unit ?? FIELD_UNIT[key]));
   // 순서: 용도 · 번호 · 부재명(종류/이름) · 치수 · 길이 · 철근 · 부재유무 · (용도별 항목) · 사진 · 추가사항 · 조사일
-  row("용도", vbtn("purpose", { choices: Object.keys(S.purposes) }));
+  const isLn = !!(window.TLS && TLS.isLine(rec));             // (v2.125) 기울기 · 부동침하
+  if (isLn) TLS.form(f, rec, editing, ro);
+  else row("용도", vbtn("purpose", { choices: Object.keys(S.purposes).filter((p) => !S.purposes[p].line) }));
   if (P.crack && rec.label && !(window.PV && PV.isPrev(rec))) {   // (v2.78) 균열번호 = 숫자 (고치기 · 빠진 번호 채우기)
     f.append(crackNoRow(rec, editing && !ro));
   } else if (P.crack && rec.label) row("균열번호", el("div", { class: "val dim" }, rec.label));
@@ -2587,7 +2612,7 @@ function renderForm() {
     if (S.eqPanelFor !== rec.uid) { S.eqPanel = null; S.eqPanelFor = rec.uid; }
     if (S.eqPanel && EQUIP_BY[S.eqPanel] && EQUIP_BY[S.eqPanel].panel) f.append(eqMemberPanel(rec, S.eqPanel, editing, ro, vbtn));
   }
-  else { const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");     // 부재명 = 종류 · 기호 · 번호
+  else if (!isLn) { const [mk, mc, mn] = nameParts3(rec), cls = "val" + (editing ? "" : " dim");     // 부재명 = 종류 · 기호 · 번호
     if (P.exist) row("부재\n유무", vbtn("exist"));          // (v2.70) 부재유무는 부재명 위
     const nameRow = el("div", { class: "row three" }, el("div", { class: "lab" }, "부재명"),
       el("button", { class: cls, onclick: () => pick("mkind", { choices: MEMBER_KINDS }) }, mk || "종류"),
@@ -2615,7 +2640,7 @@ function renderForm() {
     `${rec.design.code || ""} ${rec.design.b ? rec.design.b + (rec.design.h ? "×" + rec.design.h : "") : ""} ${schedRebar(rec.design)}`.trim()));
   if (P.exist && (P.crack || P.area || P.photoOnly)) row("부재\n유무", vbtn("exist"));
   const ctT0 = P.crack && !isPrev ? CRACK_BY[(rec.fields || {}).ctype] : null, ctT = ctT0 && ctT0.custom ? Object.assign({}, ctT0, { f: crackF(rec.fields) }) : ctT0;
-  for (const [k, lab, unit, ch] of isPrev || P.photoOnly ? [] : P.fields || []) {
+  for (const [k, lab, unit, ch] of isPrev || P.photoOnly || isLn ? [] : P.fields || []) {
     if (P.crack && (k === "ctype" || k === "cmem" || k === "trace" || k === "ea" || k === "ckind" || k === "shape")) continue;
     if (P.crack && (!ctT || (!ctT.f.includes(k) && !(ctT.f[0] === "crack_w" && (k === "shape" || k === "progress"))))) continue;
     if (P.crack && k === "crack_w") {                // (v2.122) 처음 ~ 최대
@@ -3335,6 +3360,7 @@ function buildPointOpts() {
       el("button", { onclick: () => { S.polyDraft.pop(); if (!S.polyDraft.length) S.polyDraft = null; buildPointOpts(); draw(); } }, "↶"));
     if (S.mode !== "load") box.append(el("button", { onclick: () => { S.areaPending = null; S.polyDraft = null; hint(""); buildPointOpts(); draw(); } }, "✕ 취소"));
   } else {
+    if (S.mode === "tilt" && window.TLS) TLS.opts(box);
     // (v2.70) '↔ 구간' 버튼은 뺌 — 검측점/스케치 옆이 복잡해서. 구간 검측은 그대로 (S.mode === "span" 은 다른 곳에서만)
     if (S.mode === "span") box.append(el("button", { class: "on", onclick: () => setMode("point") }, "↔ 구간 끝"));
     if (S.mode === "point" && S.sheet) for (const p of PRE_SURVEYS) if (S.purposes[p]) { const on = S.preSurvey === p;
@@ -3344,7 +3370,7 @@ function buildPointOpts() {
   box.classList.toggle("hidden", !box.children.length);
 }
 function setMode(m) {
-  const was = S.mode;
+  const was = S.mode; if (window.TLS && was === "tilt") TLS.leave();
   S.mode = m; S.spanStart = null; S.polyDraft = null; S.placing = null; hint(""); if (m !== "point" && m !== "view") S.preSurvey = null;
   if (m === "span" || (was === "load" && m !== "load")) S.areaPending = null;
   if (m === "load") {                               // (v2.73) 하중조사 = 위 버튼: 끌어서 영역 → 번호는 영역 위 (하중조사 번호는 따로)
@@ -3356,7 +3382,8 @@ function setMode(m) {
     if (window.DV && DV.isDev(S.sheet)) toast("지금은 전개도 안입니다 — 평면도로 돌아가서 구간을 그리세요", 2600);
     else { hint("전개도: 도면에서 전개할 구간을 끌어서 그리세요 (그리는 방향의 오른편에 삼각형)"); setTimeout(() => hint(""), 2600); }
   }
-  const top = m === "sketch" ? "sketch" : m === "load" ? "load" : m === "dev" ? "dev" : "point";
+  if (m === "tilt" && window.TLS) TLS.enter();
+  const top = m === "tilt" ? "tilt" : m === "sketch" ? "sketch" : m === "load" ? "load" : m === "dev" ? "dev" : "point";
   for (const b of $("#modeSeg").children) b.classList.toggle("on", b.dataset.mode === top);
   document.body.classList.toggle("sketching", m === "sketch");
   $("#purposeSeg").classList.add("hidden"); $("#filters").classList.toggle("hidden", m === "sketch");   // 용도는 검측점을 놓은 뒤 고름
@@ -3958,7 +3985,7 @@ $("#btnFit").onclick = fit;
   for (const id of ["btnLayers", "btnFit"]) $("#" + id).addEventListener("click", () => set(false));        // 창이 뜨거나 화면이 바뀌는 버튼 = 닫음 (원본 · 전차 켜고 끄기는 열어 둠)
   document.addEventListener("pointerdown", (ev) => { if (vb.classList.contains("open") && !vb.contains(ev.target)) set(false); }, true);
 })();
-$("#modeSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; setMode(b.dataset.mode); });
+$("#modeSeg").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b || !b.dataset.mode) return; setMode(b.dataset.mode); });
 $("#btnMenu").onclick = () => { $("#menuInfo").textContent = S.db ? `${S.fileName} · 내보낸 날짜 ${S.meta.exported || "-"}` : ""; $("#menu").classList.add("show"); };
 $("#menu").addEventListener("click", (e) => { if (e.target.id === "menu" || e.target.hasAttribute("data-close")) $("#menu").classList.remove("show"); });
 $("#miOrig").onclick = () => { $("#menu").classList.remove("show"); exportOriginals(); };
@@ -4206,6 +4233,7 @@ function backStep() {
   if (window.HOME && HOME.back()) return true;                                       // (v2.86) 부재검토 · 기준확인 · 3D 화면 → 홈
   if ($("#menu").classList.contains("show")) { $("#menu").classList.remove("show"); return true; }
   if (window.HOME && HOME.isShown()) return HOME.backInside();                        // (v2.94) 프로젝트 화면 → 메인, 메인에서는 두 번 눌러 종료
+  if (window.TLS && TLS.back()) return true;                                           // (v2.125) 부동침하 점 찍는 중
   if (S.leadAct || (S.areaPending && (S.mode !== "load" || S.polyDraft)) || S.placing || S.spanStart || S.polyDraft || S.pvPlace) { S.leadAct = null; S.areaPending = S.mode === "load" ? { purpose: loadPurpose() } : null; S.placing = null; S.spanStart = null; S.polyDraft = null; S.pvPlace = null; hint(""); buildPointOpts(); draw(); return true; }
   if (window.PO && PO.clearOp()) return true;                                        // (v2.105) 검측점 영역선택 · 지우기 끄기
   if (!$("#panel").classList.contains("hidden")) { $("#panelClose").click(); return true; }

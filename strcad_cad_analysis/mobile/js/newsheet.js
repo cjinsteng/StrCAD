@@ -653,6 +653,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
       if (rec.x != null) { const [x, y] = RA(rec.x, rec.y); rec.x = x - nx0; rec.y = y - ny0; }
       if (rec.area && rec.area.length === 4) { const [a0, a1] = RA(rec.area[0], rec.area[1]), [a2, a3] = RA(rec.area[2], rec.area[3]); rec.area = [a0 - nx0, a1 - ny0, a2 - nx0, a3 - ny0]; }
       if (rec.poly) { const o = []; for (let i = 0; i + 1 < rec.poly.length; i += 2) { const [px, py] = RA(rec.poly[i], rec.poly[i + 1]); o.push(Math.round(px - nx0), Math.round(py - ny0)); } rec.poly = o; }
+      if (rec.line) { const o = []; for (let i = 0; i + 1 < rec.line.length; i += 2) { const [px, py] = RA(rec.line[i], rec.line[i + 1]); o.push(Math.round(px - nx0), Math.round(py - ny0)); } rec.line = o; }
       for (const k of ["bx", "by", "dx", "dy"]) if (typeof rec[k] === "number") rec[k] *= f;
       rec.updated = nowIso();
       run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(rec), rec.updated, r.uid]);
@@ -747,6 +748,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         if (d.x != null) [d.x, d.y] = PA(d.x, d.y);
         if (d.area && d.area.length === 4) d.area = box(PA, d.area);
         if (d.poly) d.poly = flat(PA, d.poly);
+        if (d.line) d.line = flat(PA, d.line);
         for (const [a, b] of [["bx", "by"], ["dx", "dy"]]) if (typeof d[a] === "number" && typeof d[b] === "number") [d[a], d[b]] = V(d[a], d[b]);
         if (!r.deleted) d.updated = now;
         run("UPDATE surveys SET rec=?, updated=? WHERE uid=?", [JSON.stringify(d), d.updated || now, r.uid]);

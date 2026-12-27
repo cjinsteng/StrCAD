@@ -156,6 +156,9 @@ def rescale(res, f: float, ox=0.0, oy=0.0):
         if r.get("poly"):
             pl = r["poly"]
             r["poly"] = [round(v) for i in range(0, len(pl) - 1, 2) for v in P(pl[i], pl[i + 1])]
+        if r.get("line"):                                  # (v2.125) 기울기 · 부동침하
+            pl = r["line"]
+            r["line"] = [round(v) for i in range(0, len(pl) - 1, 2) for v in P(pl[i], pl[i + 1])]
     for sk in getattr(res, "sketches", []):
         p = sk.get("pts") or []
         q = []
@@ -251,6 +254,8 @@ def turn(res, deg):
             r["area"] = list(box(r["area"]))
         if r.get("poly"):
             r["poly"] = flat(r["poly"])
+        if r.get("line"):
+            r["line"] = flat(r["line"])
     for sk in getattr(res, "sketches", []) or []:
         p = sk.get("pts") or []
         col = sk.get("kind") == "column" and len(p) == 4

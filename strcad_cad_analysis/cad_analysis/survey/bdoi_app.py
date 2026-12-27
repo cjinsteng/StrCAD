@@ -275,7 +275,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                         command=self._bd_tool_click).grid(row=2, column=5, columnspan=2, sticky="ew", padx=1)
         # ⑤-2 검측 더보기 — 용도 추가 · 구간 검측 · 용도별로 보이기
         g = self._grp(p, "검측 더보기")
-        self.sv_purpose_cb = ttk.Combobox(g, textvariable=self.sv_purpose, values=list(self.P), state="readonly", width=12)
+        self.sv_purpose_cb = ttk.Combobox(g, textvariable=self.sv_purpose, values=[k for k, v in self.P.items() if not v.get("line")], state="readonly", width=12)
         self.sv_purpose_cb.grid(row=0, column=0, columnspan=2, sticky="ew", padx=1, pady=1)
         self.sv_purpose_cb.bind("<<ComboboxSelected>>", lambda e: (self.bd_tool.set("sv:" + self.sv_purpose.get()), self.bd_tool_changed()))
         ttk.Button(g, text="＋ 용도 추가", command=self._sv_add_purpose).grid(row=1, column=0, sticky="ew", padx=1, pady=1)

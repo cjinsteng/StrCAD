@@ -19,7 +19,7 @@ COLOR_ACI = {"RED": 1, "ORANGE": 30, "YELLOW": 2, "GREEN": 3, "BLUE": 5, "PURPLE
 HATCH_PAT = {"diag": ("ANSI31", 0.06, 0), "rdiag": ("ANSI31", 0.06, 90), "cross": ("ANSI37", 0.06, 0),
              "horiz": ("LINE", 0.06, 0), "vert": ("LINE", 0.06, 90), "dots": ("DOTS", 0.06, 0)}
 SK_KIND = {"beam": "BEAM", "column": "COLUMN", "wall": "WALL", "axis": "AXIS", "free": "FREE", "dim": "DIM", "text": "TEXT"}
-SV_CODE = {"부재검측": "SEC", "균열검토": "CRACK", "하중조사": "LOAD", "기타": "ETC"}
+SV_CODE = {"부재검측": "SEC", "균열검토": "CRACK", "하중조사": "LOAD", "기울기": "TILT", "부동침하": "SETTLE", "기타": "ETC"}
 
 
 def _rgb(hexs):
@@ -217,7 +217,7 @@ def _moved_rec(rec, dx, dy):
     r = dict(rec)
     if r.get("x") is not None and r.get("y") is not None:
         r["x"], r["y"] = r["x"] + dx, r["y"] + dy
-    for k in ("area", "poly"):
+    for k in ("area", "poly", "line"):
         if r.get(k):
             r[k] = [v + (dx if i % 2 == 0 else dy) for i, v in enumerate(r[k])]
     return r
@@ -356,6 +356,33 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             code += "-" + SV.CRACK_CODE[ct]
         return p, "SV-" + code, _aci(p.get("color")), _true(p.get("color"))
 
+    def draw_line(L, rec, H):
+        """(v2.125) 기울기 = 굵은 화살표 + '1/1023 (A)' · 부동침하 = 점마다 높이, 점 사이에 거리(선 위) · 기울기 1/n(선 아래)"""
+        pts, (hs, seg, res_t) = SV.line_pts(rec), SV.line_labels(rec)
+        if rec.get("purpose") == "기울기":
+            a, b = pts[0], pts[-1]
+            d = math.hypot(b[0] - a[0], b[1] - a[1]) or 1.0
+            ux, uy = (b[0] - a[0]) / d, (b[1] - a[1]) / d
+            al = min(H * 1.6, d * 0.6)
+            m = (b[0] - ux * al, b[1] - uy * al)
+            pl = msp.add_lwpolyline([(*a, H * 0.5, H * 0.5), (*m, H * 1.5, 0), (*b, 0, 0)], format="xyse", dxfattribs=L)
+            pl.dxf.lineweight = 35
+            if res_t:
+                text(L, (b[0], b[1] + (H * 1.3 if uy >= 0 else -H * 1.3)), H, res_t, style="STR_B")
+            return
+        msp.add_lwpolyline(pts, dxfattribs={**L, "const_width": H * 0.1})
+        for i, q in enumerate(pts):
+            solid_dot(L, q, H * 0.3)
+            if hs[i]:
+                text(L, (q[0], q[1] + H * 1.1), H * 0.8, hs[i], style="STR_B")
+        for (a, b), (t, dh) in zip(zip(pts, pts[1:]), seg):
+            an = _up(math.degrees(math.atan2(b[1] - a[1], b[0] - a[0])))
+            nx, ny = -math.sin(math.radians(an)), math.cos(math.radians(an))
+            cx, cy = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            text(L, (cx + nx * H * 0.65, cy + ny * H * 0.65), H * 0.7, t, an)
+            if dh:
+                text(L, (cx - nx * H * 0.65, cy - ny * H * 0.65), H * 0.7, dh, an)
+
     def draw_records(recs, byid, H):
         """검측점 그리기. H = 글자 높이 (평면도 · 전개도마다 다름)"""
         Rb = H * 1.1
@@ -369,6 +396,10 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             eql = SV.eq_labels(rec) if p.get("equip") else []
             hw, hh = SV.bubble_half(rec, P, Rb)
             an, bb = SV.anchor(rec, byid), SV.bubble(rec, byid)
+            if SV.line_pts(rec):                               # (v2.125) 기울기 화살표 · 부동침하 측정선
+                draw_line(L, rec, H)
+                d = math.hypot(bb[0] - an[0], bb[1] - an[1]) or 1.0      # 번호 = 첫 점 옆 (글자 크기에 맞게 떨어뜨림)
+                bb = (an[0] + (bb[0] - an[0]) / d * Rb * 2, an[1] + (bb[1] - an[1]) / d * Rb * 2)
             if g[0] == "area":
                 pl = SV.poly_pts(rec)
                 r = g[1]
@@ -557,7 +588,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
             drecs = [r for r in (more[0] if more else []) if SV.is_placed(r)]
             pts = [v for sk in dsks for v in (sk.get("pts") or [])]
             for r in drecs:                                 # 검측점 · 번호 자리도 전개도 크기에 넣음 (옆 전개도와 겹치지 않게)
-                pts += [*SV.anchor(r, {}), *SV.bubble(r, {}), *(r.get("poly") or []), *(r.get("area") or [])]
+                pts += [*SV.anchor(r, {}), *SV.bubble(r, {}), *(r.get("poly") or []), *(r.get("area") or []), *(r.get("line") or [])]
             bx, by = (dv.get("base") or [3000, 3000])[:2]
             X, Y = float(dv.get("X") or 0), float(dv.get("Y") or 0)
             xs = [pts[i] for i in range(0, len(pts) - 1, 2)] + [bx - 2000, bx + X + 2000]

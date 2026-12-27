@@ -150,7 +150,7 @@ class MobileMixin:
                 self.log(f"도면 분류 표시 실패: {ex}")
         S.save(self.cfg)
         self.P = SV.purposes(self.cfg)
-        self.sv_purpose_cb["values"] = list(self.P)
+        self.sv_purpose_cb["values"] = [k for k, v in self.P.items() if not v.get("line")]
         self._works_fill()
         if self.db_id is None or self.res is None:
             return
