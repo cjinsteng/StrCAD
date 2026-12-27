@@ -124,8 +124,10 @@ def test_menu_fold(app):
     pg.click("#modeMore")
     assert vis() == ["point", "sketch", "load", "tilt", "dev"]
     pg.click("#modeSeg [data-mode=load]")
-    if pg.tag == "phone":
-        assert vis() == ["point", "sketch", "load"]                      # 고르면 접히고, 고른 것은 보임
+    assert vis() == ["point", "sketch", "load", "tilt", "dev"]           # 골라도 펼친 그대로 (화살표를 눌러야 접힘)
+    pg.click("#modeMore")
+    assert vis() == ["point", "sketch", "load"]                          # 접어도 고른 것은 보임
+    pg.click("#modeMore")
     assert pg.evaluate("S.mode") == "load"
 
 
@@ -148,8 +150,11 @@ def test_menu_all_tappable(app):
             shot(pg, f"icons_{w}")
         pg.click(f"#modeSeg [data-mode={m}]")
         assert pg.evaluate("S.mode") == m and pg.locator(f"#modeSeg [data-mode={m}]").get_attribute("aria-label")
-        if not pg.evaluate("document.querySelector('#modeSeg').classList.contains('folded')"):
-            pg.click("#modeMore")
+        got = pg.evaluate(hit)
+        assert len(got) == 6 and all(g[1] and g[2] for g in got), (w, m, got)      # 눌러도 아이콘 그대로
+        if m == "tilt" and w == 412:
+            shot(pg, "icons_picked")
+        pg.click("#modeMore")
         got = pg.evaluate(hit)                                           # 접은 뒤에도 가려지는 것 없음
         assert all(g[1] for g in got), (w, m, got)
         if m == "tilt" and w in (360, 412):
