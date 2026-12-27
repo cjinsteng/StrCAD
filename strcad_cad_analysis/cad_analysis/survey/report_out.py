@@ -119,7 +119,7 @@ def rec_point(rec, byid):
 
 # --------------------------------------------------------------------------- 사진첩 구분 (v2.114)
 SECTIONS = (("out", "외부전경"), ("in", "내부전경"), ("damage", "손상현황"), ("equip", "장비조사"))     # 순서 · 기본 '구 분' 글자
-XL_SKIP = ("전경사진", "장비조사")                                 # 사진첩에만 (손상물량표에는 안 넣음)
+XL_SKIP = ("전경사진", "장비조사", "기울기", "부동침하")                                 # 사진첩에만 (손상물량표에는 안 넣음)
 
 
 def section_of(purpose, p):
@@ -128,7 +128,7 @@ def section_of(purpose, p):
         return "out"
     if p.get("area"):                                      # 하중조사 = 층 + 실 용도 → 내부전경
         return "in"
-    return "equip" if p.get("equip") or purpose == "부재검측" else "damage"
+    return "equip" if p.get("equip") or p.get("line") or purpose == "부재검측" else "damage"
 
 
 # --------------------------------------------------------------------------- 조사 → 항목

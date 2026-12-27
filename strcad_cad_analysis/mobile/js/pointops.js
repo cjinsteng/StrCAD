@@ -138,6 +138,7 @@ const PO = (() => {
   function ghost(r, [dx, dy]) {                    // 옮길 자리 미리보기
     const a = anchor(r), o = clone(r);
     if (o.area) o.area = [o.area[0] + dx, o.area[1] + dy, o.area[2] + dx, o.area[3] + dy];
+    if (o.line) o.line = o.line.map((v, i) => v + (i % 2 ? dy : dx));
     if (o.poly) o.poly = o.poly.map((v, i) => v + (i % 2 ? dy : dx));
     [o.x, o.y] = A(a[0] + dx, a[1] + dy); o.member = null; o.t0 = o.t1 = null; return o;
   }

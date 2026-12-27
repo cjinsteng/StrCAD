@@ -10,7 +10,7 @@
 
 const HOME = (() => {
   const APPS = [
-    { id: "survey", name: "현장조사", sub: "검측점 · 사진 · 스케치 · 하중조사 · 전개도", tone: "blue",
+    { id: "survey", name: "현장조사", sub: "검측점 · 사진 · 스케치 · 하중조사 · 기울기 · 전개도", tone: "blue",
       svg: '<path d="M9 4h6l1 2h3v14H5V6h3z"/><path d="M9 11h6M9 15h4"/>' },
     { id: "review", name: "부재검토", sub: "보 · 기둥 · 슬래브 · 벽 강도 검토", tone: "green", src: "modules/review/index.html",
       svg: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 15h2M12 15h2M8 18h8"/>' },

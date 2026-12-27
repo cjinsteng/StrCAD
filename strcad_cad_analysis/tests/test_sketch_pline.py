@@ -115,11 +115,14 @@ def test_menus_scroll(app):
         assert pg.locator("#skSub > .sub-scroll > button").count() >= 2
 
 
-@pytest.mark.parametrize("w,h", [(360, 740), (412, 900), (620, 900), (770, 810), (1000, 700), (1280, 800)])
-def test_menu_rows_close(browser, w, h):  # noqa: F811
+@pytest.mark.parametrize("folded", [True, False])
+@pytest.mark.parametrize("w,h", [(360, 740), (412, 900), (620, 900), (660, 900), (700, 900), (770, 810), (820, 1180), (1000, 700), (1280, 800)])
+def test_menu_rows_close(browser, w, h, folded):  # noqa: F811
     """메뉴 줄 사이는 4px, 왼쪽 도구창은 마지막 줄에 겹치지 않고 바로 아래"""
     pg = phone(browser, w, h)
     pg.evaluate("document.querySelector('#home').classList.add('hidden')")
+    if not folded:                                                         # (v2.125) 하중조사 · 전개도까지 펼친 메뉴
+        pg.evaluate("document.querySelector('#modeMore').click()")
     box = """(ids) => { const o = {}; for (const i of ids) { const r = document.querySelector(i).getBoundingClientRect(); o[i] = [r.top, r.bottom, r.left, r.right]; } return o; }"""
     for mode, rows in (("sketch", ["#modeSeg", "#skTools", "#skSub"]), ("point", ["#modeSeg", "#pointOpts"])):
         pg.evaluate("(m) => setMode(m)", mode)

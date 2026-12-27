@@ -1,0 +1,246 @@
+"""(v2.125) 기울기 · 부동침하 — 어플 화면(브라우저) · 계산 · PC DXF"""
+import base64
+import math
+
+import pytest
+
+from cad_analysis.common.model import AnalysisResult
+from cad_analysis.survey import survey as SV
+from test_apps_gui import bdoi, pump, root, wait  # noqa: F401
+from test_equip_view import texts
+
+SETTLE = dict(id=1, uid="s", no=1, purpose="부동침하", x=2000, y=5000, line=[2000, 5000, 8000, 5000, 8000, 9000], bx=-900, by=0, mark="none", photos=[],
+              fields={"pts": [{"h": "1520", "d": ""}, {"h": "1523.5", "d": "5900"}, {"h": "", "d": ""}], "npt": "3", "diff": "3.5"})
+TILT = dict(id=2, uid="t", no=1, purpose="기울기", x=10000, y=2000, line=[10000, 2000, 10000, 5000], bx=0, by=-900, mark="none", photos=[],
+            fields={"L": "20", "slope": "1/1023", "grade": "A"})
+
+
+def test_dxf(tmp_path):
+    import ezdxf
+    from cad_analysis.survey import survey_dxf
+    assert SV.line_labels(SETTLE) == (["1520", "1523.5", ""], [("5,900", "높이차 3.5mm"), ("4,000", "")], "")
+    res = AnalysisResult()
+    res.extents, res.surveys = (0, 0, 20000, 15000), [SETTLE, TILT]
+    f = str(tmp_path / "a.dxf")
+    survey_dxf.export(f, res, SV.purposes({}))
+    E = list(ezdxf.readfile(f).modelspace())
+    t = {e.dxf.text for e in E if e.dxftype() == "TEXT" and e.dxf.layer in ("SV-SETTLE", "SV-TILT")}
+    assert {"1520", "1523.5", "5,900", "4,000", "1/1023 (A)"} <= t and any(x.endswith(" 3.5mm") for x in t)      # 한글은 \\U+… 로 저장됨
+    assert [e for e in E if e.dxf.layer == "SV-TILT" and e.dxftype() == "LWPOLYLINE"]
+
+
+def test_scale_rotate_moves_line():
+    from cad_analysis.survey import survey_dxf
+    assert survey_dxf._moved_rec(TILT, 100, 10)["line"] == [10100, 2010, 10100, 5010]
+
+
+def test_pc_canvas():
+    """PC 화면 — 선 · 높이 · 거리 · 높이차 · 결과 글자"""
+    import types
+
+    from cad_analysis.survey.survey_app import SurveyMixin
+    out = []
+    cv = types.SimpleNamespace(**{k: (lambda *a, _k=k, **kw: out.append((_k, kw.get("text")))) for k in ("create_line", "create_text", "create_oval")})
+    me = types.SimpleNamespace(cv=cv, w2s=lambda x, y: (x / 20, -y / 20))
+    for r in (SETTLE, TILT):
+        SurveyMixin._draw_sv_line(me, r, "#000", ("t",), False)
+    assert {"1520", "1523.5", "5,900", "높이차 3.5mm", "4,000", "1/1023 (A)"} <= {t for k, t in out if k == "create_text"}
+
+
+def test_pc_window(bdoi, home):  # noqa: F811
+    """어플 파일(.strsv) → PC 가져오기 → 도면 · 오른쪽 입력창"""
+    import os
+
+    import strsv_util as U
+    recs = [(1, dict(U.rec(r["uid"], r["no"], r["x"], r["y"]), **{k: v for k, v in r.items() if k != "id"}, name="")) for r in (SETTLE, TILT)]
+    f = U.make(home / "a.strsv", [dict(name="1F 구조평면도", suid="s1", image=U.png(1600, 1200), cat="구조평면도", lv="1F")], recs=recs)
+    bdoi.mobile_import(str(f))
+    wait(bdoi, lambda: bdoi.res is not None and not bdoi.busy, 10)
+    pump(bdoi)
+    assert {s["purpose"]: s["line"] for s in bdoi.res.surveys} == {"부동침하": SETTLE["line"], "기울기": TILT["line"]}
+    on = {bdoi.cv.itemcget(i, "text") for i in bdoi.cv.find_all() if bdoi.cv.type(i) == "text"}
+    assert {"1520", "1523.5", "1/1023 (A)"} <= on
+    for u, want in (("s", ("부동침하", "3.5mm")), ("t", ("기울기", "1/1023", "A"))):
+        bdoi._sv_select(next(s["id"] for s in bdoi.res.surveys if s["uid"] == u), center=True)
+        pump(bdoi)
+        got = texts(bdoi.sv_form)
+        assert all(x in got for x in want), got
+        if os.environ.get("STRCAD_SHOT"):
+            from PIL import ImageGrab
+            bdoi.root.deiconify()
+            pump(bdoi, sec=1)
+            ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(f"{os.environ['STRCAD_SHOT']}/pc_{u}.png")
+
+
+pytest.importorskip("playwright.sync_api")
+
+import strsv_util as U  # noqa: E402
+from test_task_file_app import browser, phone, shot  # noqa: E402,F401
+
+
+@pytest.fixture(params=[(412, 900), (1280, 800)], ids=["phone", "tab"])
+def app(browser, tmp_path, request):  # noqa: F811
+    pg = phone(browser, *request.param)
+    pg.tag = request.node.callspec.id
+    f = U.make(tmp_path / "a.strsv", [dict(name="1F", suid="s1", image=U.png()), dict(name="2F", suid="s2", image=U.png())], recs=[])
+    pg.evaluate("async (b) => { await openBytes(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)), 'a.strsv'); HOME.hide && HOME.hide(); }",
+                base64.b64encode(open(f, "rb").read()).decode())
+    pg.wait_for_function("S.db && S.sheets.length === 2")
+    pg.evaluate("() => { document.querySelector('#home').classList.add('hidden'); S.penOnly = false; loadSheet(0); setMode('point'); }")
+    pg.wait_for_timeout(300)
+    yield pg
+    assert not pg.errs, pg.errs
+    pg.context.close()
+
+
+def at(pg, x, y):
+    """도면 좌표(mm) → 화면"""
+    b = pg.locator("#cv").bounding_box()
+    sx, sy = pg.evaluate("([x, y]) => w2s(x, y)", [x, y])
+    return b["x"] + sx, b["y"] + sy
+
+
+def drag(pg, a, b, name=None):
+    pg.mouse.move(*at(pg, *a))
+    pg.mouse.down()
+    pg.mouse.move(*at(pg, *b), steps=5)
+    if name:
+        shot(pg, f"{name}_{pg.tag}")
+    pg.mouse.up()
+
+
+def enter(pg, kind):
+    pg.click("#modeMore")
+    shot(pg, f"menu_open_{pg.tag}")
+    pg.click("#modeSeg [data-mode=tilt]")
+    pg.locator("#pointOpts .pre", has_text=kind).click()
+
+
+def test_menu_fold(app):
+    pg = app
+    vis = lambda: [m for m in ("point", "sketch", "load", "tilt", "dev") if pg.locator(f"#modeSeg [data-mode={m}]").is_visible()]  # noqa: E731
+    assert vis() == ["point", "sketch"]
+    shot(pg, f"menu_{pg.tag}")
+    pg.click("#modeMore")
+    assert vis() == ["point", "sketch", "load", "tilt", "dev"]
+    pg.click("#modeSeg [data-mode=load]")
+    if pg.tag == "phone":
+        assert vis() == ["point", "sketch", "load"]                      # 고르면 접히고, 고른 것은 보임
+    assert pg.evaluate("S.mode") == "load"
+
+
+def test_settle(app):
+    pg = app
+    enter(pg, "부동침하")
+    oy = pg.evaluate("S.view.oy")
+    drag(pg, (9000, 17000), (10000, 18000))
+    c = pg.locator("#tsCard")
+    assert c.get_by_label("거리 (mm)", exact=True).count() == 0            # 첫 점은 높이만
+    c.get_by_label("점 1 높이 (mm)").fill("1520")
+    drag(pg, (20000, 17000), (25873, 18000), "settle_drag")              # 높이를 적었으면 바로 다음 점
+    raw = pg.evaluate("Math.hypot(S.recs[0].line[2]-S.recs[0].line[0], S.recs[0].line[3]-S.recs[0].line[1])")
+    d = c.get_by_label("거리 (mm)", exact=True)
+    assert int(d.input_value()) == pytest.approx(raw, abs=1) and abs(raw - 15873) < 150
+    d.fill("15873")
+    for b, v in (("10", "15870"), ("100", "15900"), ("1000", "16000")):
+        c.locator(".ts-rd").get_by_text(b, exact=True).click()
+        assert d.input_value() == v
+    for b, v in (("＋10", "16010"), ("＋50", "16060"), ("－10", "16050"), ("－50", "16000")):
+        c.get_by_text(b, exact=True).click()
+        assert d.input_value() == v
+    shot(pg, f"settle_card_{pg.tag}")
+    drag(pg, (24000, 17000), (26000, 18000))                             # 높이를 안 적었으면 같은 점 다시 찍기
+    assert pg.evaluate("S.recs[0].line.length") == 4
+    c.get_by_label("점 2 높이 (mm)").fill("1523.5")
+    c.get_by_text("다음 점 찍기").click()
+    drag(pg, (25000, 13000), (26000, 13000))
+    c.get_by_label("점 3 높이 (mm)").fill("1518")
+    assert "5.5 mm" in c.locator(".ts-msg").inner_text()
+    c.get_by_text("완료", exact=True).click()
+    assert pg.evaluate("[S.recs.length, TLS.rec, S.recs[0].fields.npt, S.recs[0].fields.diff, S.recs[0].no]") == [1, None, "3", "5.5", 1]
+    assert pg.evaluate("S.view.oy") == pytest.approx(oy)                  # 입력창 때문에 밀린 도면은 제자리로
+    pg.wait_for_timeout(2800)
+    shot(pg, f"settle_done_{pg.tag}")
+    drag(pg, (9000, 9000), (10000, 9000))                                # 두 번째 곳 · 점 1개로 나가면 안 남음
+    assert pg.evaluate("TLS.rec.no") == 2
+    pg.evaluate("setMode('point')")
+    assert pg.evaluate("S.recs.length") == 1
+    # 입력창에서 고치기 · 저장 · 이어서 찍기
+    pg.evaluate("() => { selectRec(S.recs[0].uid, true); beginEdit(); renderForm(); }")
+    p = pg.locator("#panel")
+    p.get_by_label("점 1 높이 (mm)").fill("1510")
+    p.locator(".ts-seg").first.click()
+    shot(pg, f"settle_panel_{pg.tag}")
+    p.locator(".b.ok", has_text="저장").click()
+    assert pg.evaluate("S.recs[0].fields.diff") == "13.5"
+    pg.evaluate("PO.undo()")
+    assert pg.evaluate("S.recs.length") == 0
+    pg.evaluate("PO.redo()")
+    assert pg.evaluate("S.recs.length") == 1
+    pg.evaluate("() => { selectRec(S.recs[0].uid, true); beginEdit(); renderForm(); }")
+    p.get_by_text("이어서 점 찍기").click()
+    drag(pg, (13000, 13000), (14000, 12000))
+    pg.locator("#pointOpts .go").click()
+    assert pg.evaluate("[S.recs.length, S.recs[0].line.length]") == [1, 8]
+    pg.evaluate("loadSheet(1)")                                          # 도면을 바꿔도 이 도면 기록은 그대로
+    assert pg.evaluate("S.recs.length") == 0
+    pg.evaluate("loadSheet(0)")
+    assert pg.evaluate("S.recs[0].line.length") == 8
+
+
+def slope(L, h, lo, d):
+    r = math.radians
+    return (L * math.tan(r(90 - h)) + L * math.tan(r(lo - 90)) / math.cos(r(d))) / (L * math.tan(r(d)))
+
+
+def test_tilt(app):
+    pg = app
+    enter(pg, "기울기")
+    drag(pg, (20000, 8000), (20000, 14000), "tilt_drag")
+    m = pg.locator("#modal")
+    m.locator(".ts-guide img").wait_for()
+    pg.wait_for_function("document.querySelector('#modal .ts-guide img').naturalWidth > 0")
+    shot(pg, f"tilt_sheet_{pg.tag}")
+    m.get_by_text("계산", exact=True).click()
+    assert m.locator(".ts-final").count() == 0                           # 값이 없으면 계산 안 함
+    m.get_by_label("L 수평거리 (m)").fill("20")
+    for lab, v in (("θH", (65, 12, 30)), ("θL", (94, 5, 0)), ("θd", (0, 1, 48))):
+        for u, x in zip(("도", "분", "초"), v):
+            m.get_by_label(f"{lab} {u}").fill(str(x))
+    m.get_by_text("계산", exact=True).click()
+    n = slope(20, 65 + 12 / 60 + 30 / 3600, 94 + 5 / 60, 1.8 / 60)
+    assert m.locator(".ts-final strong").all_inner_texts() == [f"1/{round(n)}", "A"]
+    assert pg.evaluate("() => { const w = document.querySelector('#modal .ts-tilt').getBoundingClientRect().right + 1; return [...document.querySelectorAll('#modal .ts-dms > *')].every((e) => e.getBoundingClientRect().right <= w); }")      # 초(″) 칸이 안 잘림
+    shot(pg, f"tilt_result_{pg.tag}")
+    m.get_by_text("산정기준").click()
+    ov = pg.locator(".ov2")
+    assert ov.locator("tr.on th").inner_text() == "A" and ov.locator("tr").count() == 6
+    shot(pg, f"tilt_criteria_{pg.tag}")
+    ov.get_by_text("닫기").click()
+    m.get_by_text("도(소수)").click()                                    # 단위를 바꿔도 값 · 결과 그대로
+    assert m.get_by_label("θL").input_value() == "94.083333" and m.locator(".ts-final strong").first.inner_text() == f"1/{round(n)}"
+    m.get_by_label("θL").fill("95")
+    assert m.locator(".ts-final").count() == 0                           # 값을 고치면 예전 결과는 지움
+    m.get_by_text("도 · 분 · 초").click()
+    m.get_by_label("θL 도").fill("94")
+    m.get_by_label("θL 분").fill("5")
+    m.locator(".b.ok").click()                                           # 저장하면 자동 계산
+    assert pg.evaluate("[S.recs[0].fields.slope, S.recs[0].fields.grade]") == [f"1/{round(n)}", "A"]
+    pg.wait_for_timeout(2800)
+    shot(pg, f"tilt_done_{pg.tag}")
+    before = pg.evaluate("S.recs[0].line")
+    pg.evaluate("() => { const a = anchor(S.recs[0]); moveRecTo(S.recs[0], [a[0] + 1000, a[1] - 500], null); }")      # 이동 = 화살표 전체
+    assert pg.evaluate("S.recs[0].line") == [v + (-500 if i % 2 else 1000) for i, v in enumerate(before)]
+    pg.mouse.click(*at(pg, *pg.evaluate("bubble(S.recs[0])")))            # 번호를 누르면 고치기
+    assert pg.evaluate("S.edit && S.edit.purpose") == "기울기"
+    shot(pg, f"tilt_panel_{pg.tag}")
+
+
+@pytest.mark.parametrize("n,g", [(750, "A"), (749.7, "B"), (500, "B"), (499, "C"), (250, "C"), (249, "D"), (150, "D"), (149, "E")])
+def test_grade_limits(browser, n, g):  # noqa: F811
+    pg = phone(browser)
+    td = math.degrees(math.atan(20 / n / 20 * (1 + 1e-9 if n != int(n) else 1 - 1e-9)))      # H1 ≈ 20 m (a = 45°, b = 0)
+    r = pg.evaluate("(td) => TLS.calcTilt({ L: '20', thH: '45', thL: '90', thd: String(td) })", td)
+    assert r["g"] == g and r["txt"] == f"1/{math.floor(n)}"
+    assert pg.evaluate("[TLS.ang('359-59-20'), TLS.ang('0-61-0'), TLS.calcTilt({ L: '20', thH: '45', thL: '90', thd: '359-59-20' }).dl > 0]") == [pytest.approx(359.98889, abs=1e-4), None, True]
+    pg.context.close()

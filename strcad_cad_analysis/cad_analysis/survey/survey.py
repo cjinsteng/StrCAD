@@ -62,6 +62,12 @@ DEFAULT_PURPOSES = {
                  ["ceil", "천장", "", None], ["ceil_h", "천장고", "m", None],
                  ["part", "칸막이", "", ["없음", "가동 경량칸막이", "조적·고정벽"]],
                  ["equip", "설비·장비", "", ["없음", "있음(경량)", "있음(중량)"]]]},
+    # (v2.125) 기울기 · 부동침하 — 어플에서 도면에 선(line)으로 그린 조사. 계산은 어플(tiltsettle.js)이 하고 PC 는 결과를 보여 줌
+    "기울기": {"color": "#be185d", "line": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
+        ["L", "수평거리 L", "m", None], ["thH", "θH", "°", None], ["thL", "θL", "°", None], ["thd", "θd", "°", None],
+        ["slope", "기울기", "", None], ["grade", "등급", "", None]]},
+    "부동침하": {"color": "#0e7490", "line": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
+        ["npt", "측정점", "개", None], ["diff", "높이차(최대−최소)", "mm", None]]},
     "기타": {"color": "#64748b", "size": False, "length": False, "rebar": False, "exist": False, "fields": [
         ["item", "구분", "", ["외관", "마감", "설비", "누수흔적", "변형", "기타"]], ["desc", "내용", "", None]]},
 }
@@ -196,6 +202,36 @@ def area_rect(rec):
     if not a or len(a) != 4:
         return None
     return (min(a[0], a[2]), min(a[1], a[3]), max(a[0], a[2]), max(a[1], a[3]))
+
+
+def line_pts(rec):
+    """(v2.125) 기울기 화살표 · 부동침하 측정점 [(x, y) …] — 없으면 None"""
+    p = rec.get("line") or []
+    return [(p[i], p[i + 1]) for i in range(0, len(p) - 1, 2)] if len(p) >= 4 else None
+
+
+def _fnum(v):
+    try:
+        return float(str(v).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def line_labels(rec):
+    """→ (점마다 높이 글자, 점 사이마다 (거리 글자, 높이차 글자), 화살표 옆 글자). 거리를 고치지 않았으면 도면에서 잰 값 (어플과 같게)"""
+    pts, fl = line_pts(rec) or [], rec.get("fields") or {}
+    if rec.get("purpose") == "기울기":
+        return [], [], f"{fl['slope']} ({fl.get('grade', '')})" if fl.get("slope") else ""
+    vs = fl.get("pts") or []
+    hs = [_fnum(vs[i].get("h")) if i < len(vs) else None for i in range(len(pts))]
+    seg = []
+    for i in range(1, len(pts)):
+        d = _fnum(vs[i].get("d")) if i < len(vs) else None
+        if d is None:
+            d = ((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5
+        dh = None if hs[i] is None or hs[i - 1] is None else round(abs(hs[i] - hs[i - 1]), 2)
+        seg.append((f"{d:,.0f}", "" if dh is None else f"높이차 {dh:g}mm"))
+    return ["" if h is None else f"{h:g}" for h in hs], seg, ""
 
 
 def area_m2(rec):
@@ -347,6 +383,8 @@ def bubble(rec, byid):
 
 
 def position_text(rec, byid):
+    if line_pts(rec):
+        return rec.get("purpose") or ""
     if rec.get("poly"):
         return f"다각형 영역 · 꼭짓점 {len(rec['poly']) // 2}개 · {area_m2(rec):.1f} m²"
     if not is_placed(rec):
@@ -765,7 +803,7 @@ def remove_pick(cfg, key, val):
 
 
 # 사진 파일 이름: 프로젝트_도면_찍은날짜_검측번호_용도코드_순번  (예: 현장A_2F_20261030_003_sec_01.jpg)
-PURPOSE_CODE = {"부재검측": "sec", "균열검토": "cra", "하중조사": "load"}
+PURPOSE_CODE = {"부재검측": "sec", "균열검토": "cra", "하중조사": "load", "기울기": "tilt", "부동침하": "settle"}
 
 
 def purpose_code(purpose, P=None):

@@ -232,6 +232,8 @@ def test_only_looking_around_does_not_ask(app):
     pg = app
     resume(pg)
     for m in ("sketch", "load", "dev", "point"):
+        if not pg.locator(f"#modeSeg [data-mode={m}]").is_visible():      # (v2.125) 하중조사 · 전개도는 접혀 있음
+            pg.click("#modeMore")
         pg.click(f"#modeSeg [data-mode={m}]")
         pg.wait_for_timeout(100)
         pg.evaluate("for (const o of document.querySelectorAll('.modal.show:not(#welcome)')) o.classList.remove('show')")
