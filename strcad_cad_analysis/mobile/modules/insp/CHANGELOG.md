@@ -1,5 +1,9 @@
 # 정기점검 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-27 — PC 에서 최종보고서로 마무리
+- **[PC 프로그램용 자료]** 가 PC 의 정기점검(`inspection_report/`)에서 열림. 회차 번호, 양식과 문구, 직접 쓴 글, 보고서에 넣지 않은 사진, 지난 회차 사진까지 담음 `photo.js pcFiles()` (자료 형식 v 3).
+- `report.js` · `out.js` · `photo.js conAuto()` 를 고치면 PC 쪽(`inspection_report/report.py` · `out_doc.py` · `content.py`)도 같이 고칠 것. `inspection_report/tests/test_same_as_app.py` 가 두 쪽이 만든 파일이 같은지 확인함.
+
 ## 2026-12-26 (5차) — 지난 회차 이어받기 · 날짜 한 번에 · 찾기 · 지적 문구 · 미입금
 - **보고서 이어받기**: 같은 공종 · 대상의 앞 회차에서 보완이던 항목이 맨 앞에 나오고 [조치됨] · [아직 안 됨]만 고름. 고르면 이번 평가도 채워짐. 보고서 제2장에 "이전 점검 지적사항 조치 결과" 표와 지난 · 이번 사진. `photo.js prevOf()` · `withOld()` · `setFix()` · `oldCard()` · `share()`, `report.js build()`. 항목과 내용은 팀 자료(`data.bad`)로 가고, 사진은 찍은 기기에만 있음.
 - **지적 문구**: 보완할 내용 아래 [문구 저장] · [문구 고르기] `photo.js SAY` · `saySheet()` · `sayRow()`.
