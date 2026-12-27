@@ -349,6 +349,5 @@ window.TLS = TLS;
   const seg = document.getElementById("modeSeg"), b = document.getElementById("modeMore");
   const set = (open) => { seg.classList.toggle("folded", !open); b.setAttribute("aria-expanded", String(open)); b.title = open ? "조사 접기" : "조사 더 보기"; b.setAttribute("aria-label", b.title); if (open) seg.scrollLeft = 9999; };
   b.addEventListener("click", (e) => { e.stopPropagation(); set(seg.classList.contains("folded")); });
-  seg.addEventListener("click", (e) => { if (e.target.closest("[data-more]") && window.innerWidth < 820) set(false); });      // 휴대폰: 고르면 다시 접음
   set(false);
 })();
