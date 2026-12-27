@@ -10,7 +10,7 @@ from test_apps_gui import bdoi, pump, root, wait  # noqa: F401
 from test_equip_view import texts
 
 SETTLE = dict(id=1, uid="s", no=1, purpose="부동침하", x=2000, y=5000, line=[2000, 5000, 8000, 5000, 8000, 9000], bx=-900, by=0, mark="none", photos=[],
-              fields={"pts": [{"h": "1520", "d": ""}, {"h": "1523.5", "d": "5900"}, {"h": "", "d": ""}], "npt": "3", "diff": "3.5"})
+              fields={"pts": [{"h": "1520", "d": ""}, {"h": "1523.5", "d": "5900"}, {"h": "", "d": ""}], "npt": "3", "diff": "3.5", "slope": "1/1686", "grade": "A"})
 TILT = dict(id=2, uid="t", no=1, purpose="기울기", x=10000, y=2000, line=[10000, 2000, 10000, 5000], bx=0, by=-900, mark="none", photos=[],
             fields={"L": "20", "slope": "1/1023", "grade": "A"})
 
@@ -18,14 +18,14 @@ TILT = dict(id=2, uid="t", no=1, purpose="기울기", x=10000, y=2000, line=[100
 def test_dxf(tmp_path):
     import ezdxf
     from cad_analysis.survey import survey_dxf
-    assert SV.line_labels(SETTLE) == (["1520", "1523.5", ""], [("5,900", "높이차 3.5mm"), ("4,000", "")], "")
+    assert SV.line_labels(SETTLE) == (["1520", "1523.5", ""], [("5,900", "1/1686"), ("4,000", "")], "")
     res = AnalysisResult()
     res.extents, res.surveys = (0, 0, 20000, 15000), [SETTLE, TILT]
     f = str(tmp_path / "a.dxf")
     survey_dxf.export(f, res, SV.purposes({}))
     E = list(ezdxf.readfile(f).modelspace())
     t = {e.dxf.text for e in E if e.dxftype() == "TEXT" and e.dxf.layer in ("SV-SETTLE", "SV-TILT")}
-    assert {"1520", "1523.5", "5,900", "4,000", "1/1023 (A)"} <= t and any(x.endswith(" 3.5mm") for x in t)      # 한글은 \\U+… 로 저장됨
+    assert {"1520", "1523.5", "5,900", "4,000", "1/1686", "1/1023 (A)"} <= t
     assert [e for e in E if e.dxf.layer == "SV-TILT" and e.dxftype() == "LWPOLYLINE"]
 
 
@@ -44,7 +44,7 @@ def test_pc_canvas():
     me = types.SimpleNamespace(cv=cv, w2s=lambda x, y: (x / 20, -y / 20))
     for r in (SETTLE, TILT):
         SurveyMixin._draw_sv_line(me, r, "#000", ("t",), False)
-    assert {"1520", "1523.5", "5,900", "높이차 3.5mm", "4,000", "1/1023 (A)"} <= {t for k, t in out if k == "create_text"}
+    assert {"1520", "1523.5", "5,900", "1/1686", "4,000", "1/1023 (A)"} <= {t for k, t in out if k == "create_text"}
 
 
 def test_pc_window(bdoi, home):  # noqa: F811
@@ -60,7 +60,7 @@ def test_pc_window(bdoi, home):  # noqa: F811
     assert {s["purpose"]: s["line"] for s in bdoi.res.surveys} == {"부동침하": SETTLE["line"], "기울기": TILT["line"]}
     on = {bdoi.cv.itemcget(i, "text") for i in bdoi.cv.find_all() if bdoi.cv.type(i) == "text"}
     assert {"1520", "1523.5", "1/1023 (A)"} <= on
-    for u, want in (("s", ("부동침하", "3.5mm")), ("t", ("기울기", "1/1023", "A"))):
+    for u, want in (("s", ("부동침하", "3.5mm", "1/1686", "A")), ("t", ("기울기", "1/1023", "A"))):
         bdoi._sv_select(next(s["id"] for s in bdoi.res.surveys if s["uid"] == u), center=True)
         pump(bdoi)
         got = texts(bdoi.sv_form)
@@ -151,11 +151,26 @@ def test_settle(app):
     shot(pg, f"settle_card_{pg.tag}")
     drag(pg, (24000, 17000), (26000, 18000))                             # 높이를 안 적었으면 같은 점 다시 찍기
     assert pg.evaluate("S.recs[0].line.length") == 4
+    big = c.locator(".ts-final strong")
+    assert big.all_inner_texts() == ["-", "-"]                            # 높이를 안 적었으면 비움
+    for h, want in (("1520", ["0", "A"]), ("1552", ["1/500", "B"]), ("1600", ["1/200", "D"]), ("1523.5", ["1/4571", "A"])):
+        c.get_by_label("점 2 높이 (mm)").fill(h)
+        assert big.all_inner_texts() == want
+    c.get_by_label("점 2 높이 (mm)").fill("1552")
+    d.fill("8000")                                                       # 거리를 고쳐도 바로
+    assert big.all_inner_texts() == ["1/250", "C"]
+    c.get_by_text("산정기준").click()
+    assert pg.locator(".ov2 tr.on th").inner_text() == "C"
+    pg.locator(".ov2").get_by_text("닫기").click()
+    d.fill("16000")
+    y = pg.evaluate("w2s(...S.recs[0].line.slice(2))[1]")
+    assert y + 18 <= c.evaluate("(e) => e.offsetTop")                     # 점 아래 1/n 글자가 입력창에 안 가림
+    shot(pg, f"settle_grade_{pg.tag}")
     c.get_by_label("점 2 높이 (mm)").fill("1523.5")
     c.get_by_text("다음 점 찍기").click()
     drag(pg, (25000, 13000), (26000, 13000))
     c.get_by_label("점 3 높이 (mm)").fill("1518")
-    assert "5.5 mm" in c.locator(".ts-msg").inner_text()
+    assert "(5.5 / " in c.locator(".ts-final small").first.inner_text()
     c.get_by_text("완료", exact=True).click()
     assert pg.evaluate("[S.recs.length, TLS.rec, S.recs[0].fields.npt, S.recs[0].fields.diff, S.recs[0].no]") == [1, None, "3", "5.5", 1]
     assert pg.evaluate("S.view.oy") == pytest.approx(oy)                  # 입력창 때문에 밀린 도면은 제자리로
@@ -173,6 +188,7 @@ def test_settle(app):
     shot(pg, f"settle_panel_{pg.tag}")
     p.locator(".b.ok", has_text="저장").click()
     assert pg.evaluate("S.recs[0].fields.diff") == "13.5"
+    assert pg.evaluate("[S.recs[0].fields.slope, S.recs[0].fields.grade]") == ["1/909", "A"]         # 두 구간 가운데 큰 쪽 (5000 / 5.5)
     pg.evaluate("PO.undo()")
     assert pg.evaluate("S.recs.length") == 0
     pg.evaluate("PO.redo()")
@@ -244,3 +260,12 @@ def test_grade_limits(browser, n, g):  # noqa: F811
     assert r["g"] == g and r["txt"] == f"1/{math.floor(n)}"
     assert pg.evaluate("[TLS.ang('359-59-20'), TLS.ang('0-61-0'), TLS.calcTilt({ L: '20', thH: '45', thL: '90', thd: '359-59-20' }).dl > 0]") == [pytest.approx(359.98889, abs=1e-4), None, True]
     pg.context.close()
+
+
+def test_slope_same_on_pc(browser):  # noqa: F811
+    """PC slope_of 와 어플 부동침하 기울기 · 등급이 같은지 (경계 포함)"""
+    from test_sketch_pline import phone
+    pg = phone(browser, 412, 900)
+    for d, dh in ((5000, 10), (7499, 10), (7500, 10), (7496, 10), (2499, 10), (1500, 10), (1494, 10), (100, 0), (900, 7), (10, 30)):
+        r = dict(SETTLE, line=[0, 0, d, 0], fields={"pts": [{"h": "0", "d": ""}, {"h": str(dh), "d": ""}]})
+        assert pg.evaluate("(r) => TLS.short(r)", r) == "2점 · {} ({})".format(*SV.slope_of(d, dh)), (d, dh)

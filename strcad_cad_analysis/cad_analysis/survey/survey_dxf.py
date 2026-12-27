@@ -357,7 +357,7 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
         return p, "SV-" + code, _aci(p.get("color")), _true(p.get("color"))
 
     def draw_line(L, rec, H):
-        """(v2.125) 기울기 = 굵은 화살표 + '1/1023 (A)' · 부동침하 = 점마다 높이, 점 사이에 거리(선 위) · 높이차(선 아래)"""
+        """(v2.125) 기울기 = 굵은 화살표 + '1/1023 (A)' · 부동침하 = 점마다 높이, 점 사이에 거리(선 위) · 기울기 1/n(선 아래)"""
         pts, (hs, seg, res_t) = SV.line_pts(rec), SV.line_labels(rec)
         if rec.get("purpose") == "기울기":
             a, b = pts[0], pts[-1]

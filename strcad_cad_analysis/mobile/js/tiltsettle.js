@@ -1,7 +1,7 @@
 // (v2.125) 기울기 / 부동침하 조사 — 위 메뉴 ▸ 를 펼쳐 [기울기/부동침하] → 아래에서 [기울기] [부동침하] 고르기
 //   기록 = 검측점과 같은 surveys 한 줄. rec.line = 도면 절대좌표 [x0,y0,x1,y1 …] (mm)
 //   · 기울기  : line = 화살표 (끈 처음 → 끝).  fields = {L(m), thH, thL, thd (° 또는 도-분-초), slope "1/1023", grade "A"}
-//   · 부동침하: line = 측정점들.  fields = {pts: [{h: 높이 mm, d: 앞 점과의 거리 mm ("" = 도면에서 잰 거리)}], npt, diff}
+//   · 부동침하: line = 측정점들.  fields = {pts: [{h: 높이 mm, d: 앞 점과의 거리 mm ("" = 도면에서 잰 거리)}], npt, diff, slope · grade = 점 사이 기울기(높이차/거리) 가운데 가장 큰 것}
 //   계산식 = calcTilt · 등급 = GRADES (둘 다 여기만 고치면 됨. PC 는 저장된 slope · grade 를 그대로 보여 줌)
 "use strict";
 
@@ -31,6 +31,11 @@ const TLS = (() => {
     return (s[0] === "-" ? -1 : 1) * (p[0] + (p[1] || 0) / 60 + (p[2] || 0) / 3600);
   }
   const gradeOf = (n) => GRADES.find((g) => n >= g.min);
+  function ratio(H, dl) {                          // 높이차(수평변위) dl / 길이 H → {txt "1/500", g "B", N}
+    const N = dl > 0 ? H / dl : Infinity, g = gradeOf(N);
+    let n = Math.round(N); if (gradeOf(n) !== g) n = Math.floor(N);                    // 반올림 때문에 글자와 등급이 어긋나지 않게
+    return { N, n, txt: N === Infinity ? "0" : `1/${n}`, g: g.g };
+  }
   function calcTilt(fl) {                          // → {err} 또는 {a, b, C, E, H, H2, H1, dl(m), n, txt, g}
     const L = num(fl.L), tH = ang(fl.thH), tL = ang(fl.thL); let td = ang(fl.thd);
     if (L == null || tH == null || tL == null || td == null) return { err: "L · θH · θL · θd 를 모두 바르게 넣으세요" };
@@ -41,9 +46,8 @@ const TLS = (() => {
     const R = Math.PI / 180, a = 90 - tH, b = tL - 90;
     const H = L * Math.tan(a * R), H2 = L * Math.tan(b * R) / Math.cos(td * R), H1 = H + H2, dl = L * Math.tan(td * R);
     if (!(H1 > 0)) return { err: "높이 H₁ 이 0 보다 작습니다. 각도를 확인하세요" };
-    const N = dl > 0 ? H1 / dl : Infinity, g = gradeOf(N);
-    let n = Math.round(N); if (gradeOf(n) !== g) n = Math.floor(N);                    // 반올림 때문에 글자와 등급이 어긋나지 않게
-    return { a, b, C: tL - tH, E: L / Math.sin(tH * R), H, H2, H1, dl, n, txt: N === Infinity ? "0" : `1/${n}`, g: g.g };
+    const { n, txt, g } = ratio(H1, dl);
+    return { a, b, C: tL - tH, E: L / Math.sin(tH * R), H, H2, H1, dl, n, txt, g };
   }
   const deg = (v) => { const s = Math.round(Math.abs(v) * 3600), p = (x) => String(x).padStart(2, "0"); return `${v < 0 && s ? "−" : ""}${Math.floor(s / 3600)}°${p(Math.floor(s / 60) % 60)}′${p(s % 60)}″`; };
 
@@ -55,14 +59,17 @@ const TLS = (() => {
   const distOf = (r, i) => num((ptsOf(r)[i] || {}).d) ?? rawDist(r, i);
   const hOf = (r, i) => num((ptsOf(r)[i] || {}).h);
   const diffOf = (r, i) => { const a = hOf(r, i - 1), b = hOf(r, i); return a == null || b == null ? null : +Math.abs(b - a).toFixed(2); };
+  const slopeOf = (r, i) => { const d = diffOf(r, i), L = distOf(r, i); return d == null || !(L > 0) ? null : ratio(L, d); };      // 앞 점과의 기울기 = 높이차 / 거리
+  function worst(r) { let w = null; for (let i = 1; i < ptN(r); i++) { const c = slopeOf(r, i); if (c && (!w || c.N < w.N)) w = c; } return w; }      // 가장 많이 기운 구간
   function sync(r) {                               // 목록 · PC 에 보일 값
     const hs = ptsOf(r).map((_, i) => hOf(r, i)).filter((v) => v != null);
     r.fields.npt = String(ptN(r)); r.fields.diff = hs.length > 1 ? String(+(Math.max(...hs) - Math.min(...hs)).toFixed(2)) : "";
+    const w = worst(r); r.fields.slope = w ? w.txt : ""; r.fields.grade = w ? w.g : "";
   }
-  function short(r) { const f = r.fields || {}; return isTilt(r) ? (f.slope ? `${f.slope} (${f.grade})` : "값 입력 전") : `${ptN(r)}점${f.diff ? ` · ${f.diff}mm` : ""}`; }
+  function short(r) { const f = r.fields || {}, w = isTilt(r) ? null : worst(r); return isTilt(r) ? (f.slope ? `${f.slope} (${f.grade})` : "값 입력 전") : `${ptN(r)}점${w ? ` · ${w.txt} (${w.g})` : ""}`; }
   function text(r) {
-    const f = r.fields || {};
-    return isTilt(r) ? (f.slope ? `기울기 ${f.slope} · ${f.grade}등급` : "측정값 입력 전") : `측정점 ${ptN(r)}개${f.diff ? ` · 높이차(최대−최소) ${f.diff}mm` : ""}`;
+    const f = r.fields || {}, w = isTilt(r) ? null : worst(r);
+    return isTilt(r) ? (f.slope ? `기울기 ${f.slope} · ${f.grade}등급` : "측정값 입력 전") : `측정점 ${ptN(r)}개${w ? ` · 최대 기울기 ${w.txt} · ${w.g}등급` : ""}`;
   }
 
   // ------------------------------------------------------------------ 도면에 그리기 (번호 동그라미는 app.js drawRec)
@@ -82,18 +89,18 @@ const TLS = (() => {
     }
     const n = ptN(r), v = []; for (let i = 0; i < n; i++) v.push(w2s(...ptAt(r, i)));
     ctx.strokeStyle = col; ctx.lineWidth = hl ? 4 : 2.5; ctx.beginPath(); for (let i = 1; i < n; i++) segTo(v[i - 1], v[i]); ctx.stroke();
-    for (let i = 1; i < n; i++) segText(v[i - 1], v[i], distOf(r, i), diffOf(r, i), col);
+    for (let i = 1; i < n; i++) segText(v[i - 1], v[i], distOf(r, i), slopeOf(r, i), col);
     v.forEach((p, i) => { if (!onScreen(...p)) return;
       ctx.beginPath(); ctx.arc(p[0], p[1], 9, 0, 7); ctx.fillStyle = st.rec && r.uid === st.rec.uid && st.cur === i ? "#f59e0b" : col; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
       ctx.fillStyle = "#fff"; ctx.font = "bold 11px sans-serif"; ctx.fillText(String(i + 1), p[0], p[1] + 0.5);
       const h = hOf(r, i); if (h != null) { ctx.font = "bold 14px sans-serif"; halo(String(h), p[0], p[1] - 19, "#111827"); } });
     ctx.restore();
   }
-  function segText(a, b, d, dh, col) {             // 점과 점 사이: 선 위 = 거리, 선 아래 = 높이차
+  function segText(a, b, d, sl, col) {             // 점과 점 사이: 선 위 = 거리, 선 아래 = 기울기 1/n (높이차 / 거리)
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 62) return;
     let t = Math.atan2(b[1] - a[1], b[0] - a[0]); if (t > Math.PI / 2 - 1e-6 || t < -Math.PI / 2 - 1e-6) t += Math.PI;
     ctx.save(); ctx.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); ctx.rotate(t); ctx.font = "bold 12px sans-serif";
-    halo(fmt(d), 0, -10, col); if (dh != null) halo(len < 120 ? `${dh}mm` : `높이차 ${dh}mm`, 0, 11, "#b91c1c"); ctx.restore();
+    halo(fmt(d), 0, -10, col); if (sl) halo(sl.txt, 0, 11, "#b91c1c"); ctx.restore();
   }
   function drawDraft() {
     const g = st.drag; if (!g || !g.b) return;
@@ -196,33 +203,41 @@ const TLS = (() => {
     inp.oninput = () => { r.fields.pts[i].h = inp.value.trim(); changed(); }; return inp;
   }
   const sign = (h) => el("button", { class: "ts-sign", "aria-label": "＋ － 바꾸기", onclick: () => { const v = h.value.trim(); h.value = v[0] === "-" ? v.slice(1) : "-" + v; h.dispatchEvent(new Event("input")); } }, "±");      // 숫자 자판에 － 가 없는 기기
+  // 기울기 · 등급 · [산정기준] 한 줄.  get() → ratio() 결과 또는 null (값이 덜 들어감)
+  function resRow(label, get) {
+    const t = el("small", {}), n = el("strong", {}), g = el("strong", {}), box = el("div", { class: "ts-final ts-mini" }, el("div", {}, t, n), el("div", {}, el("small", {}, "등급"), g), el("button", { onclick: () => criteria((get() || {}).g) }, "산정기준"));
+    box.paint = () => { const c = get(); t.textContent = typeof label === "function" ? label() : label; n.textContent = c ? c.txt : "-"; g.textContent = c ? c.g : "-"; g.style.color = c ? GRADES.find((x) => x.g === c.g).c : ""; }; box.paint(); return box;
+  }
   function card(on) {                              // 점을 찍으면 도면 아래에 뜨는 입력창
     let c = $id("tsCard"); if (c) c.remove(); if (!on || !st.rec || st.cur == null) return;
-    const r = st.rec, i = st.cur, msg = el("p", { class: "ts-msg" });
-    const say = () => { const d = i ? diffOf(r, i) : null; msg.textContent = (d != null ? `앞 점과 높이차 ${d} mm. ` : "") + (hOf(r, i) == null ? "위치가 틀렸으면 도면을 다시 누르세요." : "도면을 누르면 다음 점을 찍습니다."); };
-    const ch = () => { store(); say(); draw(); };
+    const r = st.rec, i = st.cur, msg = el("p", { class: "ts-msg" + (i ? " more" : "") }), res = i ? resRow(() => { const d = diffOf(r, i); return d == null ? "기울기 (높이차/거리)" : `기울기 (${d} / ${fmt(distOf(r, i))})`; }, () => slopeOf(r, i)) : "";
+    const say = () => { msg.textContent = (hOf(r, i) == null ? "위치가 틀렸으면 도면을 다시 누르세요." : "도면을 누르면 다음 점을 찍습니다."); };
+    const ch = () => { store(); say(); if (res) res.paint(); draw(); };
     const h = hInput(r, i, ch); h.addEventListener("keydown", (e) => { if (e.key === "Enter") { h.blur(); next(); } });
     const next = () => { st.cur = null; card(false); draw(); flash("다음 점을 누른 채 끌어서 놓으세요"); };
     c = el("div", { id: "tsCard" }, el("div", { class: "ts-head" }, el("b", {}, `부동침하 ${r.no} · 점 ${i + 1}`), el("button", { class: "ts-del", onclick: dropPoint }, "이 점 지우기")),
       i ? el("div", { class: "ts-row" }, el("label", {}, "거리 (mm)"), distBox(r, i, ch)) : "",
-      el("div", { class: "ts-row" }, el("label", {}, "높이 (mm)"), el("div", { class: "ts-hbox" }, h, sign(h))), msg,
+      el("div", { class: "ts-row" }, el("label", {}, "높이 (mm)"), el("div", { class: "ts-hbox" }, h, sign(h))), res, msg,
       el("div", { class: "ts-go" }, el("button", { class: "b gray", onclick: next }, "다음 점 찍기"), i ? el("button", { class: "b ok", onclick: finish }, "완료") : ""));
     say(); $id("stage").append(c);
     const y = w2s(...ptAt(r, i))[1], top = c.offsetTop;      // 찍은 점이 입력창에 가리면 도면을 위로 밀어 보이게
-    if (y > top - 34) { const d = (y - Math.max(150, top - 60)) / S.view.s; S.view.oy -= d; st.pan = (st.pan || 0) + d; draw(); }
+    if (y > top - 34) { const d = (y - Math.max(142, top - 60)) / S.view.s; S.view.oy -= d; st.pan = (st.pan || 0) + d; draw(); }
   }
   // 입력창(오른쪽) 안의 표
   function settleBody(r, can, changed) {
-    const box = el("div", { class: "ts-pts" }); let open = null;
+    const box = el("div", { class: "ts-pts" }), all = resRow("최대 기울기", () => worst(r)); let open = null;
+    const lab = (i) => { const c = slopeOf(r, i); return c ? `${c.txt} (${c.g})` : "기울기 -"; }, title = (i) => { const d = diffOf(r, i); return `↕ ${fmt(distOf(r, i))} mm${d == null ? "" : ` · 높이차 ${d}`}`; };
+    const paint = () => { box.querySelectorAll(".ts-seg").forEach((x, k) => { x.children[0].textContent = title(k + 1); x.children[1].textContent = lab(k + 1); }); all.paint(); changed(); };
     const render = () => {
       box.innerHTML = "";
       ptsOf(r).forEach((p, i) => {
-        if (i) { const d = diffOf(r, i), db = el("button", { class: "ts-seg", disabled: can ? null : "", onclick: () => { open = open === i ? null : i; render(); } }, el("span", {}, `↕ ${fmt(distOf(r, i))} mm`), el("b", {}, d == null ? "높이차 -" : `높이차 ${d} mm`), can ? el("small", {}, open === i ? "닫기" : "거리 고치기") : ""); box.append(db);
-          if (open === i) box.append(distBox(r, i, () => { db.firstChild.textContent = `↕ ${fmt(distOf(r, i))} mm`; changed(); })); }
-        const h = hInput(r, i, () => { changed(); box.querySelectorAll(".ts-seg b").forEach((x, k) => { const d = diffOf(r, k + 1); x.textContent = d == null ? "높이차 -" : `높이차 ${d} mm`; }); }); if (!can) h.disabled = true;
+        if (i) { const db = el("button", { class: "ts-seg", disabled: can ? null : "", onclick: () => { open = open === i ? null : i; render(); } }, el("span", {}, title(i)), el("b", {}, lab(i)), can ? el("small", {}, open === i ? "닫기" : "거리 고치기") : ""); box.append(db);
+          if (open === i) box.append(distBox(r, i, paint)); }
+        const h = hInput(r, i, paint); if (!can) h.disabled = true;
         box.append(el("div", { class: "ts-pt" }, el("i", {}, String(i + 1)), h, can ? sign(h) : "", el("span", {}, "mm"),
           can && ptN(r) > 2 ? el("button", { class: "ts-del", onclick: () => { cut(r, i); open = null; changed(); render(); } }, "지우기") : ""));
       });
+      all.paint(); box.append(all);
     };
     render(); return box;
   }

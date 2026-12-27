@@ -340,7 +340,7 @@ class SurveyMixin:
         self.cv.create_text(x, y, text=str(name), fill=col, font=(TH.FAM, 12, "bold"), tags=tag)
 
     def _draw_sv_line(self, rec, col, tag, hl):
-        """(v2.125) 어플 기울기(굵은 화살표 · 1/n 등급) · 부동침하(점 · 높이 · 거리 · 높이차)"""
+        """(v2.125) 어플 기울기(굵은 화살표 · 1/n 등급) · 부동침하(점 · 높이 · 거리 · 기울기 1/n)"""
         cv, v, (hs, seg, res_t) = self.cv, [self.w2s(*q) for q in SV.line_pts(rec)], SV.line_labels(rec)
         if rec.get("purpose") == "기울기":
             cv.create_line(*v[0], *v[-1], fill=col, width=10 if hl else 8, arrow="last", arrowshape=(22, 24, 9), tags=tag)
@@ -934,8 +934,8 @@ class SurveyMixin:
                 tk.Label(f, text=f"{v}{unit}" if v else "-", bg=SV_BG, font=(TH.FAM, 12)).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
                 r += 1
             hs, seg, _t = SV.line_labels(rec)
-            for i, h in enumerate(hs):                       # 점마다 높이 · 앞 점과의 거리 · 높이차
-                t = f"높이 {h or '-'} mm" + (f"   (앞 점과 {seg[i - 1][0]} mm{', ' + seg[i - 1][1] if seg[i - 1][1] else ''})" if i else "")
+            for i, h in enumerate(hs):                       # 점마다 높이 · 앞 점과의 거리 · 기울기
+                t = f"높이 {h or '-'} mm" + (f"   (앞 점과 {seg[i - 1][0]} mm{', 기울기 ' + seg[i - 1][1] if seg[i - 1][1] else ''})" if i else "")
                 self._pill(f, f"점 {i + 1}", r)
                 tk.Label(f, text=t, bg=SV_BG, font=(TH.FAM, 10), justify="left", wraplength=300).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
                 r += 1

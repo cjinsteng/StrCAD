@@ -67,7 +67,7 @@ DEFAULT_PURPOSES = {
         ["L", "수평거리 L", "m", None], ["thH", "θH", "°", None], ["thL", "θL", "°", None], ["thd", "θd", "°", None],
         ["slope", "기울기", "", None], ["grade", "등급", "", None]]},
     "부동침하": {"color": "#0e7490", "line": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
-        ["npt", "측정점", "개", None], ["diff", "높이차(최대−최소)", "mm", None]]},
+        ["npt", "측정점", "개", None], ["diff", "높이차(최대−최소)", "mm", None], ["slope", "최대 기울기", "", None], ["grade", "등급", "", None]]},
     "기타": {"color": "#64748b", "size": False, "length": False, "rebar": False, "exist": False, "fields": [
         ["item", "구분", "", ["외관", "마감", "설비", "누수흔적", "변형", "기타"]], ["desc", "내용", "", None]]},
 }
@@ -217,8 +217,23 @@ def _fnum(v):
         return None
 
 
+TILT_GRADES = (("A", 750), ("B", 500), ("C", 250), ("D", 150), ("E", 0))      # 1/n 의 n 이 이 값 이상 (어플 tiltsettle.js GRADES 와 같게)
+
+
+def slope_of(dist, dh):
+    """(v2.125) 높이차 / 거리 → ("1/500", "B") — 어플 tiltsettle.js ratio() 와 같은 규칙"""
+    if not dh:
+        return "0", "A"
+    g = lambda v: next(k for k, m in TILT_GRADES if v >= m)      # noqa: E731
+    v = dist / dh
+    n = int(v + 0.5)
+    if g(n) != g(v):                                  # 반올림 때문에 글자와 등급이 어긋나지 않게
+        n = int(v)
+    return f"1/{n}", g(v)
+
+
 def line_labels(rec):
-    """→ (점마다 높이 글자, 점 사이마다 (거리 글자, 높이차 글자), 화살표 옆 글자). 거리를 고치지 않았으면 도면에서 잰 값 (어플과 같게)"""
+    """→ (점마다 높이 글자, 점 사이마다 (거리 글자, 기울기 "1/500"), 화살표 옆 글자). 거리를 고치지 않았으면 도면에서 잰 값 (어플과 같게)"""
     pts, fl = line_pts(rec) or [], rec.get("fields") or {}
     if rec.get("purpose") == "기울기":
         return [], [], f"{fl['slope']} ({fl.get('grade', '')})" if fl.get("slope") else ""
@@ -230,7 +245,7 @@ def line_labels(rec):
         if d is None:
             d = ((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5
         dh = None if hs[i] is None or hs[i - 1] is None else round(abs(hs[i] - hs[i - 1]), 2)
-        seg.append((f"{d:,.0f}", "" if dh is None else f"높이차 {dh:g}mm"))
+        seg.append((f"{d:,.0f}", "" if dh is None or not d > 0 else slope_of(d, dh)[0]))
     return ["" if h is None else f"{h:g}" for h in hs], seg, ""
 
 
