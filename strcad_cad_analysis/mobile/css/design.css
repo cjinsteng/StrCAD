@@ -1010,6 +1010,11 @@ body.shootview #stage::after { content: "📍 위치 보기 — 입력은 탭에
 #modeSeg.folded [data-more]:not(.on) { display: none; }
 #modeMore { min-width: 44px; justify-content: center; position: sticky; right: -3px; background: var(--press) !important; }
 #modeMore svg { transition: transform .15s; } #modeSeg:not(.folded) #modeMore svg { transform: rotate(180deg); }
+/* (v2.126) 휴대폰: 펼치면 다섯 개가 다 보이게 아이콘만. 더 좁은 화면은 접었을 때도 고르지 않은 것은 아이콘만 (글자가 화살표에 가려서) */
+@media (max-width: 599px) {
+  #modeSeg:not(.folded) button { font-size: 0; gap: 0; min-width: 48px; padding: 0 10px; justify-content: center; } #modeSeg:not(.folded) button svg { width: 22px; height: 22px; }
+}
+@media (max-width: 400px) { #modeSeg.folded:has([data-more].on) button:not(.on) { font-size: 0; gap: 0; min-width: 44px; justify-content: center; } }
 #tsCard { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); width: min(480px, calc(100% - 16px)); box-sizing: border-box; z-index: 6; background: #fff; border: 1px solid var(--line); border-radius: 14px;
   box-shadow: 0 6px 22px rgba(20, 33, 61, .22); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; max-height: calc(100% - 16px); overflow-y: auto; }
 .ts-head { display: flex; align-items: center; justify-content: space-between; font-size: 16px; }
