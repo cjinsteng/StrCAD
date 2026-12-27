@@ -1,4 +1,4 @@
-// StrCAD 현장조사 — 검측점 왼쪽 도구 (v2.105)
+// StrCAD 현장조사 — 검측점 왼쪽 도구 (v2.105) · 기울기/부동침하도 같이 씀 (v2.125 — 그때는 기울기 · 부동침하만 고름)
 //  ⬚ 영역선택 · ⌫ 지우기 · ↶ 되돌리기 · ↷ 앞으로 · ⊾ 직교   (스케치 도구창 #skOps 와 같은 자리 · 같은 모양)
 //  되돌리기 대상 = 추가 · 이동 · 번호 위치 · 복사 · 배치 · 삭제 (사진까지 되살림). 입력창에서 고친 값은 [저장]/[취소] 로 정하므로 넣지 않음.
 //  목록은 도면을 바꾸면 비움. 지운 검측점의 원본 사진 파일은 목록에서 빠질 때 기기에서 지움.
@@ -13,6 +13,9 @@ const PO = (() => {
   const canWork = () => { if (window.ACC && !ACC.canWork()) { ACC.lockedPrompt(); return false; } return true; };
 
   // ------------------------------------------------------------------ 되돌리기 목록  {name, items: [{uid, prev, next, ph}]}  prev 없음 = 추가, next 없음 = 삭제
+  const LN = () => S.mode === "tilt", on = () => S.mode === "point" || LN();                   // 도구창을 쓰는 메뉴
+  const NM = () => (LN() ? "조사" : "검측점"), isLn = (r) => !!(window.TLS && TLS.isLine(r));
+  const busy = () => !!(window.TLS && TLS.rec);    // 부동침하 점을 찍는 중
   let depth = 0;
   function track(name, fn) {                       // fn 이 바꾼 기록을 앞뒤로 비교해 한 번에 되돌릴 묶음으로
     if (depth) return fn();
@@ -77,17 +80,18 @@ const PO = (() => {
   }
 
   // ------------------------------------------------------------------ 영역선택 · 지우기 (한 손가락 / 펜)
-  const active = () => S.mode === "point" && !!st.op && !!S.sheet && !S.viewOnly && !S.leadAct && !S.placing && !S.areaPending && !S.polyDraft && !S.pvPlace;
-  const seen = (r) => recVisible(r) && ownerVisible(r) && isPlaced(r);
+  const active = () => on() && !busy() && !!st.op && !!S.sheet && !S.viewOnly && !S.leadAct && !S.placing && !S.areaPending && !S.polyDraft && !S.pvPlace;
+  const seen = (r) => (!LN() || isLn(r)) && recVisible(r) && ownerVisible(r) && isPlaced(r);
   const selRecs = () => (st.sel ? S.recs.filter((r) => st.sel.has(r.uid) && seen(r)) : []);
   function boxOf(list) {                           // 점 + 번호를 모두 감싸는 네모 (화면 px)
-    const p = list.flatMap((r) => [w2s(...anchor(r)), w2s(...bubble(r))]); if (!p.length) return null;
+    const p = list.flatMap((r) => [w2s(...anchor(r)), w2s(...bubble(r)), ...(isLn(r) ? TLS.pts(r).map((v) => w2s(...v)) : [])]); if (!p.length) return null;
     const xs = p.map((v) => v[0]), ys = p.map((v) => v[1]); return [Math.min(...xs) - 24, Math.min(...ys) - 24, Math.max(...xs) + 24, Math.max(...ys) + 24];
   }
   function hitAt(x, y) {                           // 번호 또는 점
-    const h = bubbleHit(x, y); if (h) return h;
+    const h = bubbleHit(x, y); if (h && seen(h)) return h;
     let best = null, bd = 16 / S.view.s;
     for (const r of S.recs) if (seen(r) && r.mark !== "none") { const a = anchor(r), d = Math.hypot(a[0] - x, a[1] - y); if (d < bd) { bd = d; best = r; } }
+    if (!best) best = S.recs.find((r) => isLn(r) && seen(r) && TLS.near(r, x, y, 16 / S.view.s)) || null;      // 기울기 화살표 · 부동침하 선
     return best;
   }
   const orthoPt = (a, p) => (!st.ortho || !a ? p : Math.abs(p[0] - a[0]) >= Math.abs(p[1] - a[1]) ? [p[0], a[1]] : [a[0], p[1]]);
@@ -117,14 +121,14 @@ const PO = (() => {
     const r = st.rect; cancel(); if (cancelled) return;
     if (p.mode === "erase") { if (!p.moved) erase([hitAt(p.x, p.y)].filter(Boolean)); return; }
     if (p.mode === "rect") {
-      if (!p.moved || !r) { if (st.sel) { st.sel = null; draw(); } else flash("끌어서 네모를 그리면 그 안의 검측점을 고릅니다"); return; }
+      if (!p.moved || !r) { if (st.sel) { st.sel = null; draw(); } else flash(`끌어서 네모를 그리면 그 안의 ${LN() ? "조사를" : "검측점을"} 고릅니다`); return; }
       const inR = ([x, y]) => x >= Math.min(r[0], r[2]) && x <= Math.max(r[0], r[2]) && y >= Math.min(r[1], r[3]) && y <= Math.max(r[1], r[3]);
-      const got = S.recs.filter((o) => seen(o) && ((o.mark !== "none" && inR(anchor(o))) || inR(bubble(o))));
+      const got = S.recs.filter((o) => seen(o) && ((o.mark !== "none" && inR(anchor(o))) || inR(bubble(o)) || (isLn(o) && TLS.pts(o).some(inR))));
       st.sel = got.length ? new Set(got.map((o) => o.uid)) : null; st.act = null; S.sel = null; closePanel(); renderList(); draw();
-      toast(got.length ? `${got.length}개 선택 — 끌어서 이동 · 꾹 눌러 복사/지우기` : "고른 검측점이 없습니다", 2200); return;
+      toast(got.length ? `${got.length}개 선택 — 끌어서 이동 · 꾹 눌러 복사/지우기` : `고른 ${LN() ? "조사가" : "검측점이"} 없습니다`, 2200); return;
     }
     if (!p.moved || !p.d || !canWork()) { if (!p.moved) flash(p.mode === "copy" ? "복사: 끌어서 놓을 곳까지 옮기세요" : "끌면 이동 · 꾹 누르면 복사/지우기"); return; }
-    const L = movable(p.mode), [dx, dy] = p.d; if (!L.length) { toast("옮길 수 있는 검측점이 없습니다 (다른 사람 기록 · 구간 기록 제외)"); return; }
+    const L = movable(p.mode), [dx, dy] = p.d; if (!L.length) { toast(`옮길 수 있는 ${LN() ? "조사가" : "검측점이"} 없습니다 (다른 사람 기록 · 구간 기록 제외)`); return; }
     if (p.mode === "move") {
       track("이동", () => { for (const o of L) { const rec = clone(o), a = anchor(o); placeAtPoint(rec, [a[0] + dx, a[1] + dy], null, true); saveRec(rec); } });
       toast(`${L.length}개 이동 — ↶ 되돌리기 가능`, 1600);
@@ -143,19 +147,19 @@ const PO = (() => {
     [o.x, o.y] = A(a[0] + dx, a[1] + dy); o.member = null; o.t0 = o.t1 = null; return o;
   }
   function erase(list) {
-    if (!list.length) { flash("지울 번호나 점을 누르세요"); return false; }
+    if (!list.length) { flash(LN() ? "지울 번호나 선을 누르세요" : "지울 번호나 점을 누르세요"); return false; }
     if (!canWork()) return false;
     const L = list.filter(isMine); if (!L.length) { notMineToast(list[0]); return false; }
     if (!guardEdit()) return false;
-    const n = L.reduce((s, r) => s + recPhotoIds(r).size, 0), nm = L.length === 1 ? `${listNo(L[0])}번 검측점` : `검측점 ${L.length}개`;
-    if (n && !confirm(`${nm}과 사진 ${n}장을 지울까요?`)) return false;
+    const n = L.reduce((s, r) => s + recPhotoIds(r).size, 0), nm = L.length === 1 ? (isLn(L[0]) ? `${L[0].purpose} ${listNo(L[0])}` : `${listNo(L[0])}번 검측점`) : `${NM()} ${L.length}개`;
+    if (n && !confirm(`${nm} · 사진 ${n}장을 지울까요?`)) return false;
     removeRecs(L); S.sel = null; closePanel(); renderList(); draw(); toast(`${nm} 지움 — ↶ 되돌리기 가능`); return true;
   }
   function areaMenu() {
     const L = selRecs(); if (!L.length) return;
     sheet((b) => {
       const close = () => $("#modal").classList.remove("show");
-      b.append(el("h3", {}, `고른 검측점 ${L.length}개`), el("div", { class: "sk-presets col" },
+      b.append(el("h3", {}, `고른 ${NM()} ${L.length}개`), el("div", { class: "sk-presets col" },
         el("button", { onclick: () => { close(); st.act = "copy"; hint("복사: 끌어서 놓을 곳까지 옮기세요"); draw(); } }, "⧉ 복사 — 끌어서 놓기"),
         el("button", { class: "danger", onclick: () => { close(); if (erase(L)) { st.sel = null; draw(); } } }, `⌫ 지우기 (${L.length}개)`),
         el("button", { onclick: () => { close(); st.sel = st.act = null; draw(); } }, "선택 해제")),
@@ -163,7 +167,7 @@ const PO = (() => {
     });
   }
   function drawOps() {
-    if (S.mode !== "point") return;
+    if (!on()) return;
     if (st.rect) { const a = w2s(st.rect[0], st.rect[1]), b = w2s(st.rect[2], st.rect[3]);
       ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#2563eb"; ctx.fillStyle = "rgba(37,99,235,.08)";
       ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.restore(); }
@@ -176,24 +180,28 @@ const PO = (() => {
   let flashT = 0;
   function flash(t) { hint(t); clearTimeout(flashT); flashT = setTimeout(() => hint(""), 2200); }
   function setOp(k) {
+    if (busy()) { toast("찍고 있는 부동침하를 먼저 [✔ 완료] 하거나 [✕ 취소] 하세요", 2400); return; }
     if (S.leadAct || S.placing) { S.leadAct = null; S.placing = null; S.placingRec = null; S.placingAdd = false; hint(""); buildPointOpts(); }
     st.op = st.op === k ? null : k; st.sel = st.act = null; build(); draw();
-    flash(st.op === "area" ? "끌어서 네모로 검측점을 고르세요" : st.op === "erase" ? "지울 번호나 점을 누르세요" : "검측점: 점을 누른 채 끌어서 번호 위치에 놓으세요");
+    flash(st.op === "area" ? (LN() ? "끌어서 네모로 기울기 · 부동침하를 고르세요" : "끌어서 네모로 검측점을 고르세요") : st.op === "erase" ? (LN() ? "지울 번호나 선을 누르세요" : "지울 번호나 점을 누르세요") : LN() ? TLS.hint() : "검측점: 점을 누른 채 끌어서 번호 위치에 놓으세요");
   }
   function clearOp() { if (!st.op) return false; st.op = null; cancel(); st.sel = st.act = null; build(); draw(); return true; }
   function build() {
     const box = $("#skOps"); if (!box || S.mode === "sketch") return;
-    const on = S.mode === "point" && !!S.db; box.classList.toggle("hidden", !on); box.innerHTML = ""; if (!on) return;
+    const show = on() && !!S.db; box.classList.toggle("hidden", !show); box.innerHTML = ""; if (!show) return;
     const ic = (icon, title, act, fn) => el("button", { class: "ic" + (act ? " on" : ""), title, "aria-label": title, onclick: fn }, icon);
     box.classList.toggle("folded", st.folded);
     const fold = (v) => () => { st.folded = v; keep("ptOpsHidden", v); if (v) clearOp(); build(); };
     if (st.folded) { box.append(ic("▶", "도구", false, fold(false))); return; }
     box.append(ic("◀", "숨기기", false, fold(true)), ic("⬚", "영역선택", st.op === "area", () => setOp("area")), ic("⌫", "지우기", st.op === "erase", () => setOp("erase")),
-      ic("↶", "되돌리기", false, () => step(true)), ic("↷", "앞으로", false, () => step(false)),
-      ic("⊾", "직교", st.ortho, () => { st.ortho = !st.ortho; keep("ptOrtho", st.ortho); build(); toast(st.ortho ? "직교 켬 — 지시선 · 영역 이동이 가로/세로로만" : "직교 끔", 1700); }));
+      ic("↶", "되돌리기", false, undo), ic("↷", "앞으로", false, redo),
+      ic("⊾", "직교", st.ortho, () => { st.ortho = !st.ortho; keep("ptOrtho", st.ortho); build(); toast(st.ortho ? LN() ? "직교 켬 — 화살표 · 다음 점이 가로/세로로만" : "직교 켬 — 지시선 · 영역 이동이 가로/세로로만" : "직교 끔", 1700); }));
   }
-  function mode() { const box = $("#skOps"); if (box) box.classList.toggle("pt", S.mode !== "sketch"); if (S.mode !== "point") { st.op = st.sel = st.act = null; } build(); }
-  return { track, removeRecs, reset, active, down, move, up, cancel, clearOp, orthoPt, draw: drawOps, mode, undo: () => step(true), redo: () => step(false), get op() { return st.op; }, get selSet() { return st.sel; } };
+  // 부동침하 점을 찍는 중에는 점 하나씩, 아니면 조사(검측점) 하나씩
+  const undo = () => (busy() ? TLS.undoPt() : step(true)), redo = () => (busy() ? TLS.redoPt() : step(false));
+  let was = null;
+  function mode() { const box = $("#skOps"); if (box) box.classList.toggle("pt", S.mode !== "sketch"); if (!on() || (was !== null && was !== S.mode)) { st.op = st.sel = st.act = null; } was = S.mode; build(); }
+  return { track, removeRecs, reset, active, down, move, up, cancel, clearOp, orthoPt, draw: drawOps, mode, undo, redo, get op() { return st.op; }, get selSet() { return st.sel; } };
 })();
 window.PO = PO;
 PO.mode();

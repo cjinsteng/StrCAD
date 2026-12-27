@@ -127,10 +127,11 @@ const TLS = (() => {
     if (st.kind === TILT) { st.drag = { a: [x, y], b: null, hit }; return; }
     // 높이를 적은 뒤 도면을 누르면 다음 점, 아직 안 적었으면 지금 점 다시 찍기
     if (st.cur != null && hOf(st.rec, st.cur) != null) st.cur = null;
-    const i = st.rec ? (st.cur ?? ptN(st.rec)) : 0;
-    st.drag = { i, prev: i > 0 ? ptAt(st.rec, i - 1) : null, b: hit ? null : snap(x, y), hit }; if (!hit) { card(false); draw(); }
+    const i = st.rec ? (st.cur ?? ptN(st.rec)) : 0, prev = i > 0 ? ptAt(st.rec, i - 1) : null;
+    st.drag = { i, prev, b: hit ? null : ortho(prev, snap(x, y)), hit }; if (!hit) { card(false); draw(); }
   }
-  function move(x, y) { const g = st.drag; if (!g) return; g.hit = null; g.b = st.kind === TILT ? [x, y] : snap(x, y); draw(); }
+  function move(x, y) { const g = st.drag; if (!g) return; g.hit = null; g.b = st.kind === TILT ? ortho(g.a, [x, y]) : ortho(g.prev, snap(x, y)); draw(); }
+  const ortho = (a, p) => (window.PO ? PO.orthoPt(a, p) : p);      // 왼쪽 도구 [직교] : 화살표 = 시작점, 부동침하 = 앞 점에서 가로 · 세로로만
   function up(cancel) {
     const g = st.drag; st.drag = null; if (!g) return;
     if (cancel) { if (st.cur != null) card(true); draw(); return; }
@@ -155,12 +156,25 @@ const TLS = (() => {
 
   // ---- 부동침하: 점 하나씩 (찍을 때마다 저장 — 앱이 꺼져도 남음)
   function putPoint(i, p) {
+    st.gone = [];
     if (!st.rec) { st.rec = fresh(SET, A(...p)); st.rec.fields.pts = [{ h: "", d: "" }]; st.isNew = true; }
     else { const r = st.rec, a = A(...p).map(Math.round); r.line.splice(2 * i, 2, ...a); r.fields.pts[i] = { h: (r.fields.pts[i] || {}).h || "", d: "" }; [r.x, r.y] = r.line; }
     const r = st.rec;
     if (st.isNew && ptN(r) === 2) { const a = ptAt(r, 0), b = ptAt(r, 1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; r.bx = -(b[0] - a[0]) / L * 27 / S.view.s; r.by = -(b[1] - a[1]) / L * 27 / S.view.s; }
     st.cur = i; store(); card(true); buildPointOpts(); renderList(); draw();
   }
+  // 점을 찍는 중의 ↶ ↷ (왼쪽 도구) : 마지막 점을 빼고 / 다시 넣기
+  function undoPt() {
+    const r = st.rec, n = ptN(r), min = st.before ? ptN(st.before) : 0; if (isTilt(r)) return;
+    if (n <= min) { toast("이번에 찍은 점이 없습니다"); return; }
+    if (n < 2) { discard(); toast("첫 점을 지웠습니다", 1500); return; }
+    (st.gone = st.gone || []).push({ xy: r.line.splice(-2), p: r.fields.pts.pop() }); after(`점 ${n} 되돌림`);
+  }
+  function redoPt() {
+    const r = st.rec, g = (st.gone || []).pop(); if (isTilt(r)) return; if (!g) { toast("앞으로 갈 것이 없습니다"); return; }
+    r.line.push(...g.xy); r.fields.pts.push(g.p); after(`점 ${ptN(r)} 다시 넣음`);
+  }
+  function after(t) { st.cur = null; card(false); unpan(); store(); buildPointOpts(); renderList(); draw(); toast(t, 1500); }
   function store() { sync(st.rec); saveRec(st.rec); }
   function finish() {
     const r = st.rec; if (!r) return true;
@@ -170,19 +184,19 @@ const TLS = (() => {
     else { S.recs = S.recs.filter((x) => x.uid !== r.uid); hist("추가", () => saveRec(r)); }      // 되돌리기 한 번 = 이 조사 전체
     renderList(); draw(); toast(`부동침하 ${r.no} 완료 — 점 ${ptN(r)}개${blank ? ` · 높이를 안 적은 점 ${blank}개` : ""}`, 2600); return true;
   }
-  function end() { if (st.pan) S.view.oy += st.pan;  st.pan = 0;      // 입력창 때문에 밀었던 도면을 제자리로
-    st.rec = st.cur = st.drag = st.before = null; st.isNew = false; card(false); buildPointOpts(); }
+  function unpan() { if (st.pan) S.view.oy += st.pan; st.pan = 0; }      // 입력창 때문에 밀었던 도면을 제자리로
+  function end() { unpan(); st.rec = st.cur = st.drag = st.before = null; st.isNew = false; st.gone = []; card(false); buildPointOpts(); }
   function discard() { const r = st.rec, b = st.before; end(); if (r && !isTilt(r)) { if (b) saveRec(b); else if (S.recs.some((x) => x.uid === r.uid)) deleteRec(r); } renderList(); draw(); }
   function askDiscard() { if (!st.rec || ptN(st.rec) < 2 || confirm(st.before ? "이번에 추가한 점을 취소할까요?" : `찍은 점 ${ptN(st.rec)}개를 모두 지울까요?`)) discard(); }
   function dropPoint() {
     const r = st.rec, i = st.cur; if (!r || i == null) return;
     if (ptN(r) < 2) { discard(); return; }
-    cut(r, i); st.cur = null; card(false); store(); buildPointOpts(); renderList(); draw();
+    cut(r, i); st.cur = null; card(false); unpan(); store(); buildPointOpts(); renderList(); draw();
   }
   function cut(r, i) { r.line.splice(2 * i, 2); r.fields.pts.splice(i, 1); if (r.fields.pts[i]) r.fields.pts[i].d = ""; if (r.fields.pts[0]) r.fields.pts[0].d = ""; [r.x, r.y] = r.line; }
   function resume(r) {                             // 이어서 점 찍기 (입력창에서)
     const u = r.uid; if (!guardEdit()) return; const cur = S.recs.find((x) => x.uid === u); if (!cur) return;
-    st.kind = SET; S.sel = null; closePanel(); setMode("tilt");
+    if (window.PO) PO.clearOp(); st.kind = SET; S.sel = null; closePanel(); setMode("tilt");
     st.before = JSON.parse(JSON.stringify(cur)); st.rec = JSON.parse(JSON.stringify(cur)); st.cur = null; buildPointOpts(); draw(); flash("다음 점을 누른 채 끌어서 놓으세요");
   }
   // 거리: − 50 · − 10 [값] ＋ 10 · ＋ 50 | 반올림 10 · 100 · 1000
@@ -214,7 +228,7 @@ const TLS = (() => {
     const say = () => { msg.textContent = (hOf(r, i) == null ? "위치가 틀렸으면 도면을 다시 누르세요." : "도면을 누르면 다음 점을 찍습니다."); };
     const ch = () => { store(); say(); if (res) res.paint(); draw(); };
     const h = hInput(r, i, ch); h.addEventListener("keydown", (e) => { if (e.key === "Enter") { h.blur(); next(); } });
-    const next = () => { st.cur = null; card(false); draw(); flash("다음 점을 누른 채 끌어서 놓으세요"); };
+    const next = () => { st.cur = null; card(false); unpan(); draw(); flash("다음 점을 누른 채 끌어서 놓으세요"); };
     c = el("div", { id: "tsCard" }, el("div", { class: "ts-head" }, el("b", {}, `부동침하 ${r.no} · 점 ${i + 1}`), el("button", { class: "ts-del", onclick: dropPoint }, "이 점 지우기")),
       i ? el("div", { class: "ts-row" }, el("label", {}, "거리 (mm)"), distBox(r, i, ch)) : "",
       el("div", { class: "ts-row" }, el("label", {}, "높이 (mm)"), el("div", { class: "ts-hbox" }, h, sign(h))), res, msg,
@@ -309,7 +323,7 @@ const TLS = (() => {
   function opts(box) {                             // [기울기/부동침하] 아래 줄
     if (st.rec && st.kind === SET) {
       box.append(el("span", { class: "po-lab" }, `부동침하 ${st.rec.no} · 점 ${ptN(st.rec)}개`), el("button", { class: "go", onclick: finish }, "✔ 완료"), el("button", { onclick: askDiscard }, "✕ 취소")); return; }
-    for (const k of [TILT, SET]) box.append(el("button", { class: "pre" + (st.kind === k ? " on" : ""), "aria-pressed": String(st.kind === k), style: `--c:${purposeColor(k)}`, onclick: () => { st.kind = k; keep("tsKind", k); buildPointOpts(); flash(HINT[k]); } }, k));
+    for (const k of [TILT, SET]) box.append(el("button", { class: "pre" + (st.kind === k ? " on" : ""), "aria-pressed": String(st.kind === k), style: `--c:${purposeColor(k)}`, onclick: () => { if (window.PO) PO.clearOp(); st.kind = k; keep("tsKind", k); buildPointOpts(); flash(HINT[k]); } }, k));
   }
   const enter = () => { S.leadAct = null; S.areaPending = null; flash(HINT[st.kind]); };
   function leave() {                               // 다른 메뉴 · 다른 도면으로 갈 때: 점이 2개 이상이면 그대로 완료
@@ -317,11 +331,16 @@ const TLS = (() => {
   }
   function back() {
     if (!st.rec || isTilt(st.rec)) return false;
-    if (st.cur != null) { st.cur = null; card(false); draw(); flash("다음 점을 찍거나 [✔ 완료] 를 누르세요"); return true; }
+    if (st.cur != null) { st.cur = null; card(false); unpan(); draw(); flash("다음 점을 찍거나 [✔ 완료] 를 누르세요"); return true; }
     if (ptN(st.rec) >= 2) finish(); else discard(); return true;
   }
+  const pts = (r) => Array.from({ length: ptN(r) }, (_, i) => ptAt(r, i));
+  function near(r, x, y, tol) {                    // 선에서 tol(mm) 안인가
+    const v = pts(r); return v.some((b, i) => { const a = v[Math.max(0, i - 1)], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / L)) : 0;
+      return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t) <= tol; });
+  }
   function shift(r, dx, dy) { r.line = r.line.map((v, i) => Math.round(v + (i % 2 ? dy : dx))); [r.x, r.y] = r.line; }
-  return { isLine, isTilt, calcTilt, ang, GRADES, short, text, drawLine, drawDraft, down, move, up, form, beforeSave, opts, enter, leave, back, shift, get rec() { return st.rec; } };
+  return { isLine, isTilt, calcTilt, ang, GRADES, short, text, drawLine, drawDraft, down, move, up, form, beforeSave, opts, enter, leave, back, shift, pts, near, undoPt, redoPt, hint: () => HINT[st.kind], get rec() { return st.rec; } };
 })();
 window.TLS = TLS;
 

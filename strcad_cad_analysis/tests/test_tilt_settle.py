@@ -204,6 +204,90 @@ def test_settle(app):
     assert pg.evaluate("S.recs[0].line.length") == 8
 
 
+def tool(pg, t):
+    pg.locator(f'#skOps button[title="{t}"]').click()
+
+
+def test_left_tools(app):
+    """왼쪽 도구 — 직교 · 되돌리기(점 / 조사) · 지우기 · 영역선택 이동 · 복사"""
+    pg = app
+    pg.on("dialog", lambda d: d.accept())
+    enter(pg, "부동침하")
+    n = "S.recs.length"
+    tool(pg, "직교")
+    oy = pg.evaluate("S.view.oy")
+    drag(pg, (12000, 17000), (14000, 18000))
+    c = pg.locator("#tsCard")
+    c.get_by_label("점 1 높이 (mm)").fill("1520")
+    drag(pg, (24000, 17000), (26000, 18900), "tools_ortho")               # 비스듬히 끌어도 가로로
+    c.get_by_label("점 2 높이 (mm)").fill("1540")
+    c.get_by_text("다음 점 찍기").click()
+    drag(pg, (24000, 13000), (25000, 11000))                             # 세로로
+    ln = pg.evaluate("S.recs[0].line")
+    assert ln[1] == ln[3] and ln[2] == ln[4] and ln[5] < ln[3] and len(ln) == 6
+    c.get_by_text("다음 점 찍기").click()
+    assert pg.evaluate("S.view.oy") == pytest.approx(oy)                  # 다음 점을 찍을 땐 도면이 제자리
+    shot(pg, f"tools_settle_{pg.tag}")
+    tool(pg, "영역선택")                                                  # 찍는 중에는 안 켜짐
+    assert pg.evaluate("PO.op") is None
+    tool(pg, "되돌리기")                                                  # 찍는 중 = 마지막 점
+    assert pg.evaluate("S.recs[0].line") == ln[:4]
+    tool(pg, "앞으로")
+    assert pg.evaluate("[S.recs[0].line, S.recs[0].fields.npt]") == [ln, "3"]
+    tool(pg, "되돌리기")
+    pg.locator("#pointOpts .go").click()
+    tool(pg, "되돌리기")                                                  # 완료한 뒤 = 조사 하나
+    assert pg.evaluate(n) == 0
+    tool(pg, "앞으로")
+    assert pg.evaluate("S.recs[0].line") == ln[:4]
+    pg.locator("#pointOpts").get_by_text("기울기", exact=True).click()
+    drag(pg, (30000, 8000), (31000, 13000))
+    m = pg.locator("#modal")
+    a = pg.evaluate("TLS.rec.line")
+    assert a[0] == a[2] and a[3] > a[1]                                  # 화살표도 세로로
+    m.locator(".b.ok").click()
+    assert pg.evaluate(n) == 2
+    tool(pg, "영역선택")
+    drag(pg, (28500, 7000), (32000, 14500))                              # 화살표만 고름
+    assert pg.evaluate("PO.selSet.size") == 1
+    drag(pg, (30000, 10000), (33000, 10500))                             # 이동 (직교 = 가로)
+    b = pg.evaluate("S.recs.find((r) => r.purpose === '기울기').line")
+    assert b[1::2] == a[1::2] and b[0] - a[0] == pytest.approx(3000, abs=150) and b[2] - a[2] == b[0] - a[0]
+    shot(pg, f"tools_area_{pg.tag}")
+    tool(pg, "되돌리기")
+    assert pg.evaluate("S.recs.find((r) => r.purpose === '기울기').line") == a
+    made = pg.evaluate("() => { const o = S.recs.find((r) => r.purpose === '기울기'), p = anchor(o), q = bubble(o); return copyRecTo(o, [p[0] - 4000, p[1]], [q[0] - 4000, q[1]], { quiet: true }).line; }")
+    assert made == [v - 4000 if i % 2 == 0 else v for i, v in enumerate(a)] and pg.evaluate(n) == 3
+    tool(pg, "지우기")
+    pg.mouse.click(*at(pg, 18000, ln[1]))                                # 선을 눌러도 지워짐
+    assert pg.evaluate("S.recs.map((r) => r.purpose)") == ["기울기", "기울기"]
+    tool(pg, "되돌리기")
+    assert pg.evaluate(n) == 3
+    pg.evaluate("setMode('point')")                                      # 메뉴를 옮기면 도구는 꺼짐
+    assert pg.evaluate("PO.op") is None
+    tool(pg, "직교")
+
+
+def test_buttons_do_not_stick(app):
+    """저장 · 취소 줄이 입력칸 위에 떠 있지 않음 — 새로 만들 때 · 고칠 때"""
+    pg = app
+    enter(pg, "기울기")
+    drag(pg, (20000, 8000), (20000, 14000))
+    css = "(s) => getComputedStyle(document.querySelector(s)).position"
+    assert pg.evaluate(css, "#modal .ts-foot") == "static"
+    pg.set_viewport_size({"width": pg.viewport_size["width"], "height": 480})      # 키보드가 올라온 높이
+    x = pg.locator("#modal").get_by_label("L 수평거리 (m)")
+    x.click()
+    pg.wait_for_timeout(300)
+    shot(pg, f"key_{pg.tag}")
+    b, k = x.bounding_box(), pg.locator("#modal .ts-foot").bounding_box()
+    assert k["y"] >= b["y"] + b["height"] + 200                          # 버튼 줄은 입력칸들 아래에
+    pg.locator("#modal .b.ok").click()                                   # 밀어서 누를 수 있음
+    pg.evaluate("() => { selectRec(S.recs[0].uid, true); beginEdit(); renderForm(); }")
+    assert pg.evaluate("getComputedStyle(document.querySelector('#form > .btns:last-child')).position") == "static"
+    pg.locator("#form .b.ok", has_text="저장").click()
+
+
 def slope(L, h, lo, d):
     r = math.radians
     return (L * math.tan(r(90 - h)) + L * math.tan(r(lo - 90)) / math.cos(r(d))) / (L * math.tan(r(d)))
