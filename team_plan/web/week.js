@@ -1,6 +1,7 @@
 // StrCAD PC 일정관리 — 주간표 (구글 시트처럼 쓰는 표)
 //   한 사람 세 줄, 요일마다 [현장명 | 업무 내용] 두 칸, 맨 오른쪽 비고.  칸 하나 = 일정(ev) 하나 (자료 설명은 mobile/js/team.js 맨 위)
 //   줄 세우기 layout() · 표 그리기 table() · 고치기 Draft · 글 → 일정 write() · 고르기와 자판 keys() · 붙여넣기 paste() (구글 시트 · 엑셀의 색과 취소선도 읽음)
+//   골라 보기로 숨긴 일정은 자리만 남기고(점 하나) 못 고침 → build() 의 hid, 방금 적은 것은 고른 것에 안 맞아도 보임 → fresh
 //   여러 날 · 여러 사람 일정의 한 칸만 고치면 그 칸만 떼어 냄 → Draft.piece()
 "use strict";
 
@@ -10,7 +11,7 @@ const WEEK = (() => {
   const TYPES = [["업무", ""], ["현장", "b"], ["파견", "p"], ["휴가", "r"], ["교육", "y"]], COLORS = [["", "색 없음"], ["y", "노랑"], ["g", "초록"], ["b", "파랑"], ["p", "보라"], ["r", "분홍"]];
   const monday = (d) => T.addDay(d, -((T.D_(d).getDay() + 6) % 7)), NOTE = 14;                           // 칸 번호: 0 ~ 13 = 요일 × 2 + (0 현장명 · 1 내용), 14 = 비고
   let R = [], sel = null, ed = null, edit = null, clip = null, box = null, drag = null;                 // R 화면의 모든 줄 · sel {r, c, r2, c2} · ed 글 칸 · edit 고치는 중
-  const undoL = [], redoL = [];
+  const undoL = [], redoL = [], fresh = new Set(); let sig = "";                                          // fresh 이 보기에서 적은 일정 · sig 지금 골라 보기
 
   // ------------------------------------------------------------------ 줄 세우기
   const sections = () => { const L = S.people.filter((p) => p.lead), ts = S.me.lead ? [1, 2].filter((t) => T.staff(t).length) : [S.me.team]; return (ts.length ? ts : [1]).map((t, i) => ({ t, ppl: [...(i ? [] : L), ...T.staff(t)] })); };
@@ -21,14 +22,14 @@ const WEEK = (() => {
     for (const e of E) if (!L.includes(e)) { const w = e.tm === "오전" ? 0 : e.tm === "오후" ? 2 : 1; let i = [w, 1, 2, 0].find(free); if (i == null) { i = 3; while (!free(i)) i++; } put(e, i); }
     return L;
   }
-  function build(ws, sec, by) {
+  function build(ws, sec, by, show) {
     const days = Array.from({ length: 7 }, (_, i) => T.addDay(ws, i)), rows = [];
     const N = T.all("ev").filter((x) => x.data.type === "비고" && x.data.d0 === ws && x.team === sec.t).sort((a, b) => (a.data.i || 0) - (b.data.i || 0) || (a.id < b.id ? -1 : 1)), notes = [];
     for (const x of N) { let i = +x.data.i || 0; while (notes[i]) i++; notes[i] = x; }
     sec.ppl.forEach((p, k) => {
       const D = days.map((d) => layout((by.get(d) || []).filter((e) => e.w.some((w) => w[0] === p.id)))), n = Math.max(3, ...D.map((L) => L.length + (L.filter(Boolean).length > 2 ? 1 : 0)), k === sec.ppl.length - 1 ? notes.length - rows.length : 0);
-      const full = D.map((L) => L.filter(Boolean).length === 1 && L.find((e) => e && !e.cut && BLOCK.includes(e.type) && e.tm === "종일"));
-      for (let i = 0; i < n; i++) rows.push({ ws, days, sec, p, ln: i, n, ev: D.map((L) => L[i] || null), full, idx: rows.length, note: null });
+      const full = D.map((L) => L.filter(Boolean).length === 1 && L.find((e) => e && show(e) && !e.cut && BLOCK.includes(e.type) && e.tm === "종일"));
+      for (let i = 0; i < n; i++) rows.push({ ws, days, sec, p, ln: i, n, ev: D.map((L) => (L[i] && show(L[i]) ? L[i] : null)), hid: D.map((L) => !!L[i] && !show(L[i])), full, idx: rows.length, note: null });
     });
     rows.forEach((r) => { r.note = notes[r.idx] || null; });
     return rows;
@@ -44,19 +45,21 @@ const WEEK = (() => {
   const tone = (e) => { const d = (S.items.get(e.id) || { data: {} }).data; return d.c || (e.ok ? "g" : e.type === "현장" || e.kind === "round" ? "b" : BLOCK.includes(e.type) ? TYPES.find((x) => x[0] === e.type)[1] : ""); };
   const locked = (e) => (e.sup ? "다른 팀 일정은 볼 수만 있습니다" : e.kind === "round" ? "점검 일정은 [자세히]나 정기점검에서 바꿉니다" : e.kind !== "ev" ? "여기서는 볼 수만 있습니다" : "");
 
-  // ------------------------------------------------------------------ 표
+  const shut = (r, k) => (r.hid[k] ? "골라 보기로 숨긴 일정이 있는 칸입니다" : r.ev[k] ? locked(r.ev[k]) : "");
+
+  // ------------------------------------------------------------------ 표.  칸 너비는 주말이 비어 있어도 늘 같음 (주마다 · 팀마다 표가 달라도 세로줄이 맞게) → plan_pc.css 의 .w-…
   function table(rows, common, T0) {
     const { ws, days, sec } = rows[0], base = R.length; R.push(...rows);
-    const busy = (i) => common[i].length > 0 || rows.some((r) => r.ev[i]), W = days.map((d, i) => (i < 5 || busy(i) ? "" : "nar")), hol = days.map((d) => T.holiday(d)), m = (d) => +d.slice(5, 7);
+    const hol = days.map((d) => T.holiday(d)), m = (d) => +d.slice(5, 7);
     const head = [h("tr", {}, h("th", { class: "mon", colspan: 2, rowspan: 2 }, `${m(ws)}월`), days.map((d, i) => h("th", { colspan: 2, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, "월화수목금토일"[i])), h("th", { class: "bi", rowspan: 2 }, "비고")),
       h("tr", {}, days.map((d, i) => h("th", { colspan: 2, title: hol[i] || null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, String(+d.slice(8)))))];
     const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L) => h("td", { colspan: 2 }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
     const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm", rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
       days.flatMap((d, k) => {
-        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], hd = !e && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", e && locked(e) ? "ro" : "", d === T0 ? "now" : "", W[k]].join(" ") };
+        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : null };
         return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];
       }), h("td", { class: "bi nt-" + (r.note ? r.note.data.c || "n" : "n") + (r.note && r.note.data.x ? " cut" : ""), "data-r": base + i, "data-c": NOTE }, r.note ? r.note.data.s : "")));
-    return h("table", { class: "wt_" + (W[5] && W[6] ? "" : " we"), "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap((d, i) => [h("col", { class: W[i] ? "w-n" : "w-s" }), h("col", { class: W[i] ? "w-n" : i > 4 ? "w-e" : "w-w" })]), h("col", { class: "w-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
+    return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap(() => [h("col", { class: "w-s" }), h("col", { class: "w-w" })]), h("col", { class: "w-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
   }
 
   // ------------------------------------------------------------------ 고치기.  한 번에 여러 칸을 고치고 한 번에 되돌림
@@ -79,14 +82,14 @@ const WEEK = (() => {
     make(r, k, data) { const id = T.nid("ev"); this.set(id, { team: S.me.lead ? r.p.team : S.me.team, data: { type: "업무", s: "", sub: "", d0: r.days[k], d1: "", tm: "종일", w: [[r.p.id, r.p.name]], ln: r.ln, ...data } }); this.at_[r.ws + r.p.id + "|" + r.ln + "|" + k] = id; return id; }
     // 칸의 일정 자료를 바꿈.  born = 빈 칸이면 이 자료로 새로 만듦
     change(r, k, fn, born) {
-      const e = r.ev[k], no = e && locked(e); if (no) { this.no.add(no); return; }
+      const no = shut(r, k); if (no) { this.no.add(no); return; }
       let id = this.cell(r, k); if (!id) { if (!born) return; id = this.make(r, k, born); }
       const x = this.get(id), d = { ...x.data }; if (d.ln == null) d.ln = r.ln; fn(d); this.set(id, { team: x.team, data: d });
     }
     note(r, fn) { const key = "n" + r.ws + r.idx + r.sec.t; let id = this.at_[key] || (r.note && r.note.id); if (!id) { id = this.at_[key] = T.nid("ev"); this.set(id, { team: r.sec.t, data: { type: "비고", d0: r.ws, i: r.idx, s: "", c: "r" } }); } const x = this.get(id), d = { ...x.data }; fn(d); this.set(id, { team: x.team, data: d }); }
     done() {
       const L = []; for (const [id, x] of this.M) { const d = x && x.data, was = S.items.get(id), gone = !x || (!d.s && !d.sub && (d.type === "업무" || d.type === "비고")); if (gone && !was) continue; if (!gone && was && JSON.stringify(was.data) === JSON.stringify(d)) continue; L.push({ id, was: was ? { id, kind: "ev", team: was.team, job: "", data: was.data } : null, now: gone ? null : x }); }
-      if (this.no.size) toast([...this.no][0]); if (L.length) { undoL.push(L); if (undoL.length > 100) undoL.shift(); redoL.length = 0; apply(L, "now"); } else draw(); return L.length;
+      if (this.no.size) toast([...this.no][0]); if (L.length) { L.forEach((x) => fresh.add(x.id)); undoL.push(L); if (undoL.length > 100) undoL.shift(); redoL.length = 0; apply(L, "now"); } else draw(); return L.length;
     }
   }
   function apply(L, k) { V.hold = true; try { const P = L.map((x) => x[k]).filter(Boolean); if (P.length) T.put(P); for (const x of L) if (!x[k]) T.del(x.id); } finally { V.hold = false; } draw(); }
@@ -120,7 +123,7 @@ const WEEK = (() => {
   const move = (dr, dc, more) => { if (!sel) return; const r = more ? sel.r2 : sel.r, c = more ? sel.c2 : sel.c; pick(Math.max(0, Math.min(R.length - 1, r + dr)), c + dc, more); };
 
   // ------------------------------------------------------------------ 칸에 글 쓰기.  ed 는 늘 고른 칸 위에 있어서 한글 첫 글자부터 바로 들어감
-  function begin(keep) { if (edit) return true; if (!sel) return false; const r = R[sel.r], e = sel.c < NOTE && r.ev[sel.c >> 1], no = e && locked(e); if (no || !can()) { if (no) toast(no); ed.value = ""; return false; } edit = { r: sel.r, c: sel.c, i: -1 }; V.hold = true; box.classList.add("ing"); if (keep) { ed.value = cellText(r, sel.c); ed.setSelectionRange(ed.value.length, ed.value.length); } grow(); hint(); return true; }
+  function begin(keep) { if (edit) return true; if (!sel) return false; const r = R[sel.r], no = sel.c < NOTE && shut(r, sel.c >> 1); if (no || !can()) { if (no) toast(no); ed.value = ""; return false; } edit = { r: sel.r, c: sel.c, i: -1 }; V.hold = true; box.classList.add("ing"); if (keep) { ed.value = cellText(r, sel.c); ed.setSelectionRange(ed.value.length, ed.value.length); } grow(); hint(); return true; }
   function grow() { ed.style.height = "0px"; const o = td(edit.r, edit.c); ed.style.width = Math.max(o.offsetWidth, (edit.c & 1) || edit.c === NOTE ? 170 : 110) + "px"; ed.style.height = Math.max(o.offsetHeight, ed.scrollHeight) + "px"; }
   function stop() { edit = null; V.hold = false; ed.value = ""; box.classList.remove("ing"); hint(); }
   function commit(all) { if (!edit) return; const { r, c } = edit, t = ed.value, a = all && sel ? cellsIn(area()) : [[R[r], c]]; stop(); if (!all && t === cellText(R[r], c)) return draw(); const D = new Draft(); for (const [row, k] of a) if (!all || (k & 1) === (c & 1)) put(D, row, k, t); D.done(); }
@@ -213,12 +216,13 @@ const WEEK = (() => {
 
   // ------------------------------------------------------------------ 그리기
   let X = null;
-  function view(x, ws, n) {
-    X = x; if (edit) stop(); const T0 = T.today(), E = T.events(T.teams()), by = new Map(), com = new Map(), end = T.addDay(ws, 7 * n); R = [];
-    for (const e of E) if (e.d >= ws && e.d < end) { const M = e.due || !e.w.length ? com : by; M.set(e.d, [...(M.get(e.d) || []), e]); }
+  function view(x, ws, n, F) {                                                              // F = 골라 보기 {key, who(사람) 그 줄을 보일까, team(팀), site 현장을 골랐나, all() 모두 보기}
+    X = x; if (edit) stop(); if (sig !== F.key) { sig = F.key; fresh.clear(); sel = null; } const show = (e) => X.seen(e) || fresh.has(e.id), T0 = T.today(), E = T.events(T.teams()), by = new Map(), com = new Map(), end = T.addDay(ws, 7 * n); R = [];
+    for (const e of E) if (e.d >= ws && e.d < end) { const M = e.due || !e.w.length ? com : by; if (M === by || show(e)) M.set(e.d, [...(M.get(e.d) || []), e]); }
+    const has = new Set(F.site ? [...by.values()].flat().filter(show).flatMap((e) => e.w.map((w) => w[0])) : []), secs = sections().map((s, k) => ({ ...s, k, ppl: s.ppl.filter((p) => F.who(p) && (!F.site || has.has(p.id))) })).filter((s) => F.team(s.t) && s.ppl.length);
     ed = h("textarea", { class: "ed", rows: 1, spellcheck: "false", "aria-label": "고른 칸" }); bar = makeBar();
-    const out = []; for (let i = 0; i < n; i++) sections().forEach((sec, k) => { const w = T.addDay(ws, 7 * i), rows = build(w, sec, by); if (!rows.length) return; const D = rows[0].days.map((d) => (com.get(d) || []).filter((e) => (e.team ? e.team === sec.t : !k))); out.push(table(rows, D, T0)); });
-    if (!out.length) out.push(h("div", { class: "emp" }, "팀에 정해진 사람이 없습니다."));
+    const out = []; for (let i = 0; i < n; i++) secs.forEach((sec, k) => { const w = T.addDay(ws, 7 * i), rows = build(w, sec, by, show); const D = rows[0].days.map((d) => (com.get(d) || []).filter((e) => (e.team ? e.team === sec.t : !k))); out.push(table(rows, D, T0)); });
+    if (!out.length) out.push(h("div", { class: "emp" }, F.key ? ["고른 것에 맞는 일정이 이 기간에 없습니다. ", h("button", { class: "bt", onclick: F.all }, "모두 보기")] : "팀에 정해진 사람이 없습니다."));
     box = h("div", { class: "wbox" }, out, h("div", { class: "fr", hidden: true }, h("b", { title: "끌어서 채우기" })), ed, h("div", { class: "hn", hidden: true })); wire();
     queueMicrotask(() => { if (!box.isConnected) return; if (sel && (!R[sel.r] || !R[sel.r2])) sel = null; mark(); const a = document.activeElement; if (sel && (!a || a === document.body) && !document.querySelector(".sh")) ed.focus({ preventScroll: true }); });
     return [bar, box];

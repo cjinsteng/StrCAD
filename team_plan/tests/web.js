@@ -65,6 +65,27 @@ const { chromium } = require("playwright");
   // 적는 중에 새 자료가 와도 글이 그대로
   await cell(r + 1, 9).click(); await type("쓰는 중"); await p.evaluate(() => TEAM.poke()); await type("입니다"); await K("Enter"); ok("쓰는 중에 새 자료", (await txt(r + 1, 9)) === "쓰는 중입니다" || (await find((d) => d.sub === "쓰는 중입니다")).length === 1);
 
+  // 주말에 적어도 모든 표의 세로줄이 그대로
+  const lines = () => p.evaluate(() => [...document.querySelectorAll(".wt_")].map((t) => [...t.querySelectorAll("tbody tr:not(.cm)")].map((tr) => [...tr.querySelectorAll("td")].map((c) => Math.round(c.getBoundingClientRect().left)).join()).filter((x, k, A) => A.indexOf(x) === k))), l0 = await lines();
+  await cell(r + 2, 10).click(); await type("한빛 주차장"); await K("Tab"); await type("주말 조사"); await K("Enter"); await cell(1, 13).click(); await type("일요일 당직"); await K("Enter"); const l1 = await lines();
+  ok("주말에 적어도 줄이 맞음", (await find((d) => d.sub === "주말 조사"))[0].d0 === D[12] && JSON.stringify(l0) === JSON.stringify(l1) && l1.every((x) => x.length === 1 && x[0] === l1[0][0]) && l1[0][0].split(",").length === 15, [l0, l1]);
+  const wid = await p.evaluate(() => [...document.querySelectorAll(".wt_ thead tr:nth-child(2) th")].map((e) => Math.round(e.getBoundingClientRect().width))); ok("월 ~ 일 너비가 같음", Math.max(...wid) - Math.min(...wid) <= 1, wid);
+  if (shots) await p.screenshot({ path: shots + "/weekend.png" });
+
+  // 골라 보기: 현장 · 사람 · 종류
+  const vp = p.locator(".vp"), names = () => p.locator(".wt_").first().locator(".pn").allTextContents(), all = () => vp.locator("header").getByRole("button", { name: "모두 보기" }).click();
+  await p.locator(".vb").click(); await vp.waitFor(); const row = (t) => vp.locator(".vr", { hasText: t }).first();
+  await row("가람 주차타워").locator(".op").click(); ok("현장만 보기", (await names()).join() === ppl[2] && !(await p.locator("td.w", { hasText: "일요일 당직" }).count()) && (await p.locator("td.s", { hasText: "가람 주차타워" }).count()) >= 1 && (await p.locator(".vb").textContent()).includes("현장 1곳만"), await names()); if (shots) await p.screenshot({ path: shots + "/viewer.png" });
+  const l2 = await lines(); ok("골라 볼 때도 줄이 맞음", (await p.locator("td.hz").count()) > 2 && l2.every((x) => x.length === 1 && x[0] === l2[0][0]) && l2[0][0].split(",").length === 15, l2);
+  const hd = p.locator("td.hz.w").first(); await hd.click(); const n1 = (await evs()).length; await type("덮어쓰기"); await K("Enter"); ok("숨긴 칸은 못 고침", (await evs()).length === n1 && !(await find((d) => d.sub === "덮어쓰기")).length);
+  const em = p.locator("td.w:not(.hz)", { hasText: /^$/ }).first(), er = await em.getAttribute("data-r"), ec = await em.getAttribute("data-c"); await em.click(); await type("고른 중에 적기"); await K("Enter"); ok("골라 보는 중에 적은 것은 바로 보임", (await txt(er, ec)) === "고른 중에 적기", await txt(er, ec)); await K("Control+z");
+  for (const v of ["월간", "연간"]) { await p.getByRole("button", { name: v, exact: true }).click(); ok(v + "에도 같이", (await vp.count()) === 1 && (await p.locator(".vb").textContent()).includes("현장 1곳만")); } await p.getByRole("button", { name: "주간", exact: true }).click();
+  await all(); ok("모두 보기", (await names()).join() === ppl.join());
+  await row(ppl[3]).locator(".op").click(); ok("사람 빼기", !(await names()).includes(ppl[3]) && (await names()).length === ppl.length - 1); await row(ppl[2]).hover(); await row(ppl[2]).getByRole("button", { name: "만 보기" }).click(); ok("이 사람만", (await names()).join() === ppl[2]); await all();
+  await row("업무").hover(); await row("휴가").locator(".op").click(); ok("종류 빼기", !(await p.locator("td.k-r").count()) && (await names()).length === ppl.length, await p.locator("td.k-r").count()); await all();
+  await p.getByRole("button", { name: "내 일만" }).click(); ok("내 일만", (await names()).join() === "가다온"); await all();
+  await cell(1, 5).click(); await type("적던 글"); await row("휴가").locator(".op").click(); ok("적던 글은 남고 단추도 눌림", (await find((d) => d.sub === "적던 글")).length === 1 && (await p.locator(".vb").textContent()).includes("1개 숨김")); await all(); await vp.getByRole("button", { name: "접기" }).click(); ok("접기", !(await vp.count()));
+
   // 월간 · 연간 · 다시 열어도 그 보기
   await p.getByRole("button", { name: "월간" }).click(); ok("월간", (await p.locator(".mo .ev").count()) > 3); await p.getByRole("button", { name: "연간" }).click(); ok("연간", (await p.locator(".ym").count()) === 12 && (await p.locator(".yg button i").count()) > 3); if (shots) await p.screenshot({ path: shots + "/year.png" });
   await p.locator(".ym").nth(4).locator(".yt").click(); ok("달을 누르면 월간", (await p.locator(".ch h2").textContent()).includes("5월"));
@@ -74,5 +95,6 @@ const { chromium } = require("playwright");
   await p.evaluate(() => TEAM.demo("S1a")); await p.getByRole("tab", { name: "업무홈" }).click();
   const due = await p.locator(".cd", { hasText: "마감 · 회의" }).first().innerText(); ok("담당자가 있는 납품도 마감에 나옴", due.includes("가람 주차타워") && due.includes("주간 업무 회의"), due);
   for (const who of ["S1a", "SL", "D1a", "DL", "I1a", "IL"]) { await p.evaluate((x) => TEAM.demo(x), who); for (const v of ["업무홈", "연간", "월간", "주간"]) { if (v === "업무홈") await p.getByRole("tab", { name: v }).click(); else { await p.getByRole("tab", { name: "캘린더" }).click(); await p.getByRole("button", { name: v, exact: true }).click(); } const w = await p.evaluate(() => document.querySelector(".mn").scrollWidth - document.querySelector(".mn").clientWidth); if (w > 1) ok(`${who} ${v} 넘침`, false, w); if (shots) await p.screenshot({ path: `${shots}/${who}_${v}.png` }); } }
+  await p.evaluate(() => TEAM.demo("SL")); const two = await p.evaluate(() => { const P = TEAM.S.people.filter((x) => x.team === 1), m = WEEK.monday(TEAM.today()); TEAM.put({ kind: "ev", team: 1, data: { type: "업무", s: "주말 현장", sub: "확인", d0: TEAM.addDay(m, 5), d1: "", tm: "종일", w: [[P[0].id, P[0].name]] } }); return new Set([...document.querySelectorAll(".wt_")].map((t) => [...t.querySelectorAll("thead tr:nth-child(2) th, thead .bi")].map((c) => Math.round(c.getBoundingClientRect().left)).join())).size; }); ok("두 팀 표도 줄이 맞음", two === 1, two); if (shots) await p.screenshot({ path: shots + "/lead.png" });
   ok("오류 없음", !errs.length, errs.slice(0, 4)); await b.close();
 })().catch((e) => { console.log("FAIL 멈춤", e.stack.slice(0, 900)); process.exit(1); });

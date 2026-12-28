@@ -17,6 +17,7 @@
 .leg { gap: 6px 14px; } .lg { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; } .lg i { width: 16px; height: 16px; border-radius: 5px; background: var(--cb); border: 1.5px solid var(--ci); } .lg i.me { background: var(--ci); }
 .vw { display: flex; border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; background: #fff; } .vw button { min-height: 44px; min-width: 60px; padding: 0 14px; border: 0; background: #fff; font-size: 15px; font-weight: 800; color: var(--muted); } .vw button.on { background: var(--ink); color: #fff; }
 .vs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; } .vr { display: flex; gap: 6px; align-items: stretch; min-width: 0; } .vr .op { flex: 1; }
+.vh { margin-bottom: 6px; } .vq { margin-bottom: 7px; } .vr[hidden] { display: none; }
 .gp { display: flex; gap: 6px; padding: 7px 14px; font-size: 13.5px; font-weight: 800; color: var(--ci); background: var(--cb); } .gp i { font-style: normal; } .dl .it.me { box-shadow: inset 5px 0 0 var(--accent); background: var(--sel-bg); }
 .dl .add { border: 0; color: var(--accent); margin-right: -8px; background: transparent; } .dl .it { min-height: 56px; } .dl .k { width: 48px; font-size: 13.5px; } .sh .dl { flex: none; }
 .cn { align-self: stretch; border-radius: 4px; font-size: 11px; font-weight: 800; line-height: 15px; text-align: center; background: var(--cb); color: var(--ci); white-space: nowrap; overflow: hidden; }

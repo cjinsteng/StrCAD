@@ -1,5 +1,9 @@
 # 일정관리 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-28 (2차) · 골라 보기에 현장
+- [골라 보기]에서 **현장**을 고르면 그 현장의 일정만 보임(지금 보는 기간에 있는 현장). 팀장도 사람 목록에 나옴 → `app.js` `viewBody()` · `siteList()` · `siteOf()` · `seen()` · `folk()`, 단추 `viewBtn()`
+- PC 는 같은 속을 캘린더 왼쪽 칸에 보임 → `team_plan/web/home.js` `viewer()`
+
 ## 2026-12-28 · 업무 · 파견 · 설계팀 (PC 주간표와 같은 자료)
 - 일정 종류에 **업무**와 **파견**. 월간에서는 하루의 업무를 한 묶음으로 → `app.js` `KIND` · `kindOf()` · `blocks()`, 일정 창 → `_shared/team-ui.js` `TYPES` · `schedule()`
 - 완료 · 취소선 표시, 취소한 일정은 월간과 아침 알림에서 뺌 → `rows()` · `week()`, `../../js/team.js` `events()` · `morning()`

@@ -1,6 +1,6 @@
 // StrCAD PC 일정관리 — 업무홈(우리 팀 일정 · 내가 할 일) · 캘린더 연간.  주간표는 week.js, 월간과 일정 창은 앱의 modules/plan/app.js
 //   업무홈 home(): 왼쪽 team() 우리 팀 일정 (날짜를 눌러 그날 보기) · soon() 마감과 회의,  오른쪽 mine() 내가 할 일 — 여기 적으면 주간표 내 줄에도 들어감 (같은 자료)
-//   연간 year()
+//   연간 year() · 골라 보기(종류 · 사람 · 현장) viewer() — 고르는 칸의 속은 앱의 modules/plan/app.js viewBody()
 "use strict";
 
 window.PLAN_PC = (X) => {
@@ -66,14 +66,22 @@ window.PLAN_PC = (X) => {
   }
 
   // ------------------------------------------------------------------ 캘린더 위 줄 (주간 · 연간. 월간은 앱 것)
+  // 골라 보기: 왼쪽 칸. 연간 · 월간 · 주간에 같이 걸리고, 열어 둔 것과 고른 것은 이 PC 가 기억
+  const any = () => X.hidden() > 0 || pref().who !== "all", all = () => { WEEK.leave(); X.showAll(); };
+  const calm = { onmousedown: (e) => { if (e.target.tagName !== "INPUT") e.preventDefault(); } };                 // 누르는 순간 적던 칸이 닫히며 단추가 바뀌지 않게
+  const toggle = () => { WEEK.leave(); pref().h.panel = pref().h.panel ? 0 : 1; keep(); draw(); };
+  function viewer(main) {
+    if (!pref().h.panel) return main; const box = h("aside", { class: "vp", "data-keep": "viewer", "aria-label": "골라 보기", ...calm }, h("header", {}, h("b", {}, "골라 보기"), any() ? h("button", { class: "bt sm", onclick: all }, "모두 보기") : "", h("button", { class: "bt sm", onclick: toggle }, "접기")), X.viewBody(() => {}));
+    box.addEventListener("click", (e) => { if (e.target.tagName !== "INPUT") WEEK.leave(); }, true); return h("div", { class: "vwr" }, box, main);
+  }
   const views = () => h("div", { class: "vw", role: "group", "aria-label": "보기" }, X.VIEWS.map(([k, t]) => h("button", { class: pref().view === k ? "on" : "", "aria-pressed": String(pref().view === k), onclick: () => { WEEK.leave(); pref().view = k; keep(); draw(); } }, t)));
   const top = (title, move, here, extra) => h("div", { class: "hd ch" }, h("h2", {}, title), h("button", { class: "bt sq", "aria-label": "이전", onclick: () => move(-1) }, "‹"), h("button", { class: "bt sq", "aria-label": "다음", onclick: () => move(1) }, "›"), here ? "" : h("button", { class: "bt", onclick: () => X.seeDay(T.today()) }, "오늘"), extra || "", h("span", { class: "sp" }), views(), h("button", { class: "bt p", onclick: () => schedule({ day: C.day, done: X.seeDay }) }, "+ 일정 등록"));
-  const filter = () => { const n = X.hidden(); return h("div", { class: "vbar" }, h("div", { class: "row wrap" }, chips(X.WHO(), pref().who, (k) => { pref().who = k; keep(); draw(); }), h("button", { class: "bt" + (n ? " hid" : ""), onclick: X.viewSheet }, n ? `골라 보기 · ${n}개 숨김` : "골라 보기")), h("div", { class: "row wrap leg" }, X.KIND.filter((k) => k[0] !== "work").map(([, t, c]) => h("span", { class: "lg " + c }, h("i", {}), t)))); };
+  const filter = (leg) => h("div", { class: "vbar", ...calm }, h("div", { class: "row wrap" }, chips(X.WHO(), pref().who, (k) => { WEEK.leave(); pref().who = k; keep(); draw(); }), X.viewBtn(), any() && !pref().h.panel ? h("button", { class: "bt", onclick: all }, "모두 보기") : ""), leg === false ? "" : h("div", { class: "row wrap leg" }, X.KIND.filter((k) => k[0] !== "work").map(([, t, c]) => h("span", { class: "lg " + c }, h("i", {}), t))));
 
   function week() {
-    const ws = monday(C.day), n = [1, 2, 4].includes(pref().h.weeks) ? pref().h.weeks : 2, we = T.addDay(ws, 7 * n - 1), T0 = T.today(), f = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
+    const p = pref(), ws = monday(C.day), n = [1, 2, 4].includes(pref().h.weeks) ? pref().h.weeks : 2, we = T.addDay(ws, 7 * n - 1), T0 = T.today(), f = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
     return h("main", { class: "mn wkm" }, top(`${ws.slice(0, 4)}년 ${f(ws)} ~ ${f(we)}`, (k) => { WEEK.leave(); X.seeDay(T.addDay(ws, 7 * k)); }, T0 >= ws && T0 <= T.addDay(ws, 6), h("div", { class: "vw", role: "group", "aria-label": "몇 주" }, [1, 2, 4].map((k) => h("button", { class: k === n ? "on" : "", "aria-pressed": String(k === n), onclick: () => { WEEK.leave(); C.day = ws; pref().h.weeks = k; keep(); draw(); } }, k + "주")))),
-      WEEK.view(X, ws, n), h("p", { class: "mu tip" }, "칸을 누르고 바로 적습니다. Enter 아래 칸 · Tab 오른쪽 칸 · Delete 지우기 · 여러 칸을 고르고 적은 뒤 Ctrl+Enter 를 누르면 모두 같은 글. 고른 칸의 파란 점을 끌면 옆으로 채워지고, 구글 시트에서 복사한 칸을 그대로 붙여넣을 수 있습니다."));
+      filter(false), WEEK.view(X, ws, n, { key: any() ? JSON.stringify([p.who, [...p.off], [...p.kind], [...p.site]]) : "", who: (x) => !p.off.has(x.id) && (S.me.lead || p.who === "all" || x.id === S.me.id), team: (t) => !S.me.lead || p.who === "all" || +p.who === t, site: p.site.size > 0, all }), h("p", { class: "mu tip" }, "칸을 누르고 바로 적습니다. Enter 아래 칸 · Tab 오른쪽 칸 · Delete 지우기 · 여러 칸을 고르고 적은 뒤 Ctrl+Enter 를 누르면 모두 같은 글. 고른 칸의 파란 점을 끌면 옆으로 채워지고, 구글 시트에서 복사한 칸을 그대로 붙여넣을 수 있습니다."));
   }
 
   // ------------------------------------------------------------------ 연간: 열두 달.  점 = 그날 있는 종류, 달 아래 = 마감 · 회의
@@ -90,5 +98,5 @@ window.PLAN_PC = (X) => {
   }
 
   let who = "";
-  return { render: (t) => { const k = S.mode + (S.me && S.me.id); if (k !== who) { who = k; WEEK.forget(); H.past = 0; H.s = H.sub = ""; } if (t === "home") return home(); const v = pref().view; return v === "w" ? week() : v === "y" ? year() : X.cal(); }, leave: () => WEEK.leave() };
+  return { render: (t) => { const k = S.mode + (S.me && S.me.id); if (k !== who) { who = k; WEEK.forget(); H.past = 0; H.s = H.sub = ""; } if (t === "home") return home(); const v = pref().view; return viewer(v === "w" ? week() : v === "y" ? year() : X.cal()); }, viewer: toggle, leave: () => WEEK.leave() };
 };
