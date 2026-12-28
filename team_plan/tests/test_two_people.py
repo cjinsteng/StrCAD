@@ -7,7 +7,7 @@ import pytest
 
 from pc_web.tests.fake import AccountError, OfflineError
 from team_plan import make_host
-from team_plan.tests.test_team_sql import Phone, db      # noqa: F401
+from team_plan.tests.test_team_sql import Phone, db, grow      # noqa: F401
 
 
 class Person:
@@ -29,9 +29,11 @@ class Person:
 
 def test_three(db, tmp_path):      # noqa: F811
     new, lead, head, five = Phone(db, "신입", None, 0), Phone(db, "일팀장", "S", 0, "lead", (1, 2, 3)), Phone(db, "윤본부장", "D", 0, "head"), Phone(db, "다섯", "S", 5)
-    head.my("count", dept="S", n=7)
+    assert grow(head, "S", 7) == 7
     five.sync(five.ev("ev_five", 5))
-    H = [make_host(Person(db, p, n), str(tmp_path / n)) for p, n in ((new, "신입"), (lead, "일팀장"), (head, "윤본부장"))]
+    adm = Phone(db, "관리", None, 0)
+    db(f"update public.profiles set role = 'admin' where id = '{adm.id}'")
+    H = [make_host(Person(db, p, n), str(tmp_path / n)) for p, n in ((new, "신입"), (lead, "일팀장"), (head, "윤본부장"), (adm, "관리"))]
     try:
         r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), "two.js"), *[h.start() for h in H]], capture_output=True, text=True, timeout=170)
     except FileNotFoundError:

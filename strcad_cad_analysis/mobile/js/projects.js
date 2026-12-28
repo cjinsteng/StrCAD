@@ -122,10 +122,12 @@ const PJ = (() => {
 
   // ------------------------------------------------------------------ 팀 (js/team.js): 우리 팀 과업 먼저 · 다음 일정
   const team = () => (window.TEAM && TEAM.S.mode === "live" && TEAM.S.me && TEAM.S.me.dept === "D" ? TEAM : null);
-  const ours = (p) => { const t = team(); return !t || t.ourTask(p) || p.members.includes(me()) || !!(p.lastEdit && p.lastEdit.who === me()); };
-  const pool = () => (V.every || !team() ? D.projects : D.projects.filter(ours));      // 목록에 나올 과업
+  // 직원 · 팀장 · 실장은 부서가 어디든 자기 팀 과업만, [회사 전체] 는 본부장부터 위와 프로그램 관리자만 (TEAM.wholeCo)
+  const grp = () => team() || (window.TEAM && TEAM.S.mode === "live" && !TEAM.wholeCo() ? TEAM : null), every = () => !grp() || (V.every && grp().wholeCo());
+  const ours = (p) => { const t = grp(); if (t && t.S.as) return t.ourTask(p) || p.members.includes(t.S.me.name); return !t || t.ourTask(p) || p.members.includes(me()) || p.buildings.some((b) => (b.owners || []).includes(me())) || !!(p.lastEdit && p.lastEdit.who === me()); };
+  const pool = () => (every() ? D.projects : D.projects.filter(ours));      // 목록에 나올 과업
   function teamPick() {
-    if (!team()) return "";
+    if (!team() || !team().wholeCo()) return "";
     const b = (all, t, n) => el("button", { class: V.every === all ? "on" : "", "aria-pressed": String(V.every === all), onclick: () => { V.every = all; keepV(); render(); } }, `${t} ${n}`);
     return el("div", { class: "pj-team", role: "group", "aria-label": "과업 범위" }, b(false, "우리 팀", D.projects.filter(ours).length), b(true, "회사 전체", D.projects.length));
   }
@@ -285,7 +287,7 @@ const PJ = (() => {
     i.addEventListener("input", () => { V.q = i.value; refreshLists(); });
     return el("label", { class: "pj-sbox" }, ic("search", 17), i);
   }
-  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? (V.every || !team() || pool().length ? "해당하는 프로젝트가 없습니다" : "우리 팀 이름이 들어간 과업이 없습니다.\n[회사 전체]에서 찾아보세요.") : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
+  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? (every() || pool().length ? "해당하는 프로젝트가 없습니다" : "우리 팀 이름이 들어간 과업이 없습니다." + (grp().wholeCo() ? "\n[회사 전체]에서 찾아보세요." : "\n담당자에 우리 팀 사람을 넣으면 나옵니다.")) : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
   // 상태마다 제목 줄을 넣은 목록 (item = 카드 만들기)
   function grouped(L, item) {
     const out = []; let cur = null;

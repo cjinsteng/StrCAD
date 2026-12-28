@@ -16,14 +16,14 @@
     const R = ok ? T.reports(vis()) : [], late = R.filter((x) => T.left(x) < 0).length, rv = lead() ? R.filter((x) => x.data.rep === 2).length : 0, n = Object.keys(S.pend).length;
     const nav = [["rep", "보고서", ok ? R.length : PREP.mine().length, late + rv], ["proj", "용역관리", ok ? jobsIn().length : "", 0], ["bill", "기성관리", "", 0]];
     const seg = (L, k, fn) => h("nav", {}, L.map(([v, t, c, hot]) => h("button", { class: v === k ? "on" : "", "aria-current": v === k ? "page" : null, onclick: () => fn(v) }, t, c === "" || c == null ? "" : h("i", { class: hot ? "hot" : "", title: hot ? `기한 지남 ${late}건${rv ? `, 검토할 것 ${rv}건` : ""}` : null }, String(hot || c)))));
-    const side = h("aside", { class: "pc-s" }, h("h1", {}, "정기점검"), h("div", { class: "who" }, S.me ? `${S.me.name} · ${T.title()}` : (PC.boot.user || {}).name || "로그인 전", S.me || S.why === "team" ? h("button", { class: "bt", onclick: () => { leave(); TU.myTeam(); } }, "내 팀", S.todo ? h("i", {}, "허가 " + S.todo) : "") : ""),
+    const side = h("aside", { class: "pc-s" }, h("h1", {}, "정기점검"), h("div", { class: "who" }, S.me ? `${S.me.name} · ${T.title()}` : (PC.boot.user || {}).name || "로그인 전", (S.me && !S.as) || S.why === "team" ? h("button", { class: "bt", onclick: () => { leave(); TU.myTeam(); } }, "내 팀", S.todo ? h("i", {}, "허가 " + S.todo) : "") : ""),
       seg(nav, V.tab, (k) => { leave(); W.rid = ""; go(k); }),
       lead() && T.teams().length > 1 ? [h("div", { class: "lb" }, "보는 팀"), seg([[0, "전체"], ...T.teams().map((t) => [t, t + "팀"])], V.f, (k) => { leave(); V.f = k; draw(); })] : "",
       h("div", { class: "ft" }, S.mode === "live" ? h("div", { role: "status" }, S.msg ? `${S.msg}${n ? ` · 못 보낸 것 ${n}개` : ""}` : n ? `보내는 중 ${n}개` : S.at ? `맞춤 ${new Date(S.at).toTimeString().slice(0, 5)}` : "") : "", S.mode === "demo" ? h("button", { onclick: () => { leave(); W.rid = ""; V.f = 0; T.endDemo(); PREP.load(); } }, "연습 끝내기") : h("button", { onclick: () => { leave(); W.rid = ""; V.f = 0; T.demo("IL"); } }, "연습 자료로 해 보기")));
     const demo = S.mode === "demo" ? h("div", { class: "demo" }, "연습 (예시 자료 · 용역과 기성은 저장 안 됨)", h("select", { "aria-label": "보는 사람", onchange: (e) => { leave(); V.f = 0; T.demo(e.target.value); } }, T.ROLES.filter((r) => /^(I|HQ)/.test(r[0])).map(([k, t]) => h("option", { value: k, selected: S.me.id === k }, t)))) : "";
     W.rows = []; W.enter = null;
     const B = ok ? body() : V.tab === "rep" ? reps(none) : [h("div", { class: "mn" }, h("div", { class: "none" }, h("b", {}, none[0]), h("p", {}, none[1])))];
-    return h("div", { class: "pc" }, side, h("div", { class: "pc-w" }, demo, h("div", { class: "pc-b" + (B[1] ? " two" : "") }, B)));
+    return h("div", { class: "pc" }, side, h("div", { class: "pc-w" }, TU.asBar(), demo, h("div", { class: "pc-b" + (B[1] ? " two" : "") }, B)));
   }
   const hint = (t) => h("aside", { class: "dr" }, h("p", { class: "hint" }, t));
 

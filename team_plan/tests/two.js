@@ -1,9 +1,9 @@
-// 두 사람이 서로 다른 PC 에서 같은 서버(시험용 PostgreSQL)를 쓰는 것처럼: node two.js 신입주소 팀장주소 본부장주소      (test_two_people.py 가 부름)
+// 두 사람이 서로 다른 PC 에서 같은 서버(시험용 PostgreSQL)를 쓰는 것처럼: node two.js 신입주소 팀장주소 본부장주소 프로그램관리자주소      (test_two_people.py 가 부름)
 const { chromium } = require("playwright");
 (async () => {
   const b = await chromium.launch(), errs = [], ok = (n, v, x = "") => console.log(v ? "ok" : "FAIL", n, v ? "" : JSON.stringify(x));
   const open = async (url) => { const p = await (await b.newContext({ viewport: { width: 1500, height: 900 } })).newPage(); p.setDefaultTimeout(20000); p.on("pageerror", (e) => errs.push(e.stack)); p.on("dialog", (d) => d.accept()); await p.goto(url); return p; };
-  const [w, a, h] = await Promise.all(process.argv.slice(2, 5).map(open)), dlg = (p) => p.getByRole("dialog"), pick = (p, g, t) => dlg(p).last().getByRole("group", { name: g }).getByRole("button", { name: t, exact: true }).click(), mode = (p) => p.waitForFunction(() => TEAM.S.mode === "live");
+  const [w, a, h, g] = await Promise.all(process.argv.slice(2, 6).map(open)), dlg = (p) => p.getByRole("dialog"), pick = (p, g, t) => dlg(p).last().getByRole("group", { name: g }).getByRole("button", { name: t, exact: true }).click(), mode = (p) => p.waitForFunction(() => TEAM.S.mode === "live");
   await Promise.all([mode(a), mode(h)]);
 
   // 처음 들어온 직원: 제 팀을 정하면 바로 쓸 수 있음
@@ -25,5 +25,12 @@ const { chromium } = require("playwright");
   await h.locator(".meb").click(); await dlg(h).getByRole("button", { name: "일팀장 팀 바꾸기" }).click(); await pick(h, "맡은 팀 (여러 팀을 고를 수 있습니다)", "5팀"); await dlg(h).last().getByRole("button", { name: "저장" }).click(); await a.waitForFunction(() => String(TEAM.teams()) === "1,2,3,5" && TEAM.all("ev").some((x) => x.team === 5)); ok("맡은 팀이 늘면 그 팀 일정이 나옴", true);
   await h.getByRole("dialog").last().getByRole("button", { name: "설계 팀 줄이기" }).click(); await h.waitForFunction(() => /남아|6팀/.test(document.querySelector(".sh").textContent)); ok("빈 팀은 줄일 수 있음", await dlg(h).getByText("1팀 ~ 6팀").count() === 1);
   await a.evaluate(() => TEAM.put({ kind: "ev", team: 1, data: { type: "업무", s: "", sub: "빠른 확인", d0: TEAM.today(), d1: "", tm: "종일", w: [] } })); await h.waitForFunction(() => TEAM.all("ev").some((x) => x.data.sub === "빠른 확인")); ok("고른 부서 것을 계속 받음", await h.evaluate(() => TEAM.S.me.dept === "S"));
+
+  // 프로그램 관리자: 직급이 없어도 모두 보고, 직원 화면을 그대로 (볼 수만)
+  await mode(g); await g.evaluate(() => { setInterval(TEAM.sync, 1000); }); await g.getByLabel("보는 부서").selectOption("S"); await g.waitForFunction(() => TEAM.S.me && TEAM.S.me.dept === "S" && TEAM.all("ev").some((x) => x.team === 5)); ok("프로그램 관리자는 모두 봄", await g.evaluate(() => TEAM.S.me.role === "admin"));
+  await g.locator(".meb").click(); await dlg(g).getByText("사람 관리").waitFor(); ok("관리자라고 나옴", (await dlg(g).textContent()).includes("프로그램 관리자")); await dlg(g).getByRole("button", { name: "신입 화면 보기" }).click(); await g.locator(".as", { hasText: "신입" }).waitFor();
+  const v = await g.evaluate(() => { const n = TEAM.S.items.size, r = TEAM.put({ kind: "ev", team: 2, data: { type: "업무", s: "몰래", d0: TEAM.today() } }); return { me: TEAM.S.me.name, t: TEAM.teams().join(), five: TEAM.all("ev").some((x) => x.team === 5), same: n === TEAM.S.items.size && !r.length && !Object.keys(TEAM.S.pend).length }; }); ok("직원이 보는 그대로, 고칠 수 없음", v.me === "신입" && v.t === "2" && !v.five && v.same, v);
+  if (process.env.SHOTS) await g.screenshot({ path: process.env.SHOTS + "/as.png" });
+  await g.getByRole("button", { name: "내 화면으로" }).click(); await g.waitForFunction(() => TEAM.S.me && TEAM.S.me.role === "admin"); ok("내 화면으로 돌아옴", !(await g.locator(".as").count()));
   ok("오류 없음", !errs.length, errs.slice(0, 3)); await b.close();
 })().catch((e) => { console.log("FAIL 멈춤", e.stack.slice(0, 900)); process.exit(1); });

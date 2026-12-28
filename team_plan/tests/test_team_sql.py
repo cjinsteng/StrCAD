@@ -79,9 +79,9 @@ class Phone:
         m = self.my()["me"]
         return m and (m["dept"], m["role"], m["team"], m["teams"])
 
-    def sync(self, *items, tag="+", dept=None):
+    def sync(self, *items, tag="+", dept=None, see=None):
         t = f"'{self.tag}{tag}'" if self.tag else "null"
-        r = json.loads(self.q(f"set t.uid = '{self.id}'; select public.team_sync({t}, $j${json.dumps(items, ensure_ascii=False)}$j$::jsonb{f", '{dept}'" if dept else ""})"))
+        r = json.loads(self.q(f"set t.uid = '{self.id}'; select public.team_sync({t}, $j${json.dumps(items, ensure_ascii=False)}$j$::jsonb{f", p_dept => '{dept}'" if dept else ""}{f", p_as => '{see}'" if see else ""})"))
         self.tag = r["tag"]
         if not r.get("same"):
             if not r.get("part"):
@@ -166,6 +166,29 @@ def test_job_delete(db):
     assert lead.M == {} and a.M == {}
 
 
+def grow(who, dept, n):
+    """한 팀씩 n 팀까지 → 바뀐 팀 수, 안 되면 까닭"""
+    while (k := who.my()["n"][dept]) != n:
+        r = who.my("count", dept=dept, n=k + (1 if n > k else -1))
+        if "error" in r:
+            return r["error"]
+    return k
+
+
+def test_team_count(db):
+    """팀장부터 자기 부서의 팀을 늘리고 줄임. 직원은 안 됨"""
+    lead, other, staff = Phone(db, "늘팀장", "D", 0, "lead", (1,)), Phone(db, "딴팀장", "D", 0, "lead", (2,)), Phone(db, "직원", "D", 1)
+    assert staff.my()["count"] == [] and staff.my("count", dept="D", n=3)["error"] and lead.my("count", dept="S", n=3)["error"]
+    r = lead.my("count", dept="D", n=3)
+    assert r["count"] == ["D"] and r["n"]["D"] == 3 and r["me"]["teams"] == [1, 3] and lead.my("count", dept="D", n=5)["error"]
+    assert other.my()["me"]["teams"] == [2] and "남아" in other.my("count", dept="D", n=2)["error"]      # 남이 맡은 팀은 못 없앰
+    lead.sync(lead.ev("ev_c3", 3))
+    assert "남아" in lead.my("count", dept="D", n=2)["error"]
+    lead.sync(lead.ev("ev_c3", 3, deleted=True))
+    assert lead.my("count", dept="D", n=2)["me"]["teams"] == [1] and lead.my("count", dept="D", n=3)["done"] and lead.my("count", dept="D", n=2)["done"]
+    assert "이 팀뿐" in other.my("count", dept="D", n=1)["error"] and lead.my("count", dept="D", n=0)["error"]
+
+
 def test_old_rows(db):
     """예전 팀장은 1 · 2팀 팀장으로, 직원은 그대로"""
     assert db("select role, teams from public.team_members where org = 'x' order by lead desc").split("\n") == ["lead|{1,2}", "staff|{}"]
@@ -174,7 +197,7 @@ def test_old_rows(db):
 def test_roles_see(db):
     """팀장 = 맡은 팀만 · 실장 = 부서 전부 · 본부장 = 부서를 골라 가며 전부"""
     head = Phone(db, "윤본부장", "D", 0, "head")
-    assert head.my("count", dept="I", n=7)["n"]["I"] == 7
+    assert grow(head, "I", 7) == 7
     chief, a, b, s1, s2, s5 = Phone(db, "표실장", "I", 0, "chief"), Phone(db, "가팀장", "I", 0, "lead", (1, 2, 3)), Phone(db, "나팀장", "I", 0, "lead", (4, 5)), Phone(db, "하나", "I", 1), Phone(db, "둘", "I", 2), Phone(db, "다섯", "I", 5)
     r = a.sync()
     assert r["me"]["teams"] == [1, 2, 3] and r["me"]["n"] == 7 and not r["me"]["all"]
@@ -203,13 +226,13 @@ def test_roles_see(db):
     b.sync(b.ev("ev_r5", 5, {"type": "현장", "s": "현장", "memo": "숨김", "d0": "2026-12-28", "w": [[a.id, "가팀장"]]}))
     a.sync()
     assert a.M["ev_r5"]["sup"] and "memo" not in a.M["ev_r5"]["data"]
-    assert "남아" in head.my("count", dept="I", n=3)["error"]
+    assert "남아" in grow(head, "I", 3)
 
 
 def test_move_needs_ok(db):
     """처음 정하는 직원은 바로, 옮길 때는 옮겨 갈 팀의 팀장이 허가"""
     ceo, boss1, boss3, w = Phone(db, "대표", "S", 0, "ceo"), Phone(db, "일팀장", "S", 0, "lead", (1, 2)), Phone(db, "삼팀장", "S", 0, "lead", (3,)), Phone(db, "신입", None, 0)
-    ceo.my("count", dept="S", n=3)
+    grow(ceo, "S", 3)
     assert w.my()["me"] is None and w.my("set", dept="S", role="staff", team=9)["error"]
     assert w.my("set", dept="S", role="staff", team=1)["done"] and w.seat() == ("S", "staff", 1, [])
 
@@ -247,6 +270,38 @@ def test_move_needs_ok(db):
     db(f"update public.profiles set org = '다른회사' where id = '{w.id}'; insert into public.work_members (user_id, org) values ('{w.id}', '다른회사') on conflict (user_id) do update set org = excluded.org")
     assert w.my()["me"] is None and w.my("set", dept="S", role="ceo")["asked"]
     assert ceo.my("give", id=w.id, dept="S", role="staff", team=1)["error"] and w.id not in [x["id"] for x in ceo.my()["crew"] + ceo.my()["todo"]]
+
+
+def test_program_admin(db):
+    """프로그램 관리자: 직급이 없거나 직원이어도 회사 전부를 보고, 직원 화면을 보기만 함. 다른 회사는 못 봄"""
+    adm, w1, w2, out = Phone(db, "관리", None, 0), Phone(db, "보통", "I", 1), Phone(db, "남팀", "S", 2), Phone(db, "바깥", "S", 1)
+    for x in (adm, out):                                        # 회사가 다른 관리자와 회원
+        org = "시험회사" if x is adm else "다른회사"
+        db(f"update public.profiles set org = '{org}' where id = '{x.id}'; insert into public.work_members (user_id, org) values ('{x.id}', '{org}') on conflict (user_id) do update set org = excluded.org; update public.team_members set org = '{org}' where user_id = '{x.id}'")
+    fails = lambda *a, **k: pytest.raises(AssertionError, match="관리자만|볼 수만")      # noqa: E731
+    assert adm.my()["me"] is None and not adm.my()["admin"]
+    with fails():
+        adm.sync(see=w1.id)
+    w1.sync(w1.ev("ev_p1", 1)), w2.sync(w2.ev("ev_p2", 2)), out.sync(out.ev("ev_px", 1))
+    db(f"update public.profiles set role = 'admin' where id = '{adm.id}'")
+    r = adm.sync(dept="S")
+    assert r["me"]["role"] == "admin" and r["me"]["all"] and r["me"]["lead"] and "ev_p2" in adm.M and "ev_px" not in adm.M
+    adm.sync(dept="I")
+    assert "ev_p1" in adm.M and "ev_p2" not in adm.M
+    assert not adm.sync(adm.ev("ev_p1", 1, {"type": "업무", "s": "고침", "d0": "2026-12-28"}), dept="I")["bad"]
+    adm.my("set", dept="D", role="staff", team=1)               # 직원 자리를 정해도 그대로 다 봄
+    r = adm.sync(dept="S")
+    assert r["me"]["role"] == "admin" and "ev_p2" in adm.M
+
+    adm.tag = None
+    r = adm.sync(see=w1.id)
+    assert r["me"]["id"] == w1.id and r["me"]["role"] == "staff" and r["me"]["teams"] == [1] and "ev_p1" in adm.M and "ev_p2" not in adm.M
+    with fails():
+        adm.sync(adm.ev("ev_p1", 1), see=w1.id)
+    with fails():
+        w2.sync(see=w1.id)
+    q = json.loads(db(f"set t.uid = '{adm.id}'; select public.team_sync(null, '[]'::jsonb, null, '{out.id}')"))
+    assert "우리 회사" in q["error"] and "items" not in q
 
 
 def test_not_open(db):

@@ -9,7 +9,7 @@ const PREP = (() => {
   async function load() {
     const j = await PC.call("list"), was = JSON.stringify(L); L = j.list.sort((a, b) => b.saved.localeCompare(a.saved));
     // 창을 닫은 보고서의 보완 항목을 회차 자료에 남김 → 다음 회차(휴대폰 · PC)가 이어받음
-    const done = []; for (const [id, o] of Object.entries(j.over)) { const x = S.items.get(id); if (S.mode === "none" || S.why === "load") continue; if (x && !x.sup && o.demo === demo() && JSON.stringify(x.data.bad || []) !== JSON.stringify(o.bad)) T.edit(id, { data: { bad: o.bad } }); done.push(id); }
+    const done = []; for (const [id, o] of Object.entries(j.over)) { const x = S.items.get(id); if (S.mode === "none" || S.why === "load" || S.as) continue; if (x && !x.sup && o.demo === demo() && JSON.stringify(x.data.bad || []) !== JSON.stringify(o.bad)) T.edit(id, { data: { bad: o.bad } }); done.push(id); }
     if (done.length) await PC.call("told", { ids: done });
     if (JSON.stringify(L) !== was) on();
   }
