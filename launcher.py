@@ -1,8 +1,8 @@
 """
 STR Design & Check  —  런처 메인 화면
 · 헤더: 타이틀 / 로그인 상태 / [로그인] 버튼
-· 첫 화면: [안전진단] · [정기점검] · [구조검토] 세 카드 (로그인 전 잠금)
-    안전진단 → BDOI 프로그램 실행 / 정기점검 → 정기점검 최종보고서 (inspection_report/) / 구조검토 → 아래 8개 카드 화면 ([← 처음으로] 로 돌아옴)
+· 첫 화면: [일정관리] · [안전진단] · [정기점검] · [구조검토] 네 카드 (로그인 전 잠금)
+    일정관리 → 업무홈 · 캘린더(주간표) (team_plan/, 등급과 상관없이 열림) / 안전진단 → BDOI 프로그램 실행 / 정기점검 → 정기점검 최종보고서 (inspection_report/) / 구조검토 → 아래 8개 카드 화면 ([← 처음으로] 로 돌아옴)
 · CAD Analysis → DXF 분석기 창 실행
 · Basic Design → 재료·부재 선택 후 부재별 기본 설계 (basic_design/)
 · Report Design → 진단·검토 보고서 작성 도우미 (report_design/)
@@ -328,7 +328,7 @@ class ModCard(tk.Frame):
         bg = BG3 if lk else BG4; bdr = BDR if lk else BDR2
         self.configure(bg=bg, highlightbackground=bdr, highlightthickness=1,
                        cursor="arrow" if lk else "hand2")
-        big = self._big                               # 첫 화면의 큰 카드 (안전진단 · 정기점검 · 구조검토)
+        big = self._big                               # 첫 화면의 큰 카드 (일정관리 · 안전진단 · 정기점검 · 구조검토)
         inn = tk.Frame(self, bg=bg); inn.pack(fill="both", expand=True, padx=28 if big else 16, pady=26 if big else 14)
         top = tk.Frame(inn, bg=bg); top.pack(fill="x")
         tk.Label(top, text=self._i, font=("Segoe UI Emoji",48 if big else 26),
@@ -388,6 +388,7 @@ class ModCard(tk.Frame):
 class Launcher(tk.Tk):
     # 첫 화면 (id, 제목, 설명, 아이콘)
     _HOME = [
+        ("plan", "일정관리", "우리 팀 일정과 내가 할 일\n연간 · 월간 · 주간표", "📅"),
         ("survey", "안전진단", "BDOI 프로그램 실행\n어플을 이용한 건축물 진단 현장조사 관리", "🏗"),
         ("insp", "정기점검", "어플에서 만든 초안을\n최종보고서로 마무리", "📋"),
         ("review", "구조검토", "설계 · 도면분석 · 보고서 프로그램 8가지", "📐"),
@@ -406,9 +407,9 @@ class Launcher(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("STR Design & Check")
-        self.geometry("960x780"); self.minsize(900,680)
+        self.geometry("1180x780"); self.minsize(980,680)
         self.configure(bg=BG); self.resizable(True,True)
-        self._user = ""; self._cards = {}; self._home = {}; self._lic = None; self._recheck_id = None; self._adm = None; self._insp = None
+        self._user = ""; self._cards = {}; self._home = {}; self._lic = None; self._recheck_id = None; self._adm = None; self._insp = None; self._plan = None
         self._build(); self._center()
         try:
             from cad_analysis import theme as _TH; _TH.set_icon(self)
@@ -451,7 +452,7 @@ class Launcher(tk.Tk):
 
     def _build_grid(self):
         self._pages = {}
-        # 첫 화면: 안전진단 / 정기점검 / 구조검토
+        # 첫 화면: 일정관리 / 안전진단 / 정기점검 / 구조검토
         home = self._pages["home"] = tk.Frame(self, bg=BG)
         for c in range(len(self._HOME)): home.columnconfigure(c, weight=1, uniform="c")
         home.rowconfigure(0, weight=1)
@@ -488,7 +489,8 @@ class Launcher(tk.Tk):
     def _mkhome(self, hid):
         def _h():
             if not self._user: return
-            if hid == "review": self._show("review")
+            if hid == "plan": self._open_plan()
+            elif hid == "review": self._show("review")
             elif hid == "insp":
                 if self._module_ok("insp"): self._open_insp()
             elif self._module_ok("bdoi"): self._open_bdoi()
@@ -600,6 +602,7 @@ class Launcher(tk.Tk):
                 c.lock(); continue
             if LC is not None and LC.allows(st, mid): c.unlock()
             else: c.lock(self._why(mid))
+        self._home["plan"].unlock() if self._user else self._home["plan"].lock()          # 일정관리는 등급과 상관없이 (기간이 끝나면 화면에서 보기만)
         self._home["review"].unlock() if self._user else self._home["review"].lock()      # 안의 카드마다 따로 잠김
         for hid, mid in (("survey", "bdoi"), ("insp", "insp")):
             if self._user and LC is not None and LC.allows(st, mid): self._home[hid].unlock()
@@ -721,7 +724,25 @@ class Launcher(tk.Tk):
             import traceback
             messagebox.showerror("BDOI Manager 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
 
-    def _open_insp(self):
+    def _open_plan(self, data=None):
+        """일정관리 (team_plan/) — 업무홈 · 캘린더.  data = 다른 창이 보낸 값.  창은 하나만"""
+        if self._plan is not None and self._plan.alive():
+            if data is not None: self._plan.host.send("insp", data)
+            self._plan.show(); return
+        try:
+            from team_plan import open_team_plan
+            self._plan = open_team_plan(self, on_module=self._open_module, data=data)
+        except Exception as e:
+            import traceback
+            messagebox.showerror("일정관리 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
+
+    def _open_module(self, mid, data=None):
+        """일정관리 · 정기점검 창이 서로를 열 때"""
+        if not self._user: return
+        if mid == "plan": self._open_plan(data)
+        elif mid == "insp" and self._module_ok("insp"): self._open_insp(data)
+
+    def _open_insp(self, data=None):
         """정기점검 최종보고서 (inspection_report/) — 창은 하나만 (같은 보고서를 두 곳에서 고치지 않게)"""
         if self._insp is not None and self._insp.root.winfo_exists():
             self._insp.root.deiconify(); self._insp.root.lift(); self._insp.root.focus_force(); return
@@ -1093,7 +1114,7 @@ def _selftest(out):
         import importlib
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_design"))
         for m in ("accounts", "admin_window", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
-                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app"):
+                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app", "team_plan", "pc_web.door"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
         try:                                     # cad_analysis 하위 폴더(common·recog·ui·sched·building·survey·link·license) 모듈 전부
@@ -1124,6 +1145,10 @@ def _selftest(out):
             from pc_web import host as PW
             for p in (os.path.join(PW.HERE, "web", "pc.js"), os.path.join(PW.MOBILE, "js", "team.js"), os.path.join(PW.MOBILE, "modules", "_shared", "team-ui.js")): lines.append(f"{'OK' if os.path.exists(p) else 'MISSING'} pc_web {os.path.basename(p)}")
         except Exception as e: lines.append(f"FAIL pc_web {e!r}")
+        try:                                     # 일정관리 화면
+            from team_plan import WEB as TW
+            for f in ("index.html", "week.js", "home.js", "plan_pc.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(TW, f)) else 'MISSING'} team_plan/web/{f}")
+        except Exception as e: lines.append(f"FAIL team_plan web {e!r}")
         lines.append("license " + LC.status().get("state", "?") if LC else "FAIL license")
         try:                                     # 도면 사진 인식 (OpenCV + 글자 인식 모델)
             import numpy as np, cv2

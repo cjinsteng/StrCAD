@@ -14,6 +14,10 @@ def make_host(account=None, folder=None):
     return Host("plan", WEB, account=account, folder=folder)
 
 
-def open_team_plan(parent=None, on_module=None):
+def open_team_plan(parent=None, on_module=None, data=None):
+    """data = 정기점검 창이 열어 달라며 보낸 값"""
     from pc_web.door import Door
-    return Door(parent, make_host(), "일정관리", on_module=on_module)
+    host = make_host()
+    if data is not None:
+        host.send("insp", data)
+    return Door(parent, host, "일정관리", on_module=on_module)
