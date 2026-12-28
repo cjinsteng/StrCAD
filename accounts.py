@@ -497,6 +497,12 @@ def uid() -> str:
     return str((s or {}).get("status", {}).get("id") or "")
 
 
+def me() -> dict | None:
+    """지금 로그인한 사람의 정보 (public() 모양). 로그인 전이면 None. pc_web/host.py 가 화면에 알려 줌"""
+    s = _sess
+    return public(s["status"]) if s else None
+
+
 def redeem(code: str) -> tuple[dict, int]:
     """쿠폰 등록 → (사용자 정보, 늘어난 날수)."""
     code = (code or "").strip()

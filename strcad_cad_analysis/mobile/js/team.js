@@ -25,8 +25,8 @@ const TEAM = (() => {
   const diff = (a, b) => Math.round((D_(a) - D_(b)) / 864e5);          // a - b (일)
   const nid = (k) => k + "_" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (x) => x.toString(16).padStart(2, "0")).join("");
 
-  // ------------------------------------------------------------------ 기기에 저장
-  const DB = { open: () => new Promise((res, rej) => { const r = indexedDB.open("strcad-team", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
+  // ------------------------------------------------------------------ 기기에 저장 (PC 는 pc_web/web/pc.js 의 TEAM_DB → 파일)
+  const DB = window.TEAM_DB || { open: () => new Promise((res, rej) => { const r = indexedDB.open("strcad-team", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
     async do(mode, f) { const db = await this.open(); try { return await new Promise((res, rej) => { const tx = db.transaction("kv", mode), q = f(tx.objectStore("kv")); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); } finally { db.close(); } } };
   const pack = () => ({ org: S.org, me: S.me, people: S.people, items: [...S.items.values()], pend: S.pend, tag: S.tag, at: S.at });
   let keep = Promise.resolve();

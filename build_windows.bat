@@ -28,7 +28,7 @@ python -m PyInstaller launcher.py --noconfirm --clean --windowed --name StrCAD ^
   --hidden-import cad_analysis.photo_plan --hidden-import cad_analysis.pdf_plan --hidden-import cad_analysis.collab --hidden-import cad_analysis.report_out --hidden-import cad_analysis.survey_dxf --hidden-import cad_analysis.sheets ^
   --hidden-import report_assistant --hidden-import report_core --hidden-import hwp_reader --hidden-import docx_doc --hidden-import hwp_to_word --hidden-import docx_table --hidden-import docx_pages ^
   --hidden-import olefile --hidden-import win32com.client --hidden-import pythoncom ^
-  --collect-all tkinterdnd2 --collect-all ezdxf --collect-all docx --collect-all rapidocr_onnxruntime --collect-all onnxruntime --add-data "inspection_report\web;inspection_report\web" --collect-submodules inspection_report --hidden-import inspection_report.app --collect-all reportlab --collect-all anthropic --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pdfminer ^
+  --collect-all tkinterdnd2 --collect-all ezdxf --collect-all docx --collect-all rapidocr_onnxruntime --collect-all onnxruntime --add-data "inspection_report\web;inspection_report\web" --add-data "pc_web\web;pc_web\web" --collect-submodules pc_web --collect-submodules inspection_report --hidden-import inspection_report.app --collect-all reportlab --collect-all anthropic --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pdfminer ^
   --exclude-module matplotlib --exclude-module PyQt5 --exclude-module PySide6 || goto :err
 
 echo [3/4] self test
