@@ -928,8 +928,12 @@ class SurveyMixin:
             r += 1
             fields = [("room", "위치", "", SV.room_choices(self.cfg)) if side == "내부" else next(x for x in SV.DEFAULT_PURPOSES["전경사진"]["fields"] if x[0] == "loc")]
         if ln:
+            way = SV.tilt_way(rec)
+            other = [k for w, ks in SV.TILT_ONLY.items() if w != way for k in ks]       # 다른 검측법의 값은 안 보임
             for key, lab, unit, _c in fields:
-                v = (rec.get("fields") or {}).get(key) or ""
+                if key in other:
+                    continue
+                v = way if key == "way" else (rec.get("fields") or {}).get(key) or ""
                 self._pill(f, lab, r)
                 tk.Label(f, text=f"{v}{unit}" if v else "-", bg=SV_BG, font=(TH.FAM, 12)).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
                 r += 1
