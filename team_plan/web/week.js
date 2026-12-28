@@ -27,7 +27,7 @@ const WEEK = (() => {
     for (const x of N) { let i = +x.data.i || 0; while (notes[i]) i++; notes[i] = x; }
     sec.ppl.forEach((p, k) => {
       const D = days.map((d) => layout((by.get(d) || []).filter((e) => e.w.some((w) => w[0] === p.id)))), n = Math.max(3, ...D.map((L) => L.length + (L.filter(Boolean).length > 2 ? 1 : 0)), k === sec.ppl.length - 1 ? notes.length - rows.length : 0);
-      const full = D.map((L) => L.find((e) => e && !e.cut && BLOCK.includes(e.type) && e.tm === "종일"));
+      const full = D.map((L) => L.filter(Boolean).length === 1 && L.find((e) => e && !e.cut && BLOCK.includes(e.type) && e.tm === "종일"));
       for (let i = 0; i < n; i++) rows.push({ ws, days, sec, p, ln: i, n, ev: D.map((L) => L[i] || null), full, idx: rows.length, note: null });
     });
     rows.forEach((r) => { r.note = notes[r.idx] || null; });
@@ -47,7 +47,7 @@ const WEEK = (() => {
   // ------------------------------------------------------------------ 표
   function table(rows, common, T0) {
     const { ws, days, sec } = rows[0], base = R.length; R.push(...rows);
-    const busy = (i) => rows.some((r) => r.ev[i]), W = days.map((d, i) => (i < 5 || busy(i) ? "" : "nar")), hol = days.map((d) => T.holiday(d)), m = (d) => +d.slice(5, 7);
+    const busy = (i) => common[i].length > 0 || rows.some((r) => r.ev[i]), W = days.map((d, i) => (i < 5 || busy(i) ? "" : "nar")), hol = days.map((d) => T.holiday(d)), m = (d) => +d.slice(5, 7);
     const head = [h("tr", {}, h("th", { class: "mon", colspan: 2, rowspan: 2 }, `${m(ws)}월`), days.map((d, i) => h("th", { colspan: 2, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, "월화수목금토일"[i])), h("th", { class: "bi", rowspan: 2 }, "비고")),
       h("tr", {}, days.map((d, i) => h("th", { colspan: 2, title: hol[i] || null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, String(+d.slice(8)))))];
     const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L) => h("td", { colspan: 2 }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
@@ -56,7 +56,7 @@ const WEEK = (() => {
         const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], hd = !e && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", e && locked(e) ? "ro" : "", d === T0 ? "now" : "", W[k]].join(" ") };
         return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];
       }), h("td", { class: "bi nt-" + (r.note ? r.note.data.c || "n" : "n") + (r.note && r.note.data.x ? " cut" : ""), "data-r": base + i, "data-c": NOTE }, r.note ? r.note.data.s : "")));
-    return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "c-t" }), h("col", { class: "c-p" }), days.flatMap((d, i) => [h("col", { class: W[i] ? "c-n1" : "c-s" }), h("col", { class: W[i] ? "c-n1" : i > 4 ? "c-we" : "c-w" })]), h("col", { class: "c-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
+    return h("table", { class: "wt_" + (W[5] && W[6] ? "" : " we"), "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap((d, i) => [h("col", { class: W[i] ? "w-n" : "w-s" }), h("col", { class: W[i] ? "w-n" : i > 4 ? "w-e" : "w-w" })]), h("col", { class: "w-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
   }
 
   // ------------------------------------------------------------------ 고치기.  한 번에 여러 칸을 고치고 한 번에 되돌림
@@ -116,7 +116,7 @@ const WEEK = (() => {
     Object.assign(fr.style, { left: P.left - B.left + "px", top: P.top - B.top + "px", width: Q.right - P.left + "px", height: Q.bottom - P.top + "px" });
     Object.assign(ed.style, { left: O.left - B.left + "px", top: O.top - B.top + "px", width: O.width + "px", minHeight: O.height + "px", height: O.height + "px" });
   }
-  function pick(r, c, more) { if (edit) commit(); if (!R[r]) return; c = Math.max(0, Math.min(NOTE, c)); sel = more && sel ? { ...sel, r2: r, c2: c } : { r, c, r2: r, c2: c }; X.C.day = c === NOTE ? R[r].ws : R[r].days[c >> 1]; mark(); ed.focus({ preventScroll: true }); const e = td(r, c); if (e) e.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+  function pick(r, c, more) { if (edit) commit(); if (!R[r]) return; c = Math.max(0, Math.min(NOTE, c)); sel = more && sel ? { ...sel, r2: r, c2: c } : { r, c, r2: r, c2: c }; mark(); ed.focus({ preventScroll: true }); const e = td(r, c); if (e) e.scrollIntoView({ block: "nearest", inline: "nearest" }); }
   const move = (dr, dc, more) => { if (!sel) return; const r = more ? sel.r2 : sel.r, c = more ? sel.c2 : sel.c; pick(Math.max(0, Math.min(R.length - 1, r + dr)), c + dc, more); };
 
   // ------------------------------------------------------------------ 칸에 글 쓰기.  ed 는 늘 고른 칸 위에 있어서 한글 첫 글자부터 바로 들어감
@@ -134,7 +134,7 @@ const WEEK = (() => {
   }
 
   let after = null, last = 0;                                                               // 한글 조합 중에 누른 Enter · Tab 은 조합이 끝난 뒤에
-  function leave(k) { last = Date.now(); if (k.ctrl) return commit(true); commit(); if (k.key === "Tab") move(0, k.shift ? -1 : 1); else move(k.shift ? -1 : 1, 0); }
+  function leave(k) { if (k.ctrl) return commit(true); commit(); if (k.key === "Tab") move(0, k.shift ? -1 : 1); else move(k.shift ? -1 : 1, 0); }
   function keys(e) {
     const K = e.key, cc = e.ctrlKey || e.metaKey, go = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.isComposing || e.keyCode === 229) { if (e.code === "Enter" || e.code === "NumpadEnter" || e.code === "Tab") { if (e.code === "Tab") e.preventDefault(); after = { key: e.code === "Tab" ? "Tab" : "Enter", shift: e.shiftKey, ctrl: cc }; } return; }
@@ -233,7 +233,7 @@ const WEEK = (() => {
     box.addEventListener("dblclick", (e) => { if (at(e)) begin(true); });
     box.addEventListener("contextmenu", (e) => { const p = at(e); if (!p) return; e.preventDefault(); const a = sel && area(); if (!a || p[0] < a.r || p[0] > a.r2 || p[1] < a.c || p[1] > a.c2) pick(...p); });
     ed.addEventListener("keydown", keys); ed.addEventListener("compositionstart", () => { after = null; if (!edit && !begin()) ed.blur(); });
-    ed.addEventListener("compositionend", () => { const k = after; after = null; if (k) setTimeout(() => { if (edit) leave(k); }, 0); });
+    ed.addEventListener("compositionend", () => { const k = after; after = null; if (k) setTimeout(() => { last = Date.now(); if (edit) leave(k); }, 0); });
     ed.addEventListener("input", () => { if (!edit && !begin()) return; edit.i = -1; grow(); hint(); }); ed.addEventListener("blur", () => { const me = ed; setTimeout(() => { if (edit && me === ed && document.activeElement !== ed && document.hasFocus()) commit(); }, 0); });
     ed.addEventListener("copy", (e) => copy(e)); ed.addEventListener("cut", (e) => copy(e, true)); ed.addEventListener("paste", paste);
   }

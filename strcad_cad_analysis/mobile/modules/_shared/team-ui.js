@@ -128,7 +128,7 @@ const TU = (() => {
     if (!can()) return;
     const ins = S.me.dept === "I", R0 = o.round && S.items.get(o.round), E0 = o.ev && S.items.get(o.ev), src = R0 || E0, d0 = src ? src.data : {};
     if (src && src.sup) { toast("다른 팀 일정은 볼 수만 있습니다"); return; }
-    const F = { type: E0 ? d0.type : o.type || (S.me.dept === "S" ? "업무" : "현장"), job: R0 ? R0.job : "", rid: o.round || "", s: d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || "오전", w: (d0.w || o.w || []).slice(), team: src ? src.team : o.team || T.teams()[0], pid: d0.pid || "", bid: d0.bid || "", free: (E0 || ins || S.me.dept === "S" || !T.hasSites()) && !d0.bid ? 1 : 0 };
+    const F = { type: E0 ? d0.type : o.type || (S.me.dept === "S" ? "업무" : "현장"), job: R0 ? R0.job : "", rid: o.round || "", s: d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || (S.me.dept === "S" ? "종일" : "오전"), w: (d0.w || o.w || []).slice(), team: src ? src.team : o.team || T.teams()[0], pid: d0.pid || "", bid: d0.bid || "", free: (E0 || ins || S.me.dept === "S" || !T.hasSites()) && !d0.bid ? 1 : 0 };
     // 건물을 고르면 이름 · 담당자를 채움 (사람을 직접 고른 뒤에는 그대로 둠)
     const take = (x) => { F.pid = x.pid; F.bid = x.bid; F.s = x.s; if (!F.sub && x.st === "추가조사") F.sub = "추가조사"; const P0 = T.staff(0).filter((p) => x.who.includes(p.name)); if (P0.length && (!F.w.length || F.w === F.auto)) F.w = F.auto = P0.map((p) => [p.id, p.name]); if (S.me.lead && P0.length) F.team = P0[0].team; };
     if (!src && o.bid) { const x = T.site(o.bid); if (x) take(x); }

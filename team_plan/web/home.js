@@ -48,13 +48,13 @@ window.PLAN_PC = (X) => {
       h("div", { class: "row wrap", style: "flex-basis:100%" }, chips([["0", "오늘"], ["1", mdw(n)], ["d", "날짜 고르기"], ["x", "날짜 없이"]], H.when, (k) => { H.when = k; draw(); }), H.when === "d" ? h("input", { class: "in", type: "date", style: "width:auto", "aria-label": "날짜", value: H.date || T0, onchange: (e) => { H.date = e.target.value; } }) : ""));
   }
   function mine(E) {
-    const T0 = T.today(), my = E.filter((e) => !e.due && T.isMe(e.w)), of = (f) => my.filter(f), ord = (L) => L.sort((a, b) => !!a.ok - !!b.ok), now = ord(of((e) => e.d === T0)), next = of((e) => e.d > T0 && e.d <= T.addDay(T0, 14)), free = T.all("ev").filter((x) => !x.data.d0 && !x.sup && T.isMe(x.data.w) && !x.data.ok);
+    const T0 = T.today(), my = E.filter((e) => !e.due && T.isMe(e.w)), of = (f) => my.filter(f), ord = (L) => L.sort((a, b) => !!a.ok - !!b.ok), now = ord(of((e) => e.d === T0)), next = of((e) => e.d > T0 && e.d <= T.addDay(T0, 7) && !e.cut), free = T.all("ev").filter((x) => !x.data.d0 && !x.sup && T.isMe(x.data.w) && !x.data.ok);
     const from = T.addDay(T0, -H.past), past = of((e) => e.d < T0 && e.d >= from).reverse(), left = of((e) => e.d < T0 && e.d >= T.addDay(T0, -7) && e.type === "업무" && !e.ok && !e.cut).length, group = (L, to) => { const o = []; let d = ""; for (const e of L) { if (e.d !== d) o.push(h("div", { class: "dh" }, day_((d = e.d)))); o.push(line(e, to)); } return o; };
     const head = (t, n) => h("div", { class: "gh" }, t, h("i", {}, String(n)));
     return h("section", { class: "cd todo" }, h("h3", {}, "내가 할 일", h("small", { class: "mu" }, "적은 일은 주간표 내 줄에도 들어갑니다")), form(),
       head("오늘", now.filter((e) => !e.ok && !e.cut).length), now.length ? now.map((e) => line(e, nextWork(T0))) : h("div", { class: "emp" }, "오늘 할 일을 위 칸에 적어 보세요."),
       free.length ? [head("날짜 없는 일", free.length), free.map((x) => h("div", { class: "td" }, check(false, () => { if (!can()) return; const D = new Draft(); D.set(x.id, { team: x.team, data: { ...x.data, d0: T0, ok: 1 } }); D.done(); toast("오늘 한 일로 넣었습니다"); }), h("button", { class: "tx", onclick: () => schedule({ ev: x.id }) }, h("b", {}, x.data.s || x.data.sub), x.data.s && x.data.sub ? h("span", {}, x.data.sub) : ""), h("button", { class: "bt sm", onclick: () => { if (!can()) return; const D = new Draft(); D.set(x.id, { team: x.team, data: { ...x.data, d0: T0 } }); D.done(); } }, "오늘로"), h("button", { class: "bt sm x", onclick: () => { if (!can()) return; const D = new Draft(); D.set(x.id, null); D.done(); TU.undo("할 일을 지웠습니다", WEEK.undo); } }, "지우기")))] : "",
-      next.length ? [head("앞으로 2주", next.length), group(next)] : "",
+      next.length ? [head("앞으로 7일", next.length), group(next)] : "",
       H.past ? [head("지난 일", past.length), past.length ? group(past, T0) : h("div", { class: "emp" }, "적은 일이 없습니다.")] : "",
       h("button", { class: "more", onclick: () => { H.past += 14; draw(); } }, H.past ? `${H.past}일보다 더 지난 일 보기` : left ? `지난 일 보기 · 지난 7일 중 완료 표시 없는 것 ${left}건` : "지난 일 보기"));
   }
@@ -67,7 +67,7 @@ window.PLAN_PC = (X) => {
 
   // ------------------------------------------------------------------ 캘린더 위 줄 (주간 · 연간. 월간은 앱 것)
   const views = () => h("div", { class: "vw", role: "group", "aria-label": "보기" }, X.VIEWS.map(([k, t]) => h("button", { class: pref().view === k ? "on" : "", "aria-pressed": String(pref().view === k), onclick: () => { WEEK.leave(); pref().view = k; keep(); draw(); } }, t)));
-  const top = (title, move, here, extra) => h("div", { class: "hd ch" }, h("h2", {}, title), h("button", { class: "bt sq", "aria-label": "앞으로 가기", onclick: () => move(-1) }, "‹"), h("button", { class: "bt sq", "aria-label": "뒤로 가기", onclick: () => move(1) }, "›"), here ? "" : h("button", { class: "bt", onclick: () => X.seeDay(T.today()) }, "오늘"), extra || "", h("span", { class: "sp" }), views(), h("button", { class: "bt p", onclick: () => schedule({ day: C.day, done: X.seeDay }) }, "+ 일정 등록"));
+  const top = (title, move, here, extra) => h("div", { class: "hd ch" }, h("h2", {}, title), h("button", { class: "bt sq", "aria-label": "이전", onclick: () => move(-1) }, "‹"), h("button", { class: "bt sq", "aria-label": "다음", onclick: () => move(1) }, "›"), here ? "" : h("button", { class: "bt", onclick: () => X.seeDay(T.today()) }, "오늘"), extra || "", h("span", { class: "sp" }), views(), h("button", { class: "bt p", onclick: () => schedule({ day: C.day, done: X.seeDay }) }, "+ 일정 등록"));
   const filter = () => { const n = X.hidden(); return h("div", { class: "vbar" }, h("div", { class: "row wrap" }, chips(X.WHO(), pref().who, (k) => { pref().who = k; keep(); draw(); }), h("button", { class: "bt" + (n ? " hid" : ""), onclick: X.viewSheet }, n ? `골라 보기 · ${n}개 숨김` : "골라 보기")), h("div", { class: "row wrap leg" }, X.KIND.filter((k) => k[0] !== "work").map(([, t, c]) => h("span", { class: "lg " + c }, h("i", {}), t)))); };
 
   function week() {

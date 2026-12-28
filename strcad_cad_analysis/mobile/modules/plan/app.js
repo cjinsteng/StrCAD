@@ -135,7 +135,7 @@
     return own(h("span", { class: "ev " + COL[b.k] + (b.me ? " me" : ""), style: `-webkit-line-clamp:${n}` }, h("b", {}, t[0]), " " + t[1]), b.L);
   }
   // 달력 크기: 아래로 끌면 한 줄이 높아지고, 높이에 맞춰 칸에 내용이 들어감. 탭은 작을 때도 여섯 묶음까지 보임
-  const LIM = () => (wide() ? [104, 250] : [74, 170]), TXT = 100, MIN = 6;            // 한 줄 높이 [작게, 크게] · 휴대폰에서 글이 보이기 시작하는 높이 (px)
+  const LIM = () => (wide() ? [window.PLAN_PC ? 128 : 104, 250] : [74, 170]), TXT = 100, MIN = 6;            // 한 줄 높이 [작게, 크게] · 휴대폰에서 글이 보이기 시작하는 높이 (px)
   const rowH = () => { const [a, b] = LIM(); return Math.min(b, Math.max(a, pref().h[wide() ? "w" : "n"] || a)); }, fits = (H) => (wide() ? Math.max(MIN, Math.floor((H - 34) / 25)) : H < TXT ? 0 : Math.floor((H - 30) / 33));
   const lines = (k, H) => Math.max(1, Math.min(4, Math.floor(((H - (wide() ? 32 : 28)) / Math.max(1, k) - (wide() ? 9 : 3)) / (wide() ? 18 : 14))));      // 묶음 하나를 몇 줄까지
   function cellsOf(M, H) {
