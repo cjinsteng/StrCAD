@@ -42,7 +42,9 @@ def _opt():
 
 
 def kill(p):
-    """우리가 켠 프로세스와 그 아래 것을 끔"""
+    """우리가 켠 프로세스와 그 아래 것을 끔 (로컬 AI 는 하던 요청을 끊음)"""
+    if hasattr(p, "stop"):
+        return p.stop()
     if p.poll() is not None:
         return
     try:
@@ -98,7 +100,7 @@ def trim(hist):
 
 
 class Cli:
-    env = {}
+    env, most, inside = {}, 0, False                          # most = 한 번에 볼 사진 수(0 = ai.py MOST),  inside = 이 PC 안에서만 돎
 
     def __init__(self, tools):
         self.schema = schema(tools)

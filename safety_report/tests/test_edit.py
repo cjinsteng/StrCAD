@@ -13,7 +13,7 @@ from safety_report.hwpx_tpl import HP, Hwpx, _addr, _int, own_text
 from safety_report.paper import text
 from safety_report.tests.test_book import edit as outside
 
-from .conftest import ch7, ch8, seen, tag, toc
+from .conftest import ch7, ch8, para, seen, table, tag, toc, write
 
 
 @pytest.fixture()
@@ -223,3 +223,29 @@ def test_ai_late(D, fake):
     assert e["late"] and not e["state"] and "사람이 새로 쓴 글" in str(all_text(D.E))
     D.ai.call("apply", {"n": 0, "force": 1})
     assert "완전히 다른 글" in str(all_text(D.E))
+
+
+def test_ai_veil(book, tmp_path, fake):
+    """밖으로 보내는 글에서 건물 · 발주처 · 참여기술자 이름을 가리고, [적용]하면 원래 이름으로"""
+    book.put("00-2", write(tmp_path / "s.hwpx", para("제 출 문", 0), para("나라시설공단 이사장 귀하", 2000), para("대표이사  한 가 람 (인)", 4000)), "제출문.hwpx")
+    book.put("01-1", write(tmp_path / "m.hwpx", para("참여기술자 명단", 0), para(inner=table([["구분", "성 명", "자격"], ["책임기술자", "오 나 래", "기술사"], ["참여기술자", "윤다솜", "기사"]], [3000] * 3), y=2000)), "명단.hwpx")
+    book.put("10", ch7(tmp_path / "a.hwpx"), "7장.hwpx")
+    S = Session(book, opener=print)
+    D = S.desk("10")
+    f = fake(D, [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": tag(q, "보수 방안은 다음과"), "text": "[건물명1]은 [사람이름9]와 다르다.", "value": "", "rows": [], "why": ""}, {"kind": "replace", "target": tag(q, "보수 방안은 다음과"), "text": "[건물명1]는 보수한다.", "value": "", "rows": [], "why": ""}])], [said("[건물명1]을 고쳤습니다.")]])
+    b = bid(D.E, "균열의 진전")
+    D.do({"op": "text", "p": f"{b}/0", "paras": [[["나라시설공단 이사장, 한가람, 오나래, 윤다솜 기사, 보수ㆍ보강", "0"]]]})
+    D.ai.call("ask", {"text": "가나주차장 고쳐줘", "id": "", "pic": ""})
+    while D.ai.view()["busy"]:
+        time.sleep(.02)
+    v = D.ai.view()
+    sent = str([q for _, q in f.asked])
+    assert not [w for w in ("가나주차장", "나라시설공단", "한가람", "오나래", "윤다솜", "김진단") if w in sent] and "보수ㆍ보강" in sent and "보고서에 없는 이름 표시" in sent and "정밀안전진단" not in str(v["veil"]["list"])
+    m = v["msgs"][-1]
+    assert m["t"] == "가나주차장을 고쳤습니다." and len(m["edits"]) == 1
+    D.ai.call("apply", {"n": m["edits"][0]["n"]})
+    assert "가나주차장은 보수한다." in all_text(D.E)
+    t = "\n".join(D.ai.hand.report())
+    assert D.ai.veil.show(D.ai.veil.hide(t)) == t
+    assert "row_add:" in D.ai.cli["local"].guide and "rate" not in D.ai.cli["local"].guide
+    S.stop()

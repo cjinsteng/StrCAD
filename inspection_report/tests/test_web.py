@@ -61,3 +61,31 @@ def test_form(store, tmp_path):
         pytest.skip("playwright 없음")
     bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
     assert r.returncode == 0 and not bad and "내보내기 pdf" in r.stdout, "\n".join(bad) + r.stderr
+
+
+def test_ai_panel(store, tmp_path, monkeypatch):
+    """이름 가리기 · 사진 골라 보내기 · 로컬 AI 받기"""
+    import local_ai as LA
+    from local_ai.tests.fake_ollama import FakeOllama
+    monkeypatch.setattr(ai, "SETTINGS", str(tmp_path / "set.json"))
+    monkeypatch.setattr(LA, "KEEP", str(tmp_path / "local.json"))
+    monkeypatch.setattr(LA, "JOB", LA.Job())
+    monkeypatch.setattr(LA, "find", lambda: None)
+    monkeypatch.setattr(LA, "spec", lambda: {"ram": 16, "vram": 0, "gpu": "", "disk": 100})
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    O = FakeOllama()
+    O.slow, O.answers = 0.25, [ans("여기서 답함")]
+    monkeypatch.setenv("OLLAMA_HOST", f"127.0.0.1:{O.port}")
+    FakeCli(tmp_path / "bin", monkeypatch).set(answers=[ans(photos=["P1", "P2"]), ans("[현장명1]은 양호합니다.")])
+    S = Session(store.install(*read_zip(make(tmp_path / "a.zip"))), store)
+    try:
+        r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), "web_ai.js"), S.start()], capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        pytest.skip("node 없음")
+    finally:
+        S.stop()
+        O.close()
+    if "Cannot find module 'playwright'" in r.stderr:
+        pytest.skip("playwright 없음")
+    bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
+    assert r.returncode == 0 and not bad and "오류 없음" in r.stdout, "\n".join(bad) + r.stderr

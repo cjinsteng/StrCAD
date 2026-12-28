@@ -399,7 +399,7 @@ function ui() {
 }
 
 /* ------------------------------------------------ AI와 작업 (ai.js) */
-const { B: AIB, aiChip } = aiPanel({ V, say, send, get: u => fetch(u), answer, take, commit: () => commit(), zoom: () => zoom(), inner, img, at: () => last?.isConnected ? last.dataset.id : "",
+const { B: AIB, aiChip } = aiPanel({ V, say, ask, send, get: u => fetch(u), answer, take, commit: () => commit(), zoom: () => zoom(), inner, img, at: () => last?.isConnected ? last.dataset.id : "",
   pic: () => { const f = V.sel || new URLSearchParams(document.querySelector("td.pic.on img")?.getAttribute("src")?.split("?")[1]).get("f") || ""; return f && S?.photos.some(p => p.f == f) ? f : ""; },
   find: id => document.querySelector(`.e[data-id="${CSS.escape(id)}"],.b[data-b="${CSS.escape(id)}"]`),
   qs: ["2장 외관조사 결론을 깔끔하게 다듬어줘", "외관조사 사진을 모두 보고 조사 결과를 의견으로 써줘", "종합결론 뒤에 보완 항목을 정리한 표를 넣어줘", "종합결론에 빠진 내용이 있는지 봐줘"] });
