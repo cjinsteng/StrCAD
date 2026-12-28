@@ -64,7 +64,8 @@ DEFAULT_PURPOSES = {
                  ["equip", "설비·장비", "", ["없음", "있음(경량)", "있음(중량)"]]]},
     # (v2.125) 기울기 · 부동침하 — 어플에서 도면에 선(line)으로 그린 조사. 계산은 어플(tiltsettle.js)이 하고 PC 는 결과를 보여 줌
     "기울기": {"color": "#be185d", "line": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
-        ["L", "수평거리 L", "m", None], ["thH", "θH", "°", None], ["thL", "θL", "°", None], ["thd", "θd", "°", None],
+        ["way", "검측법", "", None], ["L", "수평거리 L", "m", None],
+        ["hH", "높이 H", "m", None], ["hH2", "높이 H₂", "m", None], ["hD", "변위 δ", "mm", None], ["thH", "θH", "°", None], ["thL", "θL", "°", None], ["thd", "θd", "°", None],
         ["slope", "기울기", "", None], ["grade", "등급", "", None]]},
     "부동침하": {"color": "#0e7490", "line": True, "size": False, "length": False, "rebar": False, "exist": False, "fields": [
         ["npt", "측정점", "개", None], ["diff", "높이차(최대−최소)", "mm", None], ["slope", "최대 기울기", "", None], ["grade", "등급", "", None]]},
@@ -215,6 +216,13 @@ def _fnum(v):
         return float(str(v).replace(",", "").strip())
     except ValueError:
         return None
+
+
+TILT_ONLY = {"도분초법": ("thH", "thL", "thd"), "높이변위법": ("hH", "hH2", "hD")}      # 기울기 검측법마다 다른 값 (way 가 없으면 도분초법)
+
+
+def tilt_way(rec):
+    return "높이변위법" if (rec.get("fields") or {}).get("way") == "높이변위법" else "도분초법"
 
 
 TILT_GRADES = (("A", 750), ("B", 500), ("C", 250), ("D", 150), ("E", 0))      # 1/n 의 n 이 이 값 이상 (어플 tiltsettle.js GRADES 와 같게)

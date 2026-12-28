@@ -22,7 +22,7 @@ const MODS = [
 const FILES = ["./", "index.html", "manifest.webmanifest",
   "css/theme.css", "css/app.css", "css/design.css",
   "js/icons.js", "js/check.js", "js/app.js", "js/detail.js", "js/sketch.js", "js/pointops.js", "js/tree.js", "js/schedview.js", "js/prev.js", "js/devview.js", "js/tiltsettle.js", "js/newsheet.js", "js/collab.js", "js/fieldshare.js", "js/live.js", "js/account.js", "js/team.js", "js/morning.js", "js/home.js", "js/taskshare.js", "js/taskfile.js", "js/projects.js", "js/camera.js", "js/photoq.js", "js/leave.js", "modules/_shared/host.js", "modules/_shared/base.css", "vendor/tweetnacl/nacl-fast.min.js",
-  "img/icon-192.png", "img/icon-512.png", "img/logo.png", "img/tilt_guide.png",
+  "img/icon-192.png", "img/icon-512.png", "img/logo.png", "img/tilt_guide.png", "img/tilt_guide_hd.png",
   "vendor/sql-wasm.js", "vendor/sql-wasm.wasm", "vendor/pdfjs/pdf.min.js", "vendor/pdfjs/pdf.worker.min.js", ...MODS];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) =>

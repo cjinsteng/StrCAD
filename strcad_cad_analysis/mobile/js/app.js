@@ -32,7 +32,7 @@ const DEFAULT_PURPOSES = {
     ["equip", "설비·장비", "", ["없음", "있음(경량)", "있음(중량)"]]] },
   // (v2.125) 기울기 · 부동침하 — 도면에 선(rec.line)으로 그림 (js/tiltsettle.js)
   "기울기": { color: "#be185d", line: true, size: false, length: false, rebar: false, exist: false, fields: [
-    ["L", "수평거리 L", "m", null], ["thH", "θH", "°", null], ["thL", "θL", "°", null], ["thd", "θd", "°", null], ["slope", "기울기", "", null], ["grade", "등급", "", null]] },
+    ["way", "검측법", "", null], ["L", "수평거리 L", "m", null], ["hH", "높이 H", "m", null], ["hH2", "높이 H₂", "m", null], ["hD", "변위 δ", "mm", null], ["thH", "θH", "°", null], ["thL", "θL", "°", null], ["thd", "θd", "°", null], ["slope", "기울기", "", null], ["grade", "등급", "", null]] },
   "부동침하": { color: "#0e7490", line: true, size: false, length: false, rebar: false, exist: false, fields: [
     ["npt", "측정점", "개", null], ["diff", "높이차(최대−최소)", "mm", null], ["slope", "최대 기울기", "", null], ["grade", "등급", "", null]] },
   "기타": { color: "#64748b", size: false, length: false, rebar: false, exist: false, fields: [
