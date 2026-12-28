@@ -1113,7 +1113,7 @@ def _selftest(out):
         import importlib
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_design"))
         for m in ("accounts", "admin_window", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
-                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app", "team_plan", "pc_web.door"):
+                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app", "team_plan", "pc_web.door", "safety_report.app"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
         try:                                     # cad_analysis 하위 폴더(common·recog·ui·sched·building·survey·link·license) 모듈 전부
@@ -1148,6 +1148,10 @@ def _selftest(out):
             from team_plan import WEB as TW
             for f in ("index.html", "week.js", "home.js", "plan_pc.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(TW, f)) else 'MISSING'} team_plan/web/{f}")
         except Exception as e: lines.append(f"FAIL team_plan web {e!r}")
+        try:                                     # 안전진단 보고서 화면
+            from safety_report.app import WEB as SW
+            for f in ("index.html", "book.js", "book.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(SW, f)) else 'MISSING'} safety_report/web/{f}")
+        except Exception as e: lines.append(f"FAIL safety_report web {e!r}")
         lines.append("license " + LC.status().get("state", "?") if LC else "FAIL license")
         try:                                     # 도면 사진 인식 (OpenCV + 글자 인식 모델)
             import numpy as np, cv2

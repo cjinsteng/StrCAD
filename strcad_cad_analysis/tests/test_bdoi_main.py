@@ -122,6 +122,32 @@ def test_add_and_open(m, monkeypatch):
     assert seen == [("새 과업", "01동")]
 
 
+def test_report_button(m, monkeypatch):
+    """[보고서] = 건물마다 창 하나 (safety_report/)"""
+    import sys
+    import types
+    seen = []
+
+    class Door:
+        def alive(self):
+            return True
+
+        def again(self):
+            seen.append("앞으로")
+
+        def close(self):
+            seen.append("닫음")
+    fake = types.ModuleType("safety_report.app")
+    fake.open_report = lambda parent, folder, task, p, who: seen.append((folder == m.store.folder, task, p["name"], bool(p["uid"]), who)) or Door()
+    monkeypatch.setitem(sys.modules, "safety_report", types.ModuleType("safety_report"))
+    monkeypatch.setitem(sys.modules, "safety_report.app", fake)
+    b = button(m.pane, "보고서")
+    b.invoke()
+    b.invoke()
+    assert seen == [(True, "군포 청사 정기안전점검", "본관", True, "지창진"), "앞으로"]
+    assert b.winfo_rootx() + b.winfo_width() <= m.root.winfo_rootx() + m.root.winfo_width()
+
+
 def test_send_this_task(m):
     button(m.pane, "보내기").invoke()
     d = m._tf_dlg
