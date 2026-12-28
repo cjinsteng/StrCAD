@@ -83,10 +83,8 @@ def _big(parent, text, cmd):
 
 class TaskFileMixin:
     # ------------------------------------------------------------------ 단추 · 알림 · 표 칸
-    def tf_buttons(self, tb):
-        ttk.Button(tb, text="📤 전체 보내기", command=lambda: self.tf_send(True)).pack(side="left")
-        ttk.Button(tb, text="☑ 선택 보내기", command=lambda: self.tf_send(False)).pack(side="left", padx=6)
-        ttk.Button(tb, text="📥 받기", command=self.tf_receive).pack(side="left")
+    def tf_notice(self, tb):
+        """새로 받은 과업 파일 알림 (tb = 알림 자리)"""
         self.tf_new = tk.Label(tb, text="", bg="#FEF3C7", fg="#92400E", font=TH.FONT_B, cursor="hand2", padx=10, pady=3)
         self._tf_path, self._tf_busy = "", False
 
@@ -96,10 +94,11 @@ class TaskFileMixin:
         self._tf_path = fs[0] if fs else ""
         if not fs:
             self.tf_new.pack_forget()
+            self.tf_new.master.config(height=1)          # 비면 자리도 접음
             return
         self.tf_new.config(text=f"📥 새로 받은 과업 파일: {os.path.basename(fs[0])[:44]}" + (f" 외 {len(fs) - 1}개" if len(fs) > 1 else "") + "  ▸ 열기")
         self.tf_new.bind("<Button-1>", lambda e: self.tf_receive(self._tf_path))
-        self.tf_new.pack(side="left", padx=12)
+        self.tf_new.pack(side="left", padx=12, pady=(12, 0))
 
     def tf_cell(self, parent, t, bg):
         """표의 [받은 파일] 칸 — 어플 · PC 에서 마지막으로 받은 날"""

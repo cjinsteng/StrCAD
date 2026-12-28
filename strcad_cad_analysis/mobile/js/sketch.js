@@ -1027,14 +1027,14 @@ const SK = (() => {
   }
   // (v2.116) 평면도의 전개도 표시: 굵은 선 + 선을 바라보는 삼각형(안에 이름). 삼각형은 첫 점 → 둘째 점 방향의 오른편. a · b = 화면 좌표
   //   PC 화면(survey_app.py _draw_dev_mark) · DXF(survey_dxf.py) 와 같은 모양
-  const DEV_W = 7, DEV_GAP = 7, DEV_H = 42, DEV_HALF = 25;      // 선 굵기 · 선과 꼭짓점 사이 · 삼각형 높이 · 밑변 절반 (화면 px)
+  const DEV_W = 7, DEV_GAP = 5.5, DEV_H = 21, DEV_HALF = 12.5;      // 선 굵기 · 선과 꼭짓점 사이 · 삼각형 높이 · 밑변 절반 (화면 px) — 삼각형은 처음(42 · 25)의 0.5배
   function devMark(a, b, name, col) {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, nx = -uy, ny = ux;     // n = 오른편 (화면은 아래가 +y)
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, at = (n, u) => [mx + nx * n + ux * u, my + ny * n + uy * u], far = DEV_GAP + DEV_H;
     ctx.save(); ctx.setLineDash([]); ctx.strokeStyle = col; ctx.lineCap = "butt"; ctx.lineJoin = "miter";
     ctx.lineWidth = DEV_W; ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.stroke();
-    ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(...at(DEV_GAP, 0)); ctx.lineTo(...at(far, DEV_HALF)); ctx.lineTo(...at(far, -DEV_HALF)); ctx.closePath(); ctx.stroke();
-    const t = String(name || ""); if (t) label(t, ...at(DEV_GAP + DEV_H * 0.67, 0), col, t.length > 2 ? 11 : t.length > 1 ? 14 : 18);
+    const t = String(name || ""); if (t) label(t, ...at(DEV_GAP + DEV_H * 0.67, 0), col, t.length > 2 ? 7 : t.length > 1 ? 8.5 : 11);      // 글자 먼저 — 흰 테두리가 삼각형 변을 지우지 않게
+    ctx.strokeStyle = col; ctx.lineWidth = 1.75; ctx.beginPath(); ctx.moveTo(...at(DEV_GAP, 0)); ctx.lineTo(...at(far, DEV_HALF)); ctx.lineTo(...at(far, -DEV_HALF)); ctx.closePath(); ctx.stroke();
     ctx.restore();
   }
   function showSign() { try { return localStorage.getItem("skSign") !== "0"; } catch (e) { return true; } }
