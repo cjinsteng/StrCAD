@@ -2,6 +2,7 @@
 
 작은 한글(.hwpx) 파일을 만들어 씀. 진짜 보고서는 용역 내용이라 저장소에 두지 않음"""
 import os
+import re
 import sys
 import zipfile
 
@@ -11,8 +12,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path[:0] = [ROOT, os.path.join(ROOT, "strcad_cad_analysis")]
 
 NS = " ".join(f'xmlns:{k}="http://www.hancom.co.kr/hwpml/2011/{v}"' for k, v in (("hp", "paragraph"), ("hs", "section"), ("hc", "core"), ("hh", "head")))
-HEAD = (f'<hh:head {NS}><hh:charPr id="0" height="1000"><hh:ratio hangul="100"/><hh:spacing hangul="0"/></hh:charPr>'
-        '<hh:paraPr id="0"><hh:margin><hc:prev value="0"/><hc:next value="0"/></hh:margin><hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:head>')
+LINE = "".join(f'<hh:{k}Border type="SOLID" width="0.12 mm" color="#000000"/>' for k in ("left", "right", "top", "bottom"))
+HEAD = (f'<hh:head {NS}><hh:refList><hh:borderFills itemCnt="2"><hh:borderFill id="1">{LINE}</hh:borderFill><hh:borderFill id="2">{LINE}</hh:borderFill></hh:borderFills>'
+        '<hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000"><hh:ratio hangul="100"/><hh:spacing hangul="0"/><hh:offset hangul="0"/><hh:underline type="NONE" shape="SOLID" color="#000000"/></hh:charPr></hh:charProperties>'
+        '<hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="JUSTIFY" vertical="BASELINE"/><hh:margin><hc:intent value="0"/><hc:left value="0"/><hc:right value="0"/><hc:prev value="0"/><hc:next value="0"/></hh:margin>'
+        '<hh:lineSpacing type="PERCENT" value="160"/></hh:paraPr></hh:paraProperties></hh:refList></hh:head>')
 PAGE = '<hp:secPr><hp:pagePr landscape="WIDELY" width="59528" height="84188"><hp:margin header="2834" footer="2836" left="6236" right="6236" top="4252" bottom="4252"/></hp:pagePr></hp:secPr>'
 HIGH = 70014                                                          # 본문 높이
 
@@ -92,3 +96,31 @@ def toc(path, *L):
 def book(tmp_path):
     from safety_report.book import Book
     return Book(str(tmp_path / "data"), "c1", "2026년 가나주차장 정밀안전진단 용역", "가나주차장", "김진단", work=str(tmp_path / "work"))
+
+
+def seen(q):
+    """AI 가 지금까지 받은 보고서 글"""
+    return "\n".join(c["text"] for m in q["messages"] if m["role"] == "user" for c in m["content"] if c["type"] == "text")
+
+
+def tag(q, w):
+    """AI 가 받은 글에서 w 가 든 자리의 번호"""
+    return re.findall(r"\[(T\d+)\] [^|\n]*" + re.escape(w), seen(q))[-1]
+
+
+@pytest.fixture()
+def fake(tmp_path, monkeypatch):
+    """fake(장 편집, 답들) → 가짜 AI 서버를 붙임"""
+    pytest.importorskip("anthropic")
+    from inspection_report import ai
+    from inspection_report.tests.fake_ai import FakeAI
+    monkeypatch.setattr(ai, "SETTINGS", str(tmp_path / "set.json"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    def go(D, answers):
+        f = FakeAI()
+        f.answers, D.ai.make = answers, f.client
+        for k, q in (("use", {"e": "key"}), ("key", {"key": "sk-ant-abc"}), ("agree", {})):
+            D.ai.call(k, q)
+        return f
+    return go
