@@ -7,10 +7,23 @@ import urllib.request
 
 import pytest
 
+from inspection_report.tests.fake_ai import text, tool
 from safety_report.app import Session
+from safety_report.hwpx_tpl import HP, Hwpx, own_text
 
-from .conftest import ch7, ch8
+from .conftest import ch7, ch8, tag, toc
 from .test_book import edit
+
+
+def run(js, *a):
+    try:
+        r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), js), *a], capture_output=True, text=True, encoding="utf-8", timeout=90)
+    except FileNotFoundError:
+        pytest.skip("node 없음")
+    if "Cannot find module 'playwright'" in r.stderr:
+        pytest.skip("playwright 없음")
+    bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
+    assert r.returncode == 0 and not bad and "오류 없음" in r.stdout, "\n".join(bad) + r.stderr
 
 
 def test_screen(book, tmp_path):
@@ -23,12 +36,20 @@ def test_screen(book, tmp_path):
     try:
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(url.split("?")[0] + "api/state")                        # 열쇠 없이는 못 봄
-        r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), "web.js"), url, a, b, str(odd)], capture_output=True, text=True, timeout=90)
-    except FileNotFoundError:
-        pytest.skip("node 없음")
+        run("web.js", url, a, b, str(odd))
     finally:
         S.stop()
-    if "Cannot find module 'playwright'" in r.stderr:
-        pytest.skip("playwright 없음")
-    bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
-    assert r.returncode == 0 and not bad and "오류 없음" in r.stdout, "\n".join(bad) + r.stderr
+
+
+def test_edit(book, tmp_path, fake):
+    book.put("10", ch7(tmp_path / "a.hwpx"), "7장.hwpx")
+    book.put("02-2", toc(tmp_path / "t.hwpx", "제 7 장  보수ㆍ보강 방안Ⅱ-133", "7.1 보수ㆍ보강 방안Ⅱ-135", "7.2 주요 유지관리 사항Ⅱ-137", "제 8 장  종합결론Ⅱ-139", "8.1 주요 결과Ⅱ-141"), "목차.hwpx")
+    S = Session(book, opener=print)
+    url = S.start()
+    fake(S.desk("10"), [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": tag(q, "균열의 진전"), "text": "(1) AI가 고친 글", "value": "", "rows": [], "why": "짧게"}])], [text("다듬었습니다.")]])
+    try:
+        run("edit.js", url, *os.environ.get("SHOT", "").split())
+    finally:
+        S.stop()
+    p = [own_text(x) for x in Hwpx(book.path("02-2")).secs["Contents/section0.xml"].iter(f"{HP}p")]
+    assert [x.split("\t")[0] for x in p if "7." in x] == ["7.1 보수ㆍ보강 방안Ⅱ-135", "7.2 주요 점검관리 사항Ⅱ-137", "7.3 긴급 조치Ⅱ-137"], p

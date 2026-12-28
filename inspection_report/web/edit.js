@@ -2,7 +2,7 @@
 /* 정기점검 보고서 편집 화면.  자료와 쪽 나누기는 파이썬(edit.py · report.py)이 하고, 여기서는 그리고 고친 것을 보냄
    고치기: act({op: …}) → /api/do → 새 상태 S 를 받아 render()          종이: page() · block() · text()   왼쪽: srcs()   가운데: list() · form()
    창: form 이 아니라 dlg() — 문단 모양 A.para · 쪽 여백과 머리말 A.paper · 칸 나누기 A.split          칸 고르기: CS (끌거나 Shift + 누르기)
-   글자 모양: runs [[글, {b, i, u, c, z, f}], …]  read(칸) 화면 → runs,  html(runs) runs → 화면                      AI: aiShow() · aiCall() */
+   글자 모양: runs [[글, {b, i, u, c, z, f}], …]  read(칸) 화면 → runs,  html(runs) runs → 화면                      AI: ai.js */
 {
 const $ = i => document.getElementById(i), E = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const V = { m: "fill", src: "ph", gr: "item", fl: "all", go: "", sel: "", mn: "fmt", pic: "", pdf: 0, pg: 0, ai: false }, RT = ["양호", "보완", "해당 없음"];
@@ -284,8 +284,6 @@ const A = {
   async mv(v) { const b = here(); if (!b) return say("먼저 옮길 글이나 표를 눌러 주세요."); await commit(); act({ op: "step", id: b, v: +v }); },
   async nopic() { const t = document.querySelector("td.pic.on"); if (!t) return say("뺄 사진을 먼저 눌러 주세요."); const o = t.dataset.own, a = at(t); V.pic = ""; if (o) act({ op: "del", id: o }); else if (a) act({ op: "unphoto", at: a }); else say("붙임 서류는 [채우기] › [그 밖] › [붙임 서류]에서 뺍니다."); },
   async pgadd() { await commit(); const s = await act({ op: "page", n: nowPage() }); if (s) focusOn(s.got); }, async pgdel() { await commit(); const n = nowPage(); if (await ask(`${n + 1}쪽의 내용을 지울까요? [되돌리기]로 살릴 수 있습니다.`)) { last = null; act({ op: "unpage", n }); } }, revive() { act({ op: "revive" }); },
-  ai() { V.ai = !V.ai; $("ai").hidden = !V.ai; $("mn").classList.toggle("wa", V.ai); $("aib").ariaPressed = V.ai; zoom(); if (V.ai) aiLoad(); }, aiclear() { aiCall("clear"); }, aiset() { V.aiset = !V.aiset; aiShow(G); }, aiuse(e) { V.aiset = false; aiCall("use", { e }); }, aicheck() { aiCall("check"); }, aiinstall() { aiCall("install"); }, ailogin() { aiCall("login"); }, aiquit() { aiCall("quit"); }, aicopy() { navigator.clipboard.writeText(G.link.cmd).then(() => say("복사했습니다"), () => say("복사하지 못했습니다. 글을 직접 골라 복사해 주세요.")); }, aikey() { aiCall("key", { key: $("ak").value }); }, aiagree() { aiCall("agree"); },
-  aiask(t) { const x = t || $("aq").value.trim(); if (x) { commit(); aiCall("ask", { text: x, id: last?.isConnected ? last.dataset.id : "", pic: aiPic() }); V.nopic = ""; } }, ainopic() { V.nopic = aiPic(); aiChip(); }, async aiphoto() { if (!V.ai) A.ai(); V.nopic = ""; aiChip(); setTimeout(() => $("aq")?.focus(), 300); }, aiok(v) { aiCall("allow", { ok: v == "1" }); }, aistop() { aiCall("stop"); }, aiapply(n) { aiCall("apply", { n }); }, aiforce(n) { aiCall("apply", { n, force: 1 }); }, aiskip(n) { aiCall("skip", { n }); }, aisee(id) { const e = id && document.querySelector(`.e[data-id="${CSS.escape(id)}"],.b[data-b="${CSS.escape(id)}"]`); if (e) { e.scrollIntoView({ block: "center" }); e.animate?.([{ background: "#fde68a" }, { background: "transparent" }], 1600); } },
   yes() { answerAsk?.(true); }, no() { answerAsk?.(false); },
 };
 const STY = { body: "본문 문단", list: "목록", h1: "장 제목", h2: "절 제목", h3: "작은 제목" }, ALN = { LEFT: "왼쪽", CENTER: "가운데", RIGHT: "오른쪽", JUSTIFY: "양쪽" };
@@ -400,43 +398,12 @@ function ui() {
   ribbon(); for (const D of DOM) if (!D.node.style.zoom) { zoom(); break; }
 }
 
-/* ------------------------------------------------ AI와 작업 */
-let G = null, poll = null, draft = "";
-async function aiCall(k, q = {}) { try { const r = await answer(await send("/api/ai/" + k, q)); if (r.state) take(r.state); aiShow(r.ai || r); if (r.say) say(r.say, 6000); } catch (e) { say(e.message, 6000); } }
-async function aiLoad() { try { aiShow(await answer(await fetch("/api/ai"))); } catch (e) { say(e.message, 6000); } }
-/* 연결 고르기 · 구독 연결이 아직 안 된 때의 안내 */
-const AIS = [["claude", "내 Claude 구독", "Pro · Max. 이 PC의 Claude Code로 묻고 구독 한도에서 씁니다. 학습은 계정 설정에서 끕니다"], ["codex", "내 ChatGPT 구독", "Plus · Pro. 이 PC의 Codex로 묻고 구독 한도에서 씁니다. 학습은 계정 설정에서 끕니다"], ["key", "Claude API 키", "구독과 별도로 쓴 만큼 요금이 나옵니다. 보낸 내용은 학습에 쓰이지 않습니다"]];
-const aiPick = g => `<b>어떤 연결로 쓸까요?</b>${AIS.map(([k, n, t]) => `<button class="pk" data-a="aiuse:${k}" aria-pressed="${g.eng == k}"><b>${n}</b><small>${t}</small></button>`).join("")}${g.eng ? `<p class="note">다른 연결로 바꾸면 대화는 새로 시작합니다. 보고서는 그대로입니다.</p><button data-a="aiset">그대로 두기</button>` : ""}`;
-const aiLink = g => {
-  const L = g.link, cl = g.eng == "claude", n = cl ? "Claude Code" : "Codex", who = cl ? "Claude" : "ChatGPT", co = cl ? "Anthropic" : "OpenAI", quit = '<button data-a="aiquit">그만두기</button>';
-  if (L.doing == "install") return `<p class="note" role="status">${n}를 설치하는 중… 몇 분 걸릴 수 있습니다.</p>${quit}`;
-  if (L.doing == "login") return `<b>브라우저에서 로그인해 주세요</b><p class="note" role="status">${co}의 로그인 화면이 열립니다. 끝나면 여기로 돌아오세요. 저절로 이어집니다.</p><p class="note">함께 열린 검은 창은 로그인이 끝나면 닫힙니다. 브라우저가 열리지 않거나 코드가 나오면 그 창의 안내를 따라 주세요.</p>${quit}`;
-  if (L.wait || !L.need) return `<p class="note" role="status">${n} 연결을 확인하는 중…</p>`;
-  const [h, t, k, b] = { install: [`${who} 구독을 쓰려면 ${n}가 필요합니다`, `${co}가 만든 무료 프로그램입니다. 아래 단추를 누르면 공식 설치 파일을 받아 이 PC에 설치합니다.`, "aiinstall", "설치하기"], login: [`${who}에 로그인해 주세요`, "", "ailogin", "로그인하기"], update: [`${n}를 새 버전으로 바꿔 주세요`, "연결 상태를 읽지 못했습니다. 아래 단추를 누르면 새 버전을 설치합니다.", "aiinstall", "새로 설치하기"] }[L.need];
-  const warn = L.need != "login" ? "" : `<ul class="wn"><li>${cl ? "Pro나 Max 구독이 있는 계정으로 로그인하세요. 무료 계정으로는 쓸 수 없습니다." : "ChatGPT Plus나 Pro 구독이 있는 계정으로 로그인하세요."}</li><li>비밀번호는 ${co}의 화면에만 넣습니다. StrCAD는 로그인 정보를 보거나 저장하지 않습니다.</li><li>로그인하면 계정 설정에서 학습을 꺼 주세요. 다음 화면에서 바로 열 수 있습니다.</li><li>여럿이 쓰는 PC라면 로그인이 남아 다른 사람도 이 구독을 쓸 수 있습니다.</li></ul>`;
-  return `<b>${h}</b>${L.why ? `<p class="note ng">${E(L.why)}</p>` : ""}${t ? `<p class="note">${t}</p>` : ""}${warn}<div class="bt"><button class="p" data-a="${k}">${b}</button><button data-a="aicheck">다시 확인</button><button data-a="aiset">다른 연결</button></div>${L.cmd ? `<details><summary>단추가 안 되면 직접 하기</summary><p class="note">시작 메뉴에서 PowerShell을 열고 아래 글을 붙여 넣은 뒤 [다시 확인]을 눌러 주세요.</p><code>${E(L.cmd)}</code><button data-a="aicopy">복사</button></details>` : ""}`;
-};
-/* 고른 사진을 물음과 함께 보내기 */
-const aiPic = () => { const f = V.sel || new URLSearchParams(document.querySelector("td.pic.on img")?.getAttribute("src")?.split("?")[1]).get("f") || ""; return f && f != V.nopic && S?.photos.some(p => p.f == f) ? f : ""; };
-const aiChip = () => { const e = $("ap"), f = aiPic(); if (e) inner(e, f ? `<img src="${img(f)}" alt=""><span>고른 사진도 함께 보냅니다</span><button data-a="ainopic">빼기</button>` : '<small>사진을 누르고 물으면 그 사진도 함께 보냅니다</small>'); };
-/* 카드 하나 */
-const aiCard = e => `<div class="ed${e.state ? " f" : ""}"><b><span class="tag">${E(e.what)}</span> ${E(e.where)}</b>${e.old ? `<div class="o${e.gone ? " x" : ""}">${E(e.old)}</div>` : ""}${e.pic ? `<img src="${img(e.pic)}" alt="">` : ""}${e.rows.length ? `<div class="tw"><table>${e.rows.map(r => `<tr>${r.map(c => `<td>${E(c)}</td>`).join("")}</tr>`).join("")}</table></div>` : ""}${e.new ? `<div class="n">${E(e.new)}</div>` : ""}${e.why ? `<small>${E(e.why)}</small>` : ""}${e.note ? `<small>${E(e.note)}</small>` : ""}${e.late ? `<div class="lt" role="alert"><b>${E(e.late)}</b>${e.now ? `<small>지금 내용</small><div class="o">${E(e.now)}</div>` : ""}${e.can && e.now ? "<span>그래도 이 제안대로 할까요?</span>" : ""}</div>` : ""}<div class="bt">${e.state ? `<span class="tag">${e.state == "done" ? "적용함" : "안 씀"}</span>` : `${e.late && !e.can ? "" : e.late ? `<button class="p" data-a="aiforce:${e.n}">그래도 하기</button>` : `<button class="p" data-a="aiapply:${e.n}">적용</button>`}<button data-a="aiskip:${e.n}">안 씀</button>`}${e.id ? `<button data-a="aisee:${E(e.id)}">자리 보기</button>` : ""}</div></div>`;
-/* 구독 계정의 학습 설정 (이 프로그램이 대신 끄거나 확인할 수 없음) */
-const AIOFF = { claude: ["https://claude.ai/settings/data-privacy-controls", "Claude 설정의 개인정보 보호에서 'Help improve our AI models'"], codex: ["https://chatgpt.com/#settings/DataControls", "ChatGPT 설정의 데이터 제어에서 '모두를 위한 모델 개선(Improve the model for everyone)'"] };
-const aiGate = g => { const o = !g.link.api && AIOFF[g.eng]; return `<b>보고서 내용이 PC 밖으로 나갑니다</b><p class="note">요청할 때마다 이 보고서의 글 전체를 ${E(g.to)}에 보냅니다. 현장 이름과 사람 이름도 들어 있습니다. 사진은 직접 골라 보내거나, 필요할 때 몇 장인지 물어보고 보냅니다.</p>${o ? `<p class="note"><b>학습에 쓰이지 않게 하려면</b> ${o[1]} 항목을 꺼 주세요. 계정에 거는 설정이라 StrCAD가 대신 끄거나 확인할 수 없습니다.</p><a class="btn" href="${o[0]}" target="_blank" rel="noopener">학습 설정 열기</a>` : g.eng == "key" ? '<p class="note">API 키로 보낸 내용은 따로 동의하지 않는 한 AI 학습에 쓰이지 않습니다.</p>' : '<p class="note">구독이 아닌 연결입니다. 학습에 쓰이는지는 그 계정의 약관을 확인해 주세요.</p>'}<div class="bt"><button class="p" data-a="aiagree">${o ? "껐습니다, 계속" : "알겠습니다"}</button><button data-a="aiset">다른 연결</button></div>`; };
-function aiShow(g) {
-  const sent = G && !G.busy && g.busy, end = $("al").scrollHeight - $("al").scrollTop - $("al").clientHeight < 60; if ($("aq") && !sent) draft = $("aq").value; if (sent) draft = ""; G = g; clearTimeout(poll); if (g.busy && !g.ask || g.link.wait) poll = setTimeout(aiLoad, 600);
-  const Q = ["2장 외관조사 결론을 깔끔하게 다듬어줘", "외관조사 사진을 모두 보고 조사 결과를 의견으로 써줘", "종합결론 뒤에 보완 항목을 정리한 표를 넣어줘", "종합결론에 빠진 내용이 있는지 봐줘"];
-  inner($("al"), (g.msgs.length ? "" : `<p class="note">이 보고서를 보고 답하거나 글, 표, 사진, 장, 쪽을 넣고 고치고 뺍니다. 바꿀 내용은 먼저 보여 드리고, [적용]을 눌러야 보고서에 들어갑니다.</p>${g.ready && g.agreed ? `<div class="qs">${Q.map(q => `<button data-a="aiask:${q}">${q}</button>`).join("")}</div>` : ""}`)
-    + g.msgs.map(m => (m.t ? `<div class="mg ${m.r}">${m.pic ? `<img src="${img(m.pic)}" alt="고른 사진">` : ""}${E(m.t)}</div>` : "") + (m.edits || []).map(aiCard).join("") + ((n, l) => (n > 1 ? `<button class="p" data-a="aiapply:all:${m.n}">${n}개 모두 적용</button>` : "") + (l > 1 ? `<button data-a="aiforce:all:${m.n}">바뀐 ${l}개도 모두 제안대로 하기</button>` : ""))((m.edits || []).filter(e => !e.state && !e.late).length, (m.edits || []).filter(e => !e.state && e.late && e.can).length) + (m.cost ? `<small>이번 요청의 요금 약 $${m.cost.toFixed(2)}</small>` : "")).join("") + (g.busy && !g.ask ? `<p class="note" role="status">${E(g.note || "생각하는 중")}…</p>` : ""));
-  if (end) $("al").scrollTop = 1e6;
-  inner($("ab"), !g.eng || V.aiset ? aiPick(g) : g.eng != "key" && !g.ready ? aiLink(g) : !g.ready ? `<b>Claude API 키를 넣어 주세요</b><p class="note">console.anthropic.com 에서 만듭니다. 이 PC에만 저장하고, 쓴 만큼 그 계정에 요금이 나옵니다.</p><input id="ak" type="password" placeholder="sk-ant-…" autocomplete="off"><div class="bt"><button class="p" data-a="aikey">저장</button><button data-a="aiset">다른 연결</button></div>`
-    : !g.agreed ? aiGate(g)
-      : g.ask ? `<b>사진 ${g.ask.n}장을 보낼까요?</b><p class="note">${E(g.ask.t)}</p><div class="bt"><button class="p" data-a="aiok:1">보내기</button><button data-a="aiok:0">안 보냄</button></div>`
-        : `<div id="ap"></div><textarea id="aq" rows="3" placeholder="예: 2.4 결론 문구를 깔끔하게 수정해줘" aria-label="AI에게 할 말"></textarea>${g.busy ? '<button data-a="aistop">멈추기</button>' : '<button class="p" data-a="aiask">보내기</button>'}<div class="lk2"><small>${E(g.eng == "key" ? "Claude API 키 · 쓴 만큼 요금" : g.link.plan + (g.link.api ? " · 쓴 만큼 요금" : ""))}</small>${g.busy ? "" : '<button data-a="aiset">연결 바꾸기</button>'}</div>`);
-  if ($("aq") && $("aq").value != draft && document.activeElement != $("aq")) $("aq").value = draft; if (sent && $("aq")) $("aq").value = ""; aiChip();
-}
-$("ab").addEventListener("keydown", e => { if (e.key == "Enter" && !e.shiftKey && !e.isComposing) { if (e.target.id == "aq" && !G.busy) { e.preventDefault(); A.aiask(""); } if (e.target.id == "ak") A.aikey(); } });
+/* ------------------------------------------------ AI와 작업 (ai.js) */
+const { B: AIB, aiChip } = aiPanel({ V, say, send, get: u => fetch(u), answer, take, commit: () => commit(), zoom: () => zoom(), inner, img, at: () => last?.isConnected ? last.dataset.id : "",
+  pic: () => { const f = V.sel || new URLSearchParams(document.querySelector("td.pic.on img")?.getAttribute("src")?.split("?")[1]).get("f") || ""; return f && S?.photos.some(p => p.f == f) ? f : ""; },
+  find: id => document.querySelector(`.e[data-id="${CSS.escape(id)}"],.b[data-b="${CSS.escape(id)}"]`),
+  qs: ["2장 외관조사 결론을 깔끔하게 다듬어줘", "외관조사 사진을 모두 보고 조사 결과를 의견으로 써줘", "종합결론 뒤에 보완 항목을 정리한 표를 넣어줘", "종합결론에 빠진 내용이 있는지 봐줘"] });
+Object.assign(A, AIB);
 
 /* ------------------------------------------------ 시작 */
 queue(async () => { const s = await answer(await fetch("/api/state")); S = s; V.go = (S.items.find(x => !x.rate) || S.items[0]).id; render(); zoom(); });

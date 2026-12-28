@@ -1,0 +1,23 @@
+/* 장 편집 창.  틀 · 단추 · AI 칸은 정기점검의 edit.css, 여기는 다른 것만 */
+header.top .ex{background:#fff;color:#203650;font-weight:600}header.top .ex:disabled{opacity:.5}
+.st select{border-radius:16px;font-weight:600}
+#bad{background:#fff4cc;color:#5c4400;padding:8px 16px;display:flex;gap:10px;align-items:center;border-bottom:1px solid #ecd58d}#bad span{flex:1}
+#ld{text-align:center;padding:60px}
+/* 왼쪽 */
+.oc{display:flex;gap:8px;width:100%;border:0;border-radius:0;background:none;text-align:left;white-space:normal;padding:6px 12px;min-height:32px;align-items:baseline}.oc span{flex:1}.oc small{flex:none}.oc.l0{font-weight:700;padding-top:12px}.oc.l2{padding-left:28px;color:var(--m)}.oc[aria-current]{background:var(--sel)}
+.fd{border-bottom:1px solid var(--ln);padding:10px 12px;display:grid;gap:5px}.fd b{font-weight:600}.fd .w{background:#eaf5ee;border-radius:6px;padding:4px 8px}.fd .o{background:var(--so);border-radius:6px;padding:4px 8px;color:var(--m)}.fd button{justify-self:start}
+.pd{padding:12px;display:grid;gap:10px}.pd label{display:grid;gap:4px;color:var(--m);font-size:13px}.pd input{height:36px;border:1px solid var(--ln);border-radius:7px;padding:0 8px;color:var(--t);width:100%}
+/* 종이 */
+.sheet{padding:0;content-visibility:auto;font-family:"Malgun Gothic","맑은 고딕","NanumGothic",sans-serif}
+.sheet .bd{position:relative;min-height:100%}.sheet .hd2,.sheet .ft2{position:absolute;pointer-events:none}.sheet .ft2{display:flex;flex-direction:column;justify-content:flex-start}
+.sheet table{margin:0;display:inline-table;vertical-align:bottom;text-indent:0}.sheet table.l td{border:0;padding:0}
+.sheet .e{position:relative;min-height:1.2em;white-space:pre-wrap}.sheet td>.e{margin-top:0;margin-bottom:0}.sheet .e[data-bul]::before{content:attr(data-bul) " "}
+.sheet .e>*{text-indent:0}.bx{position:relative;text-indent:0}.bx>.bl{text-indent:0}
+.tab{white-space:pre;display:inline-block;min-width:2em}.ob{display:inline-block;vertical-align:middle;line-height:0;max-width:100%;cursor:pointer}.ob svg{display:block}.ob .eq,.eq{line-height:1.4;font-family:"Cambria Math","Times New Roman",serif;background:#25486f0d;border-radius:3px;padding:0 3px;white-space:normal;font-size:11pt}
+.bl svg,.bx svg{max-width:100%}.fl{position:absolute;line-height:0;z-index:1}.fl.bk{z-index:0}.dt{position:absolute;left:0;top:0;display:flex;flex-direction:column;justify-content:center;line-height:normal}.ob,.bl{position:relative}
+svg.on{outline:3px solid #2563a8;outline-offset:1px}svg.sh{overflow:hidden}
+.ole{display:inline-flex;align-items:center;justify-content:center;border:1px dashed #9aa5b3;color:var(--m);font-size:12px;line-height:1.4;max-width:100%}
+.wt{display:grid;gap:4px;margin-top:8px}.wt label{display:flex;gap:8px;align-items:center;min-height:28px}.wt summary{cursor:pointer;color:var(--m)}
+.tl input[type=color]{width:34px;height:34px;padding:2px;border:1px solid var(--ln);border-radius:7px;background:#fff}
+/* 한글은 칸의 첫 줄 위와 마지막 줄 아래에 줄 간격을 두지 않음 */
+.sheet td>.e:first-child{margin-top:var(--h)}.sheet td>.e:last-child{margin-bottom:var(--h)}
