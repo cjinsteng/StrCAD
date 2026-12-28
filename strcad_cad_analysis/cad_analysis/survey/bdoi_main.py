@@ -102,6 +102,7 @@ class BdoiMain(TaskFileMixin):
         self.cur = None                        # 고른 과업 id
         self.ended = False                     # 끝난 과업도 보기
         self.wins = {}
+        self.reports = {}                      # 보고서 창 (건물 id → Door)
         self._sh_run = self._sh_again = False
         self._sh_done = None                   # 뒤 스레드가 남긴 결과 (안내 글, 바뀐 줄 수)
         self._alive = True
@@ -355,7 +356,7 @@ class BdoiMain(TaskFileMixin):
         s = self.psum[p["id"]]
         f = tk.Frame(box, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
         f.pack(fill="x", pady=(0, 8))
-        for k, (w, wt) in enumerate(((160, 1), (150, 0), (140, 0), (0, 0), (0, 0))):
+        for k, (w, wt) in enumerate(((160, 1), (150, 0), (140, 0), (0, 0), (0, 0), (0, 0))):
             f.grid_columnconfigure(k, minsize=w, weight=wt)
         nm = tk.Label(f, text=p["name"], bg=CARD, fg=TH.INK, font=F_BUILD, anchor="w", justify="left", width=1)
         nm.grid(row=0, column=0, sticky="ew", padx=(16, 10), pady=14)
@@ -364,7 +365,8 @@ class BdoiMain(TaskFileMixin):
         last = _md(s["worked"])
         tk.Label(f, text=f"마지막 작업 {last}" if last else "작업 기록 없음", bg=CARD, fg=TH.MUTED, font=TH.FONT_M, anchor="w").grid(row=0, column=2, sticky="w")
         _link(f, "수정", lambda: self.edit_project(p)).grid(row=0, column=3, padx=6)
-        _btn(f, "접속", lambda: self.open_project(t, p), main=True, pad=18).grid(row=0, column=4, padx=(0, 14))
+        _btn(f, "접속", lambda: self.open_project(t, p), main=True, pad=18).grid(row=0, column=4, padx=(0, 6))
+        _btn(f, "보고서", lambda: self.open_report(t, p)).grid(row=0, column=5, padx=(0, 14))
 
     # ------------------------------------------------------------------ 동작
     def _end_menu(self, t):
@@ -489,6 +491,18 @@ class BdoiMain(TaskFileMixin):
                 self.store.update_project(p["id"], members=mem)
             self.changed()
 
+    def open_report(self, t, p):
+        """[보고서] — 장별 파일 · 상태 · 검사 (safety_report/). 건물마다 창 하나"""
+        d = self.reports.get(p["id"])
+        if d is not None and d.alive():
+            d.again()
+            return
+        try:
+            from safety_report.app import open_report
+            self.reports[p["id"]] = open_report(self.root, self.store.folder, t["name"], p, self.user)
+        except Exception as e:  # noqa: BLE001 — 패키지가 없거나 창을 못 띄워도 과업 화면은 그대로
+            messagebox.showerror("보고서", f"보고서 창을 열지 못했습니다.\n({e})", parent=self.root)
+
     def _closed(self, pid):
         self.wins.pop(pid, None)
         try:
@@ -565,6 +579,9 @@ class BdoiMain(TaskFileMixin):
                 w.root.destroy()
             except tk.TclError:
                 pass
+        for d in self.reports.values():
+            if d.alive():
+                d.close()
         self._alive = False
         if self.on_close:
             self.on_close()
