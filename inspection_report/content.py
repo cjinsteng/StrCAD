@@ -8,7 +8,7 @@ import os
 import re
 
 from . import edit
-from .report import BLANK, build
+from .report import BLANK, build, paper
 
 RATES = ("양호", "보완", "해당 없음")
 ORG = (("org", "점검기관 이름"), ("orgNo", "점검기관 등록번호"), ("orgAddr", "점검기관 주소"), ("ceo", "대표자"), ("licLead", "책임기술자 자격"), ("licAu", "작성자 자격"))
@@ -109,7 +109,7 @@ def data(R):
     return {"F": d["form"], "secs": [dict(s, items=[c for c in C if c["sec"] == s["id"]]) for s in d["secs"]], "checks": C, "con_": lambda k: con(R, k), "inf": d["inf"],
             "site": rep["site"], "con": rep["con"], "obj": rep["obj"], "r": rep["r"], "when": rep["when"], "act": rep["act"], "org": rep["org"], "lead": rep["lead"], "men": rep["men"],
             "map": first("x-map"), "view": first("x-view"), "prev": prev or None, "sheet_v": d["sheets"], "refs": refs, "atts": atts,
-            "caps": d["ed"]["p"], "edit": lambda B, TOC: edit.overlay(R, B, TOC),
+            "caps": d["ed"]["p"], "edit": lambda B, TOC: edit.overlay(R, B, TOC), "pg": paper(d["ed"].get("g")), "toc": lambda rows, TOC: edit.toc_own(R, rows, TOC),
             "act_x": {k: dict(v, before=pic(v.get("before")), after=pic(v.get("after"))) for k, v in d["acts"].items()}}
 
 

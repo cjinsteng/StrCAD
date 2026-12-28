@@ -3,13 +3,15 @@
 
 어플 strcad_cad_analysis/mobile/modules/insp/report.js 를 그대로 옮긴 것이라 앱 보고서와 모양이 같음.
 **한쪽을 고치면 다른 쪽도 고칠 것** — tests/test_same_as_app.py 가 둘이 만든 한글 · 워드 파일이 같은지 확인함.
-PC 에만 있는 것: 측정값 표에 적은 값(D["sheet_v"]) · 붙임 자료(D["refs"] · D["atts"]) · 조치 확인서 사진과 날짜(D["act_x"]) · 기술진마다 자격과 담당 ·
+PC 에만 있는 것: 측정값 표에 적은 값(D["sheet_v"]) · 붙임 자료(D["refs"] · D["atts"]) · 조치 확인서 사진과 날짜(D["act_x"]) · 쪽 여백과 머리말(D["pg"] = paper()) · 기술진마다 자격과 담당 ·
     글의 출처 b(고치면 어느 자료가 바뀌는지, edit.py 가 씀) · 종이 위에서 직접 고친 것(D["edit"] = edit.py 의 overlay)
 
 build(D) → {"title", "pages": [[덩어리, …], …], "imgs": [사진 …], "none": 평가 안 한 항목 수}      D 는 content.data() 가 만듦
 덩어리 = {k:"p", s 글자 모양, x 글} · {k:"g", h 빈 자리 mm} · {k:"t", W 칸 너비 mm, rows [{c:[칸], go 누르면 고칠 것}], head 제목 줄, line 테두리}
 칸     = {x 글, s 글자 모양, bg 회색 바탕(1) 또는 색("#…"), img 사진, h 높이 mm, span 가로로 합친 칸 수}
-글이 있는 문단 · 칸에 더할 수 있는 것: rt 글자마다 다른 모양 [[글, {b 굵게, i 기울임, u 밑줄, c 색, z 크기 pt, f 글꼴}], …] · al 맞춤 · lh 줄 간격
+글이 있는 문단 · 칸에 더할 수 있는 것: rt 글자마다 다른 모양 [[글, {b 굵게, i 기울임, u 밑줄, c 색, z 크기 pt, f 글꼴}], …] · al 맞춤 · lh 줄 간격 ·
+    ind 첫 줄 들여쓰기 mm (빼기 = 내어쓰기: 둘째 줄부터 들어감) · li ri 왼쪽 오른쪽 여백 mm · sb sa 문단 위아래 간격 mm (문단만)
+표의 위아래로 합친 칸: 아래 줄에 up = 1 인 빈 칸이 자리를 지킴 → 몇 줄을 합쳤는지는 downs() 가 셈
 사진   = {"key", "path", "w", "h"} (같은 사진은 같은 dict)
 고칠 곳: 글자 크기 · 색 = ST,  쪽 여백 = PAGE,  사진 칸 높이(가장 작게, 가장 크게) = PH,  글 = build()
 """
@@ -20,6 +22,10 @@ PAGE = {"w": 210, "h": 297, "side": 20, "top": 25, "bottom": 23, "head": 12}
 TW = PAGE["w"] - PAGE["side"] * 2
 FULL = PAGE["h"] - PAGE["top"] - PAGE["bottom"] - 11          # mm. 11 = 글꼴이 달라도 넘치지 않게 남기는 자리
 PH = {"wide": (46, 62), "tall": (86, 118), "wide3": (38, 44), "tall3": (68, 80), "view": (88, 108), "act": (44, 62), "toc": (5.6, 8.4)}
+SHAPE = ("al", "lh", "ind", "li", "ri", "sb", "sa")          # 문단 모양
+# 쪽 모양 (mm): 여백 넷 · head foot 종이 끝에서 머리말 꼬리말까지 · hd 머리말 글(None = 보고서 이름) · ft 꼬리말 글 · no 쪽 번호 모양 · hda fta noa 자리 · n1 표지 다음 쪽의 번호
+SET = {"left": 20, "right": 20, "top": 25, "bottom": 23, "head": 12, "foot": 12, "hd": None, "hda": "RIGHT", "ft": "", "fta": "LEFT", "no": "1", "noa": "CENTER", "n1": 2}
+NOS = ("1", "- 1 -", "1 / 9", "")                             # "" = 번호 없음
 LINE, CELL, PT = 1.6, 2.6, 0.3528                             # 줄 간격 · 칸 위아래 여백 · 1pt = mm
 NAVY, RED, GRAY, HEAD, BLANK = "#1F3A5F", "#B42318", "#5B6675", "#EAF0F7", "○○○○"
 # 글자 모양: (크기 pt, 굵게, 색, 맞춤, 위 간격 mm, 아래 간격 mm)
@@ -31,6 +37,18 @@ ST = {
     "ph": (10, 0, GRAY, "CENTER", 0, 0), "toc1": (10, 1, "", "LEFT", 0, 0), "toc2": (9.5, 0, "", "LEFT", 0, 0), "tocn": (9.5, 0, "", "RIGHT", 0, 0),
     "gap": (5, 0, "", "LEFT", 0, 0),
 }
+
+
+def paper(v=None):
+    """쪽 모양의 빠진 값을 채우고 글이 들어가는 너비(tw)와 높이(full)를 셈"""
+    p = dict(SET, **{k: x for k, x in (v or {}).items() if k in SET})
+    return dict(p, tw=PAGE["w"] - p["left"] - p["right"], full=PAGE["h"] - p["top"] - p["bottom"] - 11)
+
+
+def page_no(pg, page, total):
+    """page 번째 쪽(1 = 표지)에 찍히는 번호 글"""
+    n = page + pg["n1"] - 2
+    return {"1": f"{n}", "- 1 -": f"- {n} -", "1 / 9": f"{n} / {total + pg['n1'] - 2}"}.get(pg["no"], "") if page > 1 else ""
 
 
 # ------------------------------------------------------------------ 높이 어림 (mm)
@@ -75,28 +93,66 @@ def spans(r, W):
         x += n
 
 
+def ups(b):
+    return any(c.get("up") for r in b["rows"] for c in r["c"])
+
+
+def downs(rows, y, x):
+    """줄 y 의 x 번째 자리에서 시작하는 칸이 몇 줄에 걸치나"""
+    n = 1
+    for r in rows[y + 1:]:
+        at = 0
+        for c in r["c"]:
+            if at >= x:
+                break
+            at += c.get("span") or 1
+        else:
+            break
+        if at != x or not c.get("up"):
+            break
+        n += 1
+    return n
+
+
+def heights(b, H):
+    """위아래로 합친 칸이 있는 표의 줄 높이.  H(칸, 너비) = 그 칸에 필요한 높이"""
+    rows, out, tall = b["rows"], [], []
+    for y, r in enumerate(rows):
+        L = [0]
+        for c, x, w in spans(r, b["W"]):
+            n = 1 if c.get("up") else downs(rows, y, x)
+            if n > 1:
+                tall.append((y, n, H(c, w)))
+            elif not c.get("up"):
+                L.append(H(c, w))
+        out.append(max(L) or ST["td"][0] * PT * LINE + CELL)
+    for y, n, h in tall:                                      # 모자라면 마지막 줄을 키움
+        out[y + n - 1] += max(0, h - sum(out[y:y + n]))
+    return out
+
+
 _seen = {}
 
 
-def wraps(t, w, pt):
-    """너비 w(mm)에 pt 크기로 쓰면 몇 줄인가 (어림)"""
-    key = (w, pt, t)
+def wraps(t, w, pt, ind=0):
+    """너비 w(mm)에 pt 크기로 쓰면 몇 줄인가 (어림).  ind = 첫 줄 들여쓰기 (빼기면 둘째 줄부터)"""
+    key = (w, pt, t, ind) if ind else (w, pt, t)
     n = _seen.get(key)
     if n is not None:
         return n
-    n, u = 0, pt * PT
+    n, u, back = 0, pt * PT, max(0, -ind)
     for line in str(t or "").split("\n"):
-        x, k = 0, 1
+        x, k = max(0, ind), 1
         for word in re.split(r"(?<= )", line):
             a = 0
             for c in word:
                 a += _em(c) * u
-            if x + a > w and x:
+            if x + a > w and x > back * (k > 1):
                 k += 1
-                x = 0
-            if a > w:
-                k += math.floor(a / w)
-                x = a % w
+                x = back
+            if x + a > w:                                     # 낱말 하나가 한 줄보다 긺
+                k += math.floor(a / (w - back))
+                x = back + a % (w - back)
             else:
                 x += a
         n += k
@@ -106,9 +162,21 @@ def wraps(t, w, pt):
     return n
 
 
+def room(q, w):
+    """좌우 여백을 뺀 너비"""
+    m = (q.get("li") or 0) + (q.get("ri") or 0)
+    return max(10, w - m) if m else w
+
+
+def gaps(b):
+    """문단 위 · 아래 간격 (mm)"""
+    s = ST[b["s"]]
+    return b.get("sb", s[4]), b.get("sa", s[5])
+
+
 def cell_h(c, w):
     z, lh = size(c, c.get("s") or "td")
-    return max(c.get("h") or 0, 0 if c.get("img") else wraps(c.get("x"), w - 4, z) * z * PT * lh) + CELL
+    return max(c.get("h") or 0, 0 if c.get("img") else wraps(c.get("x"), room(c, w - 4), z, c.get("ind") or 0) * z * PT * lh) + CELL
 
 
 def row_h(r, W):
@@ -120,12 +188,12 @@ def row_h(r, W):
     return h
 
 
-def high(b):
+def high(b, tw=TW):
     if b["k"] == "g":
         return b["h"]
     if b["k"] == "p":
-        s, (z, lh) = ST[b["s"]], size(b, b["s"])
-        return wraps(b["x"], TW, z) * z * PT * lh + s[4] + s[5]
+        (pre, post), (z, lh) = gaps(b), size(b, b["s"])
+        return wraps(b["x"], room(b, tw), z, b.get("ind") or 0) * z * PT * lh + pre + post
     return sum(row_h(r, b["W"]) for r in b["rows"]) + 1
 
 
@@ -135,7 +203,7 @@ def _sets(b):
     out, i, rows = [], 1 if b.get("head") else 0, b["rows"]
     while i < len(rows):
         g = [rows[i]]
-        while rows[i].get("with") and i + 1 < len(rows):
+        while i + 1 < len(rows) and (rows[i].get("with") or any(c.get("up") for c in rows[i + 1]["c"])):
             i += 1
             g.append(rows[i])
         out.append(g)
@@ -143,7 +211,12 @@ def _sets(b):
     return out
 
 
-def lay(B):
+def _loose(r):
+    """쪽이 바뀌어 윗줄과 떨어진 줄: 합친 칸을 빈 칸으로"""
+    return dict(r, c=[{k: v for k, v in c.items() if k != "up"} for c in r["c"]])
+
+
+def lay(B, tw=TW, FULL=FULL):
     pages, y = [[]], 0
 
     def put(b, h):
@@ -161,7 +234,7 @@ def lay(B):
 
     def hs(b, g):
         return sum(row_h(r, b["W"]) for r in g)
-    HI = [high(b) for b in B]
+    HI = [high(b, tw) for b in B]
     for i, b in enumerate(B):
         if b.get("brk") and pages[-1]:
             if b["brk"] == 1 or y + (b.get("room") or 80) > FULL:
@@ -187,7 +260,7 @@ def lay(B):
             put(b, H)
             continue
         part = None
-        for g in _sets(b):
+        for g in [x for g in _sets(b) for x in ([[r] for r in g] if ups({"rows": g}) and h0 + 1 + hs(b, g) > FULL else [g])]:
             h = hs(b, g)
             if part is not None and y + h > FULL:
                 turn()
@@ -195,12 +268,14 @@ def lay(B):
             if part is None:
                 part = dict(b, rows=[b["rows"][0]] if b.get("head") else [])
                 put(part, h0 + 1)
+                if ups({"rows": g[:1]}) and g[0] is not b["rows"][1 if b.get("head") else 0]:
+                    g = [_loose(g[0])] + g[1:]
             part["rows"].extend(g)
             y += h
     return pages
 
 
-def fit(B):
+def fit(B, tw=TW, FULL=FULL):
     """사진 칸 높이를 바꿔 가며 쪽을 나눠 보고 빈 자리가 가장 적은 것을 고름. 쪽마다 남은 자리는 그 쪽의 사진 칸을 키워 채움"""
     FX = [r for b in B if b["k"] == "t" for r in b["rows"] if r.get("fx")]
 
@@ -212,9 +287,9 @@ def fit(B):
         for r in FX:
             lo, hi = PH[r["fx"]]
             grow(r, lo + (hi - lo) * (a if r["fx"].startswith("wide") else b if r["fx"].startswith("tall") else 0))
-        pages, bad = lay(B), 0
+        pages, bad = lay(B, tw, FULL), 0
         for i, P in enumerate(pages):
-            left = FULL - sum(high(x) for x in P)
+            left = FULL - sum(high(x, tw) for x in P)
             L = [r for x in P if x["k"] == "t" for r in x["rows"] if r.get("fx")]
             while left > 0.5 and L:
                 add = left / len(L)
@@ -302,7 +377,7 @@ def kor(d):
 
 
 def build(D):
-    B, TOC, inf, F, C = [], [], D["inf"], D["F"], D["checks"]
+    B, TOC, inf, F, C, pg = [], [], D["inf"], D["F"], D["checks"], D.get("pg") or paper()
     site, con, obj, org = D["site"] or BLANK, D["con"] or BLANK, D["obj"], D["org"] or BLANK
 
     def V(k):
@@ -443,28 +518,47 @@ def build(D):
             b = P(t, "h1", brk=1, keep=1)
             if not i:
                 TOC.append((name, 1, b))
-            add(b, table([TW], None, [{"c": [{"img": q, "x": "", "s": "ph", "h": 215, "bg": 0, "go": "i:refs"}]}]))
+            add(b, table([TW], None, [{"c": [{"img": q, "x": "", "s": "ph", "h": min(215, pg["full"] - 23), "bg": 0, "go": "i:refs"}]}]))
 
     if D.get("edit"):                                         # 종이 위에서 직접 고친 것
         B = D["edit"](B, TOC)
     # 목차는 한 쪽에: 줄이 많으면 제3장의 작은 제목은 뺌
     if len(TOC) > 27:
         c3 = next((i for i, x in enumerate(TOC) if x[0].startswith("제3장")), len(TOC))
-        while c3 + 1 < len(TOC) and TOC[c3 + 1][1] > 1:
-            TOC.pop(c3 + 1)
+        TOC = [x for i, x in enumerate(TOC) if i <= c3 or x[1] < 2 or x[2].get("toc") or any(y[1] < 2 for y in TOC[c3 + 1:i])]
     toc["rows"] = [{"fx": "toc", "c": [{"x": ("    " if lv > 1 else "") + x, "s": "toc2" if lv > 1 else "toc1"}, {"x": "00", "s": "tocn"}]} for x, lv, _ in TOC]
-    pages = fit(B)
+    if pg["tw"] != TW:                                        # 표의 너비는 여백이 20mm 일 때의 값으로 만들고 저장함
+        for b in B:
+            if b["k"] == "t":
+                b["W"] = [w * pg["tw"] / TW for w in b["W"]]
+    for b in B:
+        if b["k"] == "t" and ups(b):
+            for r, h in zip(b["rows"], heights(b, cell_h)):
+                r["_h"] = h
+    if pg["full"] < FULL:                                     # 여백을 넓히면 표지의 빈 자리를 줄여 한 쪽에
+        L = B[:next((i for i, b in enumerate(B) if i and b.get("brk")), len(B))]
+        gap, over = sum(b["h"] for b in L if b["k"] == "g"), sum(high(b, pg["tw"]) for b in L) - pg["full"]
+        for b in L:
+            if b["k"] == "g" and over > 0:
+                b["h"] *= max(0.1, 1 - (over + 1) / gap)
+    pages = fit(B, pg["tw"], pg["full"])
+    at = {}
+    for i, P_ in enumerate(pages):
+        for b in P_:
+            at.setdefault(b.get("id"), i + 1)
     for r, (_, _, b) in zip(toc["rows"], TOC):
-        r["c"][1]["x"] = str(b["page"])
-        r["page"] = b["page"]
+        r["page"] = at.get(b["toc"], 0) if b.get("toc") else b["page"]
+        r["c"][1]["x"] = str(r["page"] + pg["n1"] - 2) if r["page"] else ""
+    if D.get("toc"):                                          # 목차에서 직접 고친 글과 번호
+        D["toc"](toc["rows"], TOC)
     imgs, had = [], set()
-    for pg in pages:
-        for b in pg:
+    for page in pages:
+        for b in page:
             for r in b.get("rows", ()):
                 for c in r["c"]:
                     q = c.get("img")
                     if q and id(q) not in had:
                         had.add(id(q))
                         imgs.append(q)
-    return {"title": f"{D['site'] or ''} 정기안전점검 보고서".strip(), "pages": pages, "imgs": imgs, "none": len(none),
-            "toc": [(x, lv, b["page"]) for x, lv, b in TOC]}
+    return {"title": f"{D['site'] or ''} 정기안전점검 보고서".strip(), "pages": pages, "imgs": imgs, "none": len(none), "pg": pg,
+            "toc": [(x, lv, r["page"]) for r, (x, lv, _) in zip(toc["rows"], TOC) if r["page"]]}
