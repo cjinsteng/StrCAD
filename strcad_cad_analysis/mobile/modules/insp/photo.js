@@ -275,10 +275,18 @@ const PREP = (() => {
     const M = REPORT.build(data()), m = new Map(); let i = 0; for (const p of M.imgs) { note(`사진 ${++i} / ${M.imgs.length}`); const tall = p.h > p.w * 1.15, a = await PST.shrink(p.blob, tall ? 1600 : 1280, 0.85); m.set(p, { bytes: new Uint8Array(await a.blob.arrayBuffer()), w: a.w, h: a.h, key: p }); }
     return Object.assign(M, { pics: m });
   }
-  // PC 프로그램용 자료: 보고서에 넣은 사진 + report.json (항목별 평가 · 의견 · 사진 이름)
-  async function pcFiles() {
-    const P = pics(), f = [], names = new Map(); for (let i = 0; i < P.length; i++) { const n = `photos/${String(i + 1).padStart(3, "0")}.jpg`; names.set(P[i].p.id, n); f.push([n, new Uint8Array(await P[i].p.blob.arrayBuffer())]); }
-    const j = { format: "strcad-insp-report", v: 2, form: R.F.id, stage: R.F.stageN, info: Object.fromEntries(info()), more: data().inf, previous: R.F.olds.map((o) => ({ id: o.src, name: o.n, was: o.was, fixed: R.d.fix[o.src] || "" })), conclusions: Object.fromEntries([...R.F.secs.map((s) => s.id), "all", "care"].map((k) => [k, con(k)])), items: R.F.items.map((x) => ({ id: x.id, no: x.no || 0, sec: x.sec || "front", name: x.n, q: x.q, rate: R.d.rate[x.id] || "", note: R.d.note[x.id] || "", text: x.ph ? "" : text(x), photos: inIt(x.id).map((p) => ({ file: names.get(p.id), at: new Date(p.at).toISOString() })) })) };
+  // PC 프로그램(정기점검 최종보고서)용 자료: report.json + photos/.  받는 쪽 = inspection_report/draft.py (칸 이름을 바꾸면 거기도)
+  //   v 3: 이 회차의 사진 전부(넣지 않은 사진 · 지난 회차 사진도) + 양식(항목 · 문구) + 평가와 직접 쓴 글.  PC 는 양식을 따로 갖지 않고 여기 담긴 것을 씀
+  async function pcFiles(note) {
+    const x = round(), D = data(), F = R.F, f = [], names = new Map(), L = [...R.ph, ...F.olds.map((o) => o.pic).filter((p) => p && !R.ph.includes(p))], pick = (o, ks) => Object.fromEntries(ks.map((k) => [k, o[k] == null ? "" : o[k]]));
+    const photos = []; for (const p of L) { if (names.has(p.id)) continue; const n = `photos/${String(names.size + 1).padStart(3, "0")}.jpg`; names.set(p.id, n); if (note) note(`사진 ${names.size} / ${L.length}`); f.push([n, new Uint8Array(await p.blob.arrayBuffer())]); photos.push({ file: n, at: new Date(p.at).toISOString(), old: p.own !== R.own }); }
+    const of = (id) => inIt(id).map((p) => names.get(p.id));
+    const j = { format: "strcad-insp-report", v: 3, key: R.id, job: x.job || "", demo: S.mode === "demo", at: new Date().toISOString(), by: S.me.name, info: Object.fromEntries(info()),
+      report: Object.assign(pick(D, ["site", "con", "obj", "r", "when", "act", "org", "lead"]), { men: D.men }), inf: D.inf,
+      form: Object.assign(pick(F, ["id", "name", "stage", "stageN", "why", "basic"]), { spec: F.spec, meas: F.meas, sheets: F.sheets, temp: F.temp, care: F.care, refs: F.refs }),
+      secs: F.secs.map((s) => ({ id: s.id, n: s.n, h: s.h })), checks: F.checks.map((c) => ({ id: c.id, no: c.no, sec: c.sec, n: c.n, q: c.q, fix: c.fix, say: c.say })),
+      rate: R.d.rate, note: R.d.note, my: R.d.my, con: R.d.con, photos, put: Object.fromEntries(F.items.map((i) => [i.id, of(i.id)]).filter(([, a]) => a.length)),
+      prev: D.prev ? { r: D.prev.r, act: D.prev.act, list: F.olds.map((o) => ({ id: o.src, n: o.n, was: o.was, fix: R.d.fix[o.src] || "", before: o.pic ? names.get(o.pic.id) : "" })) } : null };
     return [["report.json", new TextEncoder().encode(JSON.stringify(j, null, 1))], ...f];
   }
   function outSheet() {
@@ -293,7 +301,7 @@ const PREP = (() => {
       return { body: [miss ? h("div", { class: "nt y" }, "빈 항목이 있습니다. 그대로 만들어도 됩니다.") : "",
         o("한글 파일", ".hwpx · 한글에서 이어서 고치기", make("hwpx", "application/hwp+zip", async (s) => IOUT.hwpx(await model(s)))),
         o("워드 파일", ".docx · 워드에서 이어서 고치기", make("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", async (s) => IOUT.docx(await model(s)))),
-        o("PC 프로그램용 자료", ".zip · 사진과 평가를 그대로 옮기기", make("zip", "application/zip", async () => IOUT.zip(await pcFiles()))),
+        o("PC 프로그램용 자료", ".zip · PC의 정기점검에서 최종보고서로 마무리하기", make("zip", "application/zip", async (s) => IOUT.zip(await pcFiles(s)))),
         h("div", { id: "omsg", role: "status", class: "mu" }, msg)], foot: h("button", { class: "bt", disabled: busy, onclick: c }, "닫기") };
     });
   }

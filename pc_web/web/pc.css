@@ -1,0 +1,27 @@
+/* 앱의 team.css 를 PC(마우스 · 큰 화면)에 맞게: 왼쪽 메뉴 · 낮은 버튼과 줄 · 오른쪽에 늘 있는 상세 칸
+   부르는 순서: /mobile/modules/_shared/base.css → team.css → (모듈 style.css) → 이 파일 */
+body { font: 14px/1.45 "Malgun Gothic", "맑은 고딕", "NanumGothic", sans-serif; }
+#app { flex-direction: column; }
+.pc { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
+.pc-s { background: var(--top); color: #fff; display: flex; flex-direction: column; gap: 3px; padding: 16px 10px 12px; } .pc-s h1 { font-size: 19px; margin: 0 10px 1px; font-weight: 800; } .pc-s .who { margin: 0 10px 14px; font-size: 13px; color: var(--top-sub); }
+.pc-s .lb { margin: 14px 10px 5px; font-size: 13px; color: var(--top-sub); }
+.pc-s nav { display: grid; gap: 3px; } .pc-s nav button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: #E4E9F4; font-size: 15px; font-weight: 600; text-align: left; } .pc-s nav button:hover { background: var(--top2); } .pc-s nav button.on { background: #fff; color: var(--top); }
+.pc-s nav i { font-style: normal; margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; } .pc-s nav i.hot { background: #B42318; color: #fff; border-radius: 10px; padding: 0 8px; line-height: 20px; }
+.pc-s .ft { margin-top: auto; padding: 8px 10px 0; font-size: 13px; color: var(--top-sub); display: grid; gap: 8px; } .pc-s .ft button { border: 1px solid #ffffff40; background: transparent; color: #fff; border-radius: 8px; min-height: 34px; font-size: 13px; } .pc-s .ft button:hover { background: var(--top2); }
+.pc-w { min-width: 0; min-height: 0; display: flex; flex-direction: column; } .pc-b { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); } .pc-b.two { grid-template-columns: minmax(0, 1fr) 410px; }
+.pc .mn { padding: 16px 18px 24px; gap: 10px; } .pc .hd h2 { font-size: 21px; } .pc .hd .in { width: auto; flex: 0 1 280px; min-width: 160px; }
+/* 낮은 버튼 · 칸 */
+.bt, .chips button, .demo select { min-height: 34px; font-size: 14px; font-weight: 600; } .bt { padding: 0 13px; border-radius: 8px; } .chips button { padding: 0 12px; border-radius: 17px; } .bt.sq { width: 34px; } .in { min-height: 36px; font-size: 14px; border-radius: 8px; padding: 0 10px; } textarea.in { min-height: 76px; padding: 8px 10px; }
+.bt:hover:not(:disabled), .chips button:hover, .op:hover, .it:is(button):hover { background: var(--hover); } .bt.p:hover:not(:disabled) { background: var(--accent-d); } .chips button.on:hover { background: var(--ink); }
+.op { min-height: 40px; border-width: 1px; font-size: 14px; } .op.on { box-shadow: inset 0 0 0 1px var(--accent); } .op.o3 { min-height: 54px; font-size: 15px; } .ck { width: 20px; height: 20px; border-radius: 5px; line-height: 18px; font-size: 13px; } .it { min-height: 44px; font-size: 14px; } .cd { border-radius: 10px; } .cd > h3 { min-height: 40px; font-size: 15px; } .cd h3:has(.bt) { padding-top: 3px; padding-bottom: 3px; } .nt { padding: 9px 12px; border-radius: 8px; } .more { min-height: 36px; }
+.sh > form { border-radius: 12px; } .sh header h2 { font-size: 17px; } .f > label, .f > .lb { font-size: 13.5px; margin-bottom: 5px; } .undo { border-radius: 10px; font-size: 14px; }
+.demo { padding: 5px 16px; }
+/* 표 */
+.pc .tb { table-layout: auto; } .pc .cd.tw { overflow: auto; flex: 0 1 auto; min-height: 120px; container-type: inline-size; } .pc .tb th { position: sticky; top: 0; z-index: 2; white-space: nowrap; padding: 0; } .tb th > button { display: block; width: 100%; border: 0; background: transparent; padding: 8px 9px; font-size: 13px; font-weight: 700; color: var(--muted); text-align: inherit; } .tb th > button:hover { color: var(--ink); } .tb th > span { display: block; padding: 8px 9px; }
+.pc .tb td { padding: 5px 9px; height: 38px; font-size: 14px; white-space: nowrap; } .pc .tb td.w { white-space: normal; min-width: 150px; } .pc .tb tbody tr:hover td { background: var(--soft); } .pc .tb tbody tr.on td { background: var(--sel-bg); } .pc .tb td b { font-weight: 600; } .pc .tb tfoot td { font-weight: 700; background: var(--soft); position: sticky; bottom: 0; }
+/* 창이 좁으면 덜 중요한 열(x1 먼저, x2 다음)을 숨김 */
+@container (max-width: 960px) { .tb .x1 { display: none; } } @container (max-width: 780px) { .tb .x2 { display: none; } }
+/* 오른쪽 상세 */
+.pc .dr { position: static; width: auto; box-shadow: none; min-height: 0; } .pc .dr > header { padding: 13px 15px; } .pc .dr h2 { font-size: 18px; } .pc .dr .in2 { padding: 12px 15px 20px; gap: 10px; } .pc .dr .hint { margin: auto; padding: 24px; text-align: center; color: var(--muted); }
+.m-toast { font-size: 14px; border-radius: 10px; }
+@media (max-width: 1240px) { .pc-b.two { grid-template-columns: minmax(0, 1fr) 380px; } .pc { grid-template-columns: 168px minmax(0, 1fr); } }

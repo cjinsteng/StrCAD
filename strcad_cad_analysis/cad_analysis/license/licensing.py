@@ -39,6 +39,7 @@ MODULES = {                          # 런처 모듈 id → 표시 이름
     "basic_design": "Basic Design",
     "report_design": "Report Design",
     "bdoi": "BDOI Manager",
+    "insp": "정기점검",
     "csi": "CSI Manager",
     "spe": "SPE Manager",
 }
@@ -46,11 +47,11 @@ FEATURES = {"basic_design_pro": "Basic Design Pro"}      # 모듈 안에서 따�
 # 이름이 바뀐 모듈: 예전에 발급된 키(mods 에 옛 id)도 그대로 인정
 MODULE_ALIASES = {"report_design": ("detail_design",), "information": ("3d_design",),
                   # 새 관리 모듈 — CAD Analysis 키로도 사용 (현장조사 기반)
-                  "bdoi": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",),
+                  "bdoi": ("cad_analysis",), "insp": ("cad_analysis",), "csi": ("cad_analysis",), "spe": ("cad_analysis",),
                   # 기능을 나누기 전에 판 키는 그 모듈의 Pro 까지 그대로 인정
                   "basic_design_pro": ("basic_design",)}  # 3D Design 자리 → Information
 # 어플 계정 등급 → 열리는 런처 모듈. 관리자가 PC 관리자 창 › PC 권한 에서 정한 값(서버)이 먼저이고, 아직 정하지 않았으면 이 기본값
-BASIC_MODULES = {"bdoi", "basic_design", "2d_design", "information"}
+BASIC_MODULES = {"bdoi", "insp", "basic_design", "2d_design", "information"}
 PLAN_DEFAULT = {"basic": BASIC_MODULES, "pro": {"*"}, "expired": set()}      # 베이직(무료 체험) · 프로 · 체험 끝
 EDITIONS = {"trial": "체험판", "standard": "Standard", "pro": "Professional", "site": "사이트(다중 PC)"}
 

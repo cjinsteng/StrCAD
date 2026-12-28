@@ -1,0 +1,43 @@
+"""편집 화면을 진짜 브라우저로: web.js 를 돌림 (node 와 playwright 가 있어야 함)"""
+import os
+import re
+import subprocess
+
+import pytest
+from PIL import Image
+
+pytest.importorskip("anthropic")
+from inspection_report import ai  # noqa: E402
+from inspection_report.draft import read_zip  # noqa: E402
+from inspection_report.server import Session  # noqa: E402
+
+from .fake_ai import FakeAI, text, tool  # noqa: E402
+from .fake_cli import FakeCli, ans  # noqa: E402
+from .test_draft import make  # noqa: E402
+
+
+def test_screen(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(ai, "SETTINGS", str(tmp_path / "set.json"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    S = Session(store.install(*read_zip(make(tmp_path / "a.zip"))), store)
+    FakeCli(tmp_path / "bin", monkeypatch).set(codex="Not logged in", answers=[ans("구독으로 답함")])
+    F = FakeAI()
+    S.ai.make = F.client
+
+    def edits(q):
+        t = re.search(r"\[(T\d+)\] [^|\n]*점검 결과, ", q["messages"][0]["content"][0]["text"])[1]
+        return [tool("propose_edits", edits=[{"kind": "replace", "target": t, "text": "AI가 다듬은 결론입니다.", "value": "", "rows": [], "why": "짧게"}, {"kind": "add_after", "target": t, "text": "AI가 더한 문단입니다.", "value": "", "rows": [], "why": ""},
+                                            {"kind": "add_after", "target": t, "text": "제4장 AI가 넣은 장", "value": "h1", "rows": [], "why": ""}, {"kind": "add_table", "target": t, "text": "", "value": "", "rows": [["머리", "값"], ["AI가 넣은 칸", "1"]], "why": "표로 정리"}])]
+    F.answers = [[tool("view_photos", photos=["P1", "P2"])], edits, [text("두 개 냈습니다.")]]
+    Image.new("RGB", (595, 842), "#cde").save(tmp_path / "plan.pdf")
+    url = S.start()
+    try:
+        r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), "web.js"), url, str(tmp_path), str(tmp_path / "plan.pdf")], capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        pytest.skip("node 없음")
+    finally:
+        S.stop()
+    if "Cannot find module 'playwright'" in r.stderr:
+        pytest.skip("playwright 없음")
+    bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
+    assert r.returncode == 0 and not bad and "내보내기 pdf" in r.stdout, "\n".join(bad) + r.stderr

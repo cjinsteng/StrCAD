@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>정기점검 보고서</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/web/edit.css"></head><body>
+<header class="top"><div class="ti"><b id="ti"></b><small id="ts"></small></div>
+<div class="md"><button data-a="mode:fill" id="m1">1 채우기</button><button data-a="mode:fin" id="m2">2 다듬기</button></div><span class="g"></span>
+<button data-a="undo" id="un" title="Ctrl+Z">되돌리기</button><button data-a="redo" id="re" title="Ctrl+Y">다시</button>
+<button data-a="ai" id="aib">AI와 작업</button>
+<div class="pop"><button class="ex" data-a="exm">내보내기</button><div id="exm" hidden><button data-a="exp:hwpx">한글 파일 (.hwpx)</button><button data-a="exp:pdf">PDF</button><button data-a="exp:docx">워드 파일 (.docx)</button></div></div></header>
+<div class="st"><b id="dn"></b><span class="bar"><i id="br"></i></span><span class="ok" id="c1"></span><span class="ng" id="c2"></span><button data-a="left" id="lb"></button><span class="g"></span><small id="sv" role="status"></small><button data-a="done" id="db"></button><div id="left" hidden></div></div>
+<main id="mn">
+<section class="pn da"><div class="hd"><h2 class="g">자료</h2><span class="sg"><button data-a="src:ph">사진</button><button data-a="src:pdf">PDF</button></span></div><div class="sc" id="src"></div><div class="ft" id="sf"></div></section>
+<section class="pn it"><div class="hd"><span class="sg g"><button data-a="gr:item">점검 항목</button><button data-a="gr:con">결론</button><button data-a="gr:etc">그 밖</button></span></div>
+<div class="hd" id="flb"><span class="sg"><button data-a="fl:all">전체</button><button data-a="fl:un">미입력</button><button data-a="fl:ng">보완</button></span></div><div class="sc" id="its"></div><div class="sc fm" id="fm"></div></section>
+<section class="pn re"><div id="rib"><div class="mn" id="mnu"></div><div class="tl" id="tl"></div></div>
+<div class="hd" id="rh"><h2>보고서</h2><small class="g">종이 위의 글, 평가, 사진을 바로 고칠 수 있습니다</small><select id="toc" aria-label="목차로 가기"></select><select id="zm" aria-label="크기"><option value="0">너비 맞춤</option><option>75</option><option>100</option><option>125</option><option>150</option></select></div><div class="cv" id="cv"></div></section>
+<section class="pn ai" id="ai" hidden><div class="hd"><h2 class="g">AI와 작업</h2><button data-a="aiclear">새 대화</button><button data-a="ai">닫기</button></div><div class="sc" id="al"></div><div id="ab"></div></section>
+</main><div id="say" role="status"></div><input type="file" id="fi" hidden multiple>
+<script src="/web/edit.js"></script></body></html>
