@@ -9,7 +9,7 @@ const PREP = (() => {
   async function load() {
     const j = await PC.call("list"), was = JSON.stringify(L); L = j.list.sort((a, b) => b.saved.localeCompare(a.saved));
     // 창을 닫은 보고서의 보완 항목을 회차 자료에 남김 → 다음 회차(휴대폰 · PC)가 이어받음
-    const done = []; for (const [id, o] of Object.entries(j.over)) { const x = S.items.get(id); if (S.mode === "none" || S.why === "load") continue; if (x && !x.sup && o.demo === demo() && JSON.stringify(x.data.bad || []) !== JSON.stringify(o.bad)) T.edit(id, { data: { bad: o.bad } }); done.push(id); }
+    const done = []; for (const [id, o] of Object.entries(j.over)) { const x = S.items.get(id); if (S.mode === "none" || S.why === "load" || S.as) continue; if (x && !x.sup && o.demo === demo() && JSON.stringify(x.data.bad || []) !== JSON.stringify(o.bad)) T.edit(id, { data: { bad: o.bad } }); done.push(id); }
     if (done.length) await PC.call("told", { ids: done });
     if (JSON.stringify(L) !== was) on();
   }
@@ -41,7 +41,7 @@ const PREP = (() => {
   // 회차에서 만들기
   function open(id) {
     if (rep(id)) return edit(id);
-    const x = S.items.get(id); if (!x || !can()) return; const d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = S.people.find((p) => p.lead), P = prev(x), own = IFORM.of(d.l), F = { kind: own ? own.name : "", stage: own ? guess(x) : "", act: d.act || (d.plan && d.plan <= T.today() ? d.plan : T.today()), old: true };
+    const x = S.items.get(id); if (!x || !can()) return; const d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = T.boss(x.team), P = prev(x), own = IFORM.of(d.l), F = { kind: own ? own.name : "", stage: own ? guess(x) : "", act: d.act || (d.plan && d.plan <= T.today() ? d.plan : T.today()), old: true };
     sheet("보고서 만들기", ({ close, paint, fail: no }) => ({
       body: [h("div", {}, h("b", { style: "display:block;font-size:17px" }, j.s || ""), T.rName(d)),
         h("div", { class: "g2" }, field("보고서 양식", select(F, "kind", [own ? "" : h("option", { value: "" }, "골라 주세요"), ...kinds()], () => { F.stage = (stages(F.kind)[0] || [""])[0]; paint(); })), field("점검 시기", select(F, "stage", stages(F.kind).map(([k, n]) => h("option", { value: k }, n)))), field("점검일", input(F, "act", { type: "date", max: T.today() }))),

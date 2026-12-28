@@ -14,7 +14,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from .out_doc import back, fit_pic
-from .report import CELL, LINE, PAGE, PT, ST, TW, high, row_h, rows_of, size, spans
+from .report import CELL, LINE, PAGE, PT, SHAPE, ST, downs, gaps, heights, high, page_no, paper, room, row_h, rows_of, size, spans, ups
 
 MM = 72 / 25.4
 _FONTS = ((os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"), "malgun.ttf", "malgunbd.ttf"),
@@ -55,13 +55,13 @@ def _wd(t, o):
 
 
 def fold_rich(q, w, k):
-    """글자마다 모양이 다른 글을 너비 w(mm)에 맞춰 나눔 → [([(글, 모양), …], 문단의 마지막 줄인가), …]"""
-    W, out = w * MM, []
+    """글자마다 모양이 다른 글을 너비 w(mm)에 맞춰 나눔 → [([(글, 모양), …], 문단의 마지막 줄인가, 들여 쓸 너비 pt), …]"""
+    W, ind, out = room(q, w) * MM, (q.get("ind") or 0) * MM, []
     for row in rows_of(q, k):
         cs = [(c, o, _wd(c, o)) for t, o in row for c in t]
         i = 0
         while True:
-            j, x = i, 0
+            j, x = i, max(0, ind) if not i else max(0, -ind)
             while j < len(cs) and (x + cs[j][2] <= W or j == i or cs[j][0] == " "):
                 x += cs[j][2]
                 j += 1
@@ -76,7 +76,7 @@ def fold_rich(q, w, k):
                     L.append([c, o])
             if L:
                 L[-1][0] = L[-1][0].rstrip(" ")
-            out.append((L, j >= len(cs)))
+            out.append((L, j >= len(cs), max(0, -ind if i else ind)))
             i = j
             if i >= len(cs):
                 break
@@ -122,11 +122,12 @@ def pdf(M, path, pic):
     fonts()
     c = canvas.Canvas(path, pagesize=(PAGE["w"] * MM, PAGE["h"] * MM), pageCompression=1)
     c.setTitle(M["title"])
-    H, readers, hits = PAGE["h"], {}, []
+    H, readers, hits, pg = PAGE["h"], {}, [], M.get("pg") or paper()
+    tw, x0, last = pg["tw"], pg["left"], len(M["pages"])
 
-    def text(lines, k, x, y, w):
+    def text(lines, k, x, y, w, al=None):
         """x, y = 왼쪽 위 (mm)"""
-        size, bold, col, al = ST[k][:4]
+        size, bold, col, al = *ST[k][:3], al or ST[k][3]
         c.setFont(f"K{bold}", size)
         c.setFillColor(col or "#000000")
         lh = size * PT * LINE
@@ -144,11 +145,13 @@ def pdf(M, path, pic):
         """모양을 직접 고친 글"""
         (z, lh), al = size(q, k), q.get("al") or ST[k][3]
         lh *= z * PT
-        for i, (row, end) in enumerate(L):
+        x, w = x + (q.get("li") or 0), room(q, w)
+        for i, (row, end, ind) in enumerate(L):
             by, wide = (H - (y + lh * (i + 0.5) + z * PT * 0.36)) * MM, sum(_wd(t, o) for t, o in row)
             gaps = sum(t.count(" ") for t, _ in row)
-            add = (w * MM - wide) / gaps if al == "JUSTIFY" and not end and gaps else 0
-            px = x * MM + (max(0, w * MM - wide) * {"CENTER": 0.5, "RIGHT": 1}.get(al, 0))
+            free = w * MM - ind - wide
+            add = free / gaps if al == "JUSTIFY" and not end and gaps else 0
+            px = x * MM + ind + (max(0, free) * {"CENTER": 0.5, "RIGHT": 1}.get(al, 0))
             for t, o in row:
                 name, fat = face(o)
                 col = o["c"] or "#000000"
@@ -177,18 +180,26 @@ def pdf(M, path, pic):
         return len(L) * z * PT * lh
 
     def own(q):
-        return q.get("rt") or q.get("al") or q.get("lh")
+        return q.get("rt") or any(q.get(k) for k in SHAPE)
 
     def table(b, y, hit):
-        W, X = b["W"], [PAGE["side"] + (TW - sum(b["W"])) / 2]
+        W, X = b["W"], [x0 + (tw - sum(b["W"])) / 2]
         for w in W:
             X.append(X[-1] + w)
-        for r in b["rows"]:
+        def need(q, w):
+            k = q.get("s") or "td"
+            return CELL + (q["h"] if q.get("img") else rich_h(q, fold_rich(q, w - 4, k) if own(q) else fold(q["x"], w - 4, k), k))
+        tall = heights(b, need) if ups(b) else []
+        tall = [max(h, row_h(r, W)) for h, r in zip(tall, b["rows"])]
+        for m, r in enumerate(b["rows"]):
             S = list(spans(r, W))
             L = [None if q.get("img") else fold_rich(q, w - 4, q.get("s") or "td") if own(q) else fold(q["x"], w - 4, q.get("s") or "td") for q, _, w in S]
             HI = [0 if s is None else rich_h(q, s, q.get("s") or "td") for (q, _, _), s in zip(S, L)]
-            h = max([row_h(r, W)] + [x + CELL for x in HI])
+            line = tall[m] if tall else max([row_h(r, W)] + [x + CELL for x in HI])
             for i, (q, n, w) in enumerate(S):
+                if q.get("up"):
+                    continue
+                h = sum(tall[m:m + downs(b["rows"], m, n)]) if tall else line
                 bg = back(q)
                 if bg or b.get("line"):
                     c.setStrokeColor("#7A8699")
@@ -208,32 +219,35 @@ def pdf(M, path, pic):
                 go = q.get("go") or r.get("go")
                 if go:
                     hit.append((X[n], y, X[n] + w, y + h, go))
-            y += h
+            y += line
         return y + 1
-    for n, pg in enumerate(M["pages"]):
-        y, hit = PAGE["top"], []
-        for i, (x, lv, page) in enumerate(M["toc"]):          # PDF 책갈피
-            if page == n + 1:
+    for n, page in enumerate(M["pages"]):
+        y, hit = pg["top"], []
+        for i, (x, lv, p) in enumerate(M["toc"]):             # PDF 책갈피
+            if p == n + 1:
                 c.bookmarkPage(f"t{i}")
                 c.addOutlineEntry(x, f"t{i}", lv - 1, closed=lv == 1)
         if n:
-            text([M["title"]], "small", PAGE["side"], PAGE["head"], TW)
-        for b in pg:
+            text([M["title"] if pg["hd"] is None else pg["hd"]], "small", x0, pg["head"], tw, pg["hda"])
+        for b in page:
             if b["k"] == "g":
                 y += b["h"]
             elif b["k"] == "p":
-                pre, post = ST[b["s"]][4:6]
-                h = (rich(b, fold_rich(b, TW, b["s"]), b["s"], PAGE["side"], y + pre, TW) if own(b)
-                     else text(fold(b["x"], TW, b["s"]), b["s"], PAGE["side"], y + pre, TW))
+                pre, post = gaps(b)
+                h = (rich(b, fold_rich(b, tw, b["s"]), b["s"], x0, y + pre, tw) if own(b)
+                     else text(fold(b["x"], tw, b["s"]), b["s"], x0, y + pre, tw))
                 if b.get("go"):
-                    hit.append((PAGE["side"], y + pre, PAGE["side"] + TW, y + pre + h, b["go"]))
-                y += max(high(b), pre + h + post)
+                    hit.append((x0, y + pre, x0 + tw, y + pre + h, b["go"]))
+                y += max(high(b, tw), pre + h + post)
             else:
                 y = table(b, y, hit)
         if n:
-            c.setFont("K0", 9)
-            c.setFillColor("#000000")
-            c.drawCentredString(PAGE["w"] / 2 * MM, PAGE["head"] * MM, str(n + 1))
+            t, by = page_no(pg, n + 1, last), pg["foot"] * MM
+            both = t and pg["ft"] and pg["fta"] == pg["noa"]
+            for s, al, col in ((pg["ft"], pg["fta"], ST["small"][2]), (t, pg["noa"], "#000000")) if not both else ((f"{pg['ft']}   {t}", pg["noa"], "#000000"),):
+                c.setFont("K0", 9)
+                c.setFillColor(col)
+                {"LEFT": c.drawString, "CENTER": c.drawCentredString, "RIGHT": c.drawRightString}[al]((x0 + tw * {"LEFT": 0, "CENTER": 0.5, "RIGHT": 1}[al]) * MM, by, s)
         hits.append(hit)
         c.showPage()
     c.save()

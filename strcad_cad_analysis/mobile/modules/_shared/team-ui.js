@@ -18,33 +18,35 @@ const TU = (() => {
   const dtag = (n) => (n == null ? tag("없음", "w") : n < 0 ? tag(`${-n}일 지남`, "r") : n === 0 ? tag("오늘까지", "r") : tag(`${n}일 남음`, n <= 7 ? "y" : "n"));
   const STG = [["작성 전", "w"], ["작성 중", "y"], ["검토 중", "a"], ["납품 대기", "g"]];
   const chips = (L, on, fn) => h("div", { class: "chips" }, L.map(([k, t]) => h("button", { class: k === on ? "on" : "", "aria-pressed": String(k === on), onclick: () => fn(k) }, t)));
-  const can = () => { if (S.mode === "demo" || STR.canWork()) return true; STR.toast("뷰어 상태입니다"); return false; };
+  const can = () => { if (S.as) { STR.toast("다른 사람 화면은 볼 수만 있습니다"); return false; } if (S.mode === "demo" || STR.canWork()) return true; STR.toast("뷰어 상태입니다"); return false; };
   const toast = (t) => STR.toast(t, 2600);
 
   // ------------------------------------------------------------------ 화면 틀
-  const app = document.getElementById("app"); let M = null, last = "";
+  const app = document.getElementById("app"); let M = null, last = "", auto = 0;
   const V = { tab: "", f: 0, hold: false };                     // f: 팀장이 고른 팀 (0 전체) · hold: 일정을 끄는 동안에는 다시 그리지 않음
-  const vis = () => (S.me && S.me.lead && V.f ? [V.f] : T.teams());
-  function mount(m) { M = m; V.tab = m.tabs[0][0]; const off = T.on(draw); window.addEventListener("pagehide", off); window.addEventListener("resize", () => { const w = String(wide()); if (w !== mount.w) { mount.w = w; draw(); } }); mount.w = String(wide()); STR.onBack(back); if (STR.standalone && S.mode === "none") T.demo(); draw(); T.sync(); }
+  const vis = () => (S.me && S.me.lead && V.f && T.teams().includes(V.f) ? [V.f] : T.teams());
+  function mount(m) { M = m; V.tab = m.tabs[0][0]; const off = T.on(draw, true); window.addEventListener("pagehide", () => { off(); T.look(""); }); window.addEventListener("resize", () => { const w = String(wide()); if (w !== mount.w) { mount.w = w; draw(); } }); mount.w = String(wide()); STR.onBack(back); if (STR.standalone && S.mode === "none") T.demo(); draw(); T.sync(); }
   function go(tab, o) { Object.assign(V, o || {}, { tab }); draw(); }
   function back() { if (sheets.length) { sheets[sheets.length - 1](); return true; } return !!(M.back && M.back()); }
-  const NONE = { login: ["로그인이 필요합니다", "로그인하면 우리 팀 자료가 나옵니다."], load: ["불러오는 중", "잠시만 기다려 주세요."], wait: ["회사 확인을 기다리는 중입니다", "관리자가 회사를 확인하고 팀을 정하면 쓸 수 있습니다."], team: ["아직 팀이 정해지지 않았습니다", "관리자가 관리자 화면의 회원 정보에서 팀을 정하면 쓸 수 있습니다."],
+  const NONE = { login: ["로그인이 필요합니다", "로그인하면 우리 팀 자료가 나옵니다."], load: ["불러오는 중", "잠시만 기다려 주세요."], wait: ["회사 확인을 기다리는 중입니다", "관리자가 회사를 확인하면 내 팀을 정하고 쓸 수 있습니다."], team: ["아직 팀이 정해지지 않았습니다", "내 부서와 팀을 정하면 우리 팀 일정이 나옵니다."],
     server: ["서버 준비 전입니다", "계정 서버에 팀 기능이 아직 들어가지 않았습니다."], offline: ["인터넷 연결이 필요합니다", "처음 한 번은 인터넷이 있어야 자료를 받습니다."], error: ["자료를 받지 못했습니다", "잠시 뒤 다시 열어 주세요."] };
   function draw() {
     if (V.hold || !M) return;
     const foc = document.activeElement, fk = foc && app.contains(foc) && foc.dataset.f, sel = fk && foc.selectionStart;
-    const mn0 = app.querySelector(".mn"), key = V.tab + V.f + (S.me && S.me.id), top = mn0 && last === key ? mn0.scrollTop : 0, dr0 = app.querySelector("[data-keep]"), dt = dr0 ? dr0.scrollTop : 0;
+    const mn0 = app.querySelector(".mn"), key = V.tab + V.f + (S.me && S.me.id + S.me.dept), top = mn0 && last === key ? mn0.scrollTop : 0, dr0 = app.querySelector("[data-keep]"), dt = dr0 ? dr0.scrollTop : 0;
     const bar = h("div", { class: "tt" }, h("button", { class: "bk", "data-str-close": true }, "← 홈"), h("h1", {}, M.title));
+    if (S.me && M.dept && S.me.dept !== M.dept && S.me.all && Date.now() - auto > 15000) { auto = Date.now(); T.see(M.dept); if (!S.me || S.me.dept !== M.dept) return; auto = 0; }      // 모든 부서를 보는 사람은 정기점검을 열면 점검 부서로 (연습은 바로, 아니면 받은 뒤 다시 그림)
     const deptBad = S.me && M.dept && S.me.dept !== M.dept, ok = S.mode !== "none" && !deptBad;
     if (ok) bar.append(h("div", { class: "seg", role: "tablist" }, M.tabs.map(([k, t]) => h("button", { role: "tab", "aria-selected": String(V.tab === k), class: V.tab === k ? "on" : "", onclick: () => { if (M.leave) M.leave(); go(k); } }, t))));
     bar.append(h("span", { class: "sp" }));
-    if (ok && S.me.lead && M.filter) bar.append(h("div", { class: "seg" }, [[0, "전체"], [1, "1팀"], [2, "2팀"]].map(([k, t]) => h("button", { class: V.f === k ? "on" : "", "aria-pressed": String(V.f === k), onclick: () => { if (M.leave) M.leave(); V.f = k; draw(); } }, t))));
-    if (S.me) bar.append(S.me.lead ? h("span", { class: "tag t0" }, T.DN[S.me.dept] + " 1 · 2팀") : ttag(S.me.team), h("span", { class: "me" }, S.me.name));
+    if (ok && S.me.lead && M.filter) bar.append(teamSeg((k) => { if (M.leave) M.leave(); V.f = k; draw(); }));
+    if (ok) bar.append(deptSeg(seeDept)); if (S.me) bar.append(meBtn());
     const out = [];
     if (S.mode === "demo") out.push(h("div", { class: "demo" }, h("span", {}, "연습 (예시 자료 · 저장 안 됨)"), h("select", { "aria-label": "보는 사람", onchange: (e) => { if (M.leave) M.leave(); V.f = 0; T.demo(e.target.value); } }, T.ROLES.map(([k, t]) => h("option", { value: k, selected: S.me.id === k }, t))), h("span", { class: "sp" }), STR.standalone ? "" : h("button", { class: "bt", onclick: () => { if (M.leave) M.leave(); V.f = 0; T.endDemo(); } }, "연습 끝내기")));
+    if (S.as) out.push(asBar());
     out.push(bar);
     if (S.mode === "live") { const n = Object.keys(S.pend).length; if (S.msg) out.push(h("div", { class: "net" }, `${S.msg} · ${n ? `아직 못 보낸 것 ${n}개는 연결되면 보냅니다` : "마지막으로 받은 자료입니다"}`)); }
-    if (!ok) { const [t, s] = deptBad ? ["정기점검팀만 쓰는 메뉴입니다", "진단팀은 현장조사와 일정관리를 씁니다."] : NONE[S.why] || NONE.error; out.push(h("div", { class: "mn" }, h("div", { class: "none" }, h("b", {}, t), h("p", {}, s), S.why === "load" || S.mode === "demo" ? "" : h("button", { class: "bt p", onclick: () => T.demo() }, "예시로 둘러보기")))); }
+    if (!ok) { const [t, s] = deptBad ? ["정기점검팀만 쓰는 메뉴입니다", "진단팀은 현장조사와 일정관리를 씁니다."] : NONE[S.why] || NONE.error; out.push(h("div", { class: "mn" }, h("div", { class: "none" }, h("b", {}, t), h("p", {}, s), S.why === "team" && !deptBad ? h("button", { class: "bt p", onclick: myTeam }, "내 팀 정하기") : "", S.why === "load" || S.mode === "demo" ? "" : h("button", { class: "bt" + (S.why === "team" ? "" : " p"), onclick: () => T.demo() }, "예시로 둘러보기")))); }
     else if (!M.frame) out.push(...[M.render(V.tab)].flat().filter(Boolean));
     if (M.frame) out.splice(0, out.length, M.frame({ ok, none: deptBad ? ["정기점검팀만 쓰는 메뉴입니다", "진단팀은 현장조사와 일정관리를 씁니다."] : NONE[S.why] || NONE.error, body: () => [M.render(V.tab)].flat().filter(Boolean) }));      // PC: 틀을 직접 그림 (inspection_report/web/home.js)
     app.replaceChildren(...out); last = key;
@@ -81,8 +83,50 @@ const TU = (() => {
   const opt = (on, fn, ...k) => h("button", { class: "op" + (on ? " on" : ""), "aria-pressed": String(!!on), onclick: fn }, k);
   const ck = (on) => h("span", { class: "ck", "aria-hidden": "true" }, on ? "✓" : "");
 
+  // ------------------------------------------------------------------ 내 팀: 자리 정하기 · 허가 · 사람 관리 · 팀 수
+  //   place(F, n, paint) 부서 · 직급 · 팀 고르는 칸 (내 것과 남의 것이 같이 씀),  규칙은 T.free() · T.may() 와 서버의 team_my
+  const seatOf = (x) => ({ dept: x ? x.dept : "", role: x ? x.role : "staff", team: x ? x.team : 0, teams: x ? [...x.teams] : [] });
+  function place(F, n, paint, roles) {
+    const N = F.dept ? Array.from({ length: n[F.dept] }, (_, i) => i + 1) : [], lead = F.role === "lead";
+    return [group("부서", chips(Object.entries(T.DN), F.dept, (k) => { F.dept = k; F.team = 0; F.teams = []; paint(); })), group("직급", chips(roles.map((k) => [k, T.ROLE[k]]), F.role, (k) => { F.role = k; F.team = 0; F.teams = []; paint(); })),
+      F.dept && (lead || F.role === "staff") ? group(lead ? "맡은 팀 (여러 팀을 고를 수 있습니다)" : "팀", h("div", { class: "chips" }, N.map((t) => { const on = lead ? F.teams.includes(t) : F.team === t; return h("button", { class: on ? "on" : "", "aria-pressed": String(on), onclick: () => { if (lead) F.teams = on ? F.teams.filter((x) => x !== t) : [...F.teams, t].sort((a, b) => a - b); else F.team = t; paint(); } }, t + "팀"); }))) : ""];
+  }
+  const placeBad = (F) => (!F.dept ? "부서를 골라 주세요" : F.role === "staff" && !F.team ? "팀을 골라 주세요" : F.role === "lead" && !F.teams.length ? "맡은 팀을 골라 주세요" : "");
+  function myTeam() {
+    let R = null, F = null, err = "", busy_ = false;
+    sheet("내 팀", ({ close, paint, fail }) => {
+      const take = (r) => { R = r; F = seatOf(r.req || r.me); }, act = async (what, v, say) => { if (busy_) return; busy_ = true; try { const r = await T.my(what, v); if (r.error && !r.n) return fail(r.error); take(r); paint(); if (r.error) return fail(r.error); if (say) toast(typeof say === "function" ? say(r) : say); } catch (e) { fail(e.offline ? "인터넷 연결이 필요합니다" : e.status === 404 ? "서버 준비 전입니다" : e.message || "하지 못했습니다"); } finally { busy_ = false; } };
+      if (!R && !err) T.my().then((r) => { if (r.error || r.wait) err = r.error || NONE.wait[1]; else take(r); paint(); }, (e) => { err = e.offline ? "인터넷 연결이 필요합니다." : e.status === 404 ? "계정 서버에 직급 · 팀 기능이 아직 들어가지 않았습니다." : "불러오지 못했습니다."; paint(); });
+      if (!R) return { body: h("div", { class: "nt" }, err || "불러오는 중입니다."), foot: h("button", { class: "bt", onclick: close }, "닫기") };
+      const same = JSON.stringify(seatOf(R.me)) === JSON.stringify(F), now = R.admin || T.free(R.me, F), bad = placeBad(F), who = (x) => (x.length ? `${x.slice(0, 3).join(", ")}${x.length > 3 ? ` 외 ${x.length - 3}명` : ""} 님` : "앱 관리자");
+      const line = (name, sub, ...b) => h("div", { class: "it" }, h("span", { class: "g1" }, h("b", { class: "el" }, name), h("small", {}, sub)), b);
+      return { body: [h("section", { class: "cd" }, line(R.name || "나", [R.admin ? "프로그램 관리자 (모든 부서 · 모든 팀)" : "", R.me ? T.seat(R.me) : R.admin ? "직급은 정하지 않아도 됩니다" : "아직 팀을 정하지 않았습니다"].filter(Boolean).join(" · ")), R.req ? h("div", { class: "it" }, h("span", { class: "g1" }, h("b", {}, T.seat(R.req) + " 허가를 기다리는 중"), h("small", {}, who(R.req.who) + "이 허가하면 바뀝니다")), h("button", { class: "bt", onclick: () => act("cancel", {}, "요청을 거두었습니다") }, "요청 거두기")) : ""),
+        R.todo.length ? h("section", { class: "cd" }, h("h3", {}, "허가할 것", h("i", {}, String(R.todo.length))), R.todo.map((x) => line(x.name, `${T.seat(x.from)} › ${T.seat(x.to)}`, h("button", { class: "bt", "aria-label": x.name + " 거절", onclick: () => act("no", { id: x.id, at: x.at }, "거절했습니다") }, "거절"), h("button", { class: "bt p", "aria-label": x.name + " 허가", onclick: () => act("ok", { id: x.id, at: x.at }, "허가했습니다") }, "허가")))) : "",
+        place(F, R.n, paint, T.RK), h("div", { class: "nt" }, bad || (same ? "지금 내 자리입니다." : now ? "저장하면 바로 바뀝니다." : F.role === "staff" ? "옮겨 갈 팀의 팀장이 허가하면 바뀝니다. 그때까지는 지금 팀으로 씁니다." : `${F.role === "lead" ? "실장" : F.role === "chief" ? "본부장" : "관리자나 대표"} 또는 더 위 직급이 허가하면 바뀝니다.`)),
+        R.crew.length ? h("section", { class: "cd" }, h("h3", {}, "사람 관리", h("i", {}, String(R.crew.length))), R.crew.map((x) => line(x.name, T.seat(x.role ? x : null), R.admin && x.role && S.mode === "live" ? h("button", { class: "bt", "aria-label": x.name + " 화면 보기", onclick: () => { close(); if (M.leave) M.leave(); V.f = 0; T.look(x.id); } }, "화면 보기") : "", h("button", { class: "bt", "aria-label": x.name + " 팀 바꾸기", onclick: () => give(R, x, (r) => { take(r); paint(); }) }, "바꾸기")))) : "",
+        R.count.length ? h("section", { class: "cd" }, h("h3", {}, R.count.length > 1 ? "부서마다 몇 팀인가요" : "우리 부서는 몇 팀인가요"), R.count.map((d) => [d, T.DN[d]]).map(([d, t]) => line(t, `1팀 ~ ${R.n[d]}팀`, h("button", { class: "bt", disabled: R.n[d] < 2, "aria-label": t + " 팀 줄이기", onclick: () => act("count", { dept: d, n: R.n[d] - 1 }) }, "−"), h("b", {}, R.n[d] + "팀"), h("button", { class: "bt", disabled: R.n[d] > 8, "aria-label": t + " 팀 늘리기", onclick: () => act("count", { dept: d, n: R.n[d] + 1 }) }, "+")))) : ""],
+      foot: [h("button", { class: "bt", onclick: close }, "닫기"), same ? "" : ok(now ? "저장" : "허가 요청")],
+      submit: () => { if (same) return close(); if (bad) return fail(bad); act("set", F, (r) => (r.done ? `${T.seat(r.me)}(으)로 바꿨습니다` : "허가를 요청했습니다")); } };
+    });
+  }
+  // 다른 사람의 자리 바꾸기 (자기가 허가할 수 있는 자리까지만)
+  function give(R, x, done) {
+    const F = seatOf(x.role ? x : null), can_ = (y) => R.admin || T.may(R.me, y), roles = T.RK.filter((k) => R.admin || Object.keys(T.DN).some((d) => T.may(R.me, { dept: d, role: k, team: R.me.teams[0] })));
+    sheet(x.name + " 님의 팀", ({ close, paint, fail }) => ({
+      body: [h("div", { class: "mu" }, "지금: " + T.seat(x.role ? x : null)), place(F, R.n, paint, roles)], foot: [h("button", { class: "bt", onclick: close }, "취소"), ok("저장")],
+      submit: async () => { const bad = placeBad(F) || (can_(F) ? "" : "내가 맡지 않은 부서나 팀입니다. 본인이 [내 팀]에서 요청하면 그 팀의 팀장이 허가합니다"); if (bad) return fail(bad); try { const r = await T.my("give", { id: x.id, ...F }); if (r.error) return fail(r.error); close(); done(r); toast(`${x.name} 님: ${T.seat(F)}`); } catch (e) { fail(e.offline ? "인터넷 연결이 필요합니다" : e.message || "하지 못했습니다"); } },
+    }));
+  }
+  // 위 막대의 팀 고르기 · 부서 고르기.  팀이 넷이 넘으면 펼침 목록
+  const teamSeg = (fn) => { const L = T.teams(), O = [[0, "전체"], ...L.map((t) => [t, t + "팀"])]; if (L.length < 2) return ""; return L.length > 4 ? h("select", { class: "in tsel", "aria-label": "보는 팀", onchange: (e) => fn(+e.target.value) }, O.map(([k, t]) => h("option", { value: k, selected: V.f === k }, t))) : h("div", { class: "seg" }, O.map(([k, t]) => h("button", { class: V.f === k ? "on" : "", "aria-pressed": String(V.f === k), onclick: () => fn(k) }, t))); };
+  const deptSeg = (fn) => (S.me && S.me.all && !(M && M.dept) ? h("select", { class: "in tsel", "aria-label": "보는 부서", onchange: (e) => fn(e.target.value) }, Object.entries(T.DN).map(([k, t]) => h("option", { value: k, selected: S.me.dept === k }, t))) : "");
+  const seeDept = (d) => { if (M.leave) M.leave(); V.f = 0; T.see(d); };
+  // 프로그램 관리자가 직원 화면을 보고 있을 때 맨 위 줄 (PC 정기점검은 home.js frame() 이 넣음)
+  const asBar = () => (S.as ? h("div", { class: "demo as", role: "status" }, h("span", {}, S.me ? `${S.me.name} 님(${T.title()})이 보는 화면입니다 · 볼 수만 있음` : "직원 화면을 불러오는 중"), h("span", { class: "sp" }), h("button", { class: "bt", onclick: () => { if (M.leave) M.leave(); V.f = 0; T.look(""); } }, "내 화면으로")) : "");
+  const meBtn = () => S.as ? h("span", { class: "me" }, S.me.name) : h("button", { class: "bt meb", "aria-label": `내 팀: ${S.me.name} ${T.title()}${S.todo ? `, 허가할 것 ${S.todo}건` : ""}`, onclick: myTeam }, h("span", { class: "tag t" + (S.me.lead ? 0 : S.me.team) }, T.myTeams()), h("span", { class: "me" }, S.me.name), S.todo ? h("i", {}, "허가 " + S.todo) : "");
+
   // 그날 그 사람이 바쁜가 (휴가 · 교육 · 다른 일정. 사무실 업무는 빼고). skip = 지금 고치는 일정
-  function busy(id, d, skip) { const L = T.events([0, 1, 2]).filter((e) => e.d === d && !e.due && !e.cut && e.type !== "업무" && e.id !== skip && e.w.some((x) => x[0] === id)), o = L.find((e) => e.off); return o ? o.type : L.length ? "일정 있음" : ""; }
+  function busy(id, d, skip) { const L = T.events(T.teams()).filter((e) => e.d === d && !e.due && !e.cut && e.type !== "업무" && e.id !== skip && e.w.some((x) => x[0] === id)), o = L.find((e) => e.off); return o ? o.type : L.length ? "일정 있음" : ""; }
   const TIMES = ["오전", "오후", "종일"], TYPES = [["현장", "현장"], ["업무", "업무"], ["파견", "파견"], ["휴가", "휴가"], ["교육", "교육"], ["회의", "회의"], ["기타", "기타"]];
 
   // ------------------------------------------------------------------ 진행 단계 (현장조사의 건물마다): 조사전 · 조사중 · 추가조사 · 보고서작성 · 완료
@@ -120,7 +164,7 @@ const TU = (() => {
     };
     fill();
     return group("어느 건물인가요", h("input", { class: "in", type: "search", "aria-label": "건물 찾기", placeholder: "과업, 건물, 담당자 이름으로 찾기", value: F.q || "", oninput: (e) => { F.q = e.target.value; fill(); } }),
-      h("div", { class: "row wrap", style: "margin:7px 0" }, chips([[0, "우리 팀"], [1, "회사 전체"]], F.every ? 1 : 0, (k) => { F.every = k; F.more = 0; paint(); }), h("span", { class: "sp" }), h("button", { class: "bt", onclick: () => newTask((r) => { pickBld(T.site(r.bid)); toast("현장조사에 과업을 만들었습니다"); }) }, "+ 새 과업")),
+      h("div", { class: "row wrap", style: "margin:7px 0" }, !T.wholeCo() ? "" : chips([[0, "우리 팀"], [1, "회사 전체"]], F.every ? 1 : 0, (k) => { F.every = k; F.more = 0; paint(); }), h("span", { class: "sp" }), h("button", { class: "bt", onclick: () => newTask((r) => { pickBld(T.site(r.bid)); toast("현장조사에 과업을 만들었습니다"); }) }, "+ 새 과업")),
       box, h("button", { class: "more", onclick: () => { F.free = 1; paint(); } }, "과업이 아닌 곳이면 직접 적기"));
   }
 
@@ -131,7 +175,7 @@ const TU = (() => {
     if (src && src.sup) { toast("다른 팀 일정은 볼 수만 있습니다"); return; }
     const F = { type: E0 ? d0.type : o.type || (S.me.dept === "S" ? "업무" : "현장"), job: R0 ? R0.job : "", rid: o.round || "", s: d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || (S.me.dept === "S" ? "종일" : "오전"), w: (d0.w || o.w || []).slice(), team: src ? src.team : o.team || T.teams()[0], pid: d0.pid || "", bid: d0.bid || "", free: (E0 || ins || S.me.dept === "S" || !T.hasSites()) && !d0.bid ? 1 : 0 };
     // 건물을 고르면 이름 · 담당자를 채움 (사람을 직접 고른 뒤에는 그대로 둠)
-    const take = (x) => { F.pid = x.pid; F.bid = x.bid; F.s = x.s; if (!F.sub && x.st === "추가조사") F.sub = "추가조사"; const P0 = T.staff(0).filter((p) => x.who.includes(p.name)); if (P0.length && (!F.w.length || F.w === F.auto)) F.w = F.auto = P0.map((p) => [p.id, p.name]); if (S.me.lead && P0.length) F.team = P0[0].team; };
+    const take = (x) => { F.pid = x.pid; F.bid = x.bid; F.s = x.s; if (!F.sub && x.st === "추가조사") F.sub = "추가조사"; const P0 = T.staff(0).filter((p) => x.who.includes(p.name)); if (P0.length && (!F.w.length || F.w === F.auto)) F.w = F.auto = P0.map((p) => [p.id, p.name]); if (S.me.lead && P0.length && T.teams().includes(P0[0].team)) F.team = P0[0].team; };
     if (!src && o.bid) { const x = T.site(o.bid); if (x) take(x); }
     const lead = S.me.lead, atSite = () => F.type === "현장" || F.type === "납품" || F.type === "업무" || F.type === "파견";
     sheet(R0 ? "날짜 · 사람 정하기" : E0 ? "일정 고치기" : "일정 등록", ({ close, paint, fail }) => {
@@ -150,7 +194,7 @@ const TU = (() => {
         byRound && !R0 && J.length ? group("어느 회차인가요", open.length ? h("div", { class: "ops" }, open.map((x) => opt(x.id === F.rid, () => { F.rid = x.id; paint(); }, h("span", { class: "g1" }, h("b", { class: "el" }, T.rName(x.data)), h("small", { class: "mu" }, x.data.plan ? "예정 " + mdw(x.data.plan) : "날짜 미정"))))) : h("div", { class: "nt" }, "남은 회차가 없습니다. 용역 상세에서 회차를 더할 수 있습니다.")) : "",
         bySite ? [sitePick(F, paint, (x) => { take(x); paint(); }), group("무슨 조사인가요", chips([...new Set(["외관조사", "하중조사", "재료시험", "추가조사", ...(F.sub ? [F.sub] : [])])].map((k) => [k, k]), F.sub, (k) => { F.sub = F.sub === k ? "" : k; paint(); }), h("input", { class: "in", style: "margin-top:7px", "aria-label": "조사 이름 직접 적기", maxlength: 60, placeholder: "다른 조사면 직접 적기", onchange: (e) => { F.sub = e.target.value.trim(); paint(); } }))] : "",
         !ins && F.type === "현장" && F.free && T.hasSites() ? h("button", { class: "bt", onclick: () => { F.free = 0; paint(); } }, "현장조사의 과업에서 고르기") : "",
-        !byRound && !R0 && lead ? group("어느 팀 일정인가요", chips([[1, T.nameOf(1)], [2, T.nameOf(2)], ...(F.type === "현장" ? [] : [[0, "1 · 2팀 모두"]])], F.team, (k) => { F.team = k; F.w = []; paint(); })) : "",
+        !byRound && !R0 && lead ? group("어느 팀 일정인가요", chips([...T.teams().map((t) => [t, T.nameOf(t)]), ...(F.type === "현장" ? [] : [[0, T.DN[S.me.dept] + " 부서 모두"]])], F.team, (k) => { F.team = k; F.w = []; paint(); })) : "",
         !byRound && !bySite && !R0 ? h("div", { class: "g2 one" }, field(atSite() ? "현장 이름" : "제목", input(F, "s", { list: "svNames", maxlength: 60, placeholder: atSite() ? "예: 가온빌딩 본관" : F.type })), field(F.type === "현장" ? "무슨 조사인가요" : F.type === "업무" ? "무슨 일인가요" : "덧붙일 말", input(F, "sub", { maxlength: 200, placeholder: F.type === "현장" ? "예: 외관조사" : F.type === "업무" ? "예: 보고서 검토" : "없으면 비워 두세요" })), h("datalist", { id: "svNames" }, names.map((n) => h("option", { value: n })))) : "",
         h("div", { class: "g2 one" }, field(byRound || R0 ? "날짜" : "시작 날짜", dIn), byRound || R0 ? "" : field("끝 날짜 (하루면 비워 두세요)", h("input", { class: "in", type: "date", min: F.d, value: F.d1, onchange: (e) => { F.d1 = e.target.value; } })),
           group("시간", h("div", { class: "row wrap" }, chips(TIMES.map((x) => [x, x]), F.tm, (k) => { F.tm = k; paint(); }), h("input", { class: "in", type: "time", "aria-label": "정확한 시각", style: "width:auto;min-width:130px", value: /^\d/.test(F.tm) ? F.tm : "", onchange: (e) => { F.tm = e.target.value || "종일"; paint(); } })))),
@@ -172,5 +216,5 @@ const TU = (() => {
       return { body, foot, submit };
     }, o.closed);
   }
-  return { T, S, V, h, wide, won, wd, md, mdw, tag, ttag, dtag, STG, chips, can, toast, vis, mount, go, draw, sheet, field, group, input, ok, opt, ck, schedule, busy, undo, callBtn, mapBtn, stag, SG, dueTxt, nextTxt };
+  return { T, S, V, h, wide, won, wd, md, mdw, tag, ttag, dtag, STG, chips, can, toast, vis, mount, go, draw, sheet, field, group, input, ok, opt, ck, schedule, myTeam, teamSeg, deptSeg, seeDept, meBtn, asBar, NONE, busy, undo, callBtn, mapBtn, stag, SG, dueTxt, nextTxt };
 })();

@@ -259,7 +259,8 @@ class BdoiMain(TaskFileMixin):
         for t in self.shown:
             self._task_row(t)
         if not self.shown:
-            tx = "찾는 과업이 없습니다." if self.find.get().strip() or self.mine.get() else "진행하는 과업이 없습니다." if self.tasks else "과업이 없습니다.\n[＋ 과업 추가] 로 시작하세요."
+            tx = "찾는 과업이 없습니다." if self.find.get().strip() or self.mine.get() else "진행하는 과업이 없습니다." if self.tasks else \
+                "우리 팀 과업이 없습니다.\n담당자에 우리 팀 사람을 넣으면 나옵니다." if self.store.tasks(hidden=True) else "과업이 없습니다.\n[＋ 과업 추가] 로 시작하세요."
             tk.Label(self.lrows, text=tx, bg=LEFT, fg=TH.MUTED, font=TH.FONT_M, justify="left").pack(anchor="w", padx=10, pady=14)
         self.end_btn = None
         if old:

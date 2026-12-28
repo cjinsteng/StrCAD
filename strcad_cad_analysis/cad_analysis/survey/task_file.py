@@ -391,7 +391,7 @@ def plan(store, path, cfg, folder, progress=None):
          {"id", "name", "local": 내 프로젝트 | None, "f": 조사 파일 | "", "lines": [...], "info", "only": [이 PC 에만 있는 도면], "new_sheets"}], "extra": [이 PC 에만 있는 건물]}]}"""
     man = read(path)
     out = {"man": man, "file": os.path.basename(path), "own": (man.get("from") or {}).get("id") == my_id(), "tasks": []}
-    mine, every = store.tasks(), store.projects()
+    mine, every = store.tasks(hidden=True), store.projects(hidden=True)      # 안 보이는 과업도 같은 번호로 찾아야 두 개가 되지 않음
     n = 0
     with zipfile.ZipFile(path) as z:
         for t in man["tasks"]:

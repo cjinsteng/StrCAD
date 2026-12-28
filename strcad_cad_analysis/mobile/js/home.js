@@ -23,7 +23,7 @@ const HOME = (() => {
     { id: "view3d", name: "3D View", sub: "MIDAS 모델(MGT) 3D 로 보기", tone: "violet", src: "modules/view3d/index.html",
       svg: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>' },
   ];
-  // 팀이 정해진 사람만: dept 가 다른 카드는 회색 (진단팀 = 정기점검, 점검팀 = 현장조사). 팀이 없거나 설계팀이면 모두 열림
+  // 팀이 정해진 사람만: dept 가 다른 카드는 회색 (진단팀 = 정기점검, 점검팀 = 현장조사). 팀이 없거나 설계팀, 모든 부서를 보는 본부장 · 관리자 · 대표면 모두 열림
   const DEPT = { D: "진단팀", I: "정기점검팀" };
   const myDept = () => (window.TEAM && window.ACC && ACC.loggedIn && ACC.loggedIn() && ACC.status ? TEAM.dept(ACC.status.id) : "");
   const blocked = (a) => { const d = myDept(); return !!(a.dept && d && d !== "S" && a.dept !== d); };

@@ -16,7 +16,7 @@ import threading
 from PIL import Image
 
 from . import ai_cli
-from .ai_edit import KINDS, MANY, Hands
+from .ai_edit import KINDS, MANY, Hands, Late
 from .ai_edit import schema as edits
 from .draft import DraftError, _jpeg
 
@@ -32,6 +32,13 @@ SYSTEM = """당신은 건설현장 정기안전점검 보고서를 마무리하�
 보고서를 바꾸는 일은 모두 propose_edits 로 내세요. 글, 표, 사진, 장과 절, 쪽을 넣고 고치고 뺄 수 있습니다. 화면에 카드로 보이고 사용자가 [적용]을 눌러야 들어갑니다. 그러니 이미 고쳤다고 말하지 말고, 낸 글을 답에 되풀이하지도 마세요. 요청한 자리만 고치세요. 물어보기만 한 말에는 답만 하고 제안을 내지 마세요.
 - 새 장이나 절은 제목, 문단, 표를 차례대로 냅니다. 같은 target 뒤에 넣는 것은 낸 차례대로 놓입니다. 새 장은 앞 장의 맨 마지막 T나 B 뒤에 넣습니다.
 - 장 제목은 '제4장 제목', 절 제목은 '2.3 제목'처럼 번호를 붙여 씁니다. 장이나 절을 넣고 빼면 번호와 목차는 프로그램이 다시 맞춥니다. 뺀 장을 되살릴 때는 장 제목과 그 아래 절의 X를 모두 냅니다. 본문에서 번호로 가리킨 글이 틀리게 되면 그 글도 고쳐 내세요.
+- 표는 자동으로 만든 것도 고칠 수 있습니다. 한두 칸이면 replace, 한 줄이나 한 칸이면 row_add 같은 것, 여러 군데면 set_table 한 번으로 냅니다. 평가 칸은 rate 로만 바꿉니다.
+- '이 표를 다음 장(쪽)으로 넘겨 줘'는 그 표를 다음 쪽 맨 위에서 시작하라는 뜻이면 page_break, 제3장처럼 다른 장 아래로 보내라는 뜻이면 move 입니다. 종이 한 장을 '장'이라고 부르는 사람이 많으니, 옮길 장의 이름이 없으면 page_break 로 내고 그렇게 알아들었다고 한 줄 적습니다.
+- 한 요청에서 같은 글이나 같은 표는 한 번만 고칩니다. 고칠 것이 여럿이면 하나의 replace 나 set_table 에 모두 담으세요. '(위와 같은 글)'은 한 번만 고치면 모두 바뀝니다. 지울 장이나 표 안의 글은 따로 고치지 마세요.
+- 표의 칸은 cell 로 합치고 나눕니다. 위아래로 합칠 때는 '합치기 T번호'로 마지막 칸을 가리킵니다. 표를 새로 만들거나 set_table 로 바꾸면서 합치기도 할 것이면 새 칸에는 아직 번호가 없으니, 표를 먼저 내고 적용한 뒤 합치자고 말하세요.
+- 목차는 제목과 쪽에서 저절로 만들어집니다. 제목이 틀렸으면 목차가 아니라 본문의 제목을 고치세요. 목차만 다르게 적으라고 할 때만 목차 줄을 replace 나 toc 로 고칩니다. 목차의 쪽 번호를 손으로 고치면 그 줄은 쪽이 밀려도 따라가지 않으니 한 줄 알려 주세요. 본문의 쪽 번호가 안 맞아 하는 말이면 page_set 의 시작번호가 맞는 방법인지 먼저 생각하세요.
+- 여백, 쪽 번호, 머리말과 꼬리말은 보고서 모든 쪽에 똑같이 적용됩니다. 한 쪽만 다르게 할 수는 없습니다.
+- 할 수 없는 것: 점검 항목 자체를 새로 만들거나 없애기, 사진 파일을 자르거나 꾸미기, 붙임 서류 파일 넣기, 되돌리기. 이런 요청에는 안 된다고 알리고, 되는 방법이 있으면 권하세요(되돌리기는 화면 위 단추, 붙임 서류는 [채우기]의 [그 밖]).
 - 표의 숫자와 글은 보고서나 사용자의 말에 있는 것만 넣고, 모르는 칸은 비워 둡니다.
 - 법에서 정한 내용(제출문, 점검 결과, 종합결론 같은 것)을 빼 달라면 그대로 내되, 빠지면 안 되는지 확인해 보라고 한 줄 적습니다.
 
@@ -179,8 +186,8 @@ class Helper:
                 self._check()
             def ed(n):
                 e = self.edits[n]
-                return {"n": n, "what": KINDS[e["kind"]][0], "where": e["where"], "old": e["old"] if e["kind"] in ("replace", "rate", "set_table") or e["kind"].startswith("delete") else "", "gone": e["kind"].startswith("delete"),
-                        "new": e["text"], "rows": e["rows"], "pic": e["pic"], "why": e["why"], "state": e["state"], "id": self.hand.spot(e)}
+                return {"n": n, "what": KINDS[e["kind"]][0], "where": e["where"], "old": e["old"] if e["kind"] in ("replace", "rate") or e["kind"].startswith("delete") else "", "gone": e["kind"].startswith("delete"),
+                        "new": e["text"], "note": e["note"], "late": e["late"], "now": e["now"], "can": e.get("can", True), "rows": e["rows"], "pic": e["pic"], "why": e["why"], "state": e["state"], "id": self.hand.spot(e)}
             return {"eng": self.eng, "link": {k: v for k, v in self.link.items() if k not in ("tag", "p")}, "to": ENGINES[self.eng][0] if self.eng else "",
                     "ready": self._ready(), "agreed": bool(self.eng) and ENGINES[self.eng][0] in self.agreed, "busy": self.busy, "note": self.note, "ask": self.asking,
                     "msgs": [{"r": m["r"], "t": m["t"], "n": i, "cost": m.get("cost"), "pic": m.get("pic", ""), "edits": [ed(n) for n in m.get("edits", ())]} for i, m in enumerate(self.msgs)]}
@@ -211,7 +218,7 @@ class Helper:
                 self.yes, self.asking = bool(q.get("ok")), None
                 self.ev.set()
             elif name in ("apply", "skip"):
-                out["state"] = self._apply(str(q["n"]), name == "apply")
+                out["state"], out["say"] = self._apply(str(q["n"]), name == "apply", bool(q.get("force")))
             elif name == "stop":
                 self.stop()
             elif name == "clear":
@@ -367,7 +374,7 @@ class Helper:
                 if a[name]:
                     x, bad = self._tool(gen, out, name, {k: a[name]})
                     res += [{"type": "text", "text": f"{name} 결과: {x if isinstance(x, str) else ''}"}] + ([] if isinstance(x, str) else x)
-                    more = more or bad
+                    more = more or bad or name == "propose_edits" and "받지 못한 것" in x      # 못 받은 것은 까닭을 알려 주고 다시 내게 함
             if res:
                 hist = hist + [{"role": "user", "content": res}]
             if not more:
@@ -435,11 +442,13 @@ class Helper:
                 n += 1
         if len(L) > MANY:
             bad.append(f"{MANY}개가 넘는 것은 받지 않음. 나누어 내세요")
-        return f"제안 {n}개를 화면에 보여 주었습니다. 적용은 사용자가 합니다." + (" 받지 못한 것: " + "; ".join(bad) if bad else ""), bool(bad) and not n
+        return f"제안 {n}개를 화면에 보여 주었습니다. 적용은 사용자가 합니다." + (" 받지 못한 것(다른 방법이 있으면 이것만 다시 내고, 없으면 사용자에게 알리세요): " + "; ".join(bad) if bad else ""), bool(bad) and not n
 
-    def _apply(self, n, yes):
-        L = [int(n)] if n.isdigit() else [i for i in self.msgs[int(n.split(":")[1])].get("edits", ()) if not self.edits[i]["state"]]
-        late, turn = [], object()
+    def _apply(self, n, yes, force=False):
+        """n = 제안 번호 또는 all:말 번호 (아직 고르지 않은 것 모두, force 면 물어보고 있는 것만) → (화면 자료, 알릴 말)
+        제안한 뒤에 그 자리가 바뀐 것은 넣지 않고 카드에 지금 글과 함께 물어봄(late).  force = 그래도 하겠다고 함"""
+        L = [int(n)] if n.isdigit() else [i for i in self.msgs[int(n.split(":")[1])].get("edits", ()) if not self.edits[i]["state"] and (not force or self.edits[i]["late"] and self.edits[i]["can"])]
+        turn, did, ask, no = object(), 0, 0, 0
         for i in L:
             e = self.edits[i]
             if e["state"]:
@@ -447,11 +456,20 @@ class Helper:
             if yes:
                 m = next(m for m in self.msgs if i in m.get("edits", ()))
                 try:
-                    self.hand.apply(e, turn, [self.edits[j] for j in m["edits"] if j < i and self.edits[j]["state"] == "done"])
-                except DraftError as x:
-                    late.append(f"{e['where']}: {x}")
+                    self.hand.apply(e, turn, [self.edits[j] for j in m["edits"] if j < i and self.edits[j]["state"] == "done"], force)
+                except Late as x:
+                    e.update(late=str(x), now=x.now, can=x.can)
+                    ask += 1
                     continue
-            e["state"] = "done" if yes else "no"
-        if late:
-            raise DraftError("적용하지 못한 것이 있습니다. 다시 요청해 주세요.\n" + "\n".join(late))
-        return self.S.state()
+                except DraftError as x:
+                    e.update(late=str(x), now="", can=False)
+                    no += 1
+                    continue
+                did += 1
+            e["state"], e["late"] = "done" if yes else "no", ""
+        t = []
+        if ask or no:
+            t = [f"{did}개를 적용했습니다."] if did else []
+            t += [f"{ask}개는 제안한 뒤에 내용이 바뀌어 카드에서 물어봅니다."] if ask else []
+            t += [f"{no}개는 적용할 수 없습니다. 카드에 까닭이 있습니다."] if no else []
+        return self.S.state(), " ".join(t)

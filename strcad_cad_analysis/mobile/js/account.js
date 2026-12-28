@@ -999,9 +999,13 @@ const ACC = (() => {
   async function admUsers(body, q) {
     const [list, co, tm] = await Promise.all([rpc("admin_users", { p_q: q || null }), rpc("admin_work_members").catch((e) => { if (e.status === 404) return {}; throw e; }),
       rpc("admin_teams").catch((e) => { if (e.status === 404) return null; throw e; })]);                        // 팀 (04_team.sql 을 넣기 전이면 null)
-    const TM = [["", "팀 없음"], ["D1", "진단1팀"], ["D2", "진단2팀"], ["D0", "진단 팀장"], ["I1", "점검1팀"], ["I2", "점검2팀"], ["I0", "점검 팀장"], ["S1", "설계1팀"], ["S2", "설계2팀"], ["S0", "설계 팀장"]], tmOf = (u) => { const m = (tm || {})[u.id]; return m ? m.dept + m.team : ""; };
+    // 팀 · 직급: 고르는 값은 자리(JSON). 팀장이 맡은 팀을 1 · 3팀처럼 따로 고르는 것은 일정관리 › 내 팀 › 사람 관리에서
+    const mine = tm ? await rpc("team_my").catch(() => null) : null, cnt = (mine && mine.n) || { D: 2, I: 2, S: 2 }, seatV = (m) => (m ? JSON.stringify({ dept: m.dept, role: m.role || (m.lead ? "lead" : "staff"), team: m.team, teams: m.teams || [] }) : ""), seatT = (v) => (v && window.TEAM ? TEAM.seat(JSON.parse(v)) : "팀 없음"), tmOf = (u) => seatV((tm || {})[u.id]);
+    const TM = ["", ...["D", "I", "S"].flatMap((d) => { const N = Array.from({ length: cnt[d] }, (_, i) => i + 1); return [...N.map((t) => ({ dept: d, role: "staff", team: t, teams: [] })), { dept: d, role: "lead", team: 0, teams: N }, { dept: d, role: "chief", team: 0, teams: [] }].map(seatV); })], TOP = ["head", "mgr", "ceo"];
+    const tmList = (u) => { const m = (tm || {})[u.id], v = tmOf(u), L = [...TM, ...TOP.map((r) => (m && m.role === r ? v : seatV({ dept: (m && m.dept) || "D", role: r, team: 0, teams: [] })))]; return L.includes(v) ? L : [v, ...L]; };
     const tmSet = async (u, v) => {
-      try { const r = await rpc("admin_team_set", { p_id: u.id, p_dept: v ? v[0] : null, p_team: v ? +v[1] : 0 }); if (r && r.error) { alert(r.error); return reload(); } toast(`${u.name || u.email} 님: ${TM.find((x) => x[0] === v)[1]}`); if (window.TEAM) TEAM.sync(); await reload(); }
+      const x = v ? JSON.parse(v) : null;
+      try { const r = await rpc("team_my", { p_do: "give", p_v: { id: u.id, ...(x || {}) } }).catch((e) => { if (e.status === 404 && (!x || x.role === "staff" || x.role === "lead")) return rpc("admin_team_set", { p_id: u.id, p_dept: x ? x.dept : null, p_team: x ? x.team : 0 }); throw e; }); if (r && r.error) { alert(r.error); return reload(); } toast(`${u.name || u.email} 님: ${seatT(v)}`); if (window.TEAM) TEAM.sync(); await reload(); }
       catch (e) { alert(e.message || e); }
     };
     for (const u of list) u.co_ok = u.profile_ok ? (co || {})[u.id] : undefined;        // 회사 확인: true · false · undefined(회사 아님)
@@ -1051,7 +1055,7 @@ const ACC = (() => {
           u.change && u.change.status === "pending" ? el("small", { class: "acc-warn" }, "⏳ 변경 요청 대기 — [변경 요청] 탭") : "",
           erNote(u),
           u.co_ok == null ? "" : el("small", { class: u.co_ok ? "" : "acc-warn" }, u.co_ok ? "과업 공유: 회사 회원들과 같이 봄" : "과업 공유: 회사 확인 전 (혼자만 봄)"),
-          tm && u.co_ok ? el("label", { class: "adm-team" }, "팀 ", el("select", { onchange: (e) => tmSet(u, e.target.value) }, ...TM.map(([v, t]) => el("option", v === tmOf(u) ? { value: v, selected: "" } : { value: v }, t)))) : "",
+          tm && u.co_ok ? el("label", { class: "adm-team" }, "팀 ", el("select", { onchange: (e) => tmSet(u, e.target.value) }, ...tmList(u).map((v) => el("option", v === tmOf(u) ? { value: v, selected: "" } : { value: v }, seatT(v))))) : "",
           el("small", {}, [u.joined_at ? "가입 " + d10(u.joined_at) : "로그인 " + d10(u.created_at), u.last_seen ? "최근 " + d10(u.last_seen) : "", u.marketing ? "행사 안내 동의 " + d10(u.marketing_at) : ""].filter(Boolean).join(" · ")),
           +u.dup > 0 ? el("small", { class: "acc-warn" }, `⚠ 같은 성함 · 생년월일의 다른 계정 ${u.dup}개`) : "",
           u.memo ? el("small", { class: "adm-memo1" }, "📝 " + u.memo) : ""),

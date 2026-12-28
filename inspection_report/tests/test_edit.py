@@ -178,3 +178,39 @@ def test_again(E, store, tmp_path):
 def test_state_is_json(E):
     s = json.loads(json.dumps(E.state(), ensure_ascii=False))
     assert len(s["pages"]) == len(E.M["pages"]) and {"items", "cons", "photos", "miss", "toc"} <= set(s)
+
+
+def test_merge_down(E, tmp_path):
+    """위아래로 합친 칸: 줄과 칸을 넣고 빼도 표가 맞고, 한글 · 워드에 합친 칸으로 나감"""
+    a = by(E, "c:all:0")[-1]["id"]
+    t = E.do({"op": "add", "after": a, "v": "table", "rows": 4, "cols": 3})
+    i = E.cell(t)[0]["id"]
+
+    def up():
+        b = E.block(i)
+        assert all(sum(c.get("span") or 1 for c in r["c"]) == len(b["W"]) for r in b["rows"])
+        return [["^" if c.get("up") else c["x"] for c in r["c"]] for r in b["rows"]]
+    c = [r["c"] for r in E.block(i)["rows"]]
+    E.do({"op": "text", "id": c[1][0]["id"], "x": "가"})
+    E.do({"op": "text", "id": c[2][0]["id"], "x": "나"})
+    E.do({"op": "table", "id": c[1][0]["id"], "v": "mr", "to": c[3][0]["id"]})
+    assert up()[1:] == [["가\n나", "", ""], ["^", "", ""], ["^", "", ""]]
+    E.do({"op": "table", "id": c[2][1]["id"], "v": "r+"})      # 가운데에 줄을 넣으면 합친 칸이 늘어남
+    assert [r[0] for r in up()][1:] == ["가\n나", "^", "^", "^"]
+    E.do({"op": "table", "id": c[1][1]["id"], "v": "r-"})      # 첫 줄을 빼면 다음 줄이 이어받음
+    assert [r[0] for r in up()][1:] == ["가\n나", "^", "^"]
+    out_doc.docx(E.M, tmp_path / "m.docx")
+    out_doc.hwpx(E.M, tmp_path / "m.hwpx")
+    d = zipfile.ZipFile(tmp_path / "m.docx").read("word/document.xml").decode()
+    h = zipfile.ZipFile(tmp_path / "m.hwpx").read("Contents/section0.xml").decode()
+    assert d.count("<w:vMerge/>") == 2 and d.count('<w:vMerge w:val="restart"/>') == 1 and h.count('rowSpan="3"') == 1
+    E.do({"op": "table", "id": c[1][0]["id"], "v": "sp"})
+    assert [r[0] for r in up()][1:] == ["가\n나", "", ""]
+    # 한 쪽보다 긴 합친 칸도 쪽마다 표가 맞게 나뉨
+    x = next(r["c"][1]["id"] for r in E.block(i)["rows"][1:])
+    for _ in range(35):
+        E.do({"op": "table", "id": x, "v": "r+"})
+    b = E.block(i)
+    E.do({"op": "table", "id": b["rows"][1]["c"][0]["id"], "v": "mr", "to": b["rows"][-1]["c"][0]["id"]})
+    P = [q for pg in E.M["pages"] for q in pg if q.get("id") == i]
+    assert len(P) > 1 and all(not any(c.get("up") for c in q["rows"][1]["c"]) for q in P)

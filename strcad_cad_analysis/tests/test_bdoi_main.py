@@ -175,3 +175,22 @@ def test_notice_place(m, home):
         assert m.pane.winfo_rooty() == y
     finally:
         TU.TF.new_files = old
+
+
+def test_only_my_team(m, monkeypatch):
+    """서버가 정해 준 과업만 목록에 (직원 · 팀장). 보던 과업이 가려지면 맨 위 과업으로, 하나도 없으면 까닭을 알려 줌"""
+    st = m.store
+    st.acct = "u1"
+    ids = {t["name"].split()[0]: t["uid"] for t in st.tasks()}
+    with st._con() as c:
+        c.execute("INSERT OR REPLACE INTO share_acct VALUES ('u1', 'c:A', '예시', 0)")
+        c.execute("UPDATE tasks SET space='c:A'")
+    m.refresh()
+    m.pick(next(t["id"] for t in m.tasks if t["name"].startswith("군포")))
+    TS.see(st, "u1", lambda tag: {"tag": "t1", "ids": [ids["평촌"], ids["과천"]]})
+    m.refresh()
+    assert sorted(names(m)) == ["과천", "평촌"] and m._sel_task()["name"].startswith("평촌")
+    TS.see(st, "u1", lambda tag: {"tag": "t2", "ids": []})
+    m.refresh()
+    assert names(m) == [] and any("우리 팀 과업이 없습니다" in x for x in texts(m.lrows))
+    assert len(st.tasks(hidden=True)) == 5

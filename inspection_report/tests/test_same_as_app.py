@@ -18,6 +18,8 @@ def test_files_equal(sample, store, tmp_path, name):
     R = store.install(*read_zip(sample / f"{name}.zip"))
     M = content.model(R)
     for ext, fn in (("docx", out_doc.docx), ("hwpx", out_doc.hwpx)):
+        if ext == "hwpx":
+            M.pop("pg")                                       # 앱의 한글 파일에는 머리말이 없음
         fn(M, tmp_path / f"pc.{ext}")
         (a, ai), (b, bi) = parts(sample / f"{name}.{ext}"), parts(tmp_path / f"pc.{ext}")
         assert ai == bi and list(a) == list(b)
