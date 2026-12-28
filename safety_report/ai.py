@@ -12,7 +12,7 @@ from lxml import etree
 from inspection_report import ai as base
 from inspection_report.ai_edit import Late, merge
 from inspection_report.draft import DraftError
-from inspection_report.veil import add, firm, parts
+from inspection_report.veil import SHAPES, SUR, add, firm, parts
 
 from . import check
 from . import table as TB
@@ -21,6 +21,7 @@ from .outline import H1, H2, retext
 from .paper import atoms, build, name, text
 
 LIMIT = 260_000                                                        # 한 번에 보낼 글자 수.  넘으면 지금 보는 곳의 둘레만
+NEAR = 20_000                                                          # 로컬 AI 에 보낼 글자 수.  보통 PC 에서 돌아가는 길이(32768 토큰)에 맞춤
 MANY = base.MANY
 
 KINDS = {
@@ -85,6 +86,7 @@ class Hands:
 
     def __init__(self, S):
         self.S, self.names, self.keys, self.no = S, {}, {}, 0
+        self.near, self.part, self.mid, self.span = False, False, 0, ()      # 짧게 보낼까 · 둘레만 보냈나 · 가운데 문단 · 보낸 문단들
 
     @property
     def E(self):
@@ -158,20 +160,24 @@ class Hands:
                         size = f"({rs}줄 {cs}칸 합침) " if rs > 1 or cs > 1 else ""
                         row.append(f"[{self.tag('T', f'{b.id}/{nums[tc.find(f'{HP}subList/{HP}p')]}')}] {size}{self.cell(tc)}")
                     L.append((b.id, "| " + " | ".join(row) + " |"))
-        if sum(len(s) for _, s in L) > LIMIT:
-            L = self._part(L)
+        most = NEAR if self.near else LIMIT
+        self.part = sum(len(s) for _, s in L) > most
+        if self.part:
+            L = self._part(L, most)
         out = [s for _, s in L]
         P = self.photos()
         if P:
             out.append(f"\n## 그림 목록\n{', '.join(P)}")
         return out + self.S.extra()
 
-    def _part(self, L):
-        """긴 파일: 마지막에 누른 곳에서 앞뒤로 LIMIT 까지"""
-        ids = [b for b, _ in L]
-        at = ids.index(self.S.here) if self.S.here in ids else 0
+    def _part(self, L, most):
+        """긴 파일: 마지막에 누른 곳에서 앞뒤로 most 까지.  앞서 보낸 둘레 안을 눌렀으면 그 둘레 그대로"""
+        ids, heads = [b for b, _ in L], sum(len(s) for _, s in L if "###" in s)
+        if self.S.here not in self.span or self.mid not in ids:
+            self.mid = self.S.here
+        at = ids.index(self.mid) if self.mid in ids else 0
         a = b = at
-        left = LIMIT - len(L[at][1])
+        left = max(most - heads, most // 2) - len(L[at][1])
         while left > 0 and (a > 0 or b < len(L) - 1):
             if a > 0:
                 a -= 1
@@ -179,6 +185,7 @@ class Hands:
             if b < len(L) - 1:
                 b += 1
                 left -= len(L[b][1])
+        self.span = set(ids[a:b + 1])
         return [(0, "(파일이 길어 사용자가 보고 있는 곳의 둘레만 보냅니다. 제목만 적은 것이 나머지입니다)")] + [x for x in L[:a] if "###" in x[1]] + L[a:b + 1] + [x for x in L[b + 1:] if "###" in x[1]]
 
     @staticmethod
@@ -502,18 +509,31 @@ class Hands:
 
 
 NAME = r"[가-힣](?:\s*[가-힣]){1,3}"
+BOSS = r"(?:대\s*표\s*이\s*사|대\s*표\s*자|이\s*사\s*장|사\s*장|시\s*장|군\s*수|구\s*청\s*장|책임\s*기술자)"
+KIND = r"(?:\s?(?:지하|지상|공영|민영|공용|주차장|주차타워|주차빌딩|아파트|빌딩|타워|상가|센터|청사|학교|병원|시장|도서관|체육관|복합|건물|건축물|시설물|시설|역|동|대로))"      # 건물 이름 뒤쪽의 흔한 말
 
 
 def people(rows):
-    """표지 · 제출문의 글에서 {말: 갈래}: '… 귀하' 앞은 발주처, '대표이사 …' 뒤는 사람"""
+    """표지 · 제출문의 글에서 {말: 갈래}: '… 귀하' 앞은 발주처, '대표이사 …' 뒤는 사람, 회사 모양의 말"""
     out = {}
     for s in rows:
         m = re.fullmatch(r"\s*(.{2,40}?)\s*(?:귀\s*하|귀\s*중)\s*", s)
         if m:
             add(out, "회사명", firm(m[1]))
-        for m in re.finditer(rf"(?:대\s*표\s*이\s*사|대\s*표\s*자|책임\s*기술자)\s*[:：|]?\s*({NAME})(?=\s*(?:\(|\||인|$))", s):
-            add(out, "사람이름", [m[1], re.sub(r"\s", "", m[1])])
+        for m in re.finditer(rf"(?<![가-힣]){BOSS}\s*[:：|]?\s*({SUR}(?:\s*[가-힣]){{1,3}})(?=\s*(?:\(|\||인|$))", s):
+            if not re.fullmatch(BOSS, m[1]):
+                add(out, "사람이름", [m[1], re.sub(r"\s", "", m[1])])
+        for kind, r in SHAPES:
+            if kind == "회사명":
+                for m in r.finditer(s):
+                    add(out, kind, firm(m[0]))
     return out
+
+
+def near(building, s):
+    """글 s 에서 건물 이름을 줄여 쓴 것: '가온지하공영주차장' → '가온지하주차장', '가온주차장'"""
+    m = re.fullmatch(rf"(.{{2,}}?){KIND}+", " ".join(str(building or "").split()))
+    return sorted({x[0].strip() for x in re.finditer(rf"(?<![가-힣]){re.escape(m[1])}{KIND}*", s)}) if m else []
 
 
 def staff(tbl):
@@ -527,12 +547,13 @@ class Helper(base.Helper):
     system, tools, kinds, hands = SYSTEM, TOOLS, KINDS, Hands
 
     def _names(self):
-        """가릴 이름: 건물 · 과업 이름 · 쓰는 사람, 그리고 이 보고서의 표지 · 제출문 · 참여기술자 명단에 적힌 것 (PDF 의 표는 읽지 못함)"""
+        """가릴 이름: 건물 · 과업 이름 · 쓰는 사람, 그리고 이 보고서의 표지 · 제출문 · 참여기술자 명단 · 진단 결과표에 적힌 것 (PDF 의 표는 읽지 못함)"""
         B, out = self.S.book, {}
         add(out, "건물명", parts(B.building))
+        add(out, "건물명", near(B.building, "\n".join("".join(b.el.itertext()) for b in self.S.E.blocks)))
         add(out, "현장명", parts(B.task))
         add(out, "사람이름", [str(B.who or "")])
-        for k in ("00-1", "00-2", "01-1"):
+        for k in ("00-1", "00-2", "01-1", "01-3"):
             p = self.S.E.path if k == self.S.k else B.path(k)
             if not p or not p.lower().endswith((".hwpx", ".pdf")):
                 continue

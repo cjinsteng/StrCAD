@@ -7,17 +7,23 @@ header.top .ex{background:#fff;color:#203650;font-weight:600}header.top .ex:disa
 .oc{display:flex;gap:8px;width:100%;border:0;border-radius:0;background:none;text-align:left;white-space:normal;padding:6px 12px;min-height:32px;align-items:baseline}.oc span{flex:1}.oc small{flex:none}.oc.l0{font-weight:700;padding-top:12px}.oc.l2{padding-left:28px;color:var(--m)}.oc[aria-current]{background:var(--sel)}
 .fd{border-bottom:1px solid var(--ln);padding:10px 12px;display:grid;gap:5px}.fd b{font-weight:600}.fd .w{background:#eaf5ee;border-radius:6px;padding:4px 8px}.fd .o{background:var(--so);border-radius:6px;padding:4px 8px;color:var(--m)}.fd button{justify-self:start}
 .pd{padding:12px;display:grid;gap:10px}.pd label{display:grid;gap:4px;color:var(--m);font-size:13px}.pd input{height:36px;border:1px solid var(--ln);border-radius:7px;padding:0 8px;color:var(--t);width:100%}
-/* 종이 */
-.sheet{padding:0;content-visibility:auto;font-family:"Malgun Gothic","맑은 고딕","NanumGothic",sans-serif}
-.sheet .bd{position:relative;min-height:100%}.sheet .hd2,.sheet .ft2{position:absolute;pointer-events:none}.sheet .ft2{display:flex;flex-direction:column;justify-content:flex-start}
-.sheet table{margin:0;display:inline-table;vertical-align:bottom;text-indent:0}.sheet table.l td{border:0;padding:0}
-.sheet .e{position:relative;min-height:1.2em;white-space:pre-wrap}.sheet td>.e{margin-top:0;margin-bottom:0}.sheet .e[data-bul]::before{content:attr(data-bul) " "}
-.sheet .e>*{text-indent:0}.bx{position:relative;text-indent:0}.bx>.bl{text-indent:0}
-.tab{white-space:pre;display:inline-block;min-width:2em}.ob{display:inline-block;vertical-align:middle;line-height:0;max-width:100%;cursor:pointer}.ob svg{display:block}.ob .eq,.eq{line-height:1.4;font-family:"Cambria Math","Times New Roman",serif;background:#25486f0d;border-radius:3px;padding:0 3px;white-space:normal;font-size:11pt}
-.bl svg,.bx svg{max-width:100%}.fl{position:absolute;line-height:0;z-index:1}.fl.bk{z-index:0}.dt{position:absolute;left:0;top:0;display:flex;flex-direction:column;justify-content:center;line-height:normal}.ob,.bl{position:relative}
-svg.on{outline:3px solid #2563a8;outline-offset:1px}svg.sh{overflow:hidden}
+/* 종이.  쪽마다 .sheet, 본문은 .bd 안에 차례로.  쪽을 넘는 문단 · 표는 첫 쪽에 두고 다음 쪽 위로 겹쳐 그림(.ov, 앞 종이가 위) */
+.sheet{padding:0;min-height:0;content-visibility:auto;font-family:"Malgun Gothic","맑은 고딕","NanumGothic",sans-serif}.sheet.ov{content-visibility:visible}
+.sheet .bd,.sheet .hd2,.sheet .ft2{position:absolute}.sheet .hd2,.sheet .ft2{pointer-events:none}
+.sheet .e{position:relative;cursor:text}.bx{position:relative;box-sizing:border-box}.bl{position:relative}.ab,.fl,.ls{position:absolute;display:block}.fl{z-index:1}.fl.bk{z-index:-1}.bd{isolation:isolate}
+/* 줄 하나: 높이와 글자 밑줄의 자리를 파이썬이 정함 (글자 크기 0 인 바탕의 줄 높이 절반 = 밑줄) */
+.ln{display:block;white-space:pre;font-size:0}.ln>span{line-height:0}.ln[data-bul]::before{content:attr(data-bul) " "}
+.tab{display:inline-block;position:relative;white-space:pre;overflow:visible}.tab.l1::after,.tab.l2::after,.tab.l3::after{content:"";position:absolute;left:3px;right:3px;bottom:0;border-bottom:1px solid}.tab.l2::after{border-bottom-style:dashed}.tab.l3::after{border-bottom-style:dotted}
+.ob{display:inline-block;position:relative;cursor:pointer;white-space:normal}.ln>.ob{line-height:normal}
+/* 치고 있는 문단은 멈출 때까지 브라우저가 흘림 */
+.sheet .e.loose{white-space:pre-wrap;min-height:1.2em;overflow-wrap:break-word}.loose .ln{display:inline;margin:0!important;white-space:pre-wrap;font-size:inherit;--ws:0px!important;--ls:0px!important}.loose .ln>span{line-height:inherit}.loose .ln>.ob{line-height:normal;text-indent:0}
+/* 표: 칸마다 제자리, 선은 .ls 한 장 */
+.sheet table.l{display:block;position:relative;margin:0}.sheet table.l>tbody,.sheet table.l>tbody>tr{display:contents}.sheet table.l td{display:block;position:absolute;box-sizing:border-box;border:0;overflow-wrap:normal}
+.ls{left:0;top:0;pointer-events:none;overflow:visible;fill:none;shape-rendering:crispEdges}.raw+.ls{display:none}.sheet table.l.raw>tbody>tr>td{outline:1px solid #333}
+.eq{display:flex;align-items:center;justify-content:center;line-height:1;overflow:visible;white-space:nowrap}.eq math{font-family:"HYhwpEQ","Cambria Math","STIX Two Math","Latin Modern Math",math,serif;font-size:1em;flex:none}
+.sh{display:block;overflow:hidden}svg.on{outline:3px solid #2563a8;outline-offset:1px}
 .ole{display:inline-flex;align-items:center;justify-content:center;border:1px dashed #9aa5b3;color:var(--m);font-size:12px;line-height:1.4;max-width:100%}
 .wt{display:grid;gap:4px;margin-top:8px}.wt label{display:flex;gap:8px;align-items:center;min-height:28px}.wt summary{cursor:pointer;color:var(--m)}
 .tl input[type=color]{width:34px;height:34px;padding:2px;border:1px solid var(--ln);border-radius:7px;background:#fff}
-/* 한글은 칸의 첫 줄 위와 마지막 줄 아래에 줄 간격을 두지 않음 */
-.sheet td>.e:first-child{margin-top:var(--h)}.sheet td>.e:last-child{margin-bottom:var(--h)}
+/* PDF 보기 */
+.pdf.sheet{content-visibility:visible;overflow:hidden}.pdf img{display:block;width:100%;height:100%}

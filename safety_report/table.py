@@ -19,8 +19,20 @@ def cells(tb):
     return [tc for tr in tb.findall(f"{HP}tr") for tc in tr.findall(f"{HP}tc")]
 
 
+def loosen(x):
+    """x 와 x 가 든 문단들의 줄 배치를 지움 → 다시 놓음"""
+    while x is not None:
+        if x.tag == f"{HP}p":
+            for e in x.findall(f"{HP}linesegarray"):
+                x.remove(e)
+        x = x.getparent()
+
+
 def put(tc, **kw):
-    """r · c · rs · cs · w · h 바꾸기"""
+    """r · c · rs · cs · w · h 바꾸기.  너비가 달라지면 안의 글도 다시 놓음"""
+    if kw.get("w", 0) and int(kw["w"]) != _int(tc.find(f"{HP}cellSz"), "width"):
+        for e in tc.findall(f"{HP}subList/{HP}p/{HP}linesegarray"):
+            e.getparent().remove(e)
     for k, (e, a) in {"r": ("cellAddr", "rowAddr"), "c": ("cellAddr", "colAddr"), "rs": ("cellSpan", "rowSpan"), "cs": ("cellSpan", "colSpan"), "w": ("cellSz", "width"), "h": ("cellSz", "height")}.items():
         if k in kw:
             tc.find(HP + e).set(a, str(int(kw[k])))

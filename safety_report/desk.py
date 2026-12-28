@@ -79,10 +79,10 @@ class Desk:
             self.open()
 
     # ---------------------------------------------- 화면
-    def state(self, rev=None, skip=None, **more):
+    def state(self, rev=None, **more):
         """AI 칸(inspection_report/ai.py)도 부름"""
         with self.lock:
-            v = self.E.view(self.rev if rev is None else rev, skip)
+            v = self.E.view(self.rev if rev is None else rev)
             self.rev = v["rev"]
             d = self.book.info(self.k)
             n = self.book.newer(self.k)
@@ -91,7 +91,7 @@ class Desk:
                         found=self.found, old=self.at != self.E.rev, withs=self.withs, parts=[[k, label(k)] for k in IDS if k != self.k and (self.book.path(k) or "").lower().endswith((".hwpx", ".pdf"))], **more)
 
     def do(self, q):
-        """화면에서 온 일.  rev = 화면이 가진 판, keep = 화면에서 치고 있는 문단은 돌려주지 않음"""
+        """화면에서 온 일.  rev = 화면이 가진 판"""
         with self.lock:
             op, rev = q.get("op"), int(q.get("rev") or 0)
             if op == "undo" or op == "redo":
@@ -119,8 +119,7 @@ class Desk:
                 got = self.E.do(q)
             if self.E.dirty:
                 self.later()
-            skip = int(str(q["p"]).split("/")[0]) if q.get("keep") and q.get("p") else None
-            return self.state(rev, skip, got=got)
+            return self.state(rev, got=got)
 
     def picture(self, q, path):
         """그림 파일로 하는 일: v = add 넣기 · file 바꾸기"""

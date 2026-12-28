@@ -1,7 +1,8 @@
 "use strict";
 /* 장 편집 창.  고치기와 쪽 나누기는 파이썬(edit.py · desk.py)이 하고, 여기서는 그리고 고친 것을 보냄
    고치기: act({op: …}) → /ed/do → 바뀐 문단만 받아 take()      종이: paper()   왼쪽: left()   메뉴: TL · A      AI: 정기점검과 같은 ai.js
-   글: <div class="e" data-p="문단"> 안에 <span data-c="글자 모양">글</span> 과 <span data-o="몇 번째">(탭 · 그림 · 수식)</span>.  read(칸) → [[글, 모양] | {o}] */
+   글: <div class="e" data-p="문단"> 안에 줄마다 <span class="ln">, 그 안에 <span data-c="글자 모양">글</span> 과 <span data-o="몇 번째">(탭 · 그림 · 수식)</span>.  read(칸) → [[글, 모양] | {o}]
+   줄: 어디서 끊기고 어디에 놓이는지는 파이썬이 정함. 치고 있는 문단만 .loose 로 두어 브라우저가 흘리고, 멈추면 새 줄로 바꿈.  fit() = 줄마다 글의 너비를 한글과 같게 */
 {
 const $ = i => document.getElementById(i), E = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const K = new URLSearchParams(location.search).get("id"), Q = `id=${encodeURIComponent(K)}`, V = { lt: "toc", mn: "fmt", ai: false, a: "", b: "" };
@@ -57,43 +58,67 @@ const byP = p => cv.querySelector(`.e[data-p="${CSS.escape(p)}"]`), make = h => 
 
 /* ------------------------------------------------ 종이 그리기 */
 /* 치고 있는 칸(el)은 그대로 두고 나머지를 새것과 같게 */
+let mate = null;                                                  // 새것 가운데 el 의 짝
 function morph(a, b, el) {
   if (a.nodeType != 1 || a.nodeName != b.nodeName) return a.replaceWith(b.cloneNode(true));
   for (const x of [...a.attributes]) if (!b.hasAttribute(x.name)) a.removeAttribute(x.name);
   for (const x of b.attributes) if (a.getAttribute(x.name) != x.value) a.setAttribute(x.name, x.value);
-  if (a == el) return;
+  if (a == el) { mate = b; return; }
   if (!a.contains(el)) { if (a.innerHTML != b.innerHTML) a.innerHTML = b.innerHTML; return; }
   const A = [...a.childNodes], B = [...b.childNodes];
   A.slice(B.length).forEach(x => x.contains(el) || x.remove()); B.forEach((x, i) => A[i] ? A[i] == el || A[i].contains(el) || A[i].nodeType == 1 ? morph(A[i], x, el) : A[i].replaceWith(x.cloneNode(true)) : a.append(x.cloneNode(true)));
 }
 function paper(keep) {
-  const el = cur(), pos = el && where(el), id = el?.dataset.p, seen = last && !last.isConnected ? last.dataset.p : null;
+  const el = cur(), pos = el && where(el), id = el?.dataset.p, seen = last && !last.isConnected ? last.dataset.p : null, live = el && (dirty == el || comp);
   for (const [i, h] of Object.entries(S.html)) {
     const old = H.get(+i), nu = make(h); nu.dataset.b = i;
-    if (old && keep && el && old.contains(el)) { morph(old, nu, el); continue; }
+    if (old && keep && el && old.contains(el)) {
+      mate = null; morph(old, nu, el);
+      if (live) el.classList.add("loose"); else if (mate) { el.innerHTML = mate.innerHTML; place(el, ...pos); }
+      continue;
+    }
     if (old?.isConnected) old.replaceWith(nu); H.set(+i, nu);
   }
   const P = S.paper, all = new Set(S.pages.flat());
   S.pages.forEach((L, n) => {
     let D = DOM[n]; const f = S.info[n];
     if (!D) {
-      D = DOM[n] = make(`<div class="sheet" data-n="${n}"><div class="hd2"></div><div class="bd"></div><div class="ft2"></div></div>`); cv.append(D);
-      D.style.cssText = `width:${P.w}px;min-height:${P.h}px;padding:${P.top + P.header}px ${P.right}px ${P.bottom + P.footer}px ${P.left}px;contain-intrinsic-size:${P.w}px ${P.h}px`;
-      D.children[0].style.cssText = `left:${P.left}px;right:${P.right}px;top:${P.top}px`; D.children[2].style.cssText = `left:${P.left}px;right:${P.right}px;height:${P.footer}px;bottom:${P.bottom}px`;
+      D = DOM[n] = make(`<div class="sheet" data-n="${n}"><div class="hd2"></div><div class="bd"></div><div class="ft2"></div></div>`); cv.append(D); eye.observe(D);
+      D.style.cssText = `width:${P.w}px;height:${P.h}px;z-index:${9000 - n};--top:${P.top + P.header}px;--left:${P.left}px`; const w = `left:${P.left}px;width:${P.w - P.left - P.right}px;top:`;
+      D.children[0].style.cssText = w + P.top + "px"; D.children[1].style.cssText = w + (P.top + P.header) + "px"; D.children[2].style.cssText = w + (P.h - P.bottom - P.footer) + "px";
     }
-    const [hd, bd, ft] = D.children; inner(hd, S.sides[f.h] || ""); inner(ft, (S.sides[f.f] || "").replace(/<span class="pgno"><\/span>/g, f.no)); D.title = "";
-    let at = null; for (const i of L) { const x = H.get(i); if (!x) continue; const nx = at ? at.nextSibling : bd.firstChild; if (nx != x) bd.insertBefore(x, nx); at = x; }
+    const [hd, bd, ft] = D.children, no = h => (h || "").replace(/<span class="pgno"><\/span>/g, f.no); inner(hd, no(S.sides[f.h])); inner(ft, no(S.sides[f.f])); D.classList.toggle("ov", S.over.includes(n));
+    let at = null; for (const i of L) { const x = H.get(i); if (!x) continue; const nx = at ? at.nextSibling : bd.firstChild; if (nx != x) bd.insertBefore(x, nx); at = x; const [m, y] = S.down[i]; x.style.marginTop = m + "px"; x.style.setProperty("--y", y + "px"); }
     while (at ? at.nextSibling : bd.firstChild) { const x = at ? at.nextSibling : bd.firstChild; x.remove(); }
   });
-  DOM.splice(S.pages.length).forEach(D => D.remove());
+  DOM.splice(S.pages.length).forEach(D => { eye.unobserve(D); NEAR.delete(D); D.remove(); });
   for (const i of [...H.keys()]) if (!all.has(i)) { H.get(i).remove(); H.delete(i); }
   if (id && document.activeElement != el) { const x = el.isConnected ? el : byP(id); if (x) { place(x, ...(pos || [0])); last = x; } }
   if (last && !last.isConnected) last = byP(seen || last.dataset.p) || last;
   mark2(); if (V.z) cv.querySelector(`svg[data-z="${CSS.escape(V.z)}"]`)?.classList.add("on");
+  NEAR.forEach(fit);
+}
+/* 수식을 한글이 잡아 둔 네모에 맞추고, 줄마다 글의 너비를 한글이 잰 너비(data-w)에 맞춤: 글꼴이 조금 다르거나 굵은 글자여도 줄의 시작과 끝이 같게.  화면에 가까운 종이만 */
+const NEAR = new Set(), eye = new IntersectionObserver(L => { for (const x of L) if (x.isIntersecting) { NEAR.add(x.target); fit(x.target); } else NEAR.delete(x.target); }, { root: cv, rootMargin: "900px 0px" });
+function fit(D) {
+  const Q = [...D.querySelectorAll(".eq>math")].filter(x => !x.fit), z = D.getBoundingClientRect().width / D.offsetWidth || 1; Q.map(x => x.getBoundingClientRect()).forEach((b, i) => { const x = Q[i], p = x.parentElement; x.fit = 1; x.style.transform = `scale(${Math.min(1.25, parseFloat(p.style.width) * z / (b.width || 1), parseFloat(p.style.height) * z * 1.5 / (b.height || 1))})`; });
+  const L = [...D.querySelectorAll(".ln[data-w]")].filter(x => !x.fit && !x.closest(".loose")), r = document.createRange(); if (!L.length) return;
+  const k = D.getBoundingClientRect().width / D.offsetWidth || 1, W = L.map(x => { r.selectNodeContents(x); return r.getBoundingClientRect().width / k; });
+  L.forEach((x, i) => { x.fit = 1; const n = x.textContent.length, d = (x.dataset.w - W[i]) / Math.max(1, n); if (n && Math.abs(d) > .005 && Math.abs(d) < 6) x.style.setProperty("--ls", (parseFloat(x.style.getPropertyValue("--ls")) || 0) + d + "px"); });
+}
+document.fonts?.addEventListener?.("loadingdone", () => { cv.querySelectorAll(".ln").forEach(x => x.fit = 0); NEAR.forEach(fit); });
+/* 치기 시작: 이 문단은 멈출 때까지 브라우저가 흘림.  표의 칸이면 넘치는 만큼 칸과 아래 줄들을 늘림 */
+function loosen(el) {
+  el.classList.add("loose");
+  for (let td = el.closest("td"); td; td = td.closest("table").parentElement.closest("td")) {
+    const d = td.scrollHeight - td.clientHeight, T = td.closest("table"), v = (x, k) => parseFloat(x.style[k]) || 0, low = v(td, "top") + v(td, "height"); if (d < 2) return;
+    for (const x of T.querySelectorAll(":scope>tbody>tr>td")) if (v(x, "top") >= low - .5) x.style.top = v(x, "top") + d + "px"; else if (v(x, "top") + v(x, "height") >= low - .5) x.style.height = v(x, "height") + d + "px";
+    T.style.height = v(T, "height") + d + "px"; T.classList.add("raw"); const b = T.closest(".bl,.ob,.fl"); if (b) b.style.height = v(b, "height") + d + "px";
+  }
 }
 function take(s, keep) {
   if (s.gen != gen && gen) { gen = 0; H.clear(); DOM.splice(0).forEach(D => D.remove()); return load(); }      // 파일을 새로 읽었음
-  const had = S?.paper; if (wait) s.html = { ...wait.html, ...s.html }; S = s; S.paper ??= had; gen = s.gen; rev = s.rev;
+  const had = S?.paper, nf = S?.nofont; if (wait) s.html = { ...wait.html, ...s.html }; S = s; S.paper ??= had; S.nofont ??= nf; gen = s.gen; rev = s.rev;
   if (s.css != null) $("css").textContent = s.css;
   if (comp || keep && busy > 1) wait = s; else render(keep);       // 뒤에 보낼 것이 남았으면 그 답까지 받고 그림 (빨리 칠 때 아직 번호가 없는 문단이 지워지지 않게)
 }
@@ -101,6 +126,7 @@ function render(keep) { wait = null; const n = DOM.length; paper(keep); S.html =
 const load = () => queue(async () => { rev = 0; const s = await answer(await fetch(`/ed/state?${Q}&rev=0`)); $("ld")?.remove(); take(s); });
 
 /* ------------------------------------------------ 종이에서 고치기 */
+const WAIT = 450;                                                 // 치다가 이만큼(ms) 멈추면 보내고 줄과 쪽을 다시 놓음
 let dirty = null, tm = null, turn = 0, last = null;               // last = 마지막에 누른 글 칸 (단추를 눌러도 기억)
 const renum = el => { let n = 0; for (const x of el.querySelectorAll("[data-o]")) if (!x.parentElement.closest("[data-o]")) x.dataset.o = n++; };
 function commit() {
@@ -113,7 +139,7 @@ function divide(el, mid) {
   dirty = null; clearTimeout(tm); const R = read(el), [a, b] = where(el) || [size(R), size(R)], n = size(R), L = [cut(R, 0, a), ...mid, cut(R, b, n)];
   if (mid.length) { const f = L.shift(); L[0] = [...f, ...L[0]]; const e = L.pop(), k = size(L[L.length - 1]); L[L.length - 1] = [...L[L.length - 1], ...e]; turn++; return act({ op: "text", p: el.dataset.p, paras: L }).then(s => { const x = s?.got?.focus && byP(s.got.focus); if (x) place(x, k); }); }
   const nu = el.cloneNode(true), r = document.createRange(), s = getSelection(), g = s.getRangeAt(0); g.deleteContents();
-  const old = [...el.childNodes]; r.selectNodeContents(el); r.setStart(g.startContainer, g.startOffset); const tail = r.extractContents(); nu.replaceChildren(tail); nu.dataset.p = "new"; el.after(nu); void old;
+  const old = [...el.childNodes]; r.selectNodeContents(el); r.setStart(g.startContainer, g.startOffset); const tail = r.extractContents(); nu.replaceChildren(tail); nu.dataset.p = "new"; el.after(nu); void old; loosen(el); loosen(nu);
   if (!nu.textContent && !nu.querySelector("[data-o]")) nu.textContent = ""; renum(el); renum(nu); turn++; last = nu; place(nu, 0);
   const host = el.closest("[data-b]"), top = host == el;
   return queue(async () => {
@@ -122,9 +148,9 @@ function divide(el, mid) {
     take(s, true);
   }).then(() => { if (nu.dataset.p == "new") { nu.remove(); load(); } });
 }
-cv.addEventListener("input", e => { const el = e.target.closest(".e"); if (!el) return; if (dirty && dirty != el) commit(); dirty = el; clearTimeout(tm); tm = setTimeout(() => { if (!comp) commit(); }, 700); });
+cv.addEventListener("input", e => { const el = e.target.closest(".e"); if (!el) return; loosen(el); if (dirty && dirty != el) commit(); dirty = el; clearTimeout(tm); tm = setTimeout(() => { if (!comp) commit(); }, WAIT); });
 cv.addEventListener("compositionstart", () => comp = true);
-cv.addEventListener("compositionend", () => { comp = false; if (wait) render(true); if (dirty) { clearTimeout(tm); tm = setTimeout(() => { if (!comp) commit(); }, 700); } });
+cv.addEventListener("compositionend", () => { comp = false; if (wait) render(true); if (dirty) { clearTimeout(tm); tm = setTimeout(() => { if (!comp) commit(); }, WAIT); } });
 cv.addEventListener("focusin", e => { const el = e.target.closest(".e"); if (!el || el == last) return; turn++; last = el; const k = el.closest("td") ? (V.mn == "fmt" || V.mn == "ins" ? V.mn : "tbl") : V.mn == "tbl" || V.mn == "pic" ? "fmt" : V.mn; if (k != V.mn) { V.mn = k; ribbon(); } });
 cv.addEventListener("focusout", () => { comp = false; commit(); });
 cv.addEventListener("paste", e => {
@@ -252,7 +278,7 @@ function left() {
   if (h != null) inner($("lf"), h); inner($("lb"), f); $("lb").hidden = !f;
 }
 function ui() {
-  $("ti").textContent = S.name; $("ts").textContent = `${S.building} · ${S.task}`; document.title = `StrCAD 편집 ${S.name}`; $("un").disabled = !S.undo; $("re").disabled = !S.redo; $("stt").value = S.state; $("gs").hidden = !S.guess;
+  $("ti").textContent = S.name; $("ts").textContent = `${S.building} · ${S.task}`; document.title = `StrCAD 편집 ${S.name}`; $("un").disabled = !S.undo; $("re").disabled = !S.redo; $("stt").value = S.state; $("gs").hidden = !(S.nofont ?? []).length; $("gs").textContent = `이 PC에 없는 글꼴(${(S.nofont ?? []).join(", ")})은 비슷한 글꼴로 보입니다. 줄과 쪽은 그대로입니다`;
   $("lc").textContent = S.found?.length ? `검사 ${S.found.length}` : "검사"; $("bad").hidden = !S.err && !S.newer;
   inner($("bad"), S.err ? `<span>${E(S.err)}</span>${S.clash ? B("reload", "한글에서 고친 것 쓰기") + B("mine", "이 창에서 고친 것 쓰기") : ""}` : S.newer ? `<span>${E(S.newer)}. 지금 고치는 것은 그 전 파일에서 시작한 것입니다. 보낼 때 다시 여쭤봅니다.</span>` : "");
   left(); ribbon(); saved();
