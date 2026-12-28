@@ -5,6 +5,7 @@ let S = null, cur = null, busy = "", looked = false, addTo = "", tm = 0;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const part = id => S.parts.find(p => p.id === id), found = id => S.found[id] || [];
 const mb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+const ed = p => p.last && /\.hwpx$/i.test(p.last.name);              // 편집 창에서 고칠 수 있는 파일
 const can = p => p.last && /\.(hwpx|pdf)$/i.test(p.last.name);
 
 function say(t) { const e = $("#say"); e.textContent = t; e.classList.add("on"); clearTimeout(tm); tm = setTimeout(() => e.classList.remove("on"), Math.max(2600, t.length * 90)); }
@@ -41,7 +42,7 @@ function row(p) {
   return `<div class="r" data-a="pick" data-id="${p.id}"${cur === p.id ? " aria-current" : ""}><button class="nm" data-a="pick" data-id="${p.id}">${esc(p.name)}</button>
 <select class="s s${i}" data-id="${p.id}" aria-label="${esc(p.name)} 상태">${STATES.map(s => `<option${s === p.state ? " selected" : ""}>${s}</option>`).join("")}</select>
 <small class="w">${p.last ? esc(p.last.who + " · " + p.last.at.slice(5)) : ""}</small>${count(p) || "<span></span>"}
-<span class="bt">${b}${p.last ? `<button data-a="open" data-id="${p.id}">열기</button>` : `<button data-a="add" data-id="${p.id}">파일 넣기</button>`}</span></div>`;
+<span class="bt">${b}${p.last ? `<button data-a="${ed(p) ? "edit" : "open"}" data-id="${p.id}">열기</button>` : `<button data-a="add" data-id="${p.id}">파일 넣기</button>`}</span></div>`;
 }
 function list() {
   const y = $("#ls").scrollTop, f = document.activeElement, k = f && f.matches("#ls select.s") ? f.dataset.id : "";
@@ -55,9 +56,9 @@ function side() {
   if (document.activeElement && document.activeElement.id === "note") return;            // 메모를 쓰는 중
   const L = found(p.id), fx = L.map((x, n) => x.fix ? n : -1).filter(n => n >= 0);
   let h = `<h2>${esc(p.name)}</h2><div class="act">`;
-  if (p.last) h += `<button class="${p.mine === "edit" ? "" : "p"}" data-a="open">열어서 고치기</button>${p.mine === "edit" ? `<button class="p" data-a="send">보내기</button>` : ""}<a class="b" href="/file?id=${encodeURIComponent(p.id)}">파일 받기</a>`;
+  if (p.last) h += `${ed(p) ? `<button class="${p.mine === "edit" ? "" : "p"}" data-a="edit">편집 창에서 고치기</button><button data-a="open">한글에서 열기</button>` : `<button class="${p.mine === "edit" ? "" : "p"}" data-a="open">열어서 고치기</button>`}${p.mine === "edit" ? `<button class="p" data-a="send">보내기</button>` : ""}<a class="b" href="/file?id=${encodeURIComponent(p.id)}">파일 받기</a>`;
   h += `<button data-a="add" data-id="${p.id}">${p.last ? "다른 파일로 바꾸기" : "파일 넣기"}</button></div>`;
-  if (p.mine === "edit") h += `<div class="nt">고친 내용이 이 PC에만 있습니다. 한글에서 저장하고 닫은 뒤 [보내기]를 누르세요.<div class="act"><button data-a="drop">고친 것 버리기</button></div></div>`;
+  if (p.mine === "edit") h += `<div class="nt">고친 내용이 이 PC에만 있습니다. 다 고쳤으면 [보내기]를 누르세요. 한글에서 열어 두었으면 저장하고 닫은 뒤에 누르세요.<div class="act"><button data-a="drop">고친 것 버리기</button></div></div>`;
   if (can(p)) {
     h += `<h3>검사와 수정 제안</h3>`;
     if (!looked) h += `<p class="n">아직 검사하지 않았습니다.</p><div class="act"><button data-a="look">검사하기</button></div>`;
@@ -90,7 +91,7 @@ async function send(id) {
     if (a !== "y") return;
     r = await run({ op: "send", id, force: true }, "보내는 중…");
   }
-  if (r) { say("보냈습니다."); await look(); }
+  if (r) { say("보냈습니다. " + (r.toc || "")); await look(); }
 }
 async function put(files, id) {
   const left = []; let n = 0;
@@ -112,9 +113,10 @@ document.addEventListener("click", async ev => {
   if (a === "pick") { cur = id; return draw(); }
   if (a === "look") return look();
   if (a === "add") { addTo = b.dataset.id || ""; $("#fi").multiple = !addTo; return $("#fi").click(); }
+  if (a === "edit") { cur = id; draw(); const w = window.open("/edit?id=" + encodeURIComponent(id), "ed_" + id.replace(/\W/g, "_"), `popup,width=${Math.min(1600, screen.availWidth - 60)},height=${screen.availHeight - 80}`); if (w) w.focus(); else location.href = "/edit?id=" + encodeURIComponent(id); return; }
   if (a === "open") { cur = id; if (await run({ op: "open", id }, "여는 중…")) say("한글에서 고치고 저장한 뒤, 이 창에서 [보내기]를 누르세요."); }
   if (a === "send") return send(id);
-  if (a === "drop") { if (await ask(`<h2>고친 것을 버릴까요?</h2><p style="margin-top:8px">보내지 않은 내용은 없어지고, 마지막으로 보낸 파일을 다시 엽니다.</p>`, [["", "취소"], ["y", "버리기", "p"]]) === "y") await run({ op: "drop", id }); }
+  if (a === "drop") { if (await ask(`<h2>고친 것을 버릴까요?</h2><p style="margin-top:8px">보내지 않은 내용은 없어지고, 마지막으로 보낸 파일로 돌아갑니다.</p>`, [["", "취소"], ["y", "버리기", "p"]]) === "y") await run({ op: "drop", id }); }
   if (a === "back") { if (await run({ op: "back", id, v: +b.dataset.v })) { say("되돌렸습니다."); await look(); } }
   if (a === "fix" && await run({ op: "fix", id, ns: b.dataset.n.split(",").map(Number) }, "고치는 중…")) say("고쳤습니다. 보낸 기록에서 되돌릴 수 있습니다.");
 });

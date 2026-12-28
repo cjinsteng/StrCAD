@@ -21,7 +21,7 @@ from . import ai_cli, ai_local
 from .ai_edit import KINDS, MANY, SPOTS, Hands, Late
 from .ai_edit import schema as edits
 from .draft import DraftError, _jpeg
-from .veil import MARK, Veil
+from .veil import MARK, Veil, terms
 
 MODEL, EFFORT = "claude-opus-5-6", "medium"
 PRICE = {"in": 4.0, "write": 5.0, "read": 0.2, "out": 20.0}   # 100만 토큰의 요금(달러), 2026-12.  화면에 보이는 어림에만 씀
@@ -126,10 +126,12 @@ def _why(e):
 
 
 class Helper:
+    system, tools, kinds, hands = SYSTEM, TOOLS, KINDS, Hands  # 안전진단(safety_report/ai.py)은 이어받아 이것들을 바꿈
+
     def __init__(self, S):
         self.S, self.make, self.agreed, self.gen = S, client, set(), 0      # agreed = 안내를 확인한 회사
         self.bad = False                                      # 키가 틀렸다는 답을 받음
-        self.cli = {k: c(TOOLS) for k, (_, c) in ENGINES.items() if c}
+        self.cli = {k: c(self.tools) for k, (_, c) in ENGINES.items() if c}
         self.link, self.proc = {}, None                       # 구독 연결의 상태(ai_cli check), 지금 켜 둔 프로그램
         e = _settings().get("insp_ai")
         self.eng = e if e in ENGINES else "key" if load_key() else ""
@@ -137,7 +139,7 @@ class Helper:
 
     def _fresh(self):
         self.msgs, self.hist, self.edits = [], [], []         # 화면의 말 · AI 와 주고받은 것(뒤에 더하기만 함) · 제안
-        self.hand, self.seen, self.sent = Hands(self.S), set(), None      # 번호 매기기와 고치기, 보낸 사진, 마지막에 보낸 보고서 글
+        self.hand, self.seen, self.sent = self.hands(self.S), set(), None      # 번호 매기기와 고치기, 보낸 사진, 마지막에 보낸 보고서 글
         self.veil = Veil()
         self.before = None                                    # 요청이 실패하거나 멈추면 돌아갈 곳
         self.busy, self.note, self.asking, self.yes, self.ev = False, "", None, [], threading.Event()
@@ -151,7 +153,15 @@ class Helper:
         return not self._inside() and _settings().get("insp_veil", True) is not False
 
     def _learn(self):
-        self.veil.learn(self.S.E.R.d, self.S.E.store.company(), hide_words())
+        self.veil.learn(self._names(), hide_words())
+
+    def _names(self):
+        """보고서에 적힌 이름 {말: 갈래}"""
+        return terms(self.S.E.R.d, self.S.E.store.company())
+
+    def _plate(self, name):
+        """간판이나 주소가 나오기 쉬운 사진인가 (처음에는 빼 둠)"""
+        return any(k in name for k in SPOTS)
 
     def _hide(self, t):
         return self.veil.hide(t) if self._veiled() else t
@@ -218,7 +228,7 @@ class Helper:
                 self._check()
             def ed(n):
                 e = self.edits[n]
-                return {"n": n, "what": KINDS[e["kind"]][0], "where": e["where"], "old": e["old"] if e["kind"] in ("replace", "rate") or e["kind"].startswith("delete") else "", "gone": e["kind"].startswith("delete"),
+                return {"n": n, "what": self.kinds[e["kind"]][0], "where": e["where"], "old": e["old"] if e["kind"] in ("replace", "rate") or e["kind"].startswith("delete") else "", "gone": e["kind"].startswith("delete"),
                         "new": e["text"], "note": e["note"], "late": e["late"], "now": e["now"], "can": e.get("can", True), "rows": e["rows"], "pic": e["pic"], "why": e["why"], "state": e["state"], "id": self.hand.spot(e)}
             on = self._veiled()
             return {"local": self.cli["local"].view() if self.eng == "local" else None, "inside": self._inside(), "veil": {"on": on, "list": self.veil.list() if on else [], "words": hide_words()}, "eng": self.eng, "link": {k: v for k, v in self.link.items() if k not in ("tag", "p")}, "to": ENGINES[self.eng][0] if self.eng else "",
@@ -314,15 +324,15 @@ class Helper:
         else:
             old, new = set(self.sent), set(L)
             body = "\n".join(["앞서 보낸 뒤 바뀐 줄입니다. 나머지는 그대로입니다.", *[x for x in L if x not in old]] + (["없어진 줄:"] + [x for x in self.sent if x not in new] if old - new else [])) if L != self.sent else "보고서는 앞서 보낸 그대로입니다."
-        told = [f"{KINDS[e['kind']][0]} {e['to']} {'적용함' if e['state'] == 'done' else '쓰지 않음'}" for e in self.edits if e["state"] and not e.get("told")]
+        told = [f"{self.kinds[e['kind']][0]} {e['to']} {'적용함' if e['state'] == 'done' else '쓰지 않음'}" for e in self.edits if e["state"] and not e.get("told")]
         for e in self.edits:
             e["told"] = bool(e["state"]) or e.get("told")
         parts = [f"<보고서>\n{body}\n</보고서>"]
         if told:
             parts.append("앞의 제안에 대한 사용자의 선택: " + ", ".join(told))
-        c = next((c for _, c in self.S.E.texts() if c["id"] == at), None)
-        if c:
-            parts.append(f"사용자가 마지막에 누른 글: {self.hand.tag('T', Hands.key(c))} (요청이 '여기', '이 글'이라고 할 때만 참고)")
+        t = self._last(at)
+        if t:
+            parts.append(f"사용자가 마지막에 누른 글: {t} (요청이 '여기', '이 글'이라고 할 때만 참고)")
         extra, p = [], next((p for p, f in self.hand.photos().items() if f == pic), "")
         if p:
             parts.append(f"사용자가 고른 사진: {p}" + (" (앞에서 이미 봄)" if p in self.seen else " (아래에 붙임)"))
@@ -337,6 +347,15 @@ class Helper:
         self.msgs.append({"r": "me", "t": text, "pic": pic if p else ""})
         self.busy, self.note, self.gen = True, "보고서를 읽는 중", self.gen + 1
         threading.Thread(target=self._work, args=(self.gen, self.hist), daemon=True).start()
+
+    def _last(self, at):
+        """마지막에 누른 글 → 번호 (모르면 빈 글)"""
+        c = next((c for _, c in self.S.E.texts() if c["id"] == at), None)
+        return self.hand.tag("T", Hands.key(c)) if c else ""
+
+    def _open(self, f):
+        """사진 → 파일 경로나 열린 파일"""
+        return self.S.E.R.file(f)
 
     def _live(self, gen):
         if gen != self.gen:
@@ -370,7 +389,7 @@ class Helper:
         """→ 주고받은 것 전부"""
         api = self.make()
         for _ in range(TURNS):
-            with api.beta.messages.stream(model=MODEL, max_tokens=32000, system=SYSTEM, tools=TOOLS, messages=hist, thinking={"type": "adaptive"}, output_config={"effort": EFFORT},
+            with api.beta.messages.stream(model=MODEL, max_tokens=32000, system=self.system, tools=self.tools, messages=hist, thinking={"type": "adaptive"}, output_config={"effort": EFFORT},
                                           cache_control={"type": "ephemeral"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default") as st:
                 for ev in st:
                     self._live(gen)
@@ -409,7 +428,7 @@ class Helper:
             q, gone = ai_cli.trim(hist)
             self.seen -= gone
             try:
-                a, cost = cli.ask(SYSTEM, q, started)
+                a, cost = cli.ask(self.system, q, started)
             except DraftError:
                 self._live(gen)                               # 멈추기로 끈 것이면 오류가 아님
                 raise
@@ -460,7 +479,7 @@ class Helper:
             name = {p: lines.get(p, p).replace(" 대표사진", "") for p in new}
             if not self._inside():                            # 밖으로 나가는 사진만 물어봄.  위치도 · 전경사진은 간판과 주소가 나오기 쉬워 처음에는 빼 둠
                 self.ev.clear()
-                self.yes, self.asking = [], {"n": len(new), "t": ", ".join(dict.fromkeys(name.values())), "list": [{"p": p, "f": all_[p], "t": name[p], "on": not self._veiled() or not any(k in name[p] for k in SPOTS)} for p in new]}
+                self.yes, self.asking = [], {"n": len(new), "t": ", ".join(dict.fromkeys(name.values())), "list": [{"p": p, "f": all_[p], "t": name[p], "on": not self._veiled() or not self._plate(name[p])} for p in new]}
         if not self._inside():
             self.ev.wait()
             self._live(gen)
@@ -481,7 +500,7 @@ class Helper:
     def _shot(self, p, f, t):
         """사진 한 장 → 보낼 덩어리 [설명, 그림]"""
         try:
-            with Image.open(self.S.E.R.file(f)) as im:
+            with Image.open(self._open(f)) as im:
                 b = _jpeg(im, SIDE)[0]
         except OSError:
             return [{"type": "text", "text": f"{p}: 파일을 열지 못함"}]

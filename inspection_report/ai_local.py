@@ -10,11 +10,10 @@ import json
 import local_ai as LA
 
 from .ai_cli import HOW, Cli, Unlinked, flat
-from .ai_edit import KINDS
 from .draft import DraftError
 
 OUT, STEPS = 6000, (32768, 65536, 131072)                     # 답의 길이 · 한 번에 읽는 길이(토큰).  길수록 메모리를 더 씀
-GUIDE = "\n\npropose_edits 하나의 칸: kind 할 일, target 고칠 자리의 번호, text 들어갈 글, value 값, rows 표의 글, why 한 줄 까닭. 안 쓰는 칸은 빈 글이나 []. kind 는 다음 가운데 하나입니다.\n" + "\n".join(f"- {k}: {t}" for k, (_, t) in KINDS.items()) + "\n\n사진은 '이 사진을 보고 적은 것'으로만 압니다. 거기에 없는 것은 사진에서 확인되지 않는다고 하세요. 사진 이름으로 내용을 짐작하지 마세요. 표를 넣을 때는 rows 에 제목 줄과 내용 줄을 모두 채웁니다. 요청하지 않은 것은 고치지 마세요. 답은 반드시 한국어로만 씁니다."
+GUIDE = "\n\npropose_edits 하나의 칸: kind 할 일, target 고칠 자리의 번호, text 들어갈 글, value 값, rows 표의 글, why 한 줄 까닭. 안 쓰는 칸은 빈 글이나 []. kind 는 다음 가운데 하나입니다.\n" + "- {kinds}\n\n사진은 '이 사진을 보고 적은 것'으로만 압니다. 거기에 없는 것은 사진에서 확인되지 않는다고 하세요. 사진 이름으로 내용을 짐작하지 마세요. 표를 넣을 때는 rows 에 제목 줄과 내용 줄을 모두 채웁니다. 요청하지 않은 것은 고치지 마세요. 답은 반드시 한국어로만 씁니다."
 
 LOOK = "건설현장 점검 사진일 수도 있고 아닐 수도 있습니다. 실제로 보이는 것만 두세 문장으로 적으세요. 물체, 재료, 위치, 눈에 띄는 상태와 글씨를 적고, 보이지 않는 것이나 안전한지 아닌지는 적지 마세요."
 SAY = {"type": "object", "properties": {"say": {"type": "string"}}, "required": ["say"]}
@@ -25,6 +24,8 @@ class Local(Cli):
 
     def __init__(self, tools):
         super().__init__(tools)
+        kinds = tools[1]["input_schema"]["properties"]["edits"]["items"]["properties"]["kind"]["description"]
+        self.guide = GUIDE.replace("{kinds}", kinds.replace(" / ", "\n- "))      # 정기점검과 안전진단이 할 수 있는 일이 다름
         self.ctx, self.got, self.n, self.seen = 0, [], LA.JOB.n, {}      # seen = 사진마다 보고 적은 글
 
     def fresh(self):
@@ -81,11 +82,11 @@ class Local(Cli):
             msgs = []
             for m in hist:                                    # 사진 자리에는 따로 보고 적은 글을 넣음
                 msgs.append({"role": m["role"], "content": "\n".join(f"(이 사진을 보고 적은 것: {self.look(b['source']['data'], started)})" if b["type"] == "image" else b["text"] for b in flat([m])[1:])})
-            sy = system + HOW + GUIDE
+            sy = system + HOW + self.guide
             need = int(0.95 * (len(sy) + sum(len(m["content"]) for m in msgs))) + OUT
             fit = next((n for n in STEPS if n >= max(need, self.ctx)), 0)
             if not fit:
-                raise DraftError("대화가 길어져 이 모델이 한 번에 읽을 수 없습니다. [새 대화]를 눌러 다시 시작해 주세요.")
+                raise DraftError("보고서나 대화가 길어 이 모델이 한 번에 읽을 수 없습니다. [새 대화]를 누르고, 그래도 안 되면 다른 연결을 써 주세요.")
             self.ctx = fit                                    # 줄이면 모델을 다시 켜야 해서 늘리기만 함
             t = LA.chat(self.now(), sy, msgs, self.schema, fit, OUT, started)
         except LA.Gone as e:

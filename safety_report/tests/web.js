@@ -17,7 +17,7 @@ const { chromium } = require("playwright");
   await p.locator('.v [data-a="back"]').click(); await idle(); ok("되돌리기", (await p.locator("#sd").textContent()).includes("Ⅱ-141쪽에서 시작"));
   await p.selectOption('select.s[data-id="11"]', "완료"); await idle(); ok("완료로 바꿈", (await p.locator("#sum").textContent()).startsWith("완료 1"));
   await p.fill("#note", "금액 <b>확인</b>"); await p.locator("#sum").click(); await idle(); ok("메모", await p.inputValue("#note") === "금액 <b>확인</b>", await p.inputValue("#note"));
-  await row("10").locator('[data-a="open"]').click(); await idle(); ok("열기", !(await row("10").locator('[data-a="send"]').count()));
+  await pick("10"); await p.locator('#sd [data-a="open"]').click(); await idle(); ok("열기", !(await row("10").locator('[data-a="send"]').count()));
   await p.waitForTimeout(700); await p.evaluate(() => fresh()); await row("10").locator('[data-a="send"]').click(); await idle();
   ok("고친 것 보내기", !(await row("10").locator('[data-a="send"]').count()) && (await p.locator("#sd").textContent()).includes("고쳐서 보냄"), await p.locator("#sd").textContent());
   for (const w of [1440, 1100]) { await p.setViewportSize({ width: w, height: 760 }); ok("가로로 넘치지 않음 " + w, await p.evaluate(() => [...document.querySelectorAll(".r, aside, header")].every(e => e.scrollWidth <= e.clientWidth + 1))); }

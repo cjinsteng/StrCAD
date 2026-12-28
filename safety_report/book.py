@@ -170,6 +170,11 @@ class Book:
             return "same"
         return "edit" if _sum(p) != b["sum"] else "same"
 
+    def newer(self, k):
+        """이 PC 의 파일보다 나중에 온 판 (없으면 None)"""
+        L, (_, b, p) = self.info(k)["files"], self._w(k)
+        return L[-1] if p and L and L[-1]["v"] != b["v"] else None
+
     def open(self, k):
         """고칠 파일을 이 PC 에 준비 → 경로.  보내지 않은 것이 있으면 그 파일 그대로"""
         with self.lock:

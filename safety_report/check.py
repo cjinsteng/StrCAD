@@ -389,11 +389,11 @@ def load(path):
     return _keep[key]
 
 
-def look(book, only=None):
-    """→ ({번호: [제안]}, [검사하지 못한 파일의 글]).  only = 그 장의 제안만 (다른 장과 맞춰 보는 것은 그대로)"""
+def look(book, only=None, swap=None):
+    """→ ({번호: [제안]}, [검사하지 못한 파일의 글]).  only = 그 장의 제안만 (다른 장과 맞춰 보는 것은 그대로)   swap = {번호: 보낸 파일 대신 볼 파일}"""
     files, bad = {}, []
     for k in IDS:
-        p = book.path(k)
+        p = (swap or {}).get(k) or book.path(k)
         if not p or not p.lower().endswith((".hwpx", ".pdf")):
             if p and p.lower().endswith(".hwp"):
                 bad.append(f"{label(k)}: .hwp 파일은 검사하지 못합니다. 한글에서 .hwpx 로 저장해 주세요")

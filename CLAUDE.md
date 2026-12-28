@@ -22,8 +22,8 @@
 | `strcad_cad_analysis/cad_analysis/` | PC 프로그램 (Python/Tkinter) | 메인 계정 |
 | `basic_design/`, `design_2d/` | PC 부재설계 (Python) — **부재검토 계산 참고용** | 읽기만 |
 | `inspection_report/` | PC 정기점검 최종보고서 (첫 창 `web/home.*` = 보고서 · 용역관리 · 기성관리, 편집 창 `web/index.html`, 모두 엣지 앱 창). 용역 · 기성 창은 어플 `modules/insp/act.js` · `claim.js` 를 그대로 씀 — 어플 `modules/insp` 의 `report.js` · `out.js` 와 같은 모양이어야 함 | 메인 계정 |
-| `local_ai/` | 로컬 AI(이 PC 안에서만 도는 LLM): 모델 목록 `MODELS` · 설치 · 묻기, 런처의 설치 창 `window.py`. 정기점검의 [AI와 작업]이 씀 | 메인 계정 |
-| `safety_report/` | PC 안전진단 보고서 (BDOI 메인 › 건물 줄의 [보고서]). 장마다 한글 파일을 따로 두고 상태 · 보내기 · 검사. 한글 틀과 완성된 보고서는 용역 내용이라 저장소에 올리지 않음 | 메인 계정 |
+| `local_ai/` | 로컬 AI(이 PC 안에서만 도는 LLM): 모델 목록 `MODELS` · 설치 · 묻기, 런처의 설치 창 `window.py`. 정기점검과 안전진단의 [AI와 작업]이 씀 | 메인 계정 |
+| `safety_report/` | PC 안전진단 보고서 (BDOI 메인 › 건물 줄의 [보고서]). 장마다 한글 파일을 따로 두고 상태 · 보내기 · 검사, [열기]는 편집 창(`web/edit.*`, 글 · 표 · 그림 고치기, 번호 · 차례 · 목차 맞추기). AI 칸은 `inspection_report/ai.py` · `web/ai.js` 를 같이 쓰므로 그쪽을 바꾸면 여기도 확인. 한글 틀과 완성된 보고서는 용역 내용이라 저장소에 올리지 않음 | 메인 계정 |
 | `pc_web/` | PC 창에서 어플의 팀 자료(`team.js`)를 쓰는 바탕 (정기점검 · 일정관리) — `mobile/` 파일을 읽어 쓰므로 그쪽 이름이 바뀌면 같이 고침 | 메인 계정 |
 | `docs/` | GitHub Pages (개인정보처리방침 등) | 메인 계정 |
 | `.github/workflows/` | CI (설치파일 · APK) | 메인 계정 |
