@@ -28,7 +28,11 @@ def test_screen(store, tmp_path, monkeypatch):
         t = re.search(r"\[(T\d+)\] [^|\n]*점검 결과, ", q["messages"][0]["content"][0]["text"])[1]
         return [tool("propose_edits", edits=[{"kind": "replace", "target": t, "text": "AI가 다듬은 결론입니다.", "value": "", "rows": [], "why": "짧게"}, {"kind": "add_after", "target": t, "text": "AI가 더한 문단입니다.", "value": "", "rows": [], "why": ""},
                                             {"kind": "add_after", "target": t, "text": "제4장 AI가 넣은 장", "value": "h1", "rows": [], "why": ""}, {"kind": "add_table", "target": t, "text": "", "value": "", "rows": [["머리", "값"], ["AI가 넣은 칸", "1"]], "why": "표로 정리"}])]
-    F.answers = [[tool("view_photos", photos=["P1", "P2"])], edits, [text("두 개 냈습니다.")]]
+
+    def twice(q):
+        t = re.search(r"\[(T\d+)\] [^|\n]*점검 결과, ", next(m["content"][0]["text"] for m in q["messages"][::-1] if m["role"] == "user" and "점검 결과, " in m["content"][0].get("text", "")))[1]
+        return [tool("propose_edits", edits=[{"kind": "replace", "target": t, "text": x, "value": "", "rows": [], "why": ""} for x in ("첫째로 고침", "둘째로 고침")])]
+    F.answers = [[tool("view_photos", photos=["P1", "P2"])], edits, [text("두 개 냈습니다.")], twice, [text("또 냈습니다.")]]
     Image.new("RGB", (595, 842), "#cde").save(tmp_path / "plan.pdf")
     url = S.start()
     try:

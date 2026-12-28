@@ -87,9 +87,11 @@ def test_human_edit_wins(S):
     S.ai.call("ask", {"text": "다듬어줘"})
     v = wait(S)
     S.do({"op": "note", "i": "b", "x": "사람이 고침"})
-    with pytest.raises(DraftError):
-        S.ai.call("apply", {"n": str(v["msgs"][-1]["edits"][0]["n"])})
-    assert S.E.R.d["my"] == {}
+    n = str(v["msgs"][-1]["edits"][0]["n"])
+    e = S.ai.call("apply", {"n": n})["ai"]["msgs"][-1]["edits"][0]
+    assert S.E.R.d["my"] == {} and e["late"] and "사람이 고침" in e["now"] and not e["state"]      # 지금 글을 보여 주고 물어봄
+    S.ai.call("apply", {"n": n, "force": 1})
+    assert S.E.R.d["my"] == {"b": "AI 글"}
 
 
 @pytest.mark.parametrize("ok", [True, False])

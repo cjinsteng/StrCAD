@@ -4,11 +4,12 @@
 번호: [T1] 글 · [B1] 표와 그림 · [X1] 지운 자리 · I1 점검 항목(보고서의 항목 번호) · P1 사진.  한 번 붙인 번호는 대화가 끝날 때까지 그대로
 고치기 하나 = {kind, target, text, value, rows, why}.  할 수 있는 일 = KINDS, 새 일을 더하려면 KINDS 에 넣고 plan() 과 _put() 에 한 갈래씩
 """
+import difflib
 import re
 
 from . import content as CT
 from .draft import DraftError
-from .edit import _name, put
+from .edit import FONTS, _name, day_ok, put
 
 KINDS = {
     "replace": ("글 고치기", "target(T) 의 글 전체를 text 로 바꿈"),
@@ -18,16 +19,20 @@ KINDS = {
     "delete_page": ("쪽 빼기", "target(쪽 번호, 예: 7) 의 내용을 모두 뺌"),
     "restore": ("되살리기", "target(X) 의 뺀 내용을 다시 넣음"),
     "add_table": ("표 넣기", "target(T 또는 B) 뒤에 새 표. rows = 줄마다 칸 글, 첫 줄은 제목 줄"),
-    "set_table": ("표 바꾸기", "넣은 표 target(B) 를 rows 로 통째로 바꿈. 보고서가 자동으로 만든 표에는 못 씀"),
+    "set_table": ("표 고치기", "표 target(B) 를 rows 로 바꿈. 모든 줄과 칸을 제목 줄부터 빠짐없이 씀(안 바꾸는 칸은 지금 글 그대로, 번호표 없이). 줄 차례 바꾸기, 여러 칸 고치기, 줄과 칸을 한꺼번에 넣고 빼기에 씀. 자동으로 만든 표도 됨. 사진 표는 안 됨"),
     "row_add": ("줄 넣기", "target(그 줄에 있는 T) 아래에 한 줄. rows = [[칸 글, …]]"),
     "row_delete": ("줄 빼기", "target(그 줄에 있는 T) 의 줄을 뺌"),
     "col_add": ("칸 넣기", "target(그 칸에 있는 T) 오른쪽에 세로 칸. rows = [[맨 윗줄 글, 둘째 줄 글, …]]"),
     "col_delete": ("칸 빼기", "target(그 칸에 있는 T) 의 세로 칸을 뺌"),
+    "cell": ("칸 모양", "표 모양. value = 합치기(target T 를 오른쪽 칸과) · 나누기(T) · 바탕 #FFF4CC(T) · 바탕 없음(T) · 너비 1,3,2(target B, 모든 칸의 비율)"),
+    "move": ("옮기기", "target(T 또는 B) 을 value(T 또는 B) 바로 뒤로 옮김. target 이 장·절 제목이면 그 아래 내용까지 모두. 장 맨 앞에 두려면 value 에 그 제목의 T"),
+    "page_break": ("쪽 나누기", "target(T 또는 B) 을 다음 쪽 맨 위에서 시작하게 함. 바로 위의 제목도 함께 넘어감. value 가 '빼기'면 나눈 것을 없애 앞에 이음"),
+    "size": ("사진 크기", "따로 넣은 사진 target(B) 의 너비를 value(20~100, 종이 너비의 %) 로"),
     "add_photo": ("사진 넣기", "target(T 또는 B) 뒤에 사진 value(P) 와 설명 text"),
-    "photo_in": ("사진 올리기", "사진 value(P) 를 점검 항목 target(I) 이나 '위치도' · '전경사진' 자리에. 위치도와 전경사진은 원래 사진을 바꿈"),
+    "photo_in": ("사진 올리기", "사진 value(P) 를 점검 항목 target(I) 이나 '위치도' · '전경사진' 자리에. 위치도와 전경사진은 원래 사진을 바꿈. text 가 '대표'면 그 항목의 대표사진으로"),
     "photo_out": ("사진 빼기", "사진 target(P) 을 보고서에서 뺌. 파일은 남음"),
     "rate": ("평가 바꾸기", "점검 항목 target(I) 의 평가를 value(양호 · 보완 · 해당 없음) 로. 사용자가 평가를 콕 집어 말한 때만"),
-    "style": ("모양 바꾸기", "target(T) 글의 모양. value 에 쉼표로: 굵게 · 보통 · 14pt · #C00000 · 왼쪽 · 가운데 · 오른쪽"),
+    "style": ("모양 바꾸기", "target(T, 표 전체면 B) 글의 모양. value 에 쉼표로: 굵게 · 보통 · 기울임 · 밑줄 · 14pt · #C00000 · 바탕체 · 돋움체 · 왼쪽 · 가운데 · 오른쪽 · 줄간격 1.8"),
 }
 LEVEL, SPOTS, ALIGN = {"h1": 1, "h2": 2, "h3": 3}, {"위치도": "x-map", "전경사진": "x-view"}, {"왼쪽": "LEFT", "가운데": "CENTER", "오른쪽": "RIGHT", "양쪽": "JUSTIFY"}
 MANY = 60                                                     # 한 번에 받을 고치기 수
@@ -51,6 +56,32 @@ def _plain(b):
     if b["k"] == "p":
         return _name(b["x"]) if b["s"] in ("h1", "h2") else b["x"]
     return "\n".join(" | ".join("(사진)" if c.get("img") else c["x"] for c in r["c"]) for r in b.get("rows", ()))
+
+
+def merge(old, now, new):
+    """글 old 를 한쪽은 now 로, 한쪽은 new 로 바꿨을 때 둘을 합친 글.  같은 자리를 고쳤으면 None"""
+    a, L = re.findall(r"\s+|[^\s]+", old), []
+    for x in (now, new):
+        b = re.findall(r"\s+|[^\s]+", x)
+        L += [(i, j, b[p:q]) for t, i, j, p, q in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if t != "equal"]
+    L.sort(key=lambda x: x[:2])
+    for (i, j, x), (m, n, y) in zip(L, L[1:]):
+        if (i, j, x) != (m, n, y) and m <= j:                 # 맞닿은 곳도 겹친 것으로 봄
+            return None
+    out, p = [], 0
+    for k, (i, j, x) in enumerate(L):
+        if k and L[k - 1] == L[k]:
+            continue
+        out += a[p:i] + x
+        p = j
+    return "".join(out + a[p:])
+
+
+class Late(DraftError):
+    """제안을 받은 뒤 그 자리가 바뀌었음.  now = 지금 글 → 화면이 그래도 할지 물어봄.  can = 그래도 할 수 있는가"""
+    def __init__(self, why, now="", can=True):
+        super().__init__(why)
+        self.now, self.can = now, can
 
 
 class Hands:
@@ -99,8 +130,8 @@ class Hands:
         def one(c):
             if c.get("img"):
                 return f"(사진 {P.get(c['img']['key'], '')})"
-            if c.get("v") or not c.get("id") or c.get("s") == "ph" or (c.get("s") in ("th", "tc") and not c.get("b") and not c.get("me") and "|" in c["id"]):
-                return c["x"]                                 # 자동으로 채우는 칸
+            if c.get("v") or not c.get("id") or c.get("s") == "ph":
+                return c["x"]                                 # 평가(rate 로 바꿈) · 사진 자리
             t = self.tag("T", self.key(c))
             if t in had:
                 return f"[{t}] (위와 같은 글)"
@@ -201,19 +232,24 @@ class Hands:
                 and all(isinstance(r, list) and all(isinstance(x, str) for x in r) for r in q["rows"])):
             raise DraftError("값이 맞지 않음")
         k, t, v, E = q["kind"], q["target"].strip("[] "), q["value"].strip(), self.E
-        e = {"kind": k, "to": t, "text": q["text"].strip("\n") if k == "replace" else q["text"].strip(), "v": v, "rows": [], "why": q["why"].strip(), "old": "", "where": "", "pic": "", "ids": [], "key": "", "state": "", "made": ""}
+        e = {"kind": k, "to": t, "text": q["text"].strip("\n") if k == "replace" else q["text"].strip(), "v": v, "rows": [], "why": q["why"].strip(), "old": "", "where": "", "pic": "", "ids": [], "key": "", "state": "", "made": "", "note": "", "now": "", "late": ""}
         b = c = None
-        if k in ("replace", "style", "row_add", "row_delete", "col_add", "col_delete"):
+        if k == "style" and t[:1] == "B" or k == "cell" and v.startswith("너비"):
+            b, _ = self._at(t, "B")
+            e["ids"] = [b["id"]]
+        elif k in ("replace", "style", "cell", "row_add", "row_delete", "col_add", "col_delete"):
             b, c = self._at(t, "T")
             e["key"], e["old"] = self.key(c), c["x"]
-            if k[:3] in ("row", "col") and (b["k"] != "t" or b.get("photo") or b.get("pic")):
-                raise DraftError("줄과 칸을 바꿀 수 있는 표가 아님")
+            if k == "replace":
+                day_ok(c, e["text"])
+            if k[:3] in ("row", "col"):
+                self._grid_ok(b, c)
         elif k in ("add_after", "add_table", "add_photo", "delete"):
             b, c = self._at(t)
         elif k == "set_table":
             b, _ = self._at(t, "B")
-            if not b.get("own") or b.get("pic"):
-                raise DraftError("자동으로 만든 표는 row_add 같은 것으로 고침")
+        elif k in ("move", "page_break", "size"):
+            b, c = self._at(t, "B" if k == "size" else "")
         elif k == "delete_section":
             b, _ = self._at(t, "T")
             if b["k"] != "p" or b["s"] not in LEVEL:
@@ -233,11 +269,34 @@ class Hands:
                 e["key"] = c["b"]                             # 결론의 한 줄은 자료에서 뺌
         elif k == "set_table":
             e["ids"] = [b["id"]]
+            try:
+                A = E.align(b["id"], e["rows"])
+            except DraftError as x:
+                raise DraftError(f"{x} 평가는 rate 로, 사진은 photo_in 으로 바꿈") from None
+            if A is None and not b.get("own"):
+                e["note"] = "칸이 많이 달라져 새 표로 바꿉니다. 이 표의 글은 앞으로 점검 항목과 따로 움직입니다."
         elif k == "delete_section":
-            B, lv = E.R.blocks, LEVEL[b["s"]]
-            i = next(n for n, x in enumerate(B) if x is b)
-            j = next((n for n in range(i + 1, len(B)) if B[n]["k"] == "p" and LEVEL.get(B[n]["s"], 9) <= lv), len(B))
-            e["ids"] = [x["id"] for x in B[i:j] if x.get("id")]
+            e["ids"] = self._sect(b)
+        elif k == "move":
+            head = b["k"] == "p" and b["s"] in LEVEL
+            e["ids"] = self._sect(b) if head else [b["id"]]
+            o, _ = self._at(v.strip("[] "))
+            if o["id"] in e["ids"]:
+                raise DraftError("옮길 내용 안으로는 옮길 수 없음")
+            if b["k"] == "p" and str(b.get("b") or "").startswith("c:"):
+                raise DraftError("자동으로 쓰는 결론의 문단은 옮길 수 없음. replace 로 글의 차례를 바꿈")
+            e["dest"] = v.strip("[] ")
+            e["text"] = f"'{_plain(o).split(chr(10))[0][:40] or '표'}' 뒤로" if o["k"] == "p" else f"'{self._head(o)}'의 {'사진' if o.get('photo') or o.get('pic') else '표'} 뒤로"
+        elif k == "page_break":
+            if v not in ("", "빼기"):
+                raise DraftError("value 는 비우거나 '빼기'")
+            if v and not any(E.block(x).get("brk") for x in {b["id"], E.top(b["id"])}):
+                raise DraftError("쪽을 나눈 곳이 아님. 앞쪽 자리가 모자라 넘어온 것")
+            e["ids"], e["text"] = [b["id"]], "앞 내용에 이어서" if v else "다음 쪽 맨 위에서 시작"
+        elif k == "size":
+            if not b.get("pic") or not re.fullmatch(r"\d+(\.\d+)?\s*%?", v) or not 20 <= float(v.strip("% ")) <= 100:
+                raise DraftError("따로 넣은 사진(B)과 20~100 만 됨. 점검 항목 사진의 크기는 쪽에 맞춰 저절로 정해짐")
+            e["v"], e["text"], e["ids"] = v.strip("% "), f"너비 {v.strip('% ')}%", [b["id"]]
         elif k == "delete_page":
             m = re.fullmatch(r"(\d+)\s*쪽?", t)
             if not m or not 0 < int(m[1]) <= len(E.M["pages"]):
@@ -256,6 +315,7 @@ class Hands:
             if k == "photo_in":
                 x = None if t in SPOTS else self._item(t)
                 e["go"], e["where"] = (SPOTS[t], t) if x is None else (x["id"], f"{x['no']}. {x['n']}")
+                e["first"], e["text"] = e["text"].startswith("대표"), "대표사진으로" if e["text"].startswith("대표") else ""
             elif k == "photo_out":
                 if not self._uses(e["pic"]):
                     raise DraftError("보고서에 넣지 않은 사진")
@@ -267,6 +327,20 @@ class Hands:
             e.update(go=x["id"], where=f"{x['no']}. {x['n']}", old=E.R.d["rate"].get(x["id"]) or "평가 없음", text=v)
         elif k == "style":
             e["style"], e["text"] = self._style(v), v
+        elif k == "cell":
+            e["text"] = v
+            if v.startswith("너비"):
+                w = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", v)]
+                if b.get("photo") or b.get("pic") or len(w) != len(b["W"]) or min(w) <= 0 or min(w) / sum(w) < 0.05:
+                    raise DraftError(f"이 표의 너비는 {len(b['W'])}개를 5% 이상씩")
+                e["w"] = w
+            else:
+                self._grid_ok(b, c)
+                L = next(r["c"] for r in b["rows"] if any(x is c for x in r["c"]))
+                m = re.fullmatch(r"바탕\s*(#[0-9a-fA-F]{6}|없음)", v)
+                if not (m or v == "합치기" and L[-1] is not c or v == "나누기" and (c.get("span") or 1) > 1):
+                    raise DraftError("value 가 맞지 않거나, 오른쪽에 칸이 없거나, 합친 칸이 아님. 위아래 칸은 합칠 수 없음")
+                e["cell"] = {"합치기": {"v": "mg"}, "나누기": {"v": "sp"}}.get(v) or {"v": "bg", "bg": "" if m[1] == "없음" else m[1]}
         if e["ids"] and k != "restore":
             e["old"] = self._snap(e["ids"])
         if b is not None:
@@ -275,9 +349,22 @@ class Hands:
             e["where"] = self._head(b) + (f" › {names[a]}" if f in ("t", "f") and a in names else "")
         return e
 
+    def _grid_ok(self, b, c):
+        if b["k"] != "t" or b.get("photo") or b.get("pic"):
+            raise DraftError("줄과 칸을 바꿀 수 있는 표가 아님")
+        if c.get("b") and len({id(x) for x, y in self.E.texts() if self.key(y) == c["b"] and x["k"] == "t"}) > 1:
+            raise DraftError("여러 표에 나오는 글이라 어느 표인지 모름. 그 줄이나 칸의 다른 T 를 쓰거나 set_table 을 씀")
+
+    def _sect(self, b):
+        """제목 b 와 그 아래, 다음 같은 단계 제목 앞까지"""
+        B, lv = self.E.R.blocks, LEVEL[b["s"]]
+        i = next(n for n, x in enumerate(B) if x is b)
+        j = next((n for n in range(i + 1, len(B)) if B[n]["k"] == "p" and LEVEL.get(B[n]["s"], 9) <= lv), len(B))
+        return [x["id"] for x in B[i:j] if x.get("id")]
+
     @staticmethod
     def _style(v):
-        o, al = {}, ""
+        o, al, lh = {}, "", 0
         for x in (x.strip() for x in v.split(",")):
             m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*pt", x)
             if x in ("굵게", "보통"):
@@ -286,13 +373,19 @@ class Hands:
                 o["z"] = float(m[1])
             elif re.fullmatch(r"#[0-9a-fA-F]{6}", x):
                 o["c"] = x
+            elif x in ("기울임", "밑줄"):
+                o["i" if x == "기울임" else "u"] = 1
+            elif x in ("바탕체", "돋움체") and x[:-1] in FONTS:
+                o["f"] = x[:-1]
+            elif re.fullmatch(r"줄\s*간격\s*[1-3](\.\d+)?", x):
+                lh = float(re.search(r"[\d.]+$", x)[0])
             elif x in ALIGN:
                 al = ALIGN[x]
             elif x:
                 raise DraftError(f"모르는 모양: {x}")
-        if not o and not al:
+        if not o and not al and not lh:
             raise DraftError("모양이 비어 있음")
-        return o, al
+        return o, al, lh
 
     # ---------------------------------------------- 화면
     def spot(self, e):
@@ -311,35 +404,92 @@ class Hands:
         return b["id"] if b else ""
 
     # ---------------------------------------------- 넣기
-    def apply(self, e, turn, mates):
-        """고치기 하나를 보고서에.  turn 이 같으면 되돌리기 한 번.  mates = 같은 답에서 먼저 적용한 것 (같은 자리 뒤에 차례대로 넣으려고)"""
-        self.E.do({"op": "_put", "fn": lambda: self._put(e, mates), "c": turn})
+    def apply(self, e, turn, mates, force=False):
+        """고치기 하나를 보고서에.  turn 이 같으면 되돌리기 한 번.  mates = 같은 답에서 먼저 적용한 것 (같은 자리 뒤에 차례대로 넣으려고)
+        제안한 뒤에 그 자리가 바뀌었으면 Late.  force = 사용자가 바뀐 것을 보고도 하겠다고 함"""
+        late = []
 
-    def _late(self):
-        raise DraftError("제안을 받은 뒤에 이 자리가 바뀌었습니다.")
+        def fn():
+            try:
+                return self._put(e, mates, force)
+            except Late as x:
+                late.append(x)
+                raise
+        try:
+            self.E.do({"op": "_put", "fn": fn, "c": turn})
+        except DraftError:
+            if late:
+                raise late[0] from None
+            raise
 
-    def _put(self, e, mates):
+    def _find(self, e):
+        """제안한 글의 지금 자리.  앞의 제안이 줄이나 문단을 넣고 빼서 번호가 밀렸으면 같은 글을 찾아감 → (덩어리, 칸)"""
+        b, c = self.cell(e["key"])
+        if c is not None and _name(c["x"]) == _name(e["old"]) and (c["x"] == e["old"] or c.get("s") in ("h1", "h2")):
+            return b, c
+        k = e["key"]
+        near = k.rsplit(":", 1)[0] + ":" if k.startswith("c:") else k.split("/")[0] + "/" if "/" in k else None
+        L = [(x, y) for x, y in self.E.texts() if near and e["old"].strip() and y["x"] == e["old"] and self.key(y).startswith(near)]
+        if len({self.key(y) for _, y in L}) == 1:
+            return L[-1]
+        return b, c
+
+    def _same(self, e, force):
+        """표나 문단이 제안한 때 그대로인가"""
+        now = self._snap(e["ids"])
+        if now != e["old"] and not force:
+            raise Late("제안한 뒤에 이 내용이 바뀌었습니다.", now, bool(now)) if now else DraftError("이미 빠진 내용입니다.")
+
+    def _anchor(self, t, force):
+        """번호 t 의 덩어리.  없어졌으면 물어보고 같은 제목의 맨 뒤"""
+        try:
+            return self._at(t)[0]["id"]
+        except DraftError:
+            h = self.keys.get(t, ("", ""))[1].split("|")[0].split("/")[0]
+            L = [b["id"] for b in self.E.R.blocks if b.get("id") and b["id"].split("/")[0] == h]
+            if not L or not h:
+                raise DraftError("넣을 자리가 없어졌습니다. 다시 요청해 주세요.") from None
+            if not force:
+                raise Late(f"넣을 자리에 있던 내용이 없어졌습니다. 그래도 하면 '{h}'의 맨 뒤에 넣습니다.") from None
+            return L[-1]
+
+    def _put(self, e, mates, force):
         E, k = self.E, e["kind"]
-        before = next((m["made"] for m in reversed(mates) if m["made"] and m["to"] == e["to"] and (m["kind"][:3] == e["kind"][:3])), "")
-        if k in ("replace", "style"):
-            _, c = self.cell(e["key"])
-            if c is None or c["x"] != e["old"] and (k == "replace" and _name(c["x"]) != _name(e["old"])):
-                self._late()                                  # 제안한 뒤에 사람이 고친 글은 덮어쓰지 않음
-            if k == "replace":
-                E.op_text({"id": c["id"], "x": e["text"]})
-            else:
-                o, al = e["style"]
-                if o:
-                    E.op_text({"id": c["id"], "x": c["x"], "rt": [[t, dict(p, **o)] for t, p in c.get("rt") or [[c["x"], {}]]]})
-                if al:
-                    E.op_shape({"id": c["id"], "al": al})
+        side = "dest" if k == "move" else "to"
+        before = next((m["made"] for m in reversed(mates) if m["made"] and m.get(side) == e.get(side) and m["kind"][:3] == k[:3]), "")
+        if k == "replace" or k == "style" and e["key"]:
+            _, c = self._find(e)
+            if c is None:
+                raise DraftError("이 글이 없어졌습니다. 다시 요청해 주세요.")
+            if k == "style":
+                self._shape(c, e["style"])
+                return
+            x, now = e["text"], c["x"]
+            if now != e["old"] and not (c.get("s") in ("h1", "h2") and _name(now) == _name(e["old"])):
+                if now == x:
+                    return                                    # 이미 그렇게 바뀌어 있음
+                y = merge(e["old"], now, x)
+                if y is None and not force:                   # 사람이나 앞의 제안이 고친 글은 물어보고 바꿈
+                    raise Late("제안한 뒤에 이 글이 바뀌었습니다.", now)
+                if y is not None and not force:
+                    x, e["note"] = y, "먼저 바뀐 글과 합쳐 넣었습니다."
+            E.op_text({"id": c["id"], "x": x})
+        elif k == "style":
+            for c in _cells(E.block(e["ids"][0])):
+                if not c.get("img") and not c.get("v") and c.get("id"):
+                    self._shape(c, e["style"])
+        elif k == "cell":
+            if e["ids"]:
+                E.op_widths({"id": e["ids"][0], "w": e["w"]})
+                return
+            _, c = self._find(e)
+            if c is None:
+                raise DraftError("이 칸이 없어졌습니다. 다시 요청해 주세요.")
+            E.op_table(dict(e["cell"], id=c["id"]))
         elif k in ("add_after", "add_table", "add_photo"):
             at = before
             if not at or not any(b.get("id") == at for b in E.R.blocks):
-                try:
-                    at = self._at(e["to"])[0]["id"]
-                except DraftError:
-                    self._late()
+                at = self._anchor(e["to"], force)
             if k == "add_after":
                 for x in e["text"].split("\n") if e["v"] in ("", "body", "list") else [e["text"]]:
                     if x.strip():
@@ -353,26 +503,42 @@ class Hands:
             else:
                 e["made"] = E.op_add({"after": at, "v": "pic", "f": e["pic"], "x": e["text"]})
         elif k == "set_table":
-            if self._snap(e["ids"]) != e["old"]:
-                self._late()
+            self._same(e, force)
             E.op_fill({"id": e["ids"][0], "cells": e["rows"]})
+        elif k == "move":
+            have = {b.get("id") for b in E.R.blocks}
+            ids = [i for i in e["ids"] if i in have]
+            if not ids:
+                raise DraftError("이미 빠진 내용입니다.")
+            E.op_move({"ids": ids, "after": before if before in have and before not in ids else self._anchor(e["dest"], force)})
+            e["made"] = [i for i in ids if E.block(i)["k"] != "g"][-1]
+        elif k == "page_break":
+            E.op_break({"id": e["ids"][0], "v": 0 if e["v"] else 1})
+        elif k == "size":
+            E.op_size({"id": e["ids"][0], "size": e["v"]})
         elif k in ("delete", "delete_section", "delete_page"):
-            if self._snap(e["ids"]) != e["old"]:
-                self._late()
             if e["key"].startswith("c:"):
-                _, a, i = e["key"].split(":")
+                _, c = self._find(e)
+                if c is None:
+                    raise DraftError("이미 빠진 내용입니다.")
+                if c["x"] != e["old"] and not force:
+                    raise Late("제안한 뒤에 이 글이 바뀌었습니다.", c["x"])
+                _, a, i = c["b"].split(":")
                 L = CT.con(E.R, a).split("\n")
                 L.pop(int(i))
                 put(E.R, "c:" + a, "\n".join(L))
             else:
+                self._same(e, force)
                 E.dels([i for i in e["ids"] if any(b.get("id") == i for b in E.R.blocks)])
         elif k == "restore":
             E.op_revive({"ids": e["ids"]})
         elif k in ("row_add", "row_delete", "col_add", "col_delete"):
-            _, c = self.cell(before or e["key"])
-            if c is None or not before and c["x"] != e["old"]:
-                self._late()
+            _, c = self.cell(before) if before and k.endswith("add") else self._find(e)
+            if c is None:
+                raise DraftError("이 줄이나 칸이 없어졌습니다. 다시 요청해 주세요.")
             v, bid = {"row_add": "r+", "row_delete": "r-", "col_add": "c+", "col_delete": "c-"}[k], E.cell(c["id"])[0]["id"]
+            if k.endswith("delete") and c["x"] != e["old"] and not force:
+                raise Late("제안한 뒤에 이 줄이나 칸의 글이 바뀌었습니다.", c["x"])
             had = {x["id"] for x in _cells(E.block(bid))}
             E.op_table({"id": c["id"], "v": v})
             E.build()
@@ -385,7 +551,7 @@ class Hands:
                         E.op_text({"id": x["id"], "x": t})
                 e["made"] = next(x["id"] for x in new if x)
         elif k == "photo_in":
-            E.op_photo({"f": e["pic"], "at": [e["go"], 99]})
+            E.op_photo({"f": e["pic"], "at": [e["go"], -1 if e["first"] else 99]})
         elif k == "photo_out":
             for _ in range(50):
                 L = self._uses(e["pic"])
@@ -394,6 +560,15 @@ class Hands:
                 how, x = L[0]
                 E.op_unphoto({"at": x}) if how == "at" else E.op_del({"id": x})
         elif k == "rate":
-            if (E.R.d["rate"].get(e["go"]) or "평가 없음") != e["old"]:
-                self._late()
+            now = E.R.d["rate"].get(e["go"]) or "평가 없음"
+            if now != e["old"] and now != e["v"] and not force:
+                raise Late("제안한 뒤에 평가가 바뀌었습니다.", now)
             E.op_rate({"i": e["go"], "v": e["v"]})
+
+    def _shape(self, c, st):
+        """글자 모양 · 맞춤 · 줄 간격"""
+        o, al, lh = st
+        if o:
+            self.E.op_text({"id": c["id"], "x": c["x"], "rt": [[t, dict(p, **o)] for t, p in c.get("rt") or [[c["x"], {}]]]})
+        if al or lh:
+            self.E.op_shape({"id": c["id"], "al": al, "lh": lh})

@@ -45,6 +45,13 @@ def _day(x):
     return v
 
 
+def day_ok(c, x):
+    """날짜만 들어가는 칸 c 에 x 를 넣을 수 있나"""
+    b = str(c.get("b") or "")
+    if b in ("r:act", "i:date") or b.startswith("a:") and b.endswith(":day"):
+        _day("" if x.strip() == BLANK else x)
+
+
 def put(R, b, x):
     """보고서의 글 x 를 그 글이 나온 자료 b 에 넣음"""
     d, x = R.d, str(x)
@@ -221,7 +228,13 @@ def overlay(R, B, TOC):
             add(_pic_block(R, n) if n["k"] == "pic" else dict(_copy(n), own=1))
             if n["k"] != "p":
                 add({"k": "g", "h": 3})
+    for i, a in ed.get("m") or ():
+        _shift(out, i, a)
     for b in out:
+        v = (ed.get("b") or {}).get(b.get("id"))
+        if v is not None:
+            b.pop("brk", None)
+            b.update({"brk": 1} if v else {})
         for c in [b] if b["k"] == "p" else [c for r in b.get("rows", ()) for c in r["c"]]:
             i = c.get("id")
             if not c.get("b") and i in ed["t"]:
@@ -238,6 +251,23 @@ def overlay(R, B, TOC):
               for b in out if id(b) in old or (b.get("own") and b.get("s") in ("h1", "h2") and _line(b))]
     R.blocks = out
     return out
+
+
+def _shift(B, i, a):
+    """덩어리 i 를 덩어리 a 바로 뒤로 (따라오는 빈 자리도 함께).  둘 가운데 없는 것이 있으면 그대로"""
+    n = next((n for n, b in enumerate(B) if b.get("id") == i), None)
+    if n is None or i == a or not any(b.get("id") == a for b in B):
+        return
+    L = B[n:n + (2 if B[n]["k"] != "g" and n + 1 < len(B) and B[n + 1]["k"] == "g" and B[n + 1].get("id") != a else 1)]
+    del B[n:n + len(L)]
+    b = L[0]
+    if b.get("brk") == 1 and not b.get("own") and b.get("s") not in ("h1", "h2") and n < len(B):
+        b.pop("brk")                                          # 새 쪽의 첫 글이었으면 그다음 것이 새 쪽의 첫 글
+        B[n]["brk"] = 1
+    n = next(n for n, b in enumerate(B) if b.get("id") == a) + 1
+    if n < len(B) and B[n]["k"] == "g":
+        n += 1
+    B[n:n] = L
 
 
 def _line(b):
@@ -273,6 +303,14 @@ def _grid(cells):
     rows = [r + [""] * (n - len(r)) for r in rows]
     w = [min(24, max(5, *(len(r[j]) for r in rows))) for j in range(n)]
     return [TW * x / sum(w) for x in w], [{"c": [{"x": x, "s": "td" if i else "th", "bg": 0 if i else 1, "id": uid()} for x in r]} for i, r in enumerate(rows)]
+
+
+def _new(like, body=False):
+    """like 와 같은 모양의 빈 칸.  body = 제목 줄을 닮지 않게"""
+    s, bg = {"bad": "tc"}.get(like.get("s"), like.get("s") or "td"), like.get("bg")
+    if body and s == "th":
+        s, bg = "td", 0
+    return {"x": "", "s": s, "id": uid(), **({"bg": bg} if bg else {})}
 
 
 class Edit:
@@ -522,24 +560,201 @@ class Edit:
         else:
             raise KeyError(v)
         L.insert(n + 1, b)
+        self._follow(q["after"], i)
         return b["rows"][-1 if len(b["rows"]) == 1 else 1]["c"][0]["id"] if v == "table" else i
 
+    def _follow(self, a, i):
+        """옮긴 덩어리 a 뒤에 새로 넣은 것 i 도 옮긴 자리로 따라가게"""
+        m = self.R.d["ed"].setdefault("m", [])
+        if any(a == x for x, _ in m):
+            m.append([i, a])
+
+    def op_move(self, q):
+        """덩어리들 ids 를 (차례대로) after 뒤로 옮김"""
+        a, ids, m = q["after"], q["ids"], self.R.d["ed"].setdefault("m", [])
+        self.block(a)
+        if a in ids:
+            raise DraftError("옮길 내용 안으로는 옮길 수 없습니다.")
+        for i in ids:
+            self.block(i)
+            m.append([i, a])
+            a = i
+
+    def op_step(self, q):
+        """[위로] · [아래로]: 이웃한 글이나 표와 자리를 바꿈.  v = -1 · 1"""
+        L = [b for b in self.R.blocks if b["k"] != "g"]
+        n = next(n for n, b in enumerate(L) if b["id"] == q["id"])
+        a = n - 2 if int(q["v"]) < 0 else n + 1
+        if L[n].get("toc") or L[n].get("s") in ("h1", "h2") or not 0 <= a < len(L) or n < 1:
+            raise DraftError("더 옮길 수 없습니다.")
+        self.op_move({"ids": [q["id"]], "after": L[a]["id"]})
+
+    def top(self, i):
+        """덩어리 i 를 새 쪽에서 시작하려면 쪽을 나눌 곳 = 바로 위에 붙어 있는 제목까지"""
+        B = self.R.blocks
+        n = m = next(n for n, b in enumerate(B) if b.get("id") == i)
+        while n and (B[n - 1]["k"] == "g" or B[n - 1]["k"] == "p" and B[n - 1].get("keep")):
+            n -= 1
+            if B[n]["k"] == "p":
+                m = n
+        return B[m]["id"]
+
+    def op_break(self, q):
+        """덩어리를 다음 쪽 맨 위에서 시작(v 1) · 앞 내용에 이어서(v 0)"""
+        i, b = self.top(q["id"]), self.R.d["ed"].setdefault("b", {})
+        if q["v"]:
+            b[i] = 1
+            return
+        L = [x for x in {i, q["id"]} if self.block(x).get("brk")]
+        if not L:
+            raise DraftError("쪽을 나눈 곳이 아닙니다. 앞쪽에 자리가 모자라 넘어온 것은 앞쪽 내용을 줄여야 올라갑니다.")
+        for x in L:
+            b[x] = 0
+
+    def align(self, i, cells):
+        """표 i 를 cells 로 바꿀 때 어느 칸이 어느 칸이 되는지 → [(옛 줄 또는 None, [(옛 칸 또는 None, 글)])].  칸 수를 맞출 수 없으면 None (새 표로 바꿈)
+        같은 칸은 글자 모양과 자료(점검 항목 · 측정값)의 이어짐이 그대로 남음"""
+        b = self.block(i)
+        if b["k"] != "t" or b.get("toc") or b.get("photo") or b.get("pic"):
+            raise DraftError("사진 표는 글로 바꿀 수 없습니다.")
+        new = [[str(x) for x in r] for r in cells if r]
+        n, old = max((len(r) for r in new), default=0), b["rows"]
+        if not n or n > 12 or len(new) > 60:
+            raise DraftError("표는 60줄, 12칸까지 넣을 수 있습니다.")
+        if len(new) == len(old) and all(len(r) == len(o["c"]) for r, o in zip(new, old)) and not self._moved(old, new):
+            out = [(o, list(zip(o["c"], r))) for o, r in zip(old, new)]
+        else:
+            if any(c.get("span") for r in old for c in r["c"]) or len({len(r["c"]) for r in old}) > 1:
+                return None
+            new, w = [r + [""] * (n - len(r)) for r in new], len(old[0]["c"])
+            T = [c["x"].strip() for c in old[0]["c"]]
+            J = [None] * n                                    # 새 칸 → 옛 칸: 제목이 같은 것끼리
+            for j, x in enumerate(new[0]):
+                k = next((k for k, t in enumerate(T) if t == x.strip() and k not in J), None)
+                J[j] = k
+            if n == w:
+                left = [k for k in range(w) if k not in J]
+                J = [left.pop(0) if k is None else k for k in J]
+            elif not b.get("head") and J.count(None) > abs(n - w):
+                return None
+            elif not any(k is not None for k in J):
+                return None
+
+            def same(o, r):
+                return sum(1 for j, k in enumerate(J) if k is not None and o["c"][k]["x"].strip() == r[j].strip() and r[j].strip())
+            use, first = [None] * len(new), 1 if b.get("head") else 0
+            if first:
+                use[0] = 0
+            free = list(range(first, len(old)))
+            m = sum(k is not None for k in J)
+            for y in range(first, len(new)):                  # 그대로인 줄 먼저
+                k = next((k for k in free if any(new[y]) and all(k_ is None or old[k]["c"][k_]["x"].strip() == new[y][j].strip() for j, k_ in enumerate(J))), None)
+                if k is not None:
+                    use[y] = k
+                    free.remove(k)
+            for y in range(first, len(new)):                  # 다음은 가장 비슷한 줄
+                k = max(free, key=lambda k: (same(old[k], new[y]), -abs(k - y)), default=None)
+                if use[y] is None and k is not None and same(old[k], new[y]) * 2 >= m:
+                    use[y] = k
+                    free.remove(k)
+            rest = [y for y in range(len(new)) if use[y] is None]
+            if len(new) == len(old):                          # 줄 수가 그대로면 남은 것은 차례대로
+                for y, k in zip(rest, free):
+                    use[y] = k
+            out = [(None if k is None else old[k], [(None if k is None or J[j] is None else old[k]["c"][J[j]], x) for j, x in enumerate(r)]) for k, r in zip(use, new)]
+        for _, L in out:
+            for c, x in L:
+                if c is not None and c.get("v") and x.strip() != c["x"].strip():
+                    raise DraftError("평가 칸의 글은 평가를 바꿔야 바뀝니다.")
+                if c is not None and x.strip() != c["x"].strip():
+                    day_ok(c, x)
+        return out
+
+    @staticmethod
+    def _moved(old, new):
+        """줄의 차례만 바꾼 것인가 (그러면 글이 아니라 줄을 옮겨야 자료가 섞이지 않음)"""
+        a, b = ([[x.strip() for x in r] for r in L] for L in ([[c["x"] for c in r["c"]] for r in old], new))
+        return any(x != y and len(x) > 1 and any(x) and a.count(x) == b.count(x) for x, y in zip(a, b))
+
     def op_fill(self, q):
-        """따로 넣은 표를 통째로 새 글 cells 로"""
-        L, n = self._spot(q["id"])
-        if n < 0 or L[n]["k"] != "t":
-            raise DraftError("따로 넣은 표만 통째로 바꿀 수 있습니다.")
-        L[n]["W"], L[n]["rows"] = _grid(q["cells"])
+        """표를 통째로 새 글 cells 로"""
+        i, A = q["id"], self.align(q["id"], q["cells"])
+        b = self.block(i)
+        if A is None:
+            T = self._own(b)
+            T["W"], T["rows"] = _grid(q["cells"])
+            if not b.get("head"):
+                for r in T["rows"]:
+                    for c in r["c"]:
+                        c.update(s="td", bg=0)
+            return
+        was = [[c.get("id") for c in r["c"]] for r in b["rows"]]
+        if [[c and c.get("id") for c, _ in L] for _, L in A] != was:
+            T = self._own(b)
+            have = {c["id"]: c for r in T["rows"] for c in r["c"]}
+            rowof = {r["c"][0]["id"]: r for r in T["rows"]}
+            rows = []
+            for y, (o, L) in enumerate(A):
+                near = (A[y - 1][0] or b["rows"][-1]) if y else b["rows"][0]
+                like, top = near["c"], y and b.get("head") and near is b["rows"][0]
+                R = {k: v for k, v in (rowof[o["c"][0]["id"]] if o else {}).items() if k != "c"}
+                R["c"] = []
+                for j, (c, x) in enumerate(L):
+                    if c is not None:
+                        R["c"].append(have[c["id"]])
+                    else:
+                        m = (o["c"] if o else like)[min(j, len(like) - 1)]
+                        R["c"].append(dict(_new(m, top and not o), x=x))
+                rows.append(R)
+            if len(A[0][1]) != len(T["W"]):
+                col = {c["id"]: w for c, w in zip(b["rows"][0]["c"], T["W"])}
+                W = [col.get(c and c["id"], sum(T["W"]) / len(T["W"])) for c, _ in A[0][1]]
+                T["W"] = [w * TW / sum(W) for w in W]
+            T["rows"] = rows
+        for _, L in A:
+            for c, x in L:
+                if c is not None and x.strip() != c["x"].strip():
+                    self.op_text({"id": c["id"], "x": x})
+
+    def op_widths(self, q):
+        """칸 너비를 비율로"""
+        T = self._own(self.block(q["id"]))
+        w = [max(1.0, float(x)) for x in q["w"]]
+        if len(w) != len(T["W"]):
+            raise DraftError(f"이 표는 {len(T['W'])}칸입니다.")
+        w = [x * TW / sum(w) for x in w]
+        if min(w) < 8:
+            raise DraftError("칸이 너무 좁습니다.")
+        T["W"] = w
 
     def op_page(self, q):
         """이 쪽 뒤에 새 쪽"""
         L, n = self._spot([b for b in self.M["pages"][int(q["n"])] if b.get("id")][-1]["id"])
         i = uid()
-        L[n + 1:n + 1] = [{"k": "p", "s": "h2", "x": "새 쪽", "id": i, "brk": 1, "keep": 1}, {"k": "p", "s": "body", "x": "", "id": uid()}, {"k": "end", "id": uid()}]
+        a, j = [b for b in self.M["pages"][int(q["n"])] if b.get("id")][-1]["id"], uid()
+        new = [{"k": "p", "s": "h2", "x": "새 쪽", "id": i, "brk": 1, "keep": 1}, {"k": "p", "s": "body", "x": "", "id": j}]
+        if any(a == x for x, _ in self.R.d["ed"].get("m") or ()):      # 옮긴 덩어리 뒤면 새 쪽도 따라가고, 그다음 것이 새 쪽에서 시작
+            B = self.R.blocks
+            nxt = next((b["id"] for b in B[next(k for k, b in enumerate(B) if b.get("id") == a) + 1:] if b.get("id") and b["k"] != "g"), None)
+            L[n + 1:n + 1] = new
+            self._follow(a, i)
+            self._follow(i, j)
+            if nxt:
+                self.R.d["ed"].setdefault("b", {})[nxt] = 1
+        else:
+            L[n + 1:n + 1] = new + [{"k": "end", "id": uid()}]
         return i
 
     def _del(self, i):
         L, n = self._spot(i)
+        ed = self.R.d["ed"]
+        if any(a == i for _, a in ed.get("m") or ()):         # 이 뒤로 옮긴 것이 있으면 앞 덩어리 뒤로 이어 줌
+            B = self.R.blocks
+            k = next(k for k, b in enumerate(B) if b.get("id") == i)
+            p = next((b["id"] for b in B[:k][::-1] if b.get("id") and b["id"] not in ed["x"]), None)
+            for x in ed["m"]:
+                if x[1] == i and p:
+                    x[1] = p
         if n >= 0:
             L.pop(n)
         else:
@@ -577,6 +792,16 @@ class Edit:
         L[n]["size"] = min(100, max(20, float(q["size"])))
 
     # ---------------------------------------------- 표의 줄 · 칸
+    def _own(self, b):
+        """줄과 칸을 고칠 수 있는 표의 자료.  자료에서 온 표는 지금 모양을 저장해 두고 고침"""
+        if b.get("photo") or b.get("pic") or b["k"] != "t":
+            raise DraftError("사진 표는 줄과 칸을 바꿀 수 없습니다. 사진을 끌어 놓아 바꿔 주세요.")
+        if b.get("own"):
+            L, n = self._spot(b["id"])
+            return L[n]
+        return self.R.d["ed"]["k"].setdefault(b["id"], {"k": "t", "W": list(b["W"]), "rows": [
+            dict({k: r[k] for k in ("go", "with") if r.get(k)}, c=[{k: x[k] for k in ("id", "x", "s", "bg", "h", "b", "v", "span", "go") if x.get(k) or k == "x"} for x in r["c"]]) for r in b["rows"]]})
+
     def op_table(self, q):
         """v = r+ r- c+ c- mg sp bg w+ w- auto,  id = 칸"""
         ed, v = self.R.d["ed"], q["v"]
@@ -586,22 +811,14 @@ class Edit:
         if v == "auto":
             ed["k"].pop(b["id"], None)
             return None
-        if b.get("photo") or b.get("pic"):
-            raise DraftError("사진 표는 줄과 칸을 바꿀 수 없습니다. 사진을 끌어 놓아 바꿔 주세요.")
-        if b.get("own"):
-            L, n = self._spot(b["id"])
-            T = L[n]
-        else:                                                 # 자료에서 온 표는 지금 모양을 저장해 두고 고침
-            T = ed["k"].setdefault(b["id"], {"k": "t", "W": list(b["W"]), "rows": [
-                dict({k: r[k] for k in ("go", "with") if r.get(k)}, c=[{k: x[k] for k in ("id", "x", "s", "bg", "h", "b", "v", "span", "go") if x.get(k) or k == "x"} for x in r["c"]]) for r in b["rows"]]})
+        T = self._own(b)
         rows, W = T["rows"], T["W"]
         y = next(n for n, r in enumerate(rows) if any(x["id"] == q["id"] for x in r["c"]))
         row = rows[y]["c"]
         j = next(n for n, x in enumerate(row) if x["id"] == q["id"])
         at, wide = sum(x.get("span") or 1 for x in row[:j]), row[j].get("span") or 1
 
-        def new(like):
-            return {"x": "", "s": {"bad": "tc"}.get(like.get("s"), like.get("s") or "td"), "id": uid(), **({"bg": like["bg"]} if like.get("bg") else {})}
+        new = _new
         if v == "r+":
             rows.insert(y + 1, {"c": [dict(new({"s": "td" if x.get("s") == "th" and not y else x.get("s"), "bg": 0 if not y and b.get("head") else x.get("bg")}), **({"span": x["span"]} if x.get("span") else {})) for x in row]})
             return rows[y + 1]["c"][j]["id"]

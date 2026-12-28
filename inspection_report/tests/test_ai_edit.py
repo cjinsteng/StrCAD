@@ -127,7 +127,7 @@ def test_conclusion_line(S):
 def test_refuse(S):
     T = at(S, "이 점검은 「건설기술")
     for x in (q("delete", "T999"), q("delete_page", "99"), q("delete_section", T), q("row_add", T, rows=[["a"]]), q("add_table", T), q("photo_in", "I9", value="P1"), q("photo_in", "I1", value="P9"), q("rate", "I1", value="최고"),
-              q("style", T, value="반짝"), q("set_table", table_after(S, "제출문"), rows=[["a"]]), q("restore", T), q("photo_out", "P2"), {"kind": "replace"}, {"kind": "없음"}, "x"):
+              q("style", T, value="반짝"), q("set_table", table_after(S, "점검대상물 위치도"), rows=[["a"]]), q("page_break", T, value="빼기"), q("cell", T, value="합치기"), q("size", table_after(S, "제출문"), value="50"), q("replace", S.ai.hand.tag("T", "r:act"), "엉터리"), q("move", at(S, "제1장"), value=at(S, "점검 범위")), q("restore", T), q("photo_out", "P2"), {"kind": "replace"}, {"kind": "없음"}, "x"):
         no(S, x)
     # 제안한 뒤에 사람이 고치면 지우지 않음
     out = {"r": "ai", "t": "", "edits": []}
@@ -135,9 +135,143 @@ def test_refuse(S):
     S.ai.msgs.append(out)
     S.do({"op": "text", "id": next(b for b in S.E.R.blocks if str(b.get("x")).startswith("이 점검은"))["id"], "x": "사람이 고침"})
     now = S.E.now
-    with pytest.raises(DraftError):
-        S.ai.call("apply", {"n": "0"})
-    assert S.E.now == now
+    r = S.ai.call("apply", {"n": "0"})
+    e = r["ai"]["msgs"][-1]["edits"][0]
+    assert S.E.now == now and not e["state"] and "바뀌었습니다" in e["late"] and e["now"] == "사람이 고침" and e["can"] and "물어봅니다" in r["say"]
+    r = S.ai.call("apply", {"n": "0", "force": 1})             # 보고도 하겠다고 하면 함
+    assert r["ai"]["msgs"][-1]["edits"][0]["state"] == "done" and "사람이 고침" not in text(S)
+
+
+def ask(S, *L):
+    out = {"r": "ai", "t": "", "edits": []}
+    t, _ = S.ai._propose(out, list(L))
+    assert "받지 못한 것" not in t, t
+    S.ai.msgs.append(out)
+    r = S.ai.call("apply", {"n": f"all:{len(S.ai.msgs) - 1}"})
+    return r["ai"]["msgs"][-1]["edits"], r
+
+
+def test_same_place_twice(S):
+    """한 번에 낸 제안이 같은 글을 두 번 고침: 다른 곳이면 합치고, 같은 곳이면 물어봄"""
+    T, was = at(S, "이 점검은 「건설기술"), "이 점검은 「건설기술 진흥법」 제62조와 같은 법 시행령 제100조, 「건설공사 안전관리 업무수행 지침」에 따라 실시했습니다."
+    L, r = ask(S, q("replace", T, was.replace("이 점검은", "본 점검은")), q("replace", T, was.replace("실시했습니다", "수행했습니다")))
+    assert [e["state"] for e in L] == ["done", "done"] and "합쳐" in L[1]["note"] and not r["say"]
+    assert was.replace("이 점검은", "본 점검은").replace("실시했습니다", "수행했습니다") in text(S)
+    S.E.step()
+    assert was in text(S)
+    L, r = ask(S, q("replace", T, was.replace("실시했습니다", "하였습니다")), q("replace", T, was.replace("실시했습니다", "마쳤습니다")), q("add_after", T, "다른 제안"))
+    assert [e["state"] for e in L] == ["done", "", "done"] and L[1]["now"].endswith("하였습니다.") and "2개를 적용" in r["say"] and "다른 제안" in text(S)
+    S.ai.call("apply", {"n": f"all:{len(S.ai.msgs) - 1}", "force": 1})
+    assert "마쳤습니다" in text(S) and "하였습니다" not in text(S)
+
+
+def test_lines_move(S):
+    """앞 제안이 결론에 문단을 넣거나 빼도 뒤 제안이 제 문단을 찾아감"""
+    L = [b for b in S.E.R.blocks if str(b.get("b", "")).startswith("c:all:")]
+    a, b = (S.ai.hand.tag("T", x["b"]) for x in (L[-2], L[-1]))
+    E, _ = ask(S, q("replace", a, "첫 문단\n더한 문단"), q("replace", b, "마지막 문단"))
+    assert [e["state"] for e in E] == ["done", "done"] and [x["x"] for x in S.E.R.blocks if str(x.get("b", "")).startswith("c:all:")][-3:] == ["첫 문단", "더한 문단", "마지막 문단"]
+
+
+def test_anchor_gone(S):
+    T = at(S, "이 점검은 「건설기술")
+    E, _ = ask(S, q("delete", T), q("add_after", T, "뒤에 넣을 글"), q("replace", T, "지운 글"))
+    assert [e["state"] for e in E] == ["done", "", ""] and E[1]["can"] and not E[2]["can"]
+    S.ai.call("apply", {"n": str(E[1]["n"]), "force": 1})
+    assert heads(S)[1:2] and [b.get("x") for b in S.E.R.blocks].index("뒤에 넣을 글") < [b.get("x") for b in S.E.R.blocks].index("참여기술진 명단")
+
+
+def grid(S, t):
+    return [[c["x"] for c in r["c"]] for r in S.ai.hand._at(t)[0]["rows"]]
+
+
+def test_auto_table(S):
+    """보고서가 자동으로 만든 표를 통째로 고침: 자료와 이어진 칸은 그대로 이어짐"""
+    B = table_after(S, "2.2 외관조사")
+    G = grid(S, B)
+    A = [r[:] for r in G]
+    A[0][2], A[2][2] = "조사한 결과", "이음부가 벌어짐"
+    go(S, q("set_table", B, rows=A))
+    assert grid(S, B) == A and S.E.R.d["my"]["b"] == "이음부가 벌어짐" and S.E.R.d["ed"]["k"] == {}
+    A = [A[0], A[2], A[1], ["3", "더한 항목", "좋음", "", "-"]]      # 줄 차례를 바꾸고 하나 더함
+    go(S, q("set_table", B, rows=A))
+    assert grid(S, B) == A
+    S.do({"op": "rate", "i": "b", "v": "양호"})                # 옮긴 줄도 평가를 따라감
+    assert grid(S, B)[1][3] == "양호"
+    A = [[r[1], r[2], r[3], "비고" if not i else ""] for i, r in enumerate(grid(S, B))]
+    go(S, q("set_table", B, rows=A))
+    assert grid(S, B) == A and abs(sum(S.ai.hand._at(B)[0]["W"]) - 170) < 0.01
+    S.do({"op": "rate", "i": "b", "v": "보완"})
+    assert grid(S, B)[1][2] == "보완"
+    A[1][2] = "아주 좋음"
+    no(S, q("set_table", B, rows=A))                          # 평가는 표에서 못 바꿈
+    B = table_after(S, "1.1 점검대상물 개요")                  # 제목 줄이 없는 표
+    A = grid(S, B)[:-1] + [["특이사항", "없음", "", ""]]
+    go(S, q("set_table", B, rows=A))
+    assert grid(S, B) == A
+    go(S, q("replace", at(S, "특이사항"), "참고"))
+    go(S, q("cell", at(S, "참고 "), value="바탕 #FFF4CC"), q("cell", at(S, "참고 "), value="합치기"), q("cell", B, value="너비 1,1,1,2"), q("style", B, value="9pt, 줄간격 1.4"))
+    b = S.ai.hand._at(B)[0]
+    assert b["rows"][-1]["c"][0]["span"] == 2 and b["rows"][-1]["c"][0]["bg"] == "#FFF4CC" and round(b["W"][3]) == 68 and b["rows"][0]["c"][0]["rt"][0][1]["z"] == 9
+    go(S, q("set_table", B, rows=[["가", "나"], ["다", "라"]]))      # 칸 수가 아주 다르면 새 표
+    assert grid(S, B) == [["가", "나"], ["다", "라"]]
+
+
+def page(S, t):
+    return S.ai.hand.pages()[S.ai.hand._at(t)[0]["id"]]
+
+
+def test_move(S, tmp_path):
+    B, T0 = table_after(S, "1.3 점검 범위"), at(S, "1.3 점검 범위")
+    p = page(S, B)
+    go(S, q("page_break", B))
+    assert page(S, B) == page(S, T0) and S.ai.hand._at(T0)[0]["brk"] == 1 and page(S, T0) >= p      # 표의 제목도 함께
+    first = next(b for b in S.E.M["pages"][page(S, T0) - 1] if b["k"] == "p")
+    assert "점검 범위" in first["x"]
+    go(S, q("page_break", B, value="빼기"))
+    assert not S.ai.hand._at(T0)[0].get("brk")
+    # 표를 제3장 맨 앞으로, 그 뒤에 새 글
+    go(S, q("move", B, value=at(S, "제3장")), q("add_after", B, "표 설명"))
+    x = [b for b in S.E.R.blocks if b["k"] != "g"]
+    i = next(i for i, b in enumerate(x) if str(b.get("x")).startswith("제3장"))
+    assert x[i + 1]["id"] == S.ai.hand._at(B)[0]["id"] and x[i + 2]["x"] == "표 설명"
+    # 절을 통째로 옮기면 번호와 목차가 따라 바뀜
+    go(S, q("move", at(S, "1.2 점검 목적"), value=table_after(S, "1.5 점검 수행")))
+    assert [h for h in heads(S) if h.startswith("1.")] == ["1.1 점검대상물 개요", "1.2 점검 범위", "1.3 사용장비", "1.4 점검 수행 일정", "1.5 점검 목적과 근거"]
+    toc = [t for t, *_ in S.E.M["toc"]]
+    assert toc.index("1.4 점검 수행 일정") + 1 == toc.index("1.5 점검 목적과 근거")
+    # 기준이 된 것을 지워도 옮긴 것은 제자리
+    go(S, q("delete", at(S, "표 설명")), q("move", at(S, "표 아래에는 결론"), value=at(S, "이 점검은 「건설기술")), q("delete", at(S, "이 점검은 「건설기술")))
+    y = [b.get("x", "") for b in S.E.R.blocks]
+    assert y.index("제출문") < next(i for i, t in enumerate(y) if "표 아래에는 결론" in t) < y.index("참여기술진 명단")
+    out_doc.docx(S.E.M, tmp_path / "a.docx")
+    out_doc.hwpx(S.E.M, tmp_path / "a.hwpx")
+
+
+def test_step_buttons(S):
+    """화면의 [위로] · [아래로] · [다음 쪽으로] · [앞쪽에 잇기]"""
+    def order():
+        return [b["id"] for b in S.E.R.blocks if b["k"] != "g"]
+    i, o = next(b["id"] for b in S.E.R.blocks if str(b.get("x")).startswith("이 점검은")), order()
+    S.do({"op": "step", "id": i, "v": -1})
+    n = o.index(i)
+    assert order() == o[:n - 1] + [o[n], o[n - 1]] + o[n + 1:]
+    S.do({"op": "step", "id": i, "v": 1})
+    assert order() == o
+    S.do({"op": "break", "id": i, "v": 1})
+    assert S.E.block(i)["brk"] == 1
+    S.do({"op": "break", "id": i, "v": 0})
+    assert not S.E.block(i).get("brk")
+    with pytest.raises(DraftError, match="나눈 곳"):
+        S.do({"op": "break", "id": i, "v": 0})
+
+
+def test_photo_first_and_size(S):
+    go(S, q("photo_in", "I1", "대표", "P2"), q("add_photo", at(S, "제3장"), "설명", "P1"))
+    assert S.E.R.d["put"]["a"][0] == "photos/002.jpg"
+    b = next(b for b in S.E.R.blocks if b.get("pic"))
+    go(S, q("size", S.ai.hand.tag("B", b["id"]), value="80%"))
+    assert next(b for b in S.E.R.blocks if b.get("pic"))["W"][0] > b["W"][0]
 
 
 def test_files(S, tmp_path):
