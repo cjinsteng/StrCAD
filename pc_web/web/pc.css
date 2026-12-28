@@ -4,6 +4,7 @@ body { font: 14px/1.45 "Malgun Gothic", "맑은 고딕", "NanumGothic", sans-ser
 #app { flex-direction: column; }
 .pc { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); }
 .pc-s { background: var(--top); color: #fff; display: flex; flex-direction: column; gap: 3px; padding: 16px 10px 12px; } .pc-s h1 { font-size: 19px; margin: 0 10px 1px; font-weight: 800; } .pc-s .who { margin: 0 10px 14px; font-size: 13px; color: var(--top-sub); }
+.pc-s .who .bt { margin-left: 8px; min-height: 28px; padding: 0 9px; font-size: 13px; background: transparent; color: #fff; border-color: #ffffff40; } .pc-s .who .bt:hover { background: var(--top2); } .pc-s .who i { font-style: normal; margin-left: 6px; background: #B42318; border-radius: 8px; padding: 0 6px; }
 .pc-s .lb { margin: 14px 10px 5px; font-size: 13px; color: var(--top-sub); }
 .pc-s nav { display: grid; gap: 3px; } .pc-s nav button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: #E4E9F4; font-size: 15px; font-weight: 600; text-align: left; } .pc-s nav button:hover { background: var(--top2); } .pc-s nav button.on { background: #fff; color: var(--top); }
 .pc-s nav i { font-style: normal; margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; } .pc-s nav i.hot { background: #B42318; color: #fff; border-radius: 10px; padding: 0 8px; line-height: 20px; }

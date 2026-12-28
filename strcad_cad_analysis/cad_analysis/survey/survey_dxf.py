@@ -544,8 +544,8 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
 
                 def at(n, u=0.0):                          # n = 선에서 오른편으로 · u = 선 방향으로
                     return mid[0] - nx * n + ux * u, mid[1] - ny * n + uy * u
-                msp.add_lwpolyline([at(H * 0.7), at(H * 5.7, H * 3), at(H * 5.7, -H * 3)], close=True, dxfattribs=L)
-                text(L, at(H * 4.05), H * (1.1 if len(t) > 2 else 1.5 if len(t) > 1 else 2), t)
+                msp.add_lwpolyline([at(H * 0.5), at(H * 3, H * 1.5), at(H * 3, -H * 1.5)], close=True, dxfattribs=L)
+                text(L, at(H * 2.175), H * (0.55 if len(t) > 2 else 0.75 if len(t) > 1 else 1), t)
             elif kind == "dim":
                 msp.add_line(P0, P1, dxfattribs=L)
                 ux, uy, k = (P1[0] - P0[0]) / Lx, (P1[1] - P0[1]) / Lx, H * 0.4

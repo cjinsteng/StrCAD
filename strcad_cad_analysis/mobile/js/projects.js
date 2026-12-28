@@ -44,6 +44,11 @@ const PJ = (() => {
         try { return await ACC.rpc("work_sync", Object.assign({ p_space: space }, a)); }
         catch (e) { if (e.status !== 404) throw e; return ACC.rpc("work_sync", a); }       // 서버가 아직 v2.101 의 03_work_share.sql
       }, blankB, () => !editing() && ACC.status && ACC.status.id === id);
+      if (r.done) {                                        // 직급 · 팀에 맞게 볼 과업 (서버 04_team.sql 의 work_see). 목록에서만 거르고 자료는 그대로
+        const o = D.see && D.see.id === id && D.see.space === D.space ? D.see : null; let w = null;
+        try { w = await ACC.rpc("work_see", { p_tag: o ? o.tag : null }); } catch (e) { if (e.status !== 404) throw e; }
+        if (!(w && w.same)) { D.see = w && Array.isArray(w.ids) ? { id, space: D.space, tag: w.tag, ids: w.ids } : null; if (o || D.see) r.ch = true; }
+      }
       if (r.done) { SHST.at = Date.now(); SHST.msg = ""; if (byHand) toast("과업 목록을 맞췄습니다"); } else shareSoon(4000);
       if (r.away) toast(`소속이 바뀌어 예전 과업 ${r.away}개를 이 기기에서 숨겼습니다`, 4000);
       if (S.cur && !P(S.cur.pid)) S.cur = null;            // 열어 둔 조사가 예전 회사 과업
@@ -122,10 +127,14 @@ const PJ = (() => {
 
   // ------------------------------------------------------------------ 팀 (js/team.js): 우리 팀 과업 먼저 · 다음 일정
   const team = () => (window.TEAM && TEAM.S.mode === "live" && TEAM.S.me && TEAM.S.me.dept === "D" ? TEAM : null);
-  const ours = (p) => { const t = team(); return !t || t.ourTask(p) || p.members.includes(me()) || !!(p.lastEdit && p.lastEdit.who === me()); };
-  const pool = () => (V.every || !team() ? D.projects : D.projects.filter(ours));      // 목록에 나올 과업
+  // 직원 · 팀장 · 실장은 부서가 어디든 자기 팀 과업만, [회사 전체] 는 본부장부터 위와 프로그램 관리자만 (TEAM.wholeCo)
+  const grp = () => team() || (window.TEAM && TEAM.S.mode === "live" && !TEAM.wholeCo() ? TEAM : null), every = () => !seeIds() && (!grp() || (V.every && grp().wholeCo()));
+  // 서버가 정해 준 것이 있으면 그대로 (아직 안 올린 새 과업은 보임), 없으면 아는 이름으로
+  const seeIds = () => { const s = D.see; return s && window.ACC && ACC.status && ACC.status.id === s.id && D.space === s.space && !(window.TEAM && TEAM.S.as) ? s.ids : null; }, sent = (p) => { const st = (D.share || {})[D.space]; return !!(st && st.items[p.id]); };
+  const ours = (p) => { const ids = seeIds(); if (ids) return ids.includes(p.id) || !sent(p); const t = grp(); if (t && t.S.as) return t.ourTask(p) || p.members.includes(t.S.me.name); return !t || t.ourTask(p) || p.members.includes(me()) || p.buildings.some((b) => (b.owners || []).includes(me())) || !!(p.lastEdit && p.lastEdit.who === me()); };
+  const pool = () => (every() ? D.projects : D.projects.filter(ours));      // 목록에 나올 과업
   function teamPick() {
-    if (!team()) return "";
+    if (!team() || !team().wholeCo()) return "";
     const b = (all, t, n) => el("button", { class: V.every === all ? "on" : "", "aria-pressed": String(V.every === all), onclick: () => { V.every = all; keepV(); render(); } }, `${t} ${n}`);
     return el("div", { class: "pj-team", role: "group", "aria-label": "과업 범위" }, b(false, "우리 팀", D.projects.filter(ours).length), b(true, "회사 전체", D.projects.length));
   }
@@ -285,7 +294,7 @@ const PJ = (() => {
     i.addEventListener("input", () => { V.q = i.value; refreshLists(); });
     return el("label", { class: "pj-sbox" }, ic("search", 17), i);
   }
-  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? (V.every || !team() || pool().length ? "해당하는 프로젝트가 없습니다" : "우리 팀 이름이 들어간 과업이 없습니다.\n[회사 전체]에서 찾아보세요.") : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
+  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? (every() || pool().length ? "해당하는 프로젝트가 없습니다" : "우리 팀 이름이 들어간 과업이 없습니다." + (!seeIds() && grp().wholeCo() ? "\n[회사 전체]에서 찾아보세요." : "\n담당자에 우리 팀 사람을 넣으면 나옵니다.")) : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
   // 상태마다 제목 줄을 넣은 목록 (item = 카드 만들기)
   function grouped(L, item) {
     const out = []; let cur = null;

@@ -18,7 +18,7 @@ const MORN = (() => {
   }
   async function update() {
     const p = P(), S = TEAM.S; if (!p) return;
-    if (S.mode === "none" && S.why !== "login" && S.why !== "team") return; if (S.mode === "demo") return;      // 불러오는 중 · 연습 = 그대로 둠
+    if (S.mode === "none" && S.why !== "login" && S.why !== "team") return; if (S.mode === "demo" || S.as) return;      // 불러오는 중 · 연습 · 다른 사람 화면 보기 = 그대로 둠
     const L = S.mode === "live" && get().on ? list() : [], k = JSON.stringify(L); if (k === last) return;
     try { if (L.length) await p.set({ items: L }); else await p.clear(); last = k; } catch (e) { console.warn("아침 알림", e); }
   }

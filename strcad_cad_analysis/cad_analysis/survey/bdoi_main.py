@@ -1,12 +1,9 @@
 """BDOI Manager 메인 화면 — Building Diagnosis On-site Inspection Management
 
-· 진행 과업: (전체) 또는 과업 하나 — 위 요약·진행률이 그에 맞춰 바뀜
-· 과업 상태: 작업전 · 진행중 · 완료 · 중지 — 위 버튼으로 골라 보기, 상태 글자를 누르면 바꾸기 (자동 = 진행률에 따라)
+· 왼쪽 = 과업 목록 (찾기 · 순서 · 내 과업만), 오른쪽 = 고른 과업의 준공 기간 · 작업자 · 건물, [접속] = 현장조사 화면
+· 완료 · 중지 과업은 목록 아래 [끝난 과업 보기] 로 접어 둠. 과업의 [끝내기 ▾] 에서 완료 · 중지로 바꾸고 [다시 진행] 으로 되돌림
 · 어플 현장조사 메인과 과업 목록 공유 (task_share.py) — 열 때 · 바꿀 때 · 1분마다 · [새로고침]
-· 전체 진행률 = 완료 프로젝트(도면) / 전체 · 완료·진행중·작업전 = 항목(프로젝트×분야) 기준 · 작업자
-· 과업별 진행률 (전체일 때) / 프로젝트별 진행률 (과업을 골랐을 때) — 준공마감 순 · 최근 진행 순 · 이름순
-· 과업 보내기 · 받기 (task_file_ui.py) — 도면 · 기록 · 사진까지 과업째 퀵 쉐어로, 표의 [받은 파일] 칸 = 어플 · PC 에서 받은 날
-· 표: 과업 ▸ 프로젝트 — 외관조사·하중조사·재료시험(작업자 평균) · 작업인원 · 받은 파일 · 최종 변경 · [접속] = 현장조사 화면
+· 과업 보내기 · 받기 (task_file_ui.py) — 도면 · 기록 · 사진까지 과업째 퀵 쉐어로, 받은 과업은 [받은 파일] 에 어플 · PC 에서 받은 날
 """
 from __future__ import annotations
 
@@ -24,15 +21,15 @@ from cad_analysis.survey.task_file_ui import TaskFileMixin
 
 BG = TH.SURFACE
 CARD = "#FFFFFF"
-TRACK = "#DCE7F7"
-FILL = TH.ACCENT
 SHARE_MS = 60_000                          # 어플과 과업 맞추는 간격
-MID_H = 236                                # 과업별 진행률 표 높이 (넘치면 스크롤)
-#          제목       너비  맞춤
-MID_COLS = (("상태", 74, ""), ("제목", 170, "w"), ("진행률", 214, "w"), ("도면", 50, ""), ("작업자", 100, "w"),
-            ("준공시작", 88, ""), ("준공마감", 88, ""), ("남은일수", 82, ""), ("마지막 작업일", 102, ""))
-PROJ_COLS = (("상태", 74, ""), ("제목", 300, "w"), ("진행률", 210, "w"), ("항목", 80, ""), ("작업자", 240, "w"), ("마지막 작업일", 120, ""))
-SORTS = ("준공마감 순", "최근 과업진행 순", "이름순")
+LEFT = TH.SOFT                             # 왼쪽 과업 목록 바탕
+LEFT_W = 370                               # 왼쪽 과업 목록 너비
+SORTS = ("준공마감 순", "최근 작업 순", "이름순")
+ENDED = ("완료", "중지")                   # 접어 두는 과업
+F_NAME = (TH.FAM, 11, "bold")              # 왼쪽 과업 이름
+F_TITLE = (TH.FAM, 19, "bold")             # 오른쪽 과업 이름
+F_BUILD = (TH.FAM, 12, "bold")             # 건물 이름
+FIND = "과업, 건물, 작업자 찾기"
 
 
 def _all(w):
@@ -42,39 +39,53 @@ def _all(w):
         yield from _all(c)
 
 
-def _bar(parent, pct, w=420, h=10, bg=CARD, fill=FILL):
-    cv = tk.Canvas(parent, width=w, height=h, bg=bg, highlightthickness=0)
-    cv.create_rectangle(0, 0, w, h, fill=TRACK, outline=TRACK)
-    if pct > 0:
-        cv.create_rectangle(0, 0, max(h, w * min(pct, 100) / 100), h, fill=fill, outline=fill)
-    return cv
+def _btn(parent, text, cmd, main=False, pad=14):
+    """납작한 단추 — main = 파란 단추"""
+    a, b, c = (TH.ACCENT, "white", TH.ACCENT_D) if main else (CARD, TH.INK, TH.HOVER)
+    return tk.Button(parent, text=text, bg=a, fg=b, activebackground=c, activeforeground=b, relief="flat", bd=0, highlightthickness=1,
+                     highlightbackground=a if main else TH.LINE2, font=TH.FONT_B if main else TH.FONT_M, padx=pad, pady=5, cursor="hand2", command=cmd)
 
 
+def _link(parent, text, cmd, fg=TH.MUTED):
+    """테두리 없는 글자 단추"""
+    return tk.Button(parent, text=text, bg=parent["bg"], fg=fg, activebackground=TH.HOVER, activeforeground=fg, relief="flat", bd=0,
+                     highlightthickness=0, font=TH.FONT_M, padx=8, pady=4, cursor="hand2", command=cmd)
 
-def _short(txt, n):
-    """긴 이름은 … 로 줄임 (버튼·열이 밀리지 않게) — n = 영문 글자 폭 기준 (한글·전각은 2칸)"""
-    import unicodedata
-    txt = str(txt or "")
-    wd = lambda ch: 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-    if sum(wd(c) for c in txt) <= n:
-        return txt
-    out, w = "", 0
-    for c in txt:
-        if w + wd(c) > n - 2:
-            break
-        out += c
-        w += wd(c)
-    return out + "…"
 
-def _dot(parent, status, bg=CARD, text=True):
-    """칸 가운데에 ■ 상태 (outer 는 칸을 채우고, 글자는 inner 에)"""
-    f = tk.Frame(parent, bg=bg)
-    f.inner = tk.Frame(f, bg=bg)
-    f.inner.pack()
-    tk.Label(f.inner, text="■", fg=BS.STATE_COL.get(status, "#9ca3af"), bg=bg, font=(TH.FAM, 9)).pack(side="left")
-    if text:
-        tk.Label(f.inner, text=status, bg=bg, fg=TH.INK, font=TH.FONT).pack(side="left", padx=(3, 0))
-    return f
+def _scrolled(parent, bg):
+    """세로로 넘치면 스크롤되는 상자 → (canvas, 안쪽 Frame)"""
+    cv = tk.Canvas(parent, bg=bg, highlightthickness=0)
+    sb = ttk.Scrollbar(parent, orient="vertical", command=cv.yview)
+    box = tk.Frame(cv, bg=bg)
+    win = cv.create_window(0, 0, anchor="nw", window=box)
+
+    def fit(_e=None):
+        cv.configure(scrollregion=(0, 0, 1, max(box.winfo_reqheight(), 1)))
+        if box.winfo_reqheight() > cv.winfo_height() > 1:
+            sb.pack(side="right", fill="y", before=cv)
+        else:
+            sb.pack_forget()
+            cv.yview_moveto(0)
+    cv.configure(yscrollcommand=sb.set)
+    cv.pack(side="left", fill="both", expand=True)
+    box.bind("<Configure>", fit)
+    cv.bind("<Configure>", lambda e: (cv.itemconfigure(win, width=e.width), fit()))
+    return cv, box
+
+
+def _wheel(cv, box):
+    """상자 안 어디에서 굴려도 스크롤 (안을 새로 그린 뒤 부름)"""
+    def go(e):
+        if box.winfo_reqheight() > cv.winfo_height():
+            cv.yview_scroll(-1 if e.delta > 0 else 1, "units")
+    for w in (cv, box, *_all(box)):
+        w.bind("<MouseWheel>", go)
+
+
+def _md(txt):
+    """2026-12-22 06:26:29 → 12.22"""
+    d = BS.norm_date((txt or "")[:10])
+    return d[5:].replace("-", ".") if d else ""
 
 
 class BdoiMain(TaskFileMixin):
@@ -85,11 +96,12 @@ class BdoiMain(TaskFileMixin):
         self.store = BS.Store(self.cfg.get("bdoi_dir") or None)
         self.store.acct = TS.account()
         self.on_close = on_close
-        self.sort_i = 0
         self.mine = tk.BooleanVar(value=False)
-        self.open_t = set()                    # 펼친 과업
+        self.sort = tk.StringVar(value=SORTS[0])
+        self.find = tk.StringVar()
+        self.cur = None                        # 고른 과업 id
+        self.ended = False                     # 끝난 과업도 보기
         self.wins = {}
-        self.stf = "전체"                      # 고른 상태
         self._sh_run = self._sh_again = False
         self._sh_done = None                   # 뒤 스레드가 남긴 결과 (안내 글, 바뀐 줄 수)
         self._alive = True
@@ -116,95 +128,62 @@ class BdoiMain(TaskFileMixin):
         hd = TH.header(r, "BDOI Manager", 52)
         tk.Label(hd, text="Building Diagnosis On-site Inspection Management", bg=TH.NAVY, fg=TH.TOP_SUB,
                  font=TH.FONT).pack(side="left")
-        lg = tk.Frame(hd, bg=TH.NAVY)
-        lg.pack(side="right", padx=14)
-        for s in ("완료", "진행중", "작업전"):
-            tk.Label(lg, text="■", fg=BS.STATE_COL[s], bg=TH.NAVY, font=(TH.FAM, 9)).pack(side="left")
-            tk.Label(lg, text=s, fg=TH.TOP_SUB, bg=TH.NAVY, font=TH.FONT).pack(side="left", padx=(2, 8))
         tk.Button(hd, text="⚙", bg=TH.NAVY_2, fg="white", activebackground=TH.NAVY_3, activeforeground="white", relief="flat", cursor="hand2", font=(TH.FAM, 10),
-                  command=self.settings).pack(side="right", padx=4)
+                  command=self.settings).pack(side="right", padx=(4, 14))
         tk.Label(hd, text=f" {self.user} 님", image=TH.image("icons/user_16.png"), compound="left", bg=TH.NAVY, fg="white", font=TH.FONT_B).pack(side="right", padx=14)
-        self.task_var = tk.StringVar(value="(전체)")
-        self.task_cb = ttk.Combobox(hd, textvariable=self.task_var, state="readonly", width=26, font=TH.FONT_M)
-        self.task_cb.pack(side="right", padx=4)
-        self.task_cb.bind("<<ComboboxSelected>>", lambda e: self.refresh())
-        tk.Label(hd, text="진행 과업 :", bg=TH.NAVY, fg="white", font=TH.FONT_B).pack(side="right", padx=(10, 4))
 
-        body = tk.Frame(r, bg=BG)
-        body.pack(fill="both", expand=True, padx=16, pady=(12, 0))
-        # ① 요약
-        top = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
-        top.pack(fill="x")
-        self.sum_l = tk.Frame(top, bg=CARD)
-        self.sum_l.pack(side="left", fill="both", expand=True, padx=16, pady=10)
-        tk.Frame(top, bg=TH.LINE, width=1).pack(side="left", fill="y", pady=10)
-        self.sum_r = tk.Frame(top, bg=CARD)
-        self.sum_r.pack(side="left", padx=10, pady=10)
-        # ② 과업별 진행률
-        mid = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
-        mid.pack(fill="x", pady=(10, 0))
-        mh = tk.Frame(mid, bg=CARD)
-        mh.pack(fill="x", padx=14, pady=(8, 2))
-        self.mid_title = tk.Label(mh, text="과업별 진행률", bg=CARD, fg=TH.MUTED, font=TH.FONT_B)
-        self.mid_title.pack(side="left")
-        self.chips = tk.Frame(mh, bg=CARD)
-        self.chips.pack(side="left", padx=(16, 0))
-        self.sort_btn = ttk.Button(mh, text=SORTS[0], command=self.next_sort)
-        self.sort_btn.pack(side="right")
-        mw = tk.Frame(mid, bg=CARD)
-        mw.pack(fill="x", padx=(14, 4), pady=(2, 10))
-        self.mcv = tk.Canvas(mw, bg=CARD, highlightthickness=0, height=60)
-        msb = ttk.Scrollbar(mw, orient="vertical", command=self.mcv.yview)
-        self.mcv.configure(yscrollcommand=msb.set)
-        msb.pack(side="right", fill="y")
-        self.mcv.pack(side="left", fill="x", expand=True)
-        self.mid_rows = tk.Frame(self.mcv, bg=CARD)
-        mwin = self.mcv.create_window(0, 0, anchor="nw", window=self.mid_rows)
+        body = tk.Frame(r, bg=CARD)
+        body.pack(fill="both", expand=True)
+        # ① 왼쪽: 과업 목록
+        lf = tk.Frame(body, bg=LEFT, width=LEFT_W)
+        lf.pack(side="left", fill="y")
+        lf.pack_propagate(False)
+        tk.Frame(body, bg=TH.LINE, width=1).pack(side="left", fill="y")
+        h = tk.Frame(lf, bg=LEFT)
+        h.pack(fill="x", padx=16, pady=(18, 10))
+        tk.Label(h, text="과업 목록", bg=LEFT, fg=TH.INK, font=(TH.FAM, 15, "bold")).pack(side="left")
+        _btn(h, "＋ 과업 추가", self.add_task, main=True).pack(side="right")
+        self.find_e = tk.Entry(lf, textvariable=self.find, font=TH.FONT_M, bg=CARD, fg=TH.INK, relief="flat", highlightthickness=1,
+                               highlightbackground=TH.LINE2, highlightcolor=TH.ACCENT)
+        self.find_e.pack(fill="x", padx=16, ipady=7)
+        hint = tk.Label(self.find_e, text=FIND, bg=CARD, fg=TH.MUTED, font=TH.FONT_M, cursor="xterm")
+        hint.bind("<Button-1>", lambda e: self.find_e.focus_set())
 
-        def fit(_e=None):
-            self.mcv.configure(scrollregion=self.mcv.bbox("all"), height=min(MID_H, max(30, self.mid_rows.winfo_reqheight())))
-        self.mid_rows.bind("<Configure>", fit)
-        self.mcv.bind("<Configure>", lambda e: self.mcv.itemconfigure(mwin, width=e.width))
-        # ③ 표
-        tb = tk.Frame(body, bg=BG)
-        tb.pack(fill="x", pady=(8, 2))
-        self.mine_btn = ttk.Checkbutton(tb, text="내 진행프로젝트만 보기", variable=self.mine, command=self.refresh)
+        def found(*_a):
+            if self.find.get():
+                hint.place_forget()
+            else:
+                hint.place(x=6, rely=.5, anchor="w")
+            if hasattr(self, "tasks"):
+                self._draw()
+        self.find.trace_add("write", found)
+        found()
+        o = tk.Frame(lf, bg=LEFT)
+        o.pack(fill="x", padx=16, pady=(10, 8))
+        cb = ttk.Combobox(o, textvariable=self.sort, values=SORTS, state="readonly", width=13, font=TH.FONT_M)
+        cb.pack(side="left")
+        cb.bind("<<ComboboxSelected>>", lambda e: (cb.selection_clear(), self._draw()))
+        self.mine_btn = tk.Checkbutton(o, text="내 과업만", variable=self.mine, command=self._draw, bg=LEFT, activebackground=LEFT, fg=TH.INK,
+                                       font=TH.FONT_M, highlightthickness=0, bd=0, cursor="hand2")
         self.mine_btn.pack(side="right")
-        self.tf_buttons(tb)
-        tbl = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
-        tbl.pack(fill="both", expand=True)
-        self.COLS = (("프로젝트", 270), ("외관조사", 92), ("하중조사", 92), ("재료시험", 92),
-                     ("작업인원", 140), ("받은 파일", 160), ("최종 변경", 130), ("", 64))
-        hdr = tk.Frame(tbl, bg=TH.SOFT)
-        hdr.pack(fill="x")
-        for k, (t, w) in enumerate(self.COLS):
-            hdr.grid_columnconfigure(k, minsize=w, weight=1 if k == 0 else 0)
-            tk.Label(hdr, text=t, bg=TH.SOFT, fg=TH.MUTED, font=TH.FONT_B).grid(row=0, column=k, sticky="ew", pady=6, padx=1)
-        hdr.grid_columnconfigure(len(self.COLS), minsize=18)            # 아래 표 스크롤바 자리 (칸 맞춤)
-        wrap = tk.Frame(tbl, bg=CARD)
-        wrap.pack(fill="both", expand=True)
-        self.tcv = tk.Canvas(wrap, bg=CARD, highlightthickness=0)
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.tcv.yview)
-        self.tcv.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.tcv.pack(side="left", fill="both", expand=True)
-        self.trows = tk.Frame(self.tcv, bg=CARD)
-        self._tw = self.tcv.create_window(0, 0, anchor="nw", window=self.trows)
-        self.trows.bind("<Configure>", lambda e: self.tcv.configure(scrollregion=self.tcv.bbox("all")))
-        self.tcv.bind("<Configure>", lambda e: self.tcv.itemconfigure(self._tw, width=e.width))
-        for w in (self.tcv, self.trows):
-            w.bind("<MouseWheel>", lambda e: self.tcv.yview_scroll(-1 if e.delta > 0 else 1, "units"))
-        # ④ 아래 버튼
-        bot = tk.Frame(r, bg=BG)
-        bot.pack(side="bottom", fill="x", padx=16, pady=10, before=body)      # 표가 길어도 버튼이 밀려나지 않게
-        tk.Button(bot, text="저장", bg=TH.ACCENT, fg="white", activebackground=TH.ACCENT_D, activeforeground="white", relief="flat",
-                  font=(TH.FAM, 11, "bold"), width=16, pady=6, cursor="hand2", command=self.save).pack(side="right")
-        ttk.Button(bot, text="새로고침", command=self.reload).pack(side="right", padx=8)
-        ttk.Button(bot, text="＋ 과업 추가", command=self.add_task).pack(side="right")
-        self.status = tk.Label(bot, text="", bg=BG, fg=TH.MUTED, font=TH.FONT)
-        self.status.pack(side="left")
-        self.share_lb = tk.Label(bot, text="", bg=BG, fg=TH.MUTED, font=TH.FONT)
-        self.share_lb.pack(side="left", padx=(14, 0))
+        lb = tk.Frame(lf, bg=LEFT)
+        lb.pack(fill="both", expand=True, padx=(8, 4), pady=(0, 8))
+        self.lcv, self.lrows = _scrolled(lb, LEFT)
+        # ② 오른쪽: 고른 과업
+        rf = tk.Frame(body, bg=CARD)
+        rf.pack(side="left", fill="both", expand=True)
+        bot = tk.Frame(rf, bg=CARD)
+        bot.pack(side="bottom", fill="x", padx=(32, 24), pady=(6, 10))
+        _link(bot, "새로고침", self.reload).pack(side="right")
+        _link(bot, "받기", self.tf_receive).pack(side="right")
+        _link(bot, "여러 과업 보내기", lambda: self.tf_send(True)).pack(side="right")
+        self.share_lb = tk.Label(bot, text="", bg=CARD, fg=TH.MUTED, font=TH.FONT)
+        self.share_lb.pack(side="left")
+        self.note = tk.Frame(rf, bg=CARD, height=1)                            # 새로 받은 과업 파일 알림 자리
+        self.note.pack(fill="x", padx=(20, 24))
+        self.tf_notice(self.note)
+        self.pane = tk.Frame(rf, bg=CARD)
+        self.pane.pack(fill="both", expand=True, padx=(32, 24), pady=(16, 0))
 
     # ------------------------------------------------------------------ 데이터
     def _load(self):
@@ -223,268 +202,186 @@ class BdoiMain(TaskFileMixin):
         """마지막 작업일 (작업한 적 없으면 '')"""
         return max([s["worked"] for s in self._sums(t)] or [""])
 
-    def _ordered(self, st):
-        """보이는 과업을 고른 순서로 — 전체 보기에서는 진행중 · 작업전 · 중지 · 완료 끼리 모음"""
-        ts = self._sort(self._shown(st), lambda t: BS.norm_date(t.get("due")), self._worked, lambda t: t["name"])
-        return sorted(ts, key=lambda t: BS.TASK_ORDER.index(self.tst[t["id"]]))
+    def _workers(self, t):
+        """과업 작업자 — 어플에서 정한 사람 + 건물마다 작업한 사람"""
+        ws = BS.task_members(t)
+        for s in self._sums(t):
+            ws += [w for w in s["workers"] if w not in ws]
+        return ws
 
-    def _shown(self, st):
-        """상태 버튼 · 과업 고르기에 맞는 과업"""
-        return [t for t in self.tasks if (t["id"] == st["id"] if st else self.stf in ("전체", self.tst[t["id"]]))]
+    def _hit(self, t):
+        """[내 과업만] · 찾기 글에 맞는 과업인가"""
+        ws = self._workers(t)
+        q = self.find.get().strip().lower()
+        names = [t["name"], *ws, *(p["name"] for p in self.projs if p["task_id"] == t["id"])]
+        return (not self.mine.get() or self.user in ws) and (not q or any(q in str(n).lower() for n in names))
+
+    def _is_ended(self, t):
+        return self.tst[t["id"]] in ENDED
 
     def _sel_task(self):
-        v = self.task_var.get()
-        return next((t for t in self.tasks if f"{t['name']}" == v), None)
-
-    def _is_mine(self, p):
-        return self.user in self.psum[p["id"]]["workers"]
+        return next((t for t in self.tasks if t["id"] == self.cur), None)
 
     def refresh(self):
         self._load()
-        vals = ["(전체)"] + [t["name"] for t in self.tasks]
-        self.task_cb.config(values=vals)
-        if self.task_var.get() not in vals:
-            self.task_var.set("(전체)")
-        st = self._sel_task()
-        projs = [p for p in self.projs if st is None or p["task_id"] == st["id"]]
-        self._summary(projs)
-        self._mid(st)
-        self._table(st)
-        self.status.config(text=f"데이터: {self.store.path}")
-
-    def _summary(self, projs):
-        for w in self.sum_l.winfo_children() + self.sum_r.winfo_children():
-            w.destroy()
-        n = len(projs)
-        done = sum(1 for p in projs if self.psum[p["id"]]["done"])
-        pct = round(sum(self.psum[p["id"]]["pct"] or 0 for p in projs) / n) if n else 0      # 프로젝트 진행률 평균
-        tk.Label(self.sum_l, text="전체 진행률", bg=CARD, fg=TH.MUTED, font=TH.FONT_B).pack(anchor="w")
-        tk.Label(self.sum_l, text=f"{pct}%", bg=CARD, fg=TH.INK, font=(TH.FAM, 34, "bold")).pack(anchor="w")
-        b = _bar(self.sum_l, pct, w=460, h=12)
-        b.pack(anchor="w", pady=(2, 4))
-        tk.Label(self.sum_l, text=f"도면(프로젝트) {n}개 중 {done}개 완료", bg=CARD, fg=TH.MUTED, font=TH.FONT_S).pack(anchor="w")
-        cnt = {"완료": 0, "진행중": 0, "작업전": 0}
-        workers = []
-        for p in projs:
-            s = self.psum[p["id"]]
-            for st, _pc in s["cats"].values():
-                if st in cnt:
-                    cnt[st] += 1
-            for w in s["workers"]:
-                if w not in workers:
-                    workers.append(w)
-        for title, val, sub, col in (("완료", cnt["완료"], "항목 기준", BS.STATE_COL["완료"]),
-                                     ("진행중", cnt["진행중"], "항목 기준", BS.STATE_COL["진행중"]),
-                                     ("작업전", cnt["작업전"], "항목 기준", BS.STATE_COL["작업전"]),
-                                     ("작업자", len(workers), BS.workers_text(workers, 3) or "-", None)):
-            c = tk.Frame(self.sum_r, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE, width=150, height=104)
-            c.pack(side="left", padx=6)
-            c.pack_propagate(False)
-            tk.Label(c, text=title, bg=CARD, fg=TH.MUTED, font=TH.FONT).pack(anchor="w", padx=10, pady=(8, 0))
-            vf = tk.Frame(c, bg=CARD)
-            vf.pack(anchor="w", padx=10)
-            if col:
-                tk.Label(vf, text="■", fg=col, bg=CARD, font=(TH.FAM, 11)).pack(side="left")
-            tk.Label(vf, text=str(val), bg=CARD, fg=TH.INK, font=(TH.FAM, 20, "bold")).pack(side="left", padx=(4, 0))
-            tk.Label(c, text=sub, bg=CARD, fg=TH.MUTED, font=TH.FONT_S, wraplength=135, justify="left").pack(anchor="w", padx=10)
-
-    def next_sort(self):
-        self.sort_i = (self.sort_i + 1) % len(SORTS)
-        self.sort_btn.config(text=SORTS[self.sort_i])
-        self.refresh()
+        self._draw()
 
     def _sort(self, items, key_due, key_upd, key_name):
-        k = SORTS[self.sort_i]
-        if k == "준공마감 순":
+        k = self.sort.get()
+        if k == SORTS[0]:
             return sorted(items, key=lambda x: (key_due(x) or "9999", key_name(x)))
-        if k == "최근 과업진행 순":
+        if k == SORTS[1]:
             return sorted(items, key=lambda x: key_upd(x) or "", reverse=True)
         return sorted(items, key=key_name)
 
-    def _chips(self, st):
-        for w in self.chips.winfo_children():
+    # ------------------------------------------------------------------ 그리기
+    def _due(self, t):
+        """→ (짧은 글 D-6, 긴 글 6일 남음, 글자 색)"""
+        st = self.tst[t["id"]]
+        if st in ENDED:
+            return st, st, TH.MUTED
+        left, n = BS.days_left(t.get("due"))
+        if n is None:
+            return "마감 미정", "날짜 없음", TH.MUTED
+        return (f"D-{n}" if n > 0 else "D-DAY" if n == 0 else f"D+{-n}"), left, TH.NG if n <= 7 else TH.WARN if n <= 30 else TH.INK
+
+    def _draw(self):
+        """왼쪽 목록 · 오른쪽 내용을 다시 그림 (고른 과업이 목록에 없으면 맨 위 과업)"""
+        hit = self._sort([t for t in self.tasks if self._hit(t)], lambda t: BS.norm_date(t.get("due")), self._worked, lambda t: t["name"])
+        old = [t for t in hit if self._is_ended(t)]
+        self.shown = [t for t in hit if not self._is_ended(t)] + (old if self.ended else [])
+        if self.cur not in [t["id"] for t in self.shown]:
+            self.cur = self.shown[0]["id"] if self.shown else None
+        y = self.lcv.yview()[0]
+        for w in self.lrows.winfo_children():
             w.destroy()
-        if st is not None:
+        for t in self.shown:
+            self._task_row(t)
+        if not self.shown:
+            tx = "찾는 과업이 없습니다." if self.find.get().strip() or self.mine.get() else "진행하는 과업이 없습니다." if self.tasks else \
+                "우리 팀 과업이 없습니다.\n담당자에 우리 팀 사람을 넣으면 나옵니다." if self.store.tasks(hidden=True) else "과업이 없습니다.\n[＋ 과업 추가] 로 시작하세요."
+            tk.Label(self.lrows, text=tx, bg=LEFT, fg=TH.MUTED, font=TH.FONT_M, justify="left").pack(anchor="w", padx=10, pady=14)
+        self.end_btn = None
+        if old:
+            self.end_btn = _link(self.lrows, f"끝난 과업 {'숨기기' if self.ended else '보기'} ({len(old)})", self.toggle_ended)
+            self.end_btn.pack(anchor="w", padx=2, pady=(8, 4))
+        _wheel(self.lcv, self.lrows)
+        self.lrows.update_idletasks()
+        self.lcv.yview_moveto(y)
+        self._detail(self._sel_task())
+
+    def _task_row(self, t):
+        on = t["id"] == self.cur
+        bg = TH.SEL_BG if on else LEFT
+        short, _long, col = self._due(t)
+        f = tk.Frame(self.lrows, bg=bg, cursor="hand2")
+        f.pack(fill="x", pady=1)
+        tk.Label(f, text=short, bg=bg, fg=col, font=TH.FONT_B).pack(side="right", padx=(6, 12))
+        tk.Label(f, text=t["name"], bg=bg, fg=TH.MUTED if self._is_ended(t) else TH.INK, font=F_NAME, anchor="w", justify="left",
+                 wraplength=LEFT_W - 130).pack(side="left", fill="x", expand=True, padx=(12, 0), pady=11)
+        for w in (f, *f.winfo_children()):
+            w.bind("<Button-1>", lambda e, k=t["id"]: self.pick(k))
+            w.bind("<Double-Button-1>", lambda e, t=t: self.edit_task(t))
+            if not on:
+                w.bind("<Enter>", lambda e, f=f: self._tint(f, TH.HOVER))
+                w.bind("<Leave>", lambda e, f=f: self._tint(f, LEFT))
+
+    @staticmethod
+    def _tint(f, bg):
+        for w in (f, *f.winfo_children()):
+            w.config(bg=bg)
+
+    def pick(self, tid):
+        if tid != self.cur:
+            self.cur = tid
+            self._draw()
+
+    def toggle_ended(self):
+        self.ended = not self.ended
+        self._draw()
+
+    def _detail(self, t):
+        """오른쪽: 과업 이름 · 단추 / 준공 · 작업자 · 받은 파일 / 건물 [접속]"""
+        g = self.pane
+        for w in g.winfo_children():
+            w.destroy()
+        if t is None:
             return
-        for k in ("전체",) + BS.TASK_STATES:
-            n = len(self.tasks) if k == "전체" else sum(1 for v in self.tst.values() if v == k)
-            on = self.stf == k
-            f = tk.Frame(self.chips, bg=TH.NAVY if on else TH.CHIP, highlightthickness=1, highlightbackground=TH.NAVY if on else TH.LINE2, cursor="hand2")
-            f.pack(side="left", padx=2)
-            if k != "전체":
-                tk.Label(f, text="■", fg=BS.STATE_COL[k], bg=f["bg"], font=(TH.FAM, 8)).pack(side="left", padx=(8, 0))
-            tk.Label(f, text=f"{k} {n}", fg="white" if on else TH.INK, bg=f["bg"], font=TH.FONT_B).pack(side="left", padx=(4 if k != "전체" else 10, 10), pady=2)
-            for w in (f, *f.winfo_children()):
-                w.bind("<Button-1>", lambda e, k=k: self._pick_state(k))
+        h = tk.Frame(g, bg=CARD)
+        h.pack(fill="x")
+        b = tk.Frame(h, bg=CARD)
+        b.pack(side="right", anchor="n", padx=(16, 0))
+        _btn(b, "보내기", lambda: self.tf_send(False)).pack(side="left")
+        _btn(b, "수정", lambda: self.edit_task(t)).pack(side="left", padx=6)
+        if self._is_ended(t):
+            self.state_btn = _btn(b, "다시 진행", lambda: self.reopen(t))
+        else:
+            self.state_btn = _btn(b, "끝내기 ▾", lambda: self._end_menu(t))
+        self.state_btn.pack(side="left", padx=(0, 6))
+        _btn(b, "삭제", lambda: self.del_dialog(t)).pack(side="left")
+        nm = tk.Label(h, text=t["name"], bg=CARD, fg=TH.INK, font=F_TITLE, anchor="nw", justify="left")
+        nm.pack(side="left", fill="x", expand=True)
+        nm.bind("<Configure>", lambda e: nm.config(wraplength=max(e.width - 4, 100)))
+        tk.Frame(g, bg=TH.LINE, height=1).pack(fill="x", pady=(18, 14))
+        info = tk.Frame(g, bg=CARD)
+        info.pack(fill="x")
+        _s, left, col = self._due(t)
+        a, z = (BS.norm_date(t.get(k)).replace("-", ".") for k in ("start", "due"))
+        for ko, tx, fg in (("준공마감", left, col), ("준공 기간", f"{a} ~ {z}".strip() if a or z else "기간을 넣지 않음", TH.INK),
+                           ("작업자", BS.workers_text(self._workers(t), 3) or "없음", TH.INK)):
+            c = tk.Frame(info, bg=CARD)
+            c.pack(side="left", anchor="n", padx=(0, 40))
+            tk.Label(c, text=ko, bg=CARD, fg=TH.MUTED, font=TH.FONT).pack(anchor="w")
+            tk.Label(c, text=tx, bg=CARD, fg=fg, font=(TH.FAM, 11, "bold")).pack(anchor="w", pady=(2, 0))
+        if self.rx.get(t["uid"]):
+            c = tk.Frame(info, bg=CARD)
+            c.pack(side="left", anchor="n")
+            tk.Label(c, text="받은 파일", bg=CARD, fg=TH.MUTED, font=TH.FONT).pack(anchor="w")
+            self.tf_cell(c, t, CARD).pack(anchor="w", pady=(4, 0))
+        tk.Frame(g, bg=TH.LINE, height=1).pack(fill="x", pady=(14, 18))
+        ps = [p for p in self.projs if p["task_id"] == t["id"]]
+        tk.Label(g, text=f"건물 {len(ps)}동" if ps else "건물이 없습니다", bg=CARD, fg=TH.INK, font=(TH.FAM, 11, "bold")).pack(anchor="w", pady=(0, 8))
+        wrap = tk.Frame(g, bg=CARD)
+        wrap.pack(fill="both", expand=True)
+        cv, box = _scrolled(wrap, CARD)
+        for p in ps:
+            self._build_row(box, t, p)
+        add = tk.Button(box, text="＋ 건물 추가", bg=TH.SOFT, fg=TH.ACCENT_D, activebackground=TH.HOVER, activeforeground=TH.ACCENT_D, relief="flat", bd=0,
+                        highlightthickness=1, highlightbackground=TH.LINE, font=TH.FONT_M, pady=10, cursor="hand2", command=lambda: self.add_project(t))
+        add.pack(fill="x", pady=(0, 6))
+        _wheel(cv, box)
 
-    def _pick_state(self, k):
-        self.stf = k
-        self.refresh()
+    def _build_row(self, box, t, p):
+        s = self.psum[p["id"]]
+        f = tk.Frame(box, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
+        f.pack(fill="x", pady=(0, 8))
+        for k, (w, wt) in enumerate(((160, 1), (150, 0), (140, 0), (0, 0), (0, 0))):
+            f.grid_columnconfigure(k, minsize=w, weight=wt)
+        nm = tk.Label(f, text=p["name"], bg=CARD, fg=TH.INK, font=F_BUILD, anchor="w", justify="left", width=1)
+        nm.grid(row=0, column=0, sticky="ew", padx=(16, 10), pady=14)
+        nm.bind("<Configure>", lambda e: nm.config(wraplength=max(e.width - 4, 60)))
+        tk.Label(f, text=BS.workers_text(s["workers"], 2) or "작업자 없음", bg=CARD, fg=TH.MUTED, font=TH.FONT_M, anchor="w").grid(row=0, column=1, sticky="w", padx=(0, 12))
+        last = _md(s["worked"])
+        tk.Label(f, text=f"마지막 작업 {last}" if last else "작업 기록 없음", bg=CARD, fg=TH.MUTED, font=TH.FONT_M, anchor="w").grid(row=0, column=2, sticky="w")
+        _link(f, "수정", lambda: self.edit_project(p)).grid(row=0, column=3, padx=6)
+        _btn(f, "접속", lambda: self.open_project(t, p), main=True, pad=18).grid(row=0, column=4, padx=(0, 14))
 
-    def _state_menu(self, e, t):
-        """상태 글자를 누르면: 자동 / 작업전 / 진행중 / 완료 / 중지"""
+    # ------------------------------------------------------------------ 동작
+    def _end_menu(self, t):
         m = tk.Menu(self.root, tearoff=0, font=TH.FONT_M)
-        cur = t.get("state") or ""
+        for k in ENDED:
+            m.add_command(label=f"{k}로 바꾸기", command=lambda k=k: self._set_state(t, k))
+        b = self.state_btn
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def reopen(self, t):
+        """[다시 진행] — 건물이 모두 완료라 저절로 완료가 되는 과업은 '진행중'으로 정해 둠"""
         auto = BS.task_state(dict(t, state=""), self._sums(t))
-        for k in ("",) + BS.TASK_STATES:
-            m.add_command(label=("✔ " if cur == k else "    ") + (k or f"자동 ({auto})"), command=lambda k=k: self._set_state(t, k))
-        m.tk_popup(e.x_root, e.y_root)
+        self._set_state(t, "진행중" if auto in ENDED else "")
 
     def _set_state(self, t, k):
         self.store.update_task(t["id"], state=k)
         self.changed()
-
-    def _mid(self, st):
-        """과업별 진행률 (전체) / 프로젝트별 진행률 (과업을 골랐을 때) — 한 줄 = MID_COLS / PROJ_COLS"""
-        for w in self.mid_rows.winfo_children():
-            w.destroy()
-        self._chips(st)
-        rows = []                              # (상태, 과업 | None, 이름, %, n, 나머지 칸 글 …)
-        if st is None:                                   # 과업별
-            self.mid_title.config(text="과업별 진행률")
-            cols = MID_COLS
-            for t in self._ordered(None):
-                ss = self._sums(t)
-                ws = BS.task_members(t)
-                for s in ss:
-                    ws += [w for w in s["workers"] if w not in ws]
-                state = self.tst[t["id"]]
-                left, n = BS.days_left(t.get("due"))
-                col = TH.MUTED if state in ("완료", "중지") else TH.NG if n is not None and n <= 7 else TH.WARN if n is not None and n <= 30 else TH.INK
-                rows.append((state, t, t["name"], BS.task_pct(t, ss), sum(s["n"] for s in ss),
-                             ((f"{sum(1 for s in ss if s['done'])}/{len(ss)}", None), (BS.workers_text(ws, 2) or "-", None),
-                              (BS.norm_date(t.get("start")) or t.get("start") or "-", None), (BS.norm_date(t.get("due")) or t.get("due") or "-", None),
-                              ("-" if state == "완료" or not left else left, col), (self._worked(t)[:10] or "-", None))))
-        else:                                            # 과업 안 프로젝트별
-            per = " ~ ".join(x for x in (st.get("start"), st.get("due")) if x)
-            self.mid_title.config(text=f"프로젝트별 진행률 — {st['name']}  [{self.tst[st['id']]}]" + (f"  (준공 {per})" if per else ""))
-            cols = PROJ_COLS
-            ps = [p for p in self.projs if p["task_id"] == st["id"]]
-            for p in self._sort(ps, lambda p: st.get("due"), lambda p: self.psum[p["id"]]["worked"], lambda p: p["name"]):
-                s = self.psum[p["id"]]
-                act = [v for v in s["cats"].values() if v[0] != "해당없음"]
-                rows.append((s["state"], None, p["name"], s["pct"], s["n"], (
-                    (f"{sum(1 for v in act if v[0] == '완료')}/{len(act)}", None), (BS.workers_text(s["workers"], 4) or "-", None), (s["worked"][:10] or "-", None))))
-        g = self.mid_rows
-        for k in range(len(MID_COLS)):
-            on = k < len(cols)
-            g.grid_columnconfigure(k, minsize=cols[k][1] if on else 0, weight=(3 if k == 1 else 1 if k in (2, 4) else 0) if on else 0)
-        if not rows:
-            tk.Label(g, text="이 상태의 과업이 없습니다." if self.tasks and st is None else "프로젝트가 없습니다 — 아래 표의 [추가]로 넣으세요." if st
-                     else "과업이 없습니다 — 아래 '＋ 과업 추가'로 시작하세요.", bg=CARD, fg=TH.MUTED,
-                     font=TH.FONT).grid(row=0, column=0, columnspan=len(cols), sticky="w", pady=6)
-        else:
-            for k, (tx, _w, an) in enumerate(cols):
-                tk.Label(g, text=tx, bg=TH.SOFT, fg=TH.MUTED, font=TH.FONT_B, anchor=an or "center").grid(row=0, column=k, sticky="ew", ipady=3, ipadx=4)
-        for r, (state, t, name, pct, n, cells) in enumerate(rows, 1):
-            d = _dot(g, state)
-            d.grid(row=r, column=0, sticky="ew", pady=3)
-            nm = tk.Label(g, text=_short(name, 40 if t else 48), bg=CARD, fg=TH.INK, font=TH.FONT_B, anchor="w", width=1)      # width=1: 글 길이와 관계없이 칸 너비대로
-            nm.grid(row=r, column=1, sticky="ew", padx=4)
-            if t:
-                for w in (d, d.inner, *d.inner.winfo_children()):
-                    w.config(cursor="hand2")
-                    w.bind("<Button-1>", lambda e, t=t: self._state_menu(e, t))
-                nm.config(cursor="hand2")
-                nm.bind("<Double-Button-1>", lambda e, t=t: self.edit_task(t))
-            f = tk.Frame(g, bg=CARD)
-            f.grid(row=r, column=2, sticky="ew", padx=4)
-            _bar(f, pct or 0, w=140, h=10, fill=BS.STATE_COL[state] if state in ("완료", "중지") else FILL).pack(side="left")
-            tk.Label(f, text=f"{pct}%" if pct is not None else f"검측 {n}점", bg=CARD, fg=TH.INK, font=TH.FONT_B).pack(side="left", padx=(8, 0))
-            for k, (tx, col) in enumerate(cells, 3):
-                tk.Label(g, text=tx, bg=CARD, fg=col or TH.INK, font=TH.FONT, anchor=cols[k][2] or "center", width=1).grid(row=r, column=k, sticky="ew", padx=4)
-        for w in _all(g):
-            w.bind("<MouseWheel>", lambda e: self.mcv.yview_scroll(-1 if e.delta > 0 else 1, "units") if self.mid_rows.winfo_reqheight() > MID_H else None, add="+")
-
-    def _table(self, st):
-        for w in self.trows.winfo_children():
-            w.destroy()
-        for k, (_t, w) in enumerate(self.COLS):
-            self.trows.grid_columnconfigure(k, minsize=w, weight=1 if k == 0 else 0)
-        if st is not None:
-            self.open_t.add(st["id"])
-        r = 0
-        for t in self._ordered(st):
-            ps = [p for p in self.projs if p["task_id"] == t["id"]]
-            if self.mine.get():
-                ps = [p for p in ps if self._is_mine(p)]
-                if not ps:
-                    continue
-            self._task_row(r, t, ps)
-            r += 1
-            if t["id"] in self.open_t or self.mine.get():
-                for p in ps:
-                    self._proj_row(r, t, p)
-                    r += 1
-        if r == 0:
-            tk.Label(self.trows, text="표시할 과업이 없습니다.", bg=CARD, fg=TH.MUTED, font=TH.FONT).grid(
-                row=0, column=0, columnspan=len(self.COLS), pady=20)
-        for w in self.trows.winfo_children():
-            w.bind("<MouseWheel>", lambda e: self.tcv.yview_scroll(-1 if e.delta > 0 else 1, "units"), add="+")
-
-    def _cell(self, r, c, w, bg):
-        w.grid(row=r, column=c, sticky="ew", pady=1, padx=1, ipady=3)
-
-    def _task_row(self, r, t, ps):
-        bg = TH.SOFT
-        opened = t["id"] in self.open_t or self.mine.get()
-        f = tk.Frame(self.trows, bg=bg)
-        # 추가/삭제 버튼을 먼저 오른쪽에 고정 → 과업 이름이 길어도 항상 보임 (긴 이름은 … 로 줄임)
-        ttk.Button(f, text="삭제", width=5, command=lambda t=t: self.del_dialog(t)).pack(side="right", padx=2)
-        ttk.Button(f, text="추가", width=5, command=lambda t=t: self.add_project(t)).pack(side="right", padx=2)
-        tg = tk.Label(f, text=("▼ " if opened else "▶ ") + _short(t["name"], 34), bg=bg, fg=TH.NAVY, font=TH.FONT_B,
-                      cursor="hand2", anchor="w")
-        tg.pack(side="left", padx=6)
-        tg.bind("<Button-1>", lambda e, t=t: self.toggle(t["id"]))
-        tg.bind("<Double-Button-1>", lambda e, t=t: self.edit_task(t))
-        tk.Label(f, text=self.tst[t["id"]], bg=bg, fg=BS.STATE_COL[self.tst[t["id"]]], font=TH.FONT_B).pack(side="left", padx=(2, 4))
-        if t.get("due"):
-            tk.Label(f, text=f"준공 {t['due']}", bg=bg, fg=TH.MUTED, font=TH.FONT_S).pack(side="left", padx=4)
-        self._cell(r, 0, f, bg)
-        sums = [self.psum[p["id"]] for p in ps]
-        for k, c in enumerate(BS.CATS, 1):
-            stt = BS.group_status([s["cats"][c][0] for s in sums]) if sums else "작업전"
-            self._cell(r, k, _dot(self.trows, stt, bg), bg)
-        ws = []
-        for s in sums:
-            for w in s["workers"]:
-                if w not in ws:
-                    ws.append(w)
-        self._cell(r, 4, tk.Label(self.trows, text=BS.workers_text(ws, 2), bg=bg, font=TH.FONT), bg)
-        upd = max([t.get("updated") or ""] + [s["updated"] for s in sums])
-        self._cell(r, 5, self.tf_cell(self.trows, t, bg), bg)
-        self._cell(r, 6, tk.Label(self.trows, text=upd, bg=bg, fg=TH.MUTED, font=TH.FONT_S), bg)
-        self._cell(r, 7, tk.Label(self.trows, text="", bg=bg), bg)
-
-    def _proj_row(self, r, t, p):
-        bg = CARD
-        s = self.psum[p["id"]]
-        f = tk.Frame(self.trows, bg=bg)
-        lb = tk.Label(f, text=f"      - {_short(p['name'], 40)}", bg=bg, fg=TH.INK, font=TH.FONT, cursor="hand2")
-        lb.pack(side="left")
-        lb.bind("<Double-Button-1>", lambda e, p=p: self.edit_project(p))
-        if s["done"]:
-            tk.Label(f, text="✔", bg=bg, fg=BS.STATE_COL["완료"], font=TH.FONT_B).pack(side="left", padx=4)
-        self._cell(r, 0, f, bg)
-        for k, c in enumerate(BS.CATS, 1):
-            stt, pct = s["cats"][c]
-            d = _dot(self.trows, stt, bg)
-            if stt == "진행중":
-                tk.Label(d.inner, text=f" {pct}%", bg=bg, fg=TH.MUTED, font=TH.FONT_S).pack(side="left")
-            self._cell(r, k, d, bg)
-        self._cell(r, 4, tk.Label(self.trows, text=BS.workers_text(s["workers"], 2), bg=bg, font=TH.FONT), bg)
-        self._cell(r, 6, tk.Label(self.trows, text=s["updated"], bg=bg, fg=TH.MUTED, font=TH.FONT_S), bg)
-        b = tk.Button(self.trows, text="접속", bg=TH.ACCENT, fg="white", relief="flat", cursor="hand2", font=TH.FONT_B,
-                      activebackground=TH.ACCENT_D, activeforeground="white", command=lambda p=p, t=t: self.open_project(t, p))
-        b.grid(row=r, column=7, padx=4, pady=1)
-
-    # ------------------------------------------------------------------ 동작
-    def toggle(self, tid):
-        if tid in self.open_t:
-            self.open_t.discard(tid)
-        else:
-            self.open_t.add(tid)
-        self._table(self._sel_task())
 
     def _task_form(self, title, t=None):
         """과업 칸 → {name, start, due} 또는 None (날짜가 틀리면 다시)"""
@@ -506,7 +403,10 @@ class BdoiMain(TaskFileMixin):
     def add_task(self):
         v = self._task_form("과업 추가")
         if v:
-            self.open_t.add(self.store.add_task(**v))
+            tid = self.store.add_task(**v)
+            self.mine.set(False)
+            self.find.set("")                  # 찾기를 비우면 목록을 다시 그리므로, 고르기는 그 뒤에
+            self.cur = tid
             self.changed()
 
     def edit_task(self, t):
@@ -518,28 +418,27 @@ class BdoiMain(TaskFileMixin):
     def del_task(self, t):
         n = sum(1 for p in self.projs if p["task_id"] == t["id"])
         org = self.store.company()["org"]
-        if messagebox.askyesno("과업 삭제", f"과업 '{t['name']}' (프로젝트 {n}개)을 목록에서 지울까요?\n"
+        if messagebox.askyesno("과업 삭제", f"과업 '{t['name']}' (건물 {n}동)을 목록에서 지울까요?\n"
                                          "(CAD Analysis 도면 DB 는 지우지 않습니다)\n" + (f"{org} 모든 사람의 과업 목록과 " if org else "") + "어플 과업 목록에서도 지워집니다 "
                                          "(어플에서 조사한 것이 있으면 그 기기에는 남음).", parent=self.root):
             self.store.delete_task(t["id"])
             self.changed()
 
     def add_project(self, t):
-        d = _Form(self.root, f"프로젝트 추가 — {t['name']}", [("프로젝트(건물·시설) 이름", ""),
+        d = _Form(self.root, f"건물 추가 — {t['name']}", [("건물(시설) 이름", ""),
                                                           ("작업인원 (쉼표로)", self.user)])
         if d.result and d.result[0].strip():
             self.store.add_project(t["id"], d.result[0].strip(), d.result[1].strip())
-            self.open_t.add(t["id"])
             self.changed()
 
     def edit_project(self, p):
-        d = _Form(self.root, "프로젝트 수정", [("프로젝트 이름", p["name"]), ("작업인원 (쉼표로)", p.get("members") or "")])
+        d = _Form(self.root, "건물 수정", [("건물 이름", p["name"]), ("작업인원 (쉼표로)", p.get("members") or "")])
         if d.result and d.result[0].strip():
             self.store.update_project(p["id"], name=d.result[0].strip(), members=d.result[1].strip())
             self.changed()
 
     def del_dialog(self, t):
-        """과업 줄 [삭제] — 과업 안 프로젝트 고르기 (또는 과업 통째로)"""
+        """과업 줄 [삭제] — 과업 안 건물 고르기 (또는 과업 통째로)"""
         ps = [p for p in self.projs if p["task_id"] == t["id"]]
         w = tk.Toplevel(self.root)
         w.title(f"삭제 — {t['name']}")
@@ -547,7 +446,7 @@ class BdoiMain(TaskFileMixin):
         w.resizable(False, False)
         f = ttk.Frame(w, padding=12)
         f.pack()
-        ttk.Label(f, text="지울 프로젝트를 고르세요 (여러 개: Ctrl+클릭)").pack(anchor="w")
+        ttk.Label(f, text="지울 건물을 고르세요 (여러 개: Ctrl+클릭)").pack(anchor="w")
         lb = tk.Listbox(f, selectmode="extended", width=40, height=min(12, max(4, len(ps))), font=TH.FONT_M)
         lb.pack(fill="x", pady=6)
         for p in ps:
@@ -557,7 +456,7 @@ class BdoiMain(TaskFileMixin):
 
         def del_sel():
             sel = [ps[i] for i in lb.curselection()]
-            if sel and messagebox.askyesno("프로젝트 삭제", "지울까요?\n" + "\n".join(p["name"] for p in sel)
+            if sel and messagebox.askyesno("건물 삭제", "지울까요?\n" + "\n".join(p["name"] for p in sel)
                                            + "\n(CAD Analysis 도면 DB 는 지우지 않습니다)", parent=w):
                 for p in sel:
                     self.store.delete_project(p["id"])
@@ -567,7 +466,7 @@ class BdoiMain(TaskFileMixin):
         def del_task():
             w.destroy()
             self.del_task(t)
-        ttk.Button(b, text="선택 프로젝트 삭제", command=del_sel).pack(side="left")
+        ttk.Button(b, text="선택 건물 삭제", command=del_sel).pack(side="left")
         ttk.Button(b, text="과업 통째로 삭제", command=del_task).pack(side="left", padx=6)
         ttk.Button(b, text="닫기", command=w.destroy).pack(side="right")
         w.geometry(f"+{self.root.winfo_rootx() + 260}+{self.root.winfo_rooty() + 220}")
@@ -645,10 +544,6 @@ class BdoiMain(TaskFileMixin):
             self.refresh()
         if self._sh_again:
             self.share()
-
-    def save(self):
-        self.changed()
-        self.status.config(text="저장되었습니다 — " + BS.now())
 
     def settings(self):
         cur = self.store.folder

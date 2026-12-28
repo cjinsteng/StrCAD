@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS acts (id TEXT PRIMARY KEY, uid TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS share_state (acct TEXT PRIMARY KEY, rev INTEGER DEFAULT 0, at TEXT);
 CREATE TABLE IF NOT EXISTS share_acct (acct TEXT PRIMARY KEY, space TEXT, org TEXT, wait INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS share_left (acct TEXT, space TEXT, PRIMARY KEY (acct, space));
+CREATE TABLE IF NOT EXISTS share_see (acct TEXT PRIMARY KEY, space TEXT, tag TEXT, ids TEXT);
 CREATE TABLE IF NOT EXISTS share_items (acct TEXT, id TEXT, rev INTEGER, h TEXT, PRIMARY KEY (acct, id));
 """
 # 나중에 더한 칸 (예전 bdoi.db 에도 더함)
@@ -103,16 +104,21 @@ class Store:
             r = c.execute("SELECT * FROM share_acct WHERE acct=?", (self.acct,)).fetchone()
         return dict(r) if r else {"space": "", "org": "", "wait": 0}
 
-    def _see(self):
-        """보이는 과업 조건 — 회사와 공유 중이면 그 회사 것 + 아직 안 올린 것, 아니면 떠난 회사 것만 빼고"""
+    def _see(self, hidden=False):
+        """보이는 과업 조건 — 회사와 공유 중이면 그 회사 것 + 아직 안 올린 것, 아니면 떠난 회사 것만 빼고.
+        직원 · 팀장은 그 가운데 서버가 정해 준 과업만 (share_see, task_share.see). hidden=True 면 가려진 것까지"""
         sp = self.company()["space"] or ""
         if sp.startswith("c:"):
+            with self._con() as c:
+                r = None if hidden else c.execute("SELECT ids FROM share_see WHERE acct=? AND space=?", (self.acct, sp)).fetchone()
+            if r:
+                return "deleted=0 AND (space='' OR (space=? AND uid IN (SELECT value FROM json_each(?))))", (sp, r["ids"])
             return "deleted=0 AND space IN ('', ?)", (sp,)
         return "deleted=0 AND space NOT IN (SELECT space FROM share_left WHERE acct=?)", (self.acct,)
 
     # ------------------------------------------------------------------ 과업
-    def tasks(self):
-        w, a = self._see()
+    def tasks(self, hidden=False):
+        w, a = self._see(hidden)
         with self._con() as c:
             return [dict(r) for r in c.execute(f"SELECT * FROM tasks WHERE {w} ORDER BY id", a)]
 
@@ -137,10 +143,10 @@ class Store:
             c.execute("UPDATE tasks SET deleted=1, updated=? WHERE id=?", (t, tid))
 
     # ------------------------------------------------------------------ 프로젝트
-    def projects(self, tid=None):
+    def projects(self, tid=None, hidden=False):
         with self._con() as c:
             if tid is None:
-                w, a = self._see()
+                w, a = self._see(hidden)
                 rows = c.execute(f"SELECT * FROM projects WHERE deleted=0 AND task_id IN (SELECT id FROM tasks WHERE {w}) ORDER BY task_id, sort, id", a)
             else:
                 rows = c.execute("SELECT * FROM projects WHERE task_id=? AND deleted=0 ORDER BY sort, id", (tid,))
