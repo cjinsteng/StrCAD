@@ -219,7 +219,7 @@ const PREP = (() => {
   const pics = () => R.F.items.flatMap((x) => inIt(x.id).map((p, i) => ({ p, cap: x.n, id: x.id, i })));
   // 보고서에 넣을 내용 → report.js
   function data() {
-    const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = S.people.find((p) => p.lead), au = (d.au || [])[1] || S.me.name, mon = (m) => (m ? `${+m.slice(0, 4)}. ${+m.slice(5, 7)}.` : "");
+    const x = round(), d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = T.boss(x.team), au = (d.au || [])[1] || S.me.name, mon = (m) => (m ? `${+m.slice(0, 4)}. ${+m.slice(5, 7)}.` : "");
     return { F: R.F, secs: R.F.secs.map((s) => ({ id: s.id, n: s.n, h: s.h, items: CK().filter((c) => c.sec === s.id) })), checks: CK(), con_: con, inf: Object.assign({ addr: j.addr || "", term: j.a ? `${mon(j.a)} ~ ${mon(j.b)}` : "" }, org(), R.d.inf),
       site: j.s || "", con: j.con || "", obj: [d.l, d.t].filter(Boolean).join(" "), r: d.r || "", when: R.F.when, act: d.act || d.plan || "", org: S.org && S.mode !== "demo" ? S.org : org().org || "", lead: boss ? boss.name : "", men: [au, ...T.names(d.w).filter((y) => y !== au && !(boss && y === boss.name))], view: inIt("x-view")[0], map: inIt("x-map")[0],
       prev: R.F.olds.length ? { r: R.prev.r, act: R.prev.act, list: R.F.olds.map((o) => ({ id: o.id, n: o.n, was: o.was, fix: R.d.fix[o.src] || "", before: o.pic, after: inIt(o.id)[0] || inIt(o.src)[0] })) } : null };

@@ -6,7 +6,7 @@
 //   기성관리: 계약 · 청구할 것 · 받을 돈 → 누르면 청구 · 입금            → bill() · billDrawer() · payForm()    오래된 미입금 → lateView()    월별 합계 → monthView()
 //   청구서 문서(공문 · 내역서 · 첨부)는 claim.js 의 CLAIM.open()
 //   현장 사진 보고서(촬영 → 사진 넣고 평가 → 초안 → 한글 · 워드)는 photo.js 의 PREP.open()
-//   팀장은 위쪽 전체 / 1팀 / 2팀 버튼으로 거름 (TU.vis())
+//   팀장은 위쪽 전체 / 1팀 / 2팀 … 버튼으로 거름 (TU.vis())
 //   자료와 계산은 ../../js/team.js (T)
 "use strict";
 
@@ -42,7 +42,7 @@
   // ------------------------------------------------------------------ 기성관리
   function bill() {
     const J = jobsIn(), L = J.map((j) => [j, T.stat(j)]).sort((a, b) => b[1].can - a[1].can), pct = (s) => (s.k ? Math.round((s.billed / s.k) * 100) : 0), g = (s) => h("div", { class: "row" }, h("div", { class: "pb g1" }, h("i", { style: `width:${Math.min(100, pct(s))}%;background:var(--accent)` })), h("span", { class: "num", style: "width:42px;text-align:right;font-size:14px" }, pct(s) + "%"));
-    const U = unpaid(J), both = S.me.lead && !V.f, box = (t, k, c) => h("section", { class: "cd" }, h("div", { class: "row" }, h("span", { class: "mu" }, t), h("b", { class: "num c-" + c }, won(T.sum(L, (x) => x[1][k])))), both ? h("p", { class: "num" }, [1, 2].map((n) => `${n}팀 ${won(T.sum(L.filter((x) => x[0].team === n), (x) => x[1][k]))}`).join("  ·  ")) : "");
+    const U = unpaid(J), both = S.me.lead && !V.f, box = (t, k, c) => h("section", { class: "cd" }, h("div", { class: "row" }, h("span", { class: "mu" }, t), h("b", { class: "num c-" + c }, won(T.sum(L, (x) => x[1][k])))), both ? h("p", { class: "num" }, T.teams().map((n) => `${n}팀 ${won(T.sum(L.filter((x) => x[0].team === n), (x) => x[1][k]))}`).join("  ·  ")) : "");
     const m = (n, c) => (n ? h("b", { class: "num c-" + c, style: "color:var(--ci)" }, won(n)) : h("span", { class: "mu" }, "없음")), w = S.me.lead ? [21, 8, 9, 13, 12, 15, 11, 11] : [25, 0, 10, 13, 13, 16, 11, 12];
     return h("main", { class: "mn" }, h("div", { class: "hd" }, h("h2", {}, "기성관리"), h("span", { class: "mu" }, "부가세 포함 · 원"), h("span", { class: "sp" }), h("button", { class: "bt", onclick: () => CLAIM.corpSheet() }, "회사 정보 · 서류"), h("button", { class: "bt", onclick: () => (Q.bv === "month" ? excelMonth(J) : excel(L)) }, "엑셀로 저장")),
       h("div", { class: "mon" }, box("계약금액", "k", ""), box("청구할 것", "can", "a"), box("받을 돈", "rest", "r")),

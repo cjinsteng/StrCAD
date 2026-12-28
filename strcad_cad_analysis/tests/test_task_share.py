@@ -185,6 +185,28 @@ def test_old_db_is_upgraded(tmp_path):
     assert t["uid"].startswith("t") and t["pre"] == 1 and p["uid"].startswith("c") and p["worked"] == "2026-02-01"
 
 
+def test_see_only_my_team(tmp_path):
+    """직급 · 팀에 맞는 과업만 목록에. 가려진 과업은 지워지지 않고 서버에도 지웠다고 가지 않음"""
+    srv, st = Server(), BS.Store(str(tmp_path / "pc"))
+    srv.rpc(0, [app_item("p1", "task", "", tdata("우리 것")), app_item("p2", "task", "", tdata("남의 것")), app_item("b2", "bld", "p2", {"name": "본관", "owners": []})])
+    f = lambda since, items, space: dict({"space": "c:A", "org": "A", "wait": False}, **(srv.rpc(since, items) if space == "c:A" else dict(moved=True, rev=0, more=False, ok={}, items=[])))      # noqa: E731
+    st.acct = "u1"
+    go2 = lambda: TS.sync(st, "u1", f)      # noqa: E731
+    go2()
+    assert names(st) == ["남의 것", "우리 것"] and not TS.see(st, "u1", lambda tag: None)      # 예전 서버 = 모두
+    assert TS.see(st, "u1", lambda tag: {"tag": "t1", "ids": ["p1"]}) and names(st) == ["우리 것"] and st.projects() == []
+    assert not TS.see(st, "u1", lambda tag: {"same": tag == "t1", "tag": tag})
+    assert len(st.tasks(hidden=True)) == 2 and len(st.projects(hidden=True)) == 1
+    rev = srv.rev
+    go2()
+    assert srv.rev == rev and not any(r["deleted"] for r in srv.rows.values())
+    st.add_task("새 과업")
+    assert names(st) == ["새 과업", "우리 것"]                 # 아직 안 올린 것은 보임
+    assert BS.Store(st.folder).tasks() is not None
+    assert TS.see(st, "u1", lambda tag: {"tag": "all", "all": True}) and names(st) == ["남의 것", "새 과업", "우리 것"]
+    assert not TS.see(st, "u1", lambda tag: {"tag": "all", "all": True})
+
+
 def test_company_change(tmp_path):
     """회사가 바뀌면 보이는 과업이 새 회사 것으로. 예전 회사 과업이 새 회사로 올라가지 않음"""
     box, now = {}, {}
