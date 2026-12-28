@@ -390,7 +390,7 @@ class Launcher(tk.Tk):
     _HOME = [
         ("plan", "일정관리", "우리 팀 일정과 내가 할 일\n연간 · 월간 · 주간표", "📅"),
         ("survey", "안전진단", "BDOI 프로그램 실행\n어플을 이용한 건축물 진단 현장조사 관리", "🏗"),
-        ("insp", "정기점검", "어플에서 만든 초안을\n최종보고서로 마무리", "📋"),
+        ("insp", "정기점검", "보고서 · 용역관리\n기성관리", "📋"),
         ("review", "구조검토", "설계 · 도면분석 · 보고서 프로그램 8가지", "📐"),
     ]
     # 구조검토 화면 (id, 제목, 설명, 아이콘, 배지, 행, 열) — BDOI 는 첫 화면의 [안전진단]
@@ -727,8 +727,7 @@ class Launcher(tk.Tk):
     def _open_plan(self, data=None):
         """일정관리 (team_plan/) — 업무홈 · 캘린더.  data = 다른 창이 보낸 값.  창은 하나만"""
         if self._plan is not None and self._plan.alive():
-            if data is not None: self._plan.host.send("insp", data)
-            self._plan.show(); return
+            self._plan.again(data, "insp"); return
         try:
             from team_plan import open_team_plan
             self._plan = open_team_plan(self, on_module=self._open_module, data=data)
@@ -743,9 +742,9 @@ class Launcher(tk.Tk):
         elif mid == "insp" and self._module_ok("insp"): self._open_insp(data)
 
     def _open_insp(self, data=None):
-        """정기점검 최종보고서 (inspection_report/) — 창은 하나만 (같은 보고서를 두 곳에서 고치지 않게)"""
-        if self._insp is not None and self._insp.root.winfo_exists():
-            self._insp.root.deiconify(); self._insp.root.lift(); self._insp.root.focus_force(); return
+        """정기점검: 보고서 · 용역관리 · 기성관리 (inspection_report/) — 창은 하나만.  data = 일정관리에서 보낸 값 (열 자리)"""
+        if self._insp is not None and self._insp.alive():
+            self._insp.again(data, "plan"); return
         try:
             import pypdfium2, reportlab                      # noqa: F401  — 미리보기 · PDF
             from inspection_report import open_inspection_report
@@ -757,7 +756,7 @@ class Launcher(tk.Tk):
             messagebox.showerror("정기점검", f"정기점검을 불러오지 못했습니다.\n({e})", parent=self); return
         try:
             nm = (getattr(self, "_uinfo", None) or {}).get("name") or self._user
-            self._insp = open_inspection_report(self, username=nm)
+            self._insp = open_inspection_report(self, username=nm, data=data, on_module=getattr(self, "_open_module", None))
         except Exception as e:
             import traceback
             messagebox.showerror("정기점검 오류", f"{e}\n\n{traceback.format_exc()}", parent=self)
@@ -1139,7 +1138,7 @@ def _selftest(out):
             p = theme.resource(*rel); lines.append(f"{'OK' if os.path.exists(p) else 'MISSING'} {'/'.join(rel)}")
         try:                                     # 정기점검 편집 화면
             from inspection_report.server import WEB
-            for f in ("index.html", "edit.js", "edit.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(WEB, f)) else 'MISSING'} inspection_report/web/{f}")
+            for f in ("index.html", "edit.js", "edit.css", "home.html", "home.js", "home.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(WEB, f)) else 'MISSING'} inspection_report/web/{f}")
         except Exception as e: lines.append(f"FAIL inspection_report web {e!r}")
         try:                                     # 앱의 팀 자료를 쓰는 창 (정기점검 · 일정관리)
             from pc_web import host as PW

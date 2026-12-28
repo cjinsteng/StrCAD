@@ -31,7 +31,7 @@ const TU = (() => {
   const NONE = { login: ["로그인이 필요합니다", "로그인하면 우리 팀 자료가 나옵니다."], load: ["불러오는 중", "잠시만 기다려 주세요."], wait: ["회사 확인을 기다리는 중입니다", "관리자가 회사를 확인하고 팀을 정하면 쓸 수 있습니다."], team: ["아직 팀이 정해지지 않았습니다", "관리자가 관리자 화면의 회원 정보에서 팀을 정하면 쓸 수 있습니다."],
     server: ["서버 준비 전입니다", "계정 서버에 팀 기능이 아직 들어가지 않았습니다."], offline: ["인터넷 연결이 필요합니다", "처음 한 번은 인터넷이 있어야 자료를 받습니다."], error: ["자료를 받지 못했습니다", "잠시 뒤 다시 열어 주세요."] };
   function draw() {
-    if (V.hold) return;
+    if (V.hold || !M) return;
     const foc = document.activeElement, fk = foc && app.contains(foc) && foc.dataset.f, sel = fk && foc.selectionStart;
     const mn0 = app.querySelector(".mn"), key = V.tab + V.f + (S.me && S.me.id), top = mn0 && last === key ? mn0.scrollTop : 0, dr0 = app.querySelector("[data-keep]"), dt = dr0 ? dr0.scrollTop : 0;
     const bar = h("div", { class: "tt" }, h("button", { class: "bk", "data-str-close": true }, "← 홈"), h("h1", {}, M.title));
@@ -45,7 +45,8 @@ const TU = (() => {
     out.push(bar);
     if (S.mode === "live") { const n = Object.keys(S.pend).length; if (S.msg) out.push(h("div", { class: "net" }, `${S.msg} · ${n ? `아직 못 보낸 것 ${n}개는 연결되면 보냅니다` : "마지막으로 받은 자료입니다"}`)); }
     if (!ok) { const [t, s] = deptBad ? ["정기점검팀만 쓰는 메뉴입니다", "진단팀은 현장조사와 일정관리를 씁니다."] : NONE[S.why] || NONE.error; out.push(h("div", { class: "mn" }, h("div", { class: "none" }, h("b", {}, t), h("p", {}, s), S.why === "load" || S.mode === "demo" ? "" : h("button", { class: "bt p", onclick: () => T.demo() }, "예시로 둘러보기")))); }
-    else out.push(...[M.render(V.tab)].flat().filter(Boolean));
+    else if (!M.frame) out.push(...[M.render(V.tab)].flat().filter(Boolean));
+    if (M.frame) out.splice(0, out.length, M.frame({ ok, none: deptBad ? ["정기점검팀만 쓰는 메뉴입니다", "진단팀은 현장조사와 일정관리를 씁니다."] : NONE[S.why] || NONE.error, body: () => [M.render(V.tab)].flat().filter(Boolean) }));      // PC: 틀을 직접 그림 (inspection_report/web/home.js)
     app.replaceChildren(...out); last = key;
     const mn = app.querySelector(".mn"), dr = app.querySelector("[data-keep]"); if (mn && top) mn.scrollTop = top; if (dr && dr0 && dr.dataset.keep === dr0.dataset.keep) dr.scrollTop = dt;
     if (fk) { const e = app.querySelector(`[data-f="${fk}"]`); if (e) { e.focus(); if (sel != null) e.setSelectionRange(sel, sel); } }
