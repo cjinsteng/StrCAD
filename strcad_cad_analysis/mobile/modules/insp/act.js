@@ -92,7 +92,7 @@ const INSP = (() => {
       const li = (x, k, lb, a) => input(x, k, Object.assign({ "aria-label": lb, placeholder: lb, maxlength: 40, onchange: re }, a));
       return {
         body: [h("div", { class: "g2 one" }, field("용역(현장) 이름", input(F, "s", { maxlength: 80, required: true })), field("계약한 회사", input(F, "con", { maxlength: 80 }))), field("현장 주소 (길찾기와 보고서에 씁니다)", input(F, "addr", { maxlength: 120, placeholder: "예: 서울특별시 중구 세종대로 110" })),
-          S.me.lead ? group("맡은 팀", chips([[1, T.nameOf(1)], [2, T.nameOf(2)]], F.team, (k) => { F.team = k; F.own = []; paint(); })) : "",
+          S.me.lead && T.teams().length > 1 ? group("맡은 팀", chips(T.teams().map((t) => [t, T.nameOf(t)]), F.team, (k) => { F.team = k; F.own = []; paint(); })) : "",
           group("담당자", T.staff(F.team).length ? chips(T.staff(F.team).map((p) => [p.id, p.name]), F.own[0], (k) => { F.own = [k, T.staff(0).find((p) => p.id === k).name]; paint(); }) : h("div", { class: "nt" }, "이 팀에 정해진 직원이 없습니다.")),
           h("div", { class: "g2" }, field("시작", input(F, "a", { type: "month" })), field("끝", input(F, "b", { type: "month" }))),
           group(j ? "점검 항목 더하기 (이미 있는 회차는 그대로 둡니다)" : "점검 항목 (회당 금액은 부가세 별도. 엑셀 표를 복사해 공종 칸에 붙여 넣어도 됩니다)", F.L.map((x, i) => h("div", { class: "lnf" }, li(x, "l", "공종", { list: "kinds", onpaste: (e) => { const P = pasted(e.clipboardData.getData("text")); if (P) { e.preventDefault(); F.L.splice(i, 1, ...P); re(); paint(); } } }), li(x, "t", "대상 (예: 1호기)"), li(x, "n", "회수", { inputmode: "numeric" }), li(x, "pr", "회당 금액", { inputmode: "numeric", onblur: (e) => { x.pr = num(x.pr) || ""; e.target.value = x.pr ? won(x.pr) : ""; } }), h("button", { class: "bt x", "aria-label": "이 항목 빼기", onclick: () => { F.L.splice(i, 1); re(); paint(); } }, "✕"))), h("datalist", { id: "kinds" }, KIND.map((k) => h("option", { value: k }))), h("button", { class: "bt", onclick: () => { F.L.push({ l: "", t: "", n: "", pr: "" }); paint(); } }, "+ 항목")),
@@ -116,8 +116,7 @@ const INSP = (() => {
   const repF = (x) => ({ note: "", link: x.data.link || "", del: x.data.del || T.today() });                 // 창에서 적는 값
   function repSheet(id) { const x = S.items.get(id); if (!x) return; const F = repF(x); sheet("보고서", (o) => repBody(id, F, x, o)); }
   function repBody(id, F, x0, { close, paint, fail }) {
-      const boss = S.people.find((p) => p.lead);
-      const x = S.items.get(id) || x0, d = x.data, r = d.rep || 0, lead = S.me.lead, mv = (o, t) => { if (!can()) return; close(); T.edit(id, { data: Object.assign({ link: F.link.trim() }, o) }); toast(t); };
+      const x = S.items.get(id) || x0, boss = T.boss(x.team), d = x.data, r = d.rep || 0, lead = S.me.lead, mv = (o, t) => { if (!can()) return; close(); T.edit(id, { data: Object.assign({ link: F.link.trim() }, o) }); toast(t); };
       const url = () => { const u = F.link.trim(); return !u || /^https?:\/\/\S+$/i.test(u); };
       const save = (o, t) => () => (url() ? mv(o, t) : fail("파일 주소는 http 로 시작해야 합니다")), B = (t, fn, p) => h("button", { class: "bt" + (p ? " p" : ""), onclick: fn }, t);
       const inf = (a, b) => h("div", {}, h("span", { class: "mu" }, a), h("b", {}, b));

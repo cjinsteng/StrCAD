@@ -11,11 +11,11 @@
 "use strict";
 
 const TEAM = (() => {
-  const NM = { D1: "진단1팀", D2: "진단2팀", D0: "진단 팀장", I1: "점검1팀", I2: "점검2팀", I0: "점검 팀장", S1: "설계1팀", S2: "설계2팀", S0: "설계 팀장" }, DN = { D: "진단", I: "점검", S: "설계" };
-  const S = { mode: "none", why: "", org: "", me: null, people: [], items: new Map(), pend: {}, tag: null, at: 0, msg: "", uid: "" };   // mode: live 회사 자료 · demo 연습 · none 팀 없음
-  const subs = new Set(); let demoSaved = null;
-  const emit = () => { for (const f of [...subs]) { try { f(); } catch (e) { subs.delete(f); } } };   // 닫힌 모듈(iframe)의 함수는 버림
-  const on = (f) => { subs.add(f); return () => subs.delete(f); };
+  const DN = { D: "진단", I: "점검", S: "설계" }, ROLE = { staff: "직원", lead: "팀장", chief: "실장", head: "본부장", mgr: "관리자", ceo: "대표" }, RK = Object.keys(ROLE);      // 직급은 낮은 것부터
+  const S = { mode: "none", why: "", org: "", me: null, people: [], items: new Map(), pend: {}, tag: null, at: 0, msg: "", uid: "", see: "", todo: 0 };   // see 본부장부터 위가 고른 부서 · todo 내가 허가할 요청 수 · mode: live 회사 자료 · demo 연습 · none 팀 없음
+  const subs = new Set(), quick = new Set(); let demoSaved = null;
+  const emit = () => { for (const f of [...subs]) { try { f(); } catch (e) { subs.delete(f); quick.delete(f); } } };   // 닫힌 모듈(iframe)의 함수는 버림
+  const on = (f, fast) => { subs.add(f); if (fast) quick.add(f); return () => { subs.delete(f); quick.delete(f); }; };      // fast = 이 화면이 열려 있는 동안 15초마다 맞춤 (아니면 1분)
 
   // ------------------------------------------------------------------ 날짜 · 돈
   const p2 = (n) => String(n).padStart(2, "0"), iso = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
@@ -29,23 +29,23 @@ const TEAM = (() => {
   // ------------------------------------------------------------------ 기기에 저장 (PC 는 pc_web/web/pc.js 의 TEAM_DB → 파일)
   const DB = window.TEAM_DB || { open: () => new Promise((res, rej) => { const r = indexedDB.open("strcad-team", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }),
     async do(mode, f) { const db = await this.open(); try { return await new Promise((res, rej) => { const tx = db.transaction("kv", mode), q = f(tx.objectStore("kv")); tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); } finally { db.close(); } } };
-  const pack = () => ({ org: S.org, me: S.me, people: S.people, items: [...S.items.values()], pend: S.pend, tag: S.tag, at: S.at });
+  const pack = () => ({ org: S.org, me: S.me, people: S.people, items: [...S.items.values()], pend: S.pend, tag: S.tag, at: S.at, see: S.see });
   let keep = Promise.resolve();
   function store() { if (S.mode !== "live") return keep; const u = S.uid, v = JSON.parse(JSON.stringify(pack())); keep = keep.then(() => DB.do("readwrite", (o) => o.put(v, u))).catch((e) => console.warn("팀 자료 저장", e)); return keep; }
-  const rememberDept = () => { try { if (S.uid) localStorage.setItem("team.me", JSON.stringify({ uid: S.uid, dept: S.me ? S.me.dept : "" })); } catch (e) { /* ignore */ } };
-  // 홈 카드용: 이 사람의 부서 ("D" · "I" · "S" · "" = 팀 없음). 앱을 막 켰을 때는 지난번 값
-  function dept(uid) { if (S.mode === "live" && S.me && (!uid || uid === S.uid)) return S.me.dept; try { const m = JSON.parse(localStorage.getItem("team.me") || "null"); return m && uid && m.uid === uid ? m.dept : ""; } catch (e) { return ""; } }
+  const rememberDept = () => { try { if (S.uid) localStorage.setItem("team.me", JSON.stringify({ uid: S.uid, dept: S.me && !S.me.all ? S.me.dept : "" })); } catch (e) { /* ignore */ } };
+  // 홈 카드용: 이 사람의 부서 ("D" · "I" · "S" · "" = 팀 없음 · 모든 부서를 보는 사람). 앱을 막 켰을 때는 지난번 값
+  function dept(uid) { if (S.mode === "live" && S.me && (!uid || uid === S.uid)) return S.me.all ? "" : S.me.dept; try { const m = JSON.parse(localStorage.getItem("team.me") || "null"); return m && uid && m.uid === uid ? m.dept : ""; } catch (e) { return ""; } }
 
   // ------------------------------------------------------------------ 맞추기
-  let run = false, again = false, timer = null, wantUid = "";
+  let run = false, again = false, timer = null, wantUid = "", prev = null;
   const acc = () => (typeof window !== "undefined" && window.ACC) || null;
   const liveUid = () => { const A = acc(); return A && A.loggedIn() && A.status && A.status.id ? A.status.id : ""; };
   const soon = (t) => { clearTimeout(timer); timer = setTimeout(sync, t == null ? 1200 : t); };
-  function clear(uid) { Object.assign(S, { mode: "none", why: uid ? "load" : "login", org: "", me: null, people: [], items: new Map(), pend: {}, tag: null, at: 0, msg: "", uid }); }
+  function clear(uid) { Object.assign(S, { mode: "none", why: uid ? "load" : "login", org: "", me: null, people: [], items: new Map(), pend: {}, tag: null, at: 0, msg: "", uid, see: "", todo: 0 }); }
   // 로그인한 사람이 바뀌었으면 그 사람 자료를 꺼냄
   async function start() {
     const uid = liveUid(); if (uid === wantUid) return;
-    wantUid = uid; demoSaved = null; clear(uid); emit();
+    wantUid = uid; demoSaved = null; prev = null; clear(uid); emit();
     if (!uid) return;
     let v = null; try { v = await DB.do("readonly", (o) => o.get(uid)); } catch (e) { console.warn("팀 자료 읽기", e); }
     if (wantUid !== uid) return;
@@ -56,16 +56,16 @@ const TEAM = (() => {
     const uid = liveUid(); if (!uid || uid !== wantUid) return;
     if (demoSaved) return;                                              // 연습 중에는 안 맞춤
     if (run) { again = true; return; }
-    run = true; again = false;
+    run = true; again = false; const see_ = S.see;
     try {
       const L = Object.keys(S.pend).slice(0, 200), sent = L.map((id) => { const p = S.pend[id], x = S.items.get(id); return p.deleted ? { id, kind: p.kind, team: p.team, job: p.job, data: {}, at: p.at, deleted: true, base: p.base } : { id, kind: x.kind, team: x.team, job: x.job, data: x.data, at: p.at, deleted: false, base: p.base }; });
       sent.sort((a, b) => (a.kind === "job" ? 0 : 1) - (b.kind === "job" ? 0 : 1));       // 용역이 먼저 있어야 회차를 넣을 수 있음
-      const r = await acc().rpc("team_sync", { p_tag: S.mode === "live" && S.tag ? S.tag + "+" : null, p_items: sent });
-      if (liveUid() !== uid || demoSaved) return;
+      const r = await acc().rpc("team_sync", { p_tag: S.mode === "live" && S.tag ? S.tag + "+" : null, p_items: sent, ...(see_ ? { p_dept: see_ } : {}) });
+      if (liveUid() !== uid || demoSaved) return; if (S.see !== see_) { again = true; return; }      // 그 사이 다른 부서를 골랐음
       if (r && r.error) throw new Error(r.error);
-      S.msg = "";
+      S.msg = ""; prev = null;
       if (!r.me) { const had = S.mode === "live"; clear(uid); S.why = r.wait ? "wait" : "team"; if (had) DB.do("readwrite", (o) => o.delete(uid)).catch(() => {}); rememberDept(); emit(); return; }
-      S.at = Date.now(); S.mode = "live"; S.why = ""; S.tag = r.tag; S.me = r.me;
+      S.at = Date.now(); S.mode = "live"; S.why = ""; S.tag = r.tag; S.me = r.me; S.todo = r.todo || 0; if (!r.me.all) S.see = "";
       if (!r.same) {
         S.org = r.org || ""; S.people = r.people || [];
         const bad = [];
@@ -81,10 +81,35 @@ const TEAM = (() => {
       rememberDept(); emit();
     } catch (e) {
       S.msg = e.offline ? "인터넷 연결 안 됨" : e.status === 404 ? "서버 준비 전" : "맞추지 못함";
+      if (prev) { Object.assign(S, prev); prev = null; if (window.toast) toast("인터넷이 연결되면 다른 부서를 볼 수 있습니다", 3500); }
       if (S.mode === "none") S.why = e.offline ? "offline" : e.status === 404 ? "server" : "error";
       if (!e.offline && e.status !== 404) console.warn("팀 자료 맞추기", e);
       emit();
     } finally { run = false; if (again) soon(300); }
+  }
+
+  // 다른 부서 보기 (본부장부터 위). 못 보낸 것은 먼저 보냄
+  async function see(d) {
+    if (!S.me || !S.me.all || S.me.dept === d) return;
+    if (S.mode === "demo") { pick(S.me.id, d); emit(); return; }
+    if (Object.keys(S.pend).length) { await sync(); if (Object.keys(S.pend).length) { if (window.toast) toast("아직 못 보낸 것이 있습니다. 잠시 뒤 다시 눌러 주세요", 3500); return; } }
+    prev = { mode: S.mode, me: S.me, people: S.people, items: S.items, tag: S.tag, see: S.see, why: S.why, todo: S.todo };
+    Object.assign(S, { see: d, mode: "none", why: "load", me: null, items: new Map(), people: [], tag: null }); emit(); sync();
+  }
+
+  // ------------------------------------------------------------------ 직급 · 팀 · 허가 (서버 04_team.sql 의 team_my · _team_may 와 같은 규칙)
+  const rank = (r) => RK.indexOf(r) + 1;
+  const may = (m, x) => !!m && (m.role === "ceo" || m.role === "mgr" || (m.role === "head" ? rank(x.role) < 4 : m.role === "chief" ? m.dept === x.dept && rank(x.role) < 3 : m.role === "lead" && m.dept === x.dept && x.role === "staff" && m.teams.includes(x.team)));
+  // 허가 없이 바로 되는가: m 지금 자리(없으면 null) → x
+  const free = (m, x) => (!m ? x.role === "staff" : (m.role === x.role && (rank(m.role) >= 4 || (m.dept === x.dept && m.team === x.team && x.teams.every((t) => m.teams.includes(t))))) || (rank(x.role) < rank(m.role) && may(m, x)));
+  // [1, 2, 3, 5] → "1~3 · 5"
+  const span = (ts) => { const o = []; for (const t of [...ts].sort((a, b) => a - b)) { const g = o[o.length - 1]; if (g && g[g.length - 1] === t - 1) g.push(t); else o.push([t]); } return o.map((g) => (g.length > 2 ? `${g[0]}~${g[g.length - 1]}` : g.join(" · "))).join(" · "); };
+  // 자리 → "진단1팀 직원" · "진단 1~3팀 팀장" · "진단 실장" · "본부장"
+  const seat = (x) => (!x ? "팀 없음" : x.role === "staff" ? `${DN[x.dept]}${x.team}팀 직원` : x.role === "lead" ? `${DN[x.dept]} ${span(x.teams)}팀 팀장` : x.role === "chief" ? DN[x.dept] + " 실장" : ROLE[x.role]);
+  // my() 보기 · my("set" · "cancel" · "ok" · "no" · "give" · "count", 값) → 지금 상태 (값과 결과는 04_team.sql 의 team_my 설명)
+  async function my(what, v) {
+    if (S.mode === "demo") return demoMy(what, v || {});
+    const r = await acc().rpc("team_my", { p_do: what || null, p_v: v || {} }); if (what) sync(); return r;
   }
 
   // ------------------------------------------------------------------ 고치기
@@ -112,9 +137,14 @@ const TEAM = (() => {
 
   // ------------------------------------------------------------------ 계산 (화면이 씀)
   const all = (kind) => [...S.items.values()].filter((x) => x.kind === kind);
-  const teams = () => (!S.me ? [] : S.me.lead ? [1, 2] : [S.me.team]);
-  const nameOf = (t) => (t ? NM[(S.me ? S.me.dept : "I") + t] : "전체");
-  const staff = (t) => S.people.filter((p) => !p.lead && (!t || p.team === t));
+  const teams = () => (!S.me ? [] : S.me.teams || (S.me.lead ? [1, 2] : [S.me.team]));      // 내가 보는 팀 (직원은 자기 팀, 팀장은 맡은 팀, 실장부터 위는 모두)
+  const nameOf = (t) => (t ? DN[S.me ? S.me.dept : "I"] + t + "팀" : "전체");
+  const staff = (t) => S.people.filter((p) => !p.lead && (!t || p.team === t));      // t 없으면 부서 전체 (다른 팀에서 지원)
+  const crew = () => S.people.filter((p) => !p.lead && teams().includes(p.team));      // 내가 보는 팀의 직원
+  const leads = () => S.people.filter((p) => p.lead && (p.id === S.me.id || (rank(p.role || "lead") < 4 && (!(p.teams || []).length || p.teams.some((t) => teams().includes(t))))));      // 우리 팀의 팀장 · 실장
+  const boss = (t) => { const L = S.people.filter((p) => p.lead && (p.role || "lead") === "lead"); return L.find((p) => (p.teams || []).includes(t)) || L.find((p) => !(p.teams || []).length) || S.people.find((p) => p.role === "chief") || null; };      // 그 팀의 팀장 (보고서의 책임기술자)
+  const myTeams = () => (!S.me ? "" : S.me.lead ? `${DN[S.me.dept]} ${span(teams())}팀` : nameOf(S.me.team));
+  const title = () => (!S.me ? "" : S.me.lead ? ROLE[S.me.role] || "팀장" : nameOf(S.me.team));
   const isMe = (w) => !!w && !!S.me && (Array.isArray(w[0]) ? w.some((x) => x[0] === S.me.id) : w[0] === S.me.id);
   const names = (w) => (w || []).map((x) => x[1]);
   const jobOf = (x) => S.items.get(x.job);
@@ -187,9 +217,19 @@ const TEAM = (() => {
   }
 
   // ------------------------------------------------------------------ 연습 (예시 자료 — 저장되지 않음)
-  const DEMO = [["D1a", "오하늘", "D", 1], ["D1b", "서지안", "D", 1], ["D2a", "민도윤", "D", 2], ["D2b", "윤서우", "D", 2], ["DL", "강팀장", "D", 0], ["I1a", "김가온", "I", 1], ["I1b", "이나래", "I", 1], ["I1c", "정마루", "I", 1], ["I2a", "박다솔", "I", 2], ["I2b", "최라온", "I", 2], ["IL", "한팀장", "I", 0], ["S1a", "가다온", "S", 1], ["S1b", "나로운", "S", 1], ["S1c", "두리안", "S", 1], ["S1d", "라임하", "S", 1], ["SL", "마팀장", "S", 0]];
-  const ROLES = [["D1a", "진단1팀 직원"], ["D2a", "진단2팀 직원"], ["DL", "진단 팀장"], ["I1a", "점검1팀 직원"], ["I2a", "점검2팀 직원"], ["IL", "점검 팀장"], ["S1a", "설계1팀 직원"], ["SL", "설계 팀장"]];
-  let demoAll = null, demoSur = null;
+  const DEMO = [["D1a", "오하늘", "D", 1], ["D1b", "서지안", "D", 1], ["D2a", "민도윤", "D", 2], ["D2b", "윤서우", "D", 2], ["DL", "강팀장", "D", 0], ["I1a", "김가온", "I", 1], ["I1b", "이나래", "I", 1], ["I1c", "정마루", "I", 1], ["I2a", "박다솔", "I", 2], ["I2b", "최라온", "I", 2], ["IL", "한팀장", "I", 0], ["S1a", "가다온", "S", 1], ["S1b", "나로운", "S", 1], ["S1c", "두리안", "S", 1], ["S1d", "라임하", "S", 1], ["SL", "마팀장", "S", 0], ["D3a", "허가람", "D", 3], ["D3b", "모도담", "D", 3], ["DM", "남팀장", "D", 0, "lead", [3]], ["DC", "표실장", "D", 0, "chief"], ["HQ", "윤본부장", "D", 0, "head"]];      // [번호, 이름, 부서, 팀, 직급, 맡은 팀]
+  const ROLES = [["D1a", "진단1팀 직원"], ["D2a", "진단2팀 직원"], ["DL", "진단 1 · 2팀 팀장"], ["DC", "진단 실장"], ["HQ", "본부장 (모든 부서)"], ["I1a", "점검1팀 직원"], ["I2a", "점검2팀 직원"], ["IL", "점검 팀장"], ["S1a", "설계1팀 직원"], ["SL", "설계 팀장"]];
+  let demoAll = null, demoSur = null, demoNew = null;                                   // demoNew = {P 사람들의 자리, n 부서의 팀 수, Q 허가를 기다리는 요청}
+  const dm = () => demoNew || (demoNew = { P: DEMO.map(([id, name, d, t, role, ts]) => ({ id, name, dept: d, team: t, role: role || (t ? "staff" : "lead"), teams: ts || (t || role ? [] : [1, 2]) })), n: { D: 3, I: 2, S: 2 }, Q: [{ id: "D3a", at: "1", to: { dept: "D", role: "staff", team: 1, teams: [] } }, { id: "D2b", at: "2", to: { dept: "D", role: "lead", team: 0, teams: [2] } }] });
+  function demoMy(what, v) {
+    const D = dm(), id = S.me.id, of = (x) => D.P.find((p) => p.id === x), put_ = (x, o) => { Object.assign(of(x), { dept: o.dept, role: o.role, team: o.role === "staff" ? o.team : 0, teams: o.role === "lead" ? [...o.teams].sort() : [] }); D.Q = D.Q.filter((q) => q.id !== x); }, out = {}, m0 = of(id), q0 = D.Q.find((q) => q.id === v.id);
+    if (what === "set") { if (free(m0, v)) { put_(id, v); out.done = true; } else { D.Q = [...D.Q.filter((q) => q.id !== id), { id, at: String(Date.now()), to: { dept: v.dept, role: v.role, team: v.team, teams: v.teams } }]; out.asked = true; } }
+    if (what === "cancel") D.Q = D.Q.filter((q) => q.id !== id); if (what === "ok" && q0) put_(v.id, q0.to); if (what === "no") D.Q = D.Q.filter((q) => q.id !== v.id); if (what === "give") put_(v.id, v);
+    if (what === "count") { if (D.P.some((p) => p.dept === v.dept && Math.max(p.team, ...p.teams) > v.n) || (demoAll || []).some((x) => x.dept === v.dept && x.team > v.n)) out.error = "없애려는 팀에 사람이나 일정이 남아 있습니다"; else D.n[v.dept] = v.n; }
+    if (what) { pick(id, S.me.dept); emit(); }
+    const m = of(id), q = D.Q.find((x) => x.id === id), T_ = (x) => ({ ...x, from: of(x.id), name: of(x.id).name });
+    return Promise.resolve({ ...out, id, name: m.name, me: m, wait: false, n: { ...D.n }, count: rank(m.role) >= 4, req: q ? { ...q.to, who: D.P.filter((p) => p.id !== id && may(p, q.to)).sort((a, b) => rank(a.role) - rank(b.role)).map((p) => p.name) } : null, todo: D.Q.filter((x) => x.id !== id && may(m, x.to)).map(T_), crew: rank(m.role) > 1 ? D.P.filter((p) => p.id !== id && may(m, p)) : [] });
+  }
   function sample() {
     const T0 = today(), o = [], P = (id) => { const x = DEMO.find((y) => y[0] === id); return [x[0], x[1]]; }, add = (kind, dept_, team, job, data, id) => { id = id || `x${o.length}`; o.push({ id, kind, dept: dept_, team, job: job || "", data, at: 1, rev: 1 }); return id; };
     // 회차 글: c-90 청구 끝(90일 전 조사) · d-40 납품 · a-20:1 조사 끝(보고서 단계 1) · p0 예정(0일 뒤) · - 날짜 미정.  @09:30 시간 · +I1b 같이 가는 사람
@@ -236,13 +276,13 @@ const TEAM = (() => {
   }
   const DSUR = () => [["가온빌딩", "본관", "조사중", 86, "오하늘", 20, "g", -1], ["가온빌딩", "별관", "조사중", 14, "서지안", 20, "g", 0], ["솔빛도서관", "본관", "추가조사", 60, "서지안", 40, "s", -6], ["솔빛도서관", "서고동", "조사전", 0, "서지안", 40, "s"], ["해솔중학교", "본관", "보고서작성", 80, "민도윤", 6, "h", -9], ["해솔중학교", "체육관", "조사중", 21, "민도윤", 6, "h", 0], ["늘봄아파트", "101동", "조사중", 72, "윤서우", 33, "n", -3], ["늘봄아파트", "102동", "조사전", 0, "민도윤", 33, "n"]]
     .map(([p, b, st, n, who, e, k, l], i) => ({ pid: "demo-" + k, bid: "demo-b" + i, p, b, s: p + " " + b, st, n, last: l == null ? "" : addDay(today(), l), who: [who], all: [who], addr: "서울특별시 중구 세종대로 110", end: addDay(today(), e), stop: false }));
-  const pick = (id) => { const d = DEMO.find((x) => x[0] === id), lead = d[3] === 0, me = { id, name: d[1], dept: d[2], team: d[3], lead };
+  const pick = (id, at) => { const d = dm().P.find((x) => x.id === id), lead = d.role !== "staff", all_ = rank(d.role) > 3, dp = (all_ && at) || d.dept, n = dm().n[dp], ts = !lead ? [d.team] : d.role === "lead" ? d.teams : Array.from({ length: n }, (_, i) => i + 1), me = { id, name: d.name, dept: dp, team: d.team, lead, role: d.role, teams: ts, n, all: all_ };
     if (demoAll) for (const x of S.items.values()) if (!x.sup) { const i = demoAll.findIndex((y) => y.id === x.id), v = Object.assign({ dept: S.me.dept }, x); if (i < 0) demoAll.push(v); else demoAll[i] = v; }      // 방금 고친 것 기억
-    if (demoAll && S.me) demoAll = demoAll.filter((x) => x.dept !== S.me.dept || !(S.me.lead || x.team === 0 || x.team === S.me.team) || S.items.has(x.id)); else demoAll = sample();
-    const see = demoAll.filter((x) => x.dept === me.dept), L = see.filter((x) => lead || x.team === 0 || x.team === me.team), sup = see.filter((x) => !L.includes(x) && (x.data.w || []).some((w) => w[0] === id)).map((x) => ({ id: x.id, kind: x.kind, team: x.team, job: "", sup: true, data: Object.assign({}, x.data, { s: x.data.s || (see.find((y) => y.id === x.job) || { data: {} }).data.s }) }));
-    Object.assign(S, { mode: "demo", why: "", org: "연습", me, people: DEMO.filter((x) => x[2] === me.dept && (lead || x[3] === 0 || x[3] === me.team)).map((x) => ({ id: x[0], name: x[1], team: x[3], lead: x[3] === 0 })), items: new Map([...L, ...sup].map((x) => [x.id, JSON.parse(JSON.stringify(x))])), pend: {}, tag: null, msg: "" }); };
-  function demo(id) { if (S.mode !== "demo") { demoSaved = Object.assign({}, S); S.me = null; demoAll = null; demoSur = null; } pick(id || "I1a"); emit(); }
-  function endDemo() { const v = demoSaved; demoSaved = null; demoAll = null; demoSur = null; if (v) Object.assign(S, v); else clear(""); emit(); soon(0); }
+    if (demoAll && S.me) demoAll = demoAll.filter((x) => x.dept !== S.me.dept || !(x.team === 0 || S.me.teams.includes(x.team)) || S.items.has(x.id)); else demoAll = sample();
+    const see = demoAll.filter((x) => x.dept === me.dept), L = see.filter((x) => x.team === 0 || ts.includes(x.team)), sup = see.filter((x) => !L.includes(x) && (x.data.w || []).some((w) => w[0] === id)).map((x) => ({ id: x.id, kind: x.kind, team: x.team, job: "", sup: true, data: Object.assign({}, x.data, { s: x.data.s || (see.find((y) => y.id === x.job) || { data: {} }).data.s }) }));
+    Object.assign(S, { mode: "demo", why: "", org: "연습", me, todo: dm().Q.filter((q) => q.id !== id && may(d, q.to)).length, people: dm().P.filter((x) => x.dept === dp && (lead || x.role === "chief" || x.team === d.team || x.teams.includes(d.team))).map((x) => ({ id: x.id, name: x.name, team: x.team, lead: x.role !== "staff", role: x.role, teams: x.teams })), items: new Map([...L, ...sup].map((x) => [x.id, JSON.parse(JSON.stringify(x))])), pend: {}, tag: null, msg: "" }); };
+  function demo(id) { if (S.mode !== "demo") { demoSaved = Object.assign({}, S); S.me = null; demoAll = null; demoSur = null; demoNew = null; } pick(id || "I1a"); emit(); }
+  function endDemo() { const v = demoSaved; demoSaved = null; demoAll = null; demoSur = null; demoNew = null; if (v) Object.assign(S, v); else clear(""); emit(); soon(0); }
 
   // ------------------------------------------------------------------ 현장조사와 연결 (진단팀). 과업 · 건물은 현장조사(js/projects.js)에 하나만 있고, 일정(ev)은 그 번호(pid · bid)만 가짐
   const live = () => S.mode === "live" && window.PJ && window.TS;
@@ -279,10 +319,11 @@ const TEAM = (() => {
   }
 
   if (typeof document !== "undefined") {
-    setInterval(() => { if (document.visibilityState === "visible" && wantUid) { start(); soon(0); } }, 60 * 1000);
+    // 남이 바꾼 것 받기: 일정관리 · 정기점검 화면이 열려 있으면 15초, 아니면 1분마다 (바뀐 것이 없으면 답이 아주 짧음)
+    let beat = 0; setInterval(() => { if (++beat % 4 && !quick.size) return; if (document.visibilityState === "visible" && wantUid) { start(); if (!run) soon(0); } }, 15 * 1000);
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { start(); if (wantUid) soon(500); } });
     window.addEventListener("online", () => soon(500));
   }
-  return { S, NM, DN, ROLES, on, start, sync, put, edit, del, demo, endDemo, dept, today, addDay, addMonth, diff, holiday, rest, morning, nid, all, teams, nameOf, staff, isMe, names, jobOf, rName, rounds, claims, jobs, sum, left, vat, reports, stat, events, surveys, hasSites, site, visits, ourTask, setStage, addTask, poke, D_ };
+  return { S, DN, ROLE, RK, ROLES, see, my, may, free, rank, span, seat, crew, leads, boss, myTeams, title, on, start, sync, put, edit, del, demo, endDemo, dept, today, addDay, addMonth, diff, holiday, rest, morning, nid, all, teams, nameOf, staff, isMe, names, jobOf, rName, rounds, claims, jobs, sum, left, vat, reports, stat, events, surveys, hasSites, site, visits, ourTask, setStage, addTask, poke, D_ };
 })();
 window.TEAM = TEAM;

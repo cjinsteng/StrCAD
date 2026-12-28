@@ -1,5 +1,5 @@
 // StrCAD 일정관리 — 업무홈 · 캘린더
-//   업무홈: 직원 = 내 하루(할 일 3칸 + 우리 팀이 오늘 어디에) / 팀장 = 1팀 · 2팀 나눠 보기          → home()
+//   업무홈: 직원 = 내 하루(할 일 3칸 + 우리 팀이 오늘 어디에) / 팀장부터 위 = 맡은 팀마다 나눠 보기          → home()
 //   캘린더 월간: 하루를 현장(누구 · 누구 어디) · 납품 · 휴가 교육 · 회의로 묶어 보임      → cal() · blocks() · chip()
 //           달력을 아래로 끌면 커짐 → pull() · cellsOf()
 //   캘린더 주간: 한 줄에 한 사람, 월 ~ 일                                              → week()
@@ -78,7 +78,7 @@
   function list(id, L, n) { const all = openMore.has(id) || L.length <= n; return [L.length ? (all ? L : L.slice(0, n)) : h("div", { class: "emp" }, "없습니다."), all ? "" : h("button", { class: "more", onclick: () => { openMore.add(id); draw(); } }, `${L.length - n}개 더 보기`)]; }
   // 오늘 누가 어디에 (오전 · 오후)
   function board(t) {
-    const L = T.events([0, 1, 2]).filter((e) => e.d === T.today() && !e.due && !e.cut && e.type !== "납품"), am = (e) => e.tm === "종일" || e.tm === "오전" || /^(0|1[01])/.test(e.tm), pm = (e) => e.tm === "종일" || e.tm === "오후" || /^(1[2-9]|2)/.test(e.tm);
+    const L = T.events(T.teams()).filter((e) => e.d === T.today() && !e.due && !e.cut && e.type !== "납품"), am = (e) => e.tm === "종일" || e.tm === "오전" || /^(0|1[01])/.test(e.tm), pm = (e) => e.tm === "종일" || e.tm === "오후" || /^(1[2-9]|2)/.test(e.tm);
     const slot = (E, full) => (E.length ? h("div", { class: "sl on" + (full ? " full" : "") + (E[0].off ? " t0" : "") }, h("b", { class: "el" }, `${E[0].tm} ${E[0].s}`), h("span", { class: "el" }, [E[0].sub !== E[0].s ? E[0].sub : "", E.length > 1 ? `외 ${E.length - 1}건` : ""].filter(Boolean).join(" · ") || "\u00a0")) : h("div", { class: "sl" }, h("b", {}, "비어 있음"), h("span", {}, "배정할 수 있음")));
     const P = T.staff(t);
     return P.length ? P.map((p) => { const E = L.filter((e) => (e.w.length ? e.w.some((x) => x[0] === p.id) : e.off)), a = E.filter(am), b = E.filter(pm), whole = a.length === 1 && b.length === 1 && a[0] === b[0]; return h("div", { class: "pp t" + t }, h("b", { class: "el" }, p.name), whole ? slot(a, true) : [slot(a), slot(b)]); }) : h("div", { class: "emp" }, "이 팀에 정해진 사람이 없습니다.");
@@ -96,7 +96,7 @@
       h("div", { class: "cols" }, todo([S.me.team], true).map(([t, L], i) => h("section", { class: "cd" }, h("h3", {}, t, h("i", {}, String(L.length))), list("h" + i, L, 4)))),
       h("section", { class: "cd" }, h("div", { class: "row", style: "padding:9px 12px" }, ttag(S.me.team), h("span", { class: "mu" }, `오늘 누가 어디에 · ${T.staff(S.me.team).length}명`)), board(S.me.team)));
     return h("main", { class: "mn" }, h("div", { class: "row" }, h("div", { class: "g1 hd" }, h("h2", {}, d)), add),
-      h("div", { class: "pans" }, [1, 2].filter((t) => t === 1 || S.me.dept !== "S" || T.staff(t).length).map((t) => { const [, b, c] = todo([t], false), seen = [...b[1], ...c[1]]; return h("section", { class: "pan t" + t }, h("h2", {}, T.nameOf(t)), kpis(t), h("div", { class: "cd" }, h("h3", {}, "오늘 누가 어디에"), board(t)), h("div", { class: "cd" }, h("h3", {}, "급한 일 · 확인할 일", h("i", {}, String(seen.length))), list("l" + t, seen, 5))); })));
+      h("div", { class: "pans" }, T.teams().filter((t, i, L) => T.staff(t).length || !(i || L.some((x) => T.staff(x).length))).map((t) => { const [, b, c] = todo([t], false), seen = [...b[1], ...c[1]]; return h("section", { class: "pan t" + t }, h("h2", {}, T.nameOf(t)), kpis(t), h("div", { class: "cd" }, h("h3", {}, "오늘 누가 어디에"), board(t)), h("div", { class: "cd" }, h("h3", {}, "급한 일 · 확인할 일", h("i", {}, String(seen.length))), list("l" + t, seen, 5))); })));
   }
 
   // ------------------------------------------------------------------ 캘린더 (월간 · 주간)
@@ -104,10 +104,10 @@
   // 종류 다섯 가지 = 색 다섯 가지. 칸 안에서도 늘 이 차례 (현장 → 납품 → 휴가 · 교육 · 파견 → 회의 → 업무)
   const KIND = [["field", "현장", "c-b"], ["due", "납품", "c-y"], ["rest", "휴가 · 교육 · 파견", "c-g"], ["meet", "회의 · 기타", "c-n"], ["work", "업무", "c-w"]], KN = KIND.map((x) => x[0]), COL = Object.fromEntries(KIND.map((x) => [x[0], x[2]]));
   const kindOf = (e) => (e.due || e.type === "납품" ? "due" : e.off ? (e.type === "휴가" || e.type === "교육" || e.type === "파견" ? "rest" : e.type === "업무" ? "work" : "meet") : "field");
-  // 보기 설정 (기기가 사람마다 기억): view m 월간 · w 주간, who 모두 · 내 일 (팀장은 1 · 2팀), off 끈 사람, kind 끈 종류, site 고른 현장(비면 모두), h 달력 한 줄 높이(휴대폰 · 탭 따로)
-  const WHO = () => (S.me.lead ? [["all", "모두"], ["1", "1팀"], ["2", "2팀"]] : [["all", "모두"], ["me", "내 일만"]]);
+  // 보기 설정 (기기가 사람마다 기억): view m 월간 · w 주간, who 모두 · 내 일 (팀장부터 위는 팀마다), off 끈 사람, kind 끈 종류, site 고른 현장(비면 모두), h 달력 한 줄 높이(휴대폰 · 탭 따로)
+  const WHO = () => (S.me.lead ? [["all", "모두"], ...(T.teams().length > 1 ? T.teams().map((t) => [String(t), t + "팀"]) : [])] : [["all", "모두"], ["me", "내 일만"]]);
   const VIEWS = window.PLAN_PC ? [["y", "연간"], ["m", "월간"], ["w", "주간"]] : [["m", "월간"], ["w", "주간"]];
-  const vkey = () => "plan.cal." + (S.mode === "demo" ? "demo." : "") + ((S.me || {}).id || ""); let P0 = null, pk = "";
+  const vkey = () => "plan.cal." + (S.mode === "demo" ? "demo." : "") + ((S.me || {}).id || "") + (S.me && S.me.all ? S.me.dept : ""); let P0 = null, pk = "";
   function pref() { if (P0 && pk === vkey()) return P0; pk = vkey(); let o = {}; try { o = JSON.parse(localStorage.getItem(pk) || "{}") || {}; } catch (e) { /* 처음 값으로 */ } P0 = { view: VIEWS.some((x) => x[0] === o.view) ? o.view : VIEWS.length > 2 ? "w" : "m", who: WHO().some((x) => x[0] === o.who) ? o.who : "all", off: new Set(o.off || []), kind: new Set((o.kind || []).filter((k) => KN.includes(k))), site: new Set(o.site || []), h: o.h || {} }; return P0; }
   function keep() { const p = pref(); try { localStorage.setItem(pk, JSON.stringify({ view: p.view, who: p.who, off: [...p.off], kind: [...p.kind], site: [...p.site], h: p.h })); } catch (e) { /* 저장이 안 되면 이번만 */ } }
   const showAll = () => { const p = pref(); p.who = "all"; p.off.clear(); p.kind.clear(); p.site.clear(); keep(); draw(); };
@@ -231,13 +231,13 @@
   function week(start, E, T0) {
     const p = pref(), days = Array.from({ length: 7 }, (_, i) => T.addDay(start, i)), lead = S.me.lead, man = (x) => ({ id: x.id, name: x.name, team: x.team, has: (e) => ppl(e).some((w) => w[0] === x.id) });
     const st = (t) => T.staff(t).filter((x) => !p.off.has(x.id) && (p.who === "all" || lead || x.id === S.me.id)).sort((a, b) => (b.id === S.me.id) - (a.id === S.me.id)).map(man);
-    const known = new Set(S.people.map((x) => x.id)), away = new Map(); for (const e of E) if (!e.sup) for (const [id, name] of ppl(e)) if (!known.has(id) && !p.off.has(id)) away.set(id, { id, name, team: 0 });
+    const known = new Set([...T.crew(), ...S.people.filter((x) => x.lead)].map((x) => x.id)), away = new Map(); for (const e of E) if (!e.sup) for (const [id, name] of ppl(e)) if (!known.has(id) && !p.off.has(id)) away.set(id, { id, name, team: 0 });
     const line = (x) => { const mineRow = x.id === S.me.id, n = E.filter(x.has).length;
       return [h("div", { class: "wn" + (mineRow ? " me" : ""), role: "rowheader" }, h("b", { class: "el" }, x.name), h("small", {}, mineRow ? "나" : n ? n + "건" : "")), days.map((d) => { const L = E.filter((e) => e.d === d && x.has(e)).sort((a, b) => KN.indexOf(kindOf(a)) - KN.indexOf(kindOf(b)));
         return h("button", { "data-d": d, "data-p": x.id, "data-n": x.name, "data-t": x.team, class: "wc" + (d === T0 ? " now" : "") + (mineRow ? " me" : ""), "aria-label": `${x.name} ${full(d)} 일정 ${L.length}건`, onclick: () => { C.day = d; if (L.length) daySheet(d, x); else schedule({ day: d, w: x.id ? [[x.id, x.name]] : null, team: x.id ? x.team : null, done: seeDay }); } },
           L.map((e) => { const k = kindOf(e); return own(h("span", { class: "wv " + COL[k] + (mineRow ? " me" : "") + (e.cut ? " cut" : "") }, e.star ? "★ " : "", k === "field" ? h("b", {}, e.s) : k === "work" ? [e.s !== e.type ? h("b", {}, e.s) : "", e.sub !== e.type ? h("i", {}, e.sub) : "", e.ok ? h("small", {}, "완료") : ""] : [h("b", {}, k === "due" ? dueName(e, late(e)) : e.type), k === "due" || e.s !== e.type ? h("i", {}, e.s) : ""], (k === "field" || /^\d|오전|오후/.test(e.tm)) ? h("small", {}, [e.tm, k === "field" && e.sub !== e.s ? e.sub : ""].filter(Boolean).join(" ")) : "", k === "field" && e.sv ? h("em", {}, fresh(e) ? "오늘 기록됨" : e.sv.st) : ""), [e]); })); })]; };
     const cut = (t, L) => (L.length ? [t ? h("div", { class: "wt" }, h("span", {}, t === "x" ? "다른 팀에서 지원" : T.nameOf(t))) : "", L.map(line)] : "");
-    const team = { id: "", name: "팀 모두", team: 0, has: (e) => !ppl(e).length }, body = [E.some(team.has) ? line(team) : "", lead ? [1, 2].filter((t) => p.who === "all" || +p.who === t).map((t) => cut(t, st(t))) : cut(0, st(S.me.team)), cut("x", [...away.values()].map(man))];
+    const team = { id: "", name: "팀 모두", team: 0, has: (e) => !ppl(e).length }, body = [E.some(team.has) ? line(team) : "", lead ? T.teams().filter((t) => p.who === "all" || +p.who === t).map((t) => cut(t, st(t))) : cut(0, st(S.me.team)), cut("x", [...away.values()].map(man))];
     const box = h("section", { class: "cd wk" }, h("div", { class: "wh" }), days.map((d, i) => h("div", { class: "wh" + (d === T0 ? " now" : "") + (i === 6 || T.holiday(d) ? " red" : "") }, h("span", {}, "월화수목금토일"[i]), h("b", {}, String(+d.slice(8))), T.holiday(d) ? h("small", {}, T.holiday(d)) : "")), body.flat(9));
     dragger(box);
     // 휴대폰: 이름은 왼쪽에 붙어 있고 요일은 좌우로 밀어 봄. 처음에는 고른 날이 보이게, 다시 그릴 때는 보던 자리 그대로
@@ -246,7 +246,7 @@
   }
 
   // ---------------- 골라 보기: 종류 · 사람 · 현장
-  const folk = () => [...S.people.filter((x) => x.lead), ...T.staff(0).filter((x) => !x.lead)];
+  const folk = () => [...T.leads(), ...T.crew()];
   const hidden = () => { const p = pref(), ids = new Set(folk().map((x) => x.id)); return [...p.off].filter((x) => ids.has(x)).length + p.kind.size + p.site.size; };
   const viewBtn = () => { const p = pref(), n = hidden() - p.site.size, t = [p.site.size ? `현장 ${p.site.size}곳만` : "", n ? `${n}개 숨김` : ""].filter(Boolean); return h("button", { class: "bt vb" + (t.length ? " hid" : ""), onclick: () => (M0.viewer ? M0.viewer() : viewSheet()) }, ["골라 보기", ...t].join(" · ")); };
   // 지금 보는 기간에 있는 현장 + 골라 둔 현장

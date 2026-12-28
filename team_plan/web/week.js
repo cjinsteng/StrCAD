@@ -14,7 +14,8 @@ const WEEK = (() => {
   const undoL = [], redoL = [], fresh = new Set(); let sig = "";                                          // fresh 이 보기에서 적은 일정 · sig 지금 골라 보기
 
   // ------------------------------------------------------------------ 줄 세우기
-  const sections = () => { const L = S.people.filter((p) => p.lead), ts = S.me.lead ? [1, 2].filter((t) => T.staff(t).length) : [S.me.team]; return (ts.length ? ts : [1]).map((t, i) => ({ t, ppl: [...(i ? [] : L), ...T.staff(t)] })); };
+  //   팀장 줄은 맡은 팀 가운데 화면에 나오는 첫 팀에 한 번만, 실장부터 위는 맨 위 팀에
+  const sections = () => { const L = T.leads(), all = T.teams(), has = all.filter((t) => T.staff(t).length || L.some((p) => (p.teams || []).length === 1 && p.teams[0] === t)), ts = has.length ? has : all.slice(0, 1), at = (p) => { const i = ts.findIndex((t) => (p.teams || []).includes(t)); return i < 0 ? 0 : i; }; return ts.map((t, i) => ({ t, ppl: [...L.filter((p) => at(p) === i), ...T.staff(t)] })); };
   // 하루 일정을 줄에 놓기: 정한 줄이 먼저, 나머지는 오전 = 첫 줄 · 오후 = 셋째 줄 · 그 밖 = 가운데
   function layout(E) {
     const L = [], free = (i) => !L[i], put = (e, i) => { L[i] = e; }, ln = (e) => { const x = S.items.get(e.id); return x && x.data.ln != null ? +x.data.ln : null; };
@@ -64,7 +65,7 @@ const WEEK = (() => {
     const head = [h("tr", {}, h("th", { class: "mon", colspan: 2, rowspan: 2 }, `${m(ws)}월`), days.map((d, i) => h("th", { colspan: 2, "data-w": i > 4 ? i : null, title: i > 4 ? "누르면 넓어집니다" : null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, "월화수목금토일"[i])), h("th", { class: "bi", rowspan: 2 }, "비고")),
       h("tr", {}, days.map((d, i) => h("th", { colspan: 2, "data-w": i > 4 ? i : null, title: hol[i] || null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, String(+d.slice(8)))))];
     const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L, k) => h("td", { colspan: 2, class: k > 4 ? "e" + k : null }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
-    const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm" + (S.me.lead ? " tc" + sec.t : ""), rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
+    const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm" + (S.me.lead ? " tc" + (sec.t % 2 ? 1 : 2) : ""), rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
       days.flatMap((d, k) => {
         const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], x = e && (S.items.get(e.id) || {}).data || {}, sr = star(x), hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", mark_(x), e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : "", k > 4 ? "e" + k : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : e && k > 4 ? t.filter(Boolean).join(" · ") : null };
         return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[1] ? "" : sr, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, t[1] ? sr : "", time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];

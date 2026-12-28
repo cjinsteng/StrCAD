@@ -2,10 +2,12 @@
 -- 넣는 곳: Supabase › SQL Editor › New query → 전체 붙여넣기 → Run  (01 · 03 을 먼저 실행한 서버에). 여러 번 실행해도 됨 (저장된 것은 남음)
 --
 -- 누가 무엇을 보나 (앱 화면이 아니라 여기서 막음)
---   팀 = 부서(D 진단 · I 정기점검 · S 설계) + 1 · 2팀. 관리자가 [회사 확인] 한 회원에게 관리자가 정함 (앱 › 관리자 › 회원 › 정보 보기 › 팀)
---   직원 = 자기 팀 것만 보고 고침 · 팀장 = 자기 부서의 1 · 2팀 모두. 다른 부서 것은 아무도 못 봄
+--   팀 = 부서(D 진단 · I 정기점검 · S 설계) + 1 ~ 9팀 (부서마다 몇 팀인지는 team_counts, 처음은 2팀)
+--   직급(role)  staff 직원 = 자기 팀 것만 · lead 팀장 = 맡은 팀들(teams)만 · chief 실장 = 자기 부서의 모든 팀 · head 본부장, mgr 관리자, ceo 대표 = 모든 부서의 모든 팀 (한 번에 한 부서씩 p_dept)
+--   각자 [내 팀] 에서 정함 → team_my().  [회사 확인] 한 회원만.  바로 되는 것: 처음 정하는 직원의 팀, 스스로 낮추는 것.  나머지는 허가(_team_may)가 있어야 바뀜
+--     직원의 팀 이동 = 옮겨 갈 팀의 팀장 · 팀장이 되기 · 맡은 팀 바꾸기 = 그 부서 실장 · 실장 = 본부장부터 · 본부장부터 위 = 관리자나 대표.  더 위 직급과 앱 관리자는 늘 허가할 수 있음
 --   다른 팀 일정에 이름이 들어간 직원은 그 일정 한 줄만 봄 (sup = true: 금액 · 보고서 내용은 빠짐)
---   보고서 승인 · 용역 지우기 · 용역의 팀 바꾸기는 팀장만
+--   보고서 승인 · 용역 지우기 · 용역의 팀 바꾸기는 팀장부터 (자기가 맡은 팀 안에서)
 -- 줄 종류(kind): job 용역 · round 회차(점검 1번) · claim 기성 청구 · ev 그 밖의 일정(진단 현장 · 휴가 · 교육 · 회의)
 --   round · claim 의 팀은 늘 용역(job)의 팀을 따름.  team 0 = 부서 전체(회의)
 
@@ -13,7 +15,7 @@ create table if not exists public.team_members (
   user_id uuid primary key references auth.users (id) on delete cascade,
   org text not null,                                             -- 정할 때의 회사(_work_key). 회사가 바뀌면 팀도 없어진 것으로 봄
   dept text not null check (dept in ('D', 'I', 'S')),
-  team smallint not null check (team between 0 and 2),           -- 팀장 = 0
+  team smallint not null check (team between 0 and 9),           -- 팀장부터 위 = 0
   lead boolean not null default false,
   at timestamptz not null default now(), by_email text,
   check (lead = (team = 0))
@@ -34,6 +36,22 @@ create index if not exists team_gone_rev on public.team_gone (space, rev);
 -- 이 파일의 예전 것을 넣은 서버: 설계팀(S)을 받게 바꿈
 alter table public.team_members drop constraint if exists team_members_dept_check;
 alter table public.team_members add constraint team_members_dept_check check (dept in ('D', 'I', 'S'));
+-- 직급 · 팀장이 맡은 팀들 · 3 ~ 9팀 (예전 팀장은 1 · 2팀을 맡은 팀장으로)
+alter table public.team_members drop constraint if exists team_members_team_check;
+alter table public.team_members add constraint team_members_team_check check (team between 0 and 9);
+alter table public.team_members add column if not exists role text not null default 'staff', add column if not exists teams int[] not null default '{}';
+update public.team_members set role = 'lead', teams = '{1,2}' where lead and role = 'staff';
+alter table public.team_members drop constraint if exists team_members_role_check;
+alter table public.team_members add constraint team_members_role_check check (role in ('staff', 'lead', 'chief', 'head', 'mgr', 'ceo') and lead = (role <> 'staff'));
+create table if not exists public.team_counts (org text not null, dept text not null check (dept in ('D', 'I', 'S')), n smallint not null check (n between 1 and 9), primary key (org, dept));
+-- 허가를 기다리는 요청 (한 사람에 하나)
+create table if not exists public.team_reqs (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  org text not null, dept text not null, role text not null, team smallint not null, teams int[] not null default '{}', at timestamptz not null default clock_timestamp()
+);
+alter table public.team_counts enable row level security;
+alter table public.team_reqs enable row level security;
+revoke all on public.team_counts, public.team_reqs from anon, authenticated;
 alter table public.team_members enable row level security;
 alter table public.team_items enable row level security;
 alter table public.team_rev enable row level security;
@@ -46,6 +64,26 @@ language sql stable security definer set search_path = public as $$
   select m.* from public.team_members m join public.profiles p on p.id = m.user_id
    where m.user_id = p_id and public._work_ok(p) and m.org = public._work_key(p.org_type, p.org)
 $$;
+-- 그 부서가 몇 팀인가
+create or replace function public._team_n(p_org text, p_dept text) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce((select c.n::int from public.team_counts c where c.org = p_org and c.dept = p_dept), 2)
+$$;
+create or replace function public._team_rank(p_role text) returns int
+language sql immutable as $$ select coalesce(array_position(array['staff', 'lead', 'chief', 'head', 'mgr', 'ceo'], p_role), 0) $$;
+-- 볼 수 있는 팀들
+create or replace function public._team_ts(m public.team_members) returns int[]
+language sql stable security definer set search_path = public as $$
+  select case m.role when 'staff' then array[m.team::int] when 'lead' then m.teams else array(select generate_series(1, public._team_n(m.org, m.dept))) end
+$$;
+-- m 이 그 자리(부서 · 직급 · 팀)를 허가하거나 정해 줄 수 있나 (앱 관리자는 이것과 상관없이 늘 됨)
+create or replace function public._team_may(m public.team_members, p_dept text, p_role text, p_team int) returns boolean
+language sql immutable as $$
+  select coalesce(case when m.role in ('ceo', 'mgr') then true
+    when m.role = 'head' then public._team_rank(p_role) < 4
+    when m.role = 'chief' then m.dept = p_dept and public._team_rank(p_role) < 3
+    when m.role = 'lead' then m.dept = p_dept and p_role = 'staff' and p_team = any(m.teams) end, false)
+$$;
 -- 이 일정에 그 사람이 들어 있나 (data.w = [[회원 번호, 이름], …])
 create or replace function public._team_in(p_data jsonb, p_id uuid) returns boolean
 language sql immutable as $$
@@ -57,10 +95,13 @@ $$;
 --   p_tag: 지난번에 받은 표시. 그대로면 {same: true} 만 돌려줌.  뒤에 '+' 를 붙이면 그 뒤로 바뀐 것만 받음
 --          → {part: true, items: 바뀐 줄, gone: [지워졌거나 이제 못 보는 줄의 번호]}.  내 팀이나 이름 목록이 바뀌었으면 전부 옴 (part 없음)
 --   결과: {me, org, people, tag, ok: {id: rev}, bad: {id: 까닭}, items: [...]}   팀이 없으면 {me: null, wait: 회사 확인 전인가}
-create or replace function public.team_sync(p_tag text default null, p_items jsonb default '[]'::jsonb) returns jsonb
+--   p_dept: 본부장부터 위만 — 볼 부서 (없으면 자기 부서)
+--   me: {id, name, dept, team, lead 팀장부터 위인가, role, teams 볼 수 있는 팀들, n 그 부서의 팀 수, all 모든 부서를 보나}.  todo = 내가 허가할 요청 수
+drop function if exists public.team_sync(text, jsonb);
+create or replace function public.team_sync(p_tag text default null, p_items jsonb default '[]'::jsonb, p_dept text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
-  uid uuid := auth.uid(); p public.profiles; m public.team_members; sp text; cur bigint; head jsonb; ppl jsonb; tg text; hd text; since bigint := -1; gone jsonb;
+  uid uuid := auth.uid(); p public.profiles; m public.team_members; sp text; cur bigint; head jsonb; ppl jsonb; tg text; hd text; since bigint := -1; gone jsonb; todo int; ts int[]; vs int[]; es int[];
   it jsonb; r public.team_items; j public.team_items; v_id text; v_kind text; v_dept text; v_team int; v_job text; v_data jsonb; v_at bigint; v_del boolean; why text; cnt int;
   nowms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
   ok jsonb := '{}'::jsonb; bad jsonb := '{}'::jsonb; outs jsonb;
@@ -71,6 +112,9 @@ begin
   m := public._team_of(uid);
   if m.user_id is null then return jsonb_build_object('me', null, 'wait', public._work_key(p.org_type, p.org) is not null and not public._work_ok(p)); end if;
   if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) > 300 then raise exception '한 번에 300개까지'; end if;
+  select count(*) into todo from public.team_reqs q where q.org = m.org and q.user_id <> uid and (public._is_admin() or public._team_may(m, q.dept, q.role, q.team));
+  if public._team_rank(m.role) >= 4 and p_dept in ('D', 'I', 'S') then m.dept := p_dept; end if;
+  ts := public._team_ts(m); vs := 0 || ts; es := case when m.lead then vs else ts end;          -- ts 맡은 팀 · vs 보는 팀 (0 = 부서 전체) · es 고칠 수 있는 팀
   sp := 'c:' || md5(m.org);
   insert into public.team_rev (space) values (sp) on conflict do nothing;
   if jsonb_array_length(p_items) > 0 then
@@ -87,7 +131,7 @@ begin
     if jsonb_typeof(v_data) <> 'object' or length(v_data::text) > 20000 then raise exception '내용이 너무 깁니다'; end if;
     why := null; v_dept := m.dept; v_team := case when m.lead then coalesce((it ->> 'team')::int, -1) else m.team end;
     select * into r from public.team_items t where t.space = sp and t.id = v_id;
-    if r.id is not null and (r.dept <> m.dept or r.kind <> v_kind or not (m.lead or r.team = m.team)) then
+    if r.id is not null and (r.dept <> m.dept or r.kind <> v_kind or not r.team = any(es)) then
       why := '다른 팀 것은 고칠 수 없습니다';
     elsif r.id is null and (v_del or it ->> 'base' is not null) then
       if v_del then ok := ok || jsonb_build_object(v_id, 0); continue; end if;
@@ -97,16 +141,16 @@ begin
     elsif v_kind in ('round', 'claim') then
       select * into j from public.team_items t where t.space = sp and t.id = coalesce(r.job, v_job) and t.kind = 'job';
       if j.id is null then why := '용역을 찾을 수 없습니다';
-      elsif j.dept <> m.dept or not (m.lead or j.team = m.team) then why := '다른 팀 것은 고칠 수 없습니다'; end if;
+      elsif j.dept <> m.dept or not j.team = any(es) then why := '다른 팀 것은 고칠 수 없습니다'; end if;
       v_job := j.id; v_team := j.team;
     elsif v_kind = 'job' then
       v_job := '';
       if m.dept <> 'I' then why := '정기점검팀만 할 수 있습니다';
       elsif v_del and not m.lead then why := '용역은 팀장만 지울 수 있습니다';
-      elsif v_team not in (1, 2) then why := '팀을 골라 주세요'; end if;
+      elsif not v_team = any(ts) then why := '맡은 팀을 골라 주세요'; end if;
     else
       v_job := '';
-      if v_team not between 0 and 2 then why := '팀을 골라 주세요'; end if;
+      if not v_team = any(es) then why := '맡은 팀을 골라 주세요'; end if;
     end if;
     -- 보고서: 승인(rep 3)은 팀장만, 납품은 승인된 뒤에
     if why is null and v_kind = 'round' and not v_del then
@@ -131,41 +175,135 @@ begin
   end loop;
   update public.team_rev t set rev = cur where t.space = sp and t.rev <> cur;
 
-  -- 이름 목록: 직원 = 자기 팀 + 팀장, 팀장 = 부서 전체
-  select coalesce(jsonb_agg(jsonb_build_object('id', x.user_id, 'name', coalesce(q.name, ''), 'team', x.team, 'lead', x.lead) order by x.lead desc, x.team, q.name), '[]'::jsonb) into ppl
+  -- 이름 목록: 직원 = 자기 팀 + 그 팀을 맡은 팀장 · 실장, 팀장부터 위 = 부서 전체
+  select coalesce(jsonb_agg(jsonb_build_object('id', x.user_id, 'name', coalesce(q.name, ''), 'team', x.team, 'lead', x.lead, 'role', x.role, 'teams', x.teams) order by x.lead desc, x.team, q.name), '[]'::jsonb) into ppl
     from public.team_members x join public.profiles q on q.id = x.user_id
-   where x.org = m.org and x.dept = m.dept and (m.lead or x.lead or x.team = m.team) and public._work_ok(q) and public._work_key(q.org_type, q.org) = m.org;
-  head := jsonb_build_object('me', jsonb_build_object('id', uid, 'name', coalesce(p.name, ''), 'dept', m.dept, 'team', m.team, 'lead', m.lead), 'org', p.org, 'people', ppl);
+   where x.org = m.org and x.dept = m.dept and (m.lead or x.team = m.team or m.team = any(x.teams) or x.role = 'chief') and public._work_ok(q) and public._work_key(q.org_type, q.org) = m.org;
+  head := jsonb_build_object('me', jsonb_build_object('id', uid, 'name', coalesce(p.name, ''), 'dept', m.dept, 'team', m.team, 'lead', m.lead, 'role', m.role, 'teams', to_jsonb(ts), 'n', public._team_n(m.org, m.dept), 'all', public._team_rank(m.role) >= 4), 'org', p.org, 'people', ppl);
   hd := md5(head::text); tg := hd || ':' || cur;
-  if tg = rtrim(p_tag, '+') and jsonb_array_length(p_items) = 0 then return jsonb_build_object('same', true, 'me', head -> 'me', 'tag', tg); end if;
+  if tg = rtrim(p_tag, '+') and jsonb_array_length(p_items) = 0 then return jsonb_build_object('same', true, 'me', head -> 'me', 'tag', tg, 'todo', todo); end if;
   if p_tag ~ '^[0-9a-f]{32}:[0-9]{1,18}[+]$' and split_part(p_tag, ':', 1) = hd then since := rtrim(split_part(p_tag, ':', 2), '+')::bigint; end if;
   if since > cur then since := -1; end if;                                            -- 서버 자료를 새로 만든 경우
   select coalesce(jsonb_agg(x.o), '[]'::jsonb) into outs from (
     select jsonb_build_object('id', t.id, 'kind', t.kind, 'dept', t.dept, 'team', t.team, 'job', t.job, 'data', t.data, 'at', t.at, 'rev', t.rev) as o
-      from public.team_items t where t.space = sp and t.dept = m.dept and (m.lead or t.team in (0, m.team)) and (since < 0 or t.rev > since or bad ? t.id)
+      from public.team_items t where t.space = sp and t.dept = m.dept and t.team = any(vs) and (since < 0 or t.rev > since or bad ? t.id)
     union all                                                                         -- 다른 팀 일정에 지원 나가는 날 (그 줄만, 필요한 칸만)
     select jsonb_build_object('id', t.id, 'kind', t.kind, 'dept', t.dept, 'team', t.team, 'job', '', 'at', t.at, 'rev', t.rev, 'sup', true,
         'data', jsonb_strip_nulls(jsonb_build_object('s', coalesce(g.data ->> 's', t.data ->> 's'), 'sub', t.data -> 'sub', 'type', t.data -> 'type', 'l', t.data -> 'l', 't', t.data -> 't', 'r', t.data -> 'r',
           'plan', t.data -> 'plan', 'act', t.data -> 'act', 'd0', t.data -> 'd0', 'd1', t.data -> 'd1', 'tm', t.data -> 'tm', 'w', t.data -> 'w', 'ln', t.data -> 'ln', 'c', t.data -> 'c', 'x', t.data -> 'x', 'ok', t.data -> 'ok')))
       from public.team_items t left join public.team_items g on g.space = t.space and g.id = t.job
-     where t.space = sp and t.dept = m.dept and not m.lead and t.team not in (0, m.team) and t.kind in ('round', 'ev') and public._team_in(t.data, uid) and (since < 0 or t.rev > since or g.rev > since or bad ? t.id)) x;
+     where t.space = sp and t.dept = m.dept and not t.team = any(vs) and t.kind in ('round', 'ev') and public._team_in(t.data, uid) and (since < 0 or t.rev > since or g.rev > since or bad ? t.id)) x;
   if since >= 0 then
     select coalesce(jsonb_agg(y.id), '[]'::jsonb) into gone from (
       select t.id from public.team_gone t where t.space = sp and t.rev > since
       union select t.id from public.team_items t where t.space = sp and (t.rev > since or bad ? t.id)
       union select k from jsonb_object_keys(bad) k) y
      where y.id not in (select o ->> 'id' from jsonb_array_elements(outs) o);
-    return head || jsonb_build_object('tag', tg, 'ok', ok, 'bad', bad, 'items', outs, 'part', true, 'gone', gone);
+    return head || jsonb_build_object('todo', todo, 'tag', tg, 'ok', ok, 'bad', bad, 'items', outs, 'part', true, 'gone', gone);
   end if;
-  return head || jsonb_build_object('tag', tg, 'ok', ok, 'bad', bad, 'items', outs);
+  return head || jsonb_build_object('todo', todo, 'tag', tg, 'ok', ok, 'bad', bad, 'items', outs);
 end $$;
 
--- ---------------------------------------------------------------- 관리자: 팀 정하기
+-- ---------------------------------------------------------------- 내 팀 · 직급 · 허가
+-- 한 사람의 자리를 정함 (허가는 부르는 쪽이 이미 확인).  잘못된 값이면 까닭을 글로 돌려줌
+create or replace function public._team_bad(p_org text, p_dept text, p_role text, p_team int, p_teams int[]) returns text
+language sql stable security definer set search_path = public as $$
+  select case when p_dept is null or p_dept not in ('D', 'I', 'S') then '부서를 골라 주세요' when public._team_rank(p_role) = 0 then '직급을 골라 주세요'
+    when p_role = 'staff' and (p_team is null or p_team not between 1 and public._team_n(p_org, p_dept)) then '팀을 골라 주세요'
+    when p_role = 'lead' and (coalesce(cardinality(p_teams), 0) = 0 or not p_teams <@ array(select generate_series(1, public._team_n(p_org, p_dept)))) then '맡은 팀을 골라 주세요' end
+$$;
+create or replace function public._team_put(p_id uuid, p_org text, p_dept text, p_role text, p_team int, p_teams int[]) returns void
+language sql security definer set search_path = public as $$
+  insert into public.team_members (user_id, org, dept, team, lead, role, teams, by_email)
+    values (p_id, p_org, p_dept, case when p_role = 'staff' then p_team else 0 end, p_role <> 'staff', p_role, case when p_role = 'lead' then p_teams else '{}' end, public._my_email())
+    on conflict (user_id) do update set org = excluded.org, dept = excluded.dept, team = excluded.team, lead = excluded.lead, role = excluded.role, teams = excluded.teams, at = now(), by_email = excluded.by_email;
+  delete from public.team_reqs where user_id = p_id;
+$$;
+-- 내 팀 창이 쓰는 함수 하나.  p_do 를 하고 나서 지금 상태를 돌려줌
+--   (없음) 보기만 · set 내 자리 정하기 {role, dept, team, teams} · cancel 요청 거두기 · ok / no 허가 · 거절 {id, at} · give 남의 자리 정하기 {id, role, …} (role 없으면 팀 빼기) · count 부서의 팀 수 {dept, n}
+--   결과: {me 내 자리 | null, name, wait 회사 확인 전, n {D, I, S}, req 내 요청 {…, who [허가할 수 있는 사람]}, todo [내가 허가할 것 {id, name, at, from, to}], crew [내가 돌보는 사람 {id, name, …, may}], count 팀 수를 바꿀 수 있나, done | asked | error}
+create or replace function public.team_my(p_do text default null, p_v jsonb default '{}'::jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid(); p public.profiles; m public.team_members; o public.team_members; q public.team_reqs; adm boolean := public._is_admin(); k text; rk int; ko text;
+  v_dept text := p_v ->> 'dept'; v_role text := p_v ->> 'role'; v_team int := coalesce((p_v ->> 'team')::int, 0); v_teams int[] := '{}'; v_id uuid := (p_v ->> 'id')::uuid; v_n int := (p_v ->> 'n')::int; t public.profiles;
+  out_ jsonb := '{}'::jsonb; bad text;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  select * into p from public.profiles where profiles.id = uid;
+  if not found or p.revoked then return jsonb_build_object('error', '이용할 수 없는 계정입니다'); end if;
+  k := case when public._work_ok(p) then public._work_key(p.org_type, p.org) end;
+  if k is null and not (adm and p_do = 'give') then return jsonb_build_object('me', null, 'name', p.name, 'wait', true); end if;
+  if p_do is not null then
+    perform pg_advisory_xact_lock(hashtext('team_my'), hashtext(coalesce(k, '')));
+    if jsonb_typeof(p_v -> 'teams') = 'array' then select coalesce(array_agg(distinct e::int order by e::int), '{}') into v_teams from jsonb_array_elements_text(p_v -> 'teams') e; end if;
+    if v_role <> 'staff' then v_team := 0; end if; if v_role <> 'lead' then v_teams := '{}'; end if;
+  end if;
+  m := public._team_of(uid); rk := public._team_rank(m.role);
+
+  if p_do = 'set' then
+    bad := public._team_bad(k, v_dept, v_role, v_team, v_teams);
+    if bad is null then
+      if adm or (m.user_id is null and v_role = 'staff')                                                   -- 처음 정하는 직원
+        or (m.role = v_role and m.dept = v_dept and m.team = v_team and v_teams <@ m.teams)                 -- 그대로 · 맡은 팀 줄이기
+        or (m.role = v_role and rk >= 4)                                                                    -- 본부장부터 위는 부서만 바꾸는 것
+        or (public._team_rank(v_role) < rk and public._team_may(m, v_dept, v_role, v_team)) then            -- 스스로 낮추기
+        perform public._team_put(uid, k, v_dept, v_role, v_team, v_teams); out_ := '{"done": true}';
+      else
+        insert into public.team_reqs (user_id, org, dept, role, team, teams) values (uid, k, v_dept, v_role, v_team, v_teams)
+          on conflict (user_id) do update set org = excluded.org, dept = excluded.dept, role = excluded.role, team = excluded.team, teams = excluded.teams, at = clock_timestamp();
+        out_ := '{"asked": true}';
+      end if;
+    end if;
+  elsif p_do = 'cancel' then delete from public.team_reqs where user_id = uid; out_ := '{"done": true}';
+  elsif p_do in ('ok', 'no') then
+    select * into q from public.team_reqs r where r.user_id = v_id and r.org = k for update;
+    if q.user_id is null or q.at is distinct from (p_v ->> 'at')::timestamptz then bad := '이미 처리했거나 바뀐 요청입니다';
+    elsif v_id = uid and not adm or not (adm or public._team_may(m, q.dept, q.role, q.team)) then bad := '허가할 수 있는 사람이 아닙니다';
+    elsif p_do = 'no' then delete from public.team_reqs where user_id = v_id; out_ := '{"done": true}';
+    else
+      select * into t from public.profiles where profiles.id = v_id;
+      if not public._work_ok(t) or public._work_key(t.org_type, t.org) <> k then bad := '우리 회사로 확인된 회원이 아닙니다'; else bad := public._team_bad(k, q.dept, q.role, q.team, q.teams); end if;
+      if bad is null then perform public._team_put(v_id, k, q.dept, q.role, q.team, q.teams); out_ := '{"done": true}'; end if;
+    end if;
+  elsif p_do = 'give' then
+    select * into t from public.profiles where profiles.id = v_id;
+    ko := case when t.id is not null and public._work_ok(t) then public._work_key(t.org_type, t.org) end; o := public._team_of(v_id);
+    if ko is null then bad := '먼저 [회사 확인]을 해 주세요';
+    elsif not adm and (ko is distinct from k or v_id = uid or (o.user_id is null and rk < 4) or (o.user_id is not null and not public._team_may(m, o.dept, o.role, o.team))
+        or (v_role is null and rk < 4) or (v_role is not null and not public._team_may(m, v_dept, v_role, v_team))) then bad := '이 사람의 자리를 정할 수 없습니다';
+    elsif v_role is null then delete from public.team_members where user_id = v_id; delete from public.team_reqs where user_id = v_id; out_ := '{"done": true}';
+    else bad := public._team_bad(ko, v_dept, v_role, v_team, v_teams); if bad is null then perform public._team_put(v_id, ko, v_dept, v_role, v_team, v_teams); out_ := '{"done": true}'; end if; end if;
+  elsif p_do = 'count' then
+    if not adm and rk < 4 then bad := '본부장부터 바꿀 수 있습니다';
+    elsif v_dept is null or v_dept not in ('D', 'I', 'S') or v_n is null or v_n not between 1 and 9 then bad := '팀은 1 ~ 9팀까지입니다';
+    elsif exists (select 1 from public.team_members x where x.org = k and x.dept = v_dept and (x.team > v_n or v_n < any(x.teams)))
+       or exists (select 1 from public.team_items x where x.space = 'c:' || md5(k) and x.dept = v_dept and x.team > v_n) then bad := '없애려는 팀에 사람이나 일정이 남아 있습니다';
+    else insert into public.team_counts (org, dept, n) values (k, v_dept, v_n) on conflict (org, dept) do update set n = excluded.n; out_ := '{"done": true}'; end if;
+  elsif p_do is not null then raise exception '모르는 명령입니다'; end if;
+  if bad is not null then out_ := jsonb_build_object('error', bad); end if;
+  if k is null then return out_; end if;
+
+  m := public._team_of(uid); rk := public._team_rank(m.role);
+  select * into q from public.team_reqs r where r.user_id = uid and r.org = k;
+  return out_ || jsonb_build_object('id', uid, 'name', p.name, 'wait', false, 'n', jsonb_build_object('D', public._team_n(k, 'D'), 'I', public._team_n(k, 'I'), 'S', public._team_n(k, 'S')), 'count', adm or rk >= 4, 'admin', adm,
+    'me', case when m.user_id is not null then jsonb_build_object('dept', m.dept, 'role', m.role, 'team', m.team, 'teams', m.teams) end,
+    'req', case when q.user_id is not null then jsonb_build_object('dept', q.dept, 'role', q.role, 'team', q.team, 'teams', q.teams, 'who',
+      (select coalesce(jsonb_agg(z.name order by public._team_rank(x.role), z.name), '[]'::jsonb) from public.team_members x join public.profiles z on z.id = x.user_id where x.org = k and x.user_id <> uid and public._team_may(x, q.dept, q.role, q.team) and public._work_ok(z) and public._work_key(z.org_type, z.org) = k)) end,
+    'todo', (select coalesce(jsonb_agg(jsonb_build_object('id', r.user_id, 'name', z.name, 'at', r.at, 'to', jsonb_build_object('dept', r.dept, 'role', r.role, 'team', r.team, 'teams', r.teams),
+        'from', (select jsonb_build_object('dept', x.dept, 'role', x.role, 'team', x.team, 'teams', x.teams) from public._team_of(r.user_id) x where x.user_id is not null)) order by r.at), '[]'::jsonb)
+      from public.team_reqs r join public.profiles z on z.id = r.user_id where r.org = k and r.user_id <> uid and public._work_ok(z) and public._work_key(z.org_type, z.org) = k and (adm or public._team_may(m, r.dept, r.role, r.team))),
+    'crew', (select coalesce(jsonb_agg(jsonb_build_object('id', z.id, 'name', z.name, 'dept', x.dept, 'role', x.role, 'team', x.team, 'teams', x.teams) order by x.dept nulls first, public._team_rank(x.role) desc, x.team, z.name), '[]'::jsonb)
+      from public.profiles z left join lateral (select * from public._team_of(z.id) y where y.user_id is not null) x on true
+      where (adm or rk >= 2) and z.id <> uid and public._work_key(z.org_type, z.org) = k and public._work_ok(z) and (adm or (x.user_id is null and rk >= 4) or public._team_may(m, x.dept, x.role, x.team))));
+end $$;
+
+-- ---------------------------------------------------------------- 관리자: 팀 정하기 (예전 앱의 관리자 화면이 씀. 새 앱은 team_my 의 give)
 create or replace function public.admin_teams() returns jsonb
 language plpgsql security definer set search_path = public as $$
 begin
   perform public._need_admin();
-  return coalesce((select jsonb_object_agg(x.user_id, jsonb_build_object('dept', x.dept, 'team', x.team, 'lead', x.lead)) from public.team_members m0 cross join lateral public._team_of(m0.user_id) x where x.user_id is not null), '{}'::jsonb);
+  return coalesce((select jsonb_object_agg(x.user_id, jsonb_build_object('dept', x.dept, 'team', x.team, 'lead', x.lead, 'role', x.role, 'teams', x.teams)) from public.team_members m0 cross join lateral public._team_of(m0.user_id) x where x.user_id is not null), '{}'::jsonb);
 end $$;
 -- p_dept null = 팀 빼기.  p_team 0 = 팀장
 create or replace function public.admin_team_set(p_id uuid, p_dept text, p_team int default 0) returns jsonb
@@ -176,13 +314,14 @@ begin
   if p_dept is null then delete from public.team_members where user_id = p_id; return jsonb_build_object('ok', true); end if;
   select * into p from public.profiles where profiles.id = p_id for update;
   if not found or not public._work_ok(p) then return jsonb_build_object('error', '먼저 [회사 확인]을 해 주세요'); end if;
-  if p_dept not in ('D', 'I', 'S') or p_team is null or p_team not between 0 and 2 then return jsonb_build_object('error', '팀이 맞지 않습니다'); end if;
-  insert into public.team_members (user_id, org, dept, team, lead, by_email) values (p_id, public._work_key(p.org_type, p.org), p_dept, p_team, p_team = 0, public._my_email())
-    on conflict (user_id) do update set org = excluded.org, dept = excluded.dept, team = excluded.team, lead = excluded.lead, at = now(), by_email = excluded.by_email;
+  if p_dept not in ('D', 'I', 'S') or p_team is null or p_team not between 0 and 9 then return jsonb_build_object('error', '팀이 맞지 않습니다'); end if;
+  perform public._team_put(p_id, public._work_key(p.org_type, p.org), p_dept, case when p_team = 0 then 'lead' else 'staff' end, p_team,
+    array(select generate_series(1, public._team_n(public._work_key(p.org_type, p.org), p_dept))));
   return jsonb_build_object('ok', true);
 end $$;
 
-revoke execute on function public._team_of(uuid), public._team_in(jsonb, uuid) from public, anon, authenticated;
-revoke execute on function public.team_sync(text, jsonb), public.admin_teams(), public.admin_team_set(uuid, text, int) from public, anon;
-grant execute on function public.team_sync(text, jsonb), public.admin_teams(), public.admin_team_set(uuid, text, int) to authenticated;
+revoke execute on function public._team_of(uuid), public._team_in(jsonb, uuid), public._team_n(text, text), public._team_rank(text), public._team_ts(public.team_members), public._team_may(public.team_members, text, text, int),
+  public._team_bad(text, text, text, int, int[]), public._team_put(uuid, text, text, text, int, int[]) from public, anon, authenticated;
+revoke execute on function public.team_sync(text, jsonb, text), public.team_my(text, jsonb), public.admin_teams(), public.admin_team_set(uuid, text, int) from public, anon;
+grant execute on function public.team_sync(text, jsonb, text), public.team_my(text, jsonb), public.admin_teams(), public.admin_team_set(uuid, text, int) to authenticated;
 notify pgrst, 'reload schema';

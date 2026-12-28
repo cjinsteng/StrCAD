@@ -32,7 +32,7 @@ KEEP = os.path.join(os.path.expanduser("~"), ".strcad", "team")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json", ".wasm": "application/wasm", ".bcmap": "application/octet-stream", ".pfb": "application/octet-stream", ".ttf": "font/ttf"}
 MAX = 300 << 20                                               # 한 번에 받는 것의 한도
 AWAY = 180                                                    # 화면에서 이만큼(초) 소식이 없으면 닫힌 것으로 봄 (최소화하면 1분에 한 번만 옴)
-RPC = ("team_sync",)                                          # 화면이 부를 수 있는 계정 서버 함수
+RPC = ("team_sync", "team_my")                                          # 화면이 부를 수 있는 계정 서버 함수
 
 
 class HostError(Exception):

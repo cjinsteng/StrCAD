@@ -98,5 +98,5 @@ window.PLAN_PC = (X) => {
   }
 
   let who = "";
-  return { render: (t) => { const k = S.mode + (S.me && S.me.id); if (k !== who) { who = k; WEEK.forget(); H.past = 0; H.s = H.sub = ""; } if (t === "home") return home(); const v = pref().view; return viewer(v === "w" ? week() : v === "y" ? year() : X.cal()); }, viewer: toggle, leave: () => WEEK.leave() };
+  return { render: (t) => { const k = S.mode + (S.me && S.me.id + S.me.dept); if (k !== who) { who = k; WEEK.forget(); H.past = 0; H.s = H.sub = ""; } if (t === "home") return home(); const v = pref().view; return viewer(v === "w" ? week() : v === "y" ? year() : X.cal()); }, viewer: toggle, leave: () => WEEK.leave() };
 };

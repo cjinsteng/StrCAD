@@ -41,7 +41,7 @@ const PREP = (() => {
   // 회차에서 만들기
   function open(id) {
     if (rep(id)) return edit(id);
-    const x = S.items.get(id); if (!x || !can()) return; const d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = S.people.find((p) => p.lead), P = prev(x), own = IFORM.of(d.l), F = { kind: own ? own.name : "", stage: own ? guess(x) : "", act: d.act || (d.plan && d.plan <= T.today() ? d.plan : T.today()), old: true };
+    const x = S.items.get(id); if (!x || !can()) return; const d = x.data, j = (T.jobOf(x) || { data: {} }).data, boss = T.boss(x.team), P = prev(x), own = IFORM.of(d.l), F = { kind: own ? own.name : "", stage: own ? guess(x) : "", act: d.act || (d.plan && d.plan <= T.today() ? d.plan : T.today()), old: true };
     sheet("보고서 만들기", ({ close, paint, fail: no }) => ({
       body: [h("div", {}, h("b", { style: "display:block;font-size:17px" }, j.s || ""), T.rName(d)),
         h("div", { class: "g2" }, field("보고서 양식", select(F, "kind", [own ? "" : h("option", { value: "" }, "골라 주세요"), ...kinds()], () => { F.stage = (stages(F.kind)[0] || [""])[0]; paint(); })), field("점검 시기", select(F, "stage", stages(F.kind).map(([k, n]) => h("option", { value: k }, n)))), field("점검일", input(F, "act", { type: "date", max: T.today() }))),
