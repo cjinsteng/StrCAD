@@ -6,7 +6,7 @@
 //     job   용역   data {s 이름, con 회사, own [번호, 이름], a, b 기간(YYYY-MM), k 계약금액(부가세 포함), q 계약 회수, stop 공사 중지, ct [[회사, 이름, 전화]], memo, addr 현장 주소}
 //     round 회차   data {l 공종, t 대상, r 회차, pr 금액(부가세 별도), plan, tm, w [[번호, 이름]], act 조사일, due 납품 기한, rep 0~3, note 수정 의견, link, del 납품일, cl 청구 번호, bad [[항목 id, 항목 이름, 지적 내용]] 보완 항목(다음 회차가 이어받음, 사진은 없음)}
 //     claim 청구   data {no, date, a 금액(부가세 포함), pays [{d, a}]}
-//     ev    일정   data {type 현장 · 납품 · 업무 · 파견 · 휴가 · 교육 · 회의 · 기타, s 제목(현장 · 업무 · 파견은 현장 이름), sub, d0, d1, tm, w, ok 완료, x 취소선}     team 0 = 부서 전체
+//     ev    일정   data {type 현장 · 납품 · 업무 · 파견 · 휴가 · 교육 · 회의 · 기타, s 제목(현장 · 업무 · 파견은 현장 이름), sub, d0, d1, tm, w, ok 완료, x 취소선, c 칸 색, b 굵게, star 별표, cl 구름마크 (c · b · cl 은 PC 주간표만)}     team 0 = 부서 전체
 //             PC 주간표가 더 씀: ln 몇째 줄(0 ~ 2), c 칸 색.  d0 가 빈 업무 = 날짜 없는 할 일.  type 비고 = 주간표의 비고 칸 {d0 월요일, i 몇째 줄, s, c} — 달력에는 안 나옴
 "use strict";
 
@@ -149,7 +149,7 @@ const TEAM = (() => {
     const X = S.me && S.me.dept === "D" ? new Map(sites().map((x) => [x.bid, x])) : new Map();      // 현장조사와 이어진 일정은 이름 · 단계를 그때그때 가져옴
     for (const x of all("ev")) {
       const d = x.data, sv = d.bid && X.get(d.bid); if (!d.d0 || d.type === "비고" || (!x.sup && !see(x.team))) continue;
-      for (let k = d.d0, n = 0; k <= (d.d1 || d.d0) && n < 366; k = addDay(k, 1), n++) o.push({ id: x.id, kind: "ev", d: k, team: x.team, tm: d.tm || "종일", s: (sv && sv.s) || d.s || d.type, sub: d.sub || d.type, w: d.w || [], sv: sv || null, off: d.type !== "현장", type: d.type, sup: !!x.sup, cut: !!d.x, ok: !!d.ok, done: !!d.ok || (d.type === "현장" && k < today()) });
+      for (let k = d.d0, n = 0; k <= (d.d1 || d.d0) && n < 366; k = addDay(k, 1), n++) o.push({ id: x.id, kind: "ev", d: k, team: x.team, tm: d.tm || "종일", s: (sv && sv.s) || d.s || d.type, sub: d.sub || d.type, w: d.w || [], sv: sv || null, off: d.type !== "현장", type: d.type, sup: !!x.sup, cut: !!d.x, star: !!d.star, ok: !!d.ok, done: !!d.ok || (d.type === "현장" && k < today()) });
     }
     // 과업 마감일: 과업마다 하나 (우리 팀 과업, 완료 · 중지 빼고)
     const G = new Map(); if (X.size) for (const x of surveys(ts)) G.set(x.pid, [...(G.get(x.pid) || []), x]);

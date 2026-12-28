@@ -14,7 +14,7 @@ window.PLAN_PC = (X) => {
 
   // ------------------------------------------------------------------ 우리 팀 일정
   function team(E) {
-    const T0 = T.today(), ws = monday(H.day), days = Array.from({ length: 7 }, (_, i) => T.addDay(ws, i)), D = E.filter((e) => e.d === H.day && !e.due), one = (e) => { const [a, b] = words(e); return h("button", { class: "te" + (e.cut ? " cut" : ""), onclick: X.openEv(e) }, h("b", {}, a), b ? h("span", {}, b) : "", time(e) ? h("small", {}, time(e)) : "", badge(e)); };
+    const T0 = T.today(), ws = monday(H.day), days = Array.from({ length: 7 }, (_, i) => T.addDay(ws, i)), D = E.filter((e) => e.d === H.day && !e.due), one = (e) => { const [a, b] = words(e); return h("button", { class: "te" + (e.cut ? " cut" : ""), onclick: X.openEv(e) }, e.star ? h("i", { class: "st-s" }, "★") : "", h("b", {}, a), b ? h("span", {}, b) : "", time(e) ? h("small", {}, time(e)) : "", badge(e)); };
     const secs = WEEK.sections();
     return h("section", { class: "cd team" }, h("h3", {}, "우리 팀 일정", h("span", { class: "sp" }), h("button", { class: "bt sq", "aria-label": "지난주", onclick: () => { H.day = T.addDay(H.day, -7); draw(); } }, "‹"), H.day === T0 ? "" : h("button", { class: "bt", onclick: () => { H.day = T0; draw(); } }, "오늘"), h("button", { class: "bt sq", "aria-label": "다음 주", onclick: () => { H.day = T.addDay(H.day, 7); draw(); } }, "›"), h("button", { class: "bt p", onclick: () => { C.day = H.day; pref().view = "w"; keep(); go("cal"); } }, "주간표 열기")),
       h("div", { class: "dstrip" }, days.map((d, i) => { const hol = T.holiday(d); return h("button", { class: (d === H.day ? "on" : "") + (i > 4 || hol ? " red" : "") + (d === T0 ? " now" : ""), "aria-pressed": String(d === H.day), title: hol || null, onclick: () => { H.day = d; draw(); } }, "월화수목금토일"[i], h("b", {}, String(+d.slice(8))), hol ? h("small", {}, hol) : ""); })),
@@ -32,7 +32,7 @@ window.PLAN_PC = (X) => {
   const check = (on, fn, no) => h("button", { class: "ckb" + (on ? " on" : ""), role: "checkbox", "aria-checked": String(!!on), "aria-label": "완료", disabled: !!no, title: no || null, onclick: fn }, on ? "✓" : "");
   function line(e, to) {
     const [a, b] = words(e), no = e.sup ? "다른 팀 일정은 볼 수만 있습니다" : e.kind !== "ev" ? "정기점검에서 완료합니다" : "";
-    return h("div", { class: "td" + (e.ok ? " ok" : "") + (e.cut ? " cut" : "") }, check(e.ok || (no && e.done), act(e, (d) => { if (d.ok) delete d.ok; else d.ok = 1; }), no), h("button", { class: "tx", onclick: X.openEv(e) }, h("b", {}, a), b ? h("span", {}, b) : "", time(e) ? h("small", {}, time(e)) : ""), badge(e.ok ? { ...e, ok: 0 } : e),
+    return h("div", { class: "td" + (e.ok ? " ok" : "") + (e.cut ? " cut" : "") }, check(e.ok || (no && e.done), act(e, (d) => { if (d.ok) delete d.ok; else d.ok = 1; }), no), h("button", { class: "tx", onclick: X.openEv(e) }, e.star ? h("i", { class: "st-s" }, "★") : "", h("b", {}, a), b ? h("span", {}, b) : "", time(e) ? h("small", {}, time(e)) : ""), badge(e.ok ? { ...e, ok: 0 } : e),
       to && !no && e.type === "업무" ? h("button", { class: "bt sm", title: day_(to) + "에도 넣기", onclick: () => again(e, to) }, to === T.today() ? "오늘 이어서" : `${wd(to)}요일에도`) : "", no ? "" : h("button", { class: "bt sm x", "aria-label": a + " 지우기", onclick: () => { act(e, (d, D, id) => D.set(id, null))(); TU.undo("할 일을 지웠습니다", WEEK.undo); } }, "지우기"));
   }
   // 같은 일을 다른 날에도 (지난 기록은 그대로 둠)

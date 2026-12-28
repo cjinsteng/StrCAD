@@ -8,7 +8,7 @@
 const WEEK = (() => {
   const { T, S, V, h, toast, can, draw, schedule, md, wd } = TU;
   const SITE = ["업무", "현장", "파견", "납품"], BLOCK = ["휴가", "교육", "파견"];                      // SITE 현장 이름과 내용이 따로인 종류 · BLOCK 하루 칸을 통째로 칠하는 종류
-  const TYPES = [["업무", ""], ["현장", "b"], ["파견", "p"], ["휴가", "r"], ["교육", "y"]], COLORS = [["", "색 없음"], ["y", "노랑"], ["g", "초록"], ["b", "파랑"], ["p", "보라"], ["r", "분홍"]];
+  const TYPES = [["업무", ""], ["현장", "b"], ["파견", "p"], ["휴가", "r"], ["교육", "y"]], COLORS = [["", "색 없음"], ["y", "노랑"], ["g", "초록"], ["b", "파랑"], ["p", "보라"], ["r", "분홍"], ["o", "주황"], ["l", "연두"], ["t", "청록"], ["m", "자주"], ["k", "회색"]];
   const monday = (d) => T.addDay(d, -((T.D_(d).getDay() + 6) % 7)), NOTE = 14;                           // 칸 번호: 0 ~ 13 = 요일 × 2 + (0 현장명 · 1 내용), 14 = 비고
   let R = [], sel = null, ed = null, edit = null, clip = null, box = null, drag = null;                 // R 화면의 모든 줄 · sel {r, c, r2, c2} · ed 글 칸 · edit 고치는 중
   const undoL = [], redoL = [], fresh = new Set(); let sig = "";                                          // fresh 이 보기에서 적은 일정 · sig 지금 골라 보기
@@ -56,18 +56,20 @@ const WEEK = (() => {
   function tidy() { if (edit || !wide.size || !box) return; const a = sel && area(); for (const i of [...wide]) if (!a || a.c2 < i * 2 || a.c > i * 2 + 1) wide.delete(i); widths(); }
 
   // ------------------------------------------------------------------ 표
-  function table(rows, common, T0) {
+  //   top = 그 주의 첫 팀. 둘째 팀부터는 날짜 줄 없이 바로 이어짐 (팀장이 1 · 2팀을 같이 볼 때)
+  const mark_ = (d) => (d.b ? " b" : "") + (d.cl ? " cl" : ""), star = (d) => (d.star ? h("i", { class: "st", title: "별표" }, "★ ") : "");
+  function table(rows, common, T0, top) {
     const { ws, days, sec } = rows[0], base = R.length; R.push(...rows);
     const hol = days.map((d) => T.holiday(d)), m = (d) => +d.slice(5, 7);
     const head = [h("tr", {}, h("th", { class: "mon", colspan: 2, rowspan: 2 }, `${m(ws)}월`), days.map((d, i) => h("th", { colspan: 2, "data-w": i > 4 ? i : null, title: i > 4 ? "누르면 넓어집니다" : null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, "월화수목금토일"[i])), h("th", { class: "bi", rowspan: 2 }, "비고")),
       h("tr", {}, days.map((d, i) => h("th", { colspan: 2, "data-w": i > 4 ? i : null, title: hol[i] || null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, String(+d.slice(8)))))];
     const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L, k) => h("td", { colspan: 2, class: k > 4 ? "e" + k : null }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
-    const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm", rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
+    const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm" + (S.me.lead ? " tc" + sec.t : ""), rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
       days.flatMap((d, k) => {
-        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : "", k > 4 ? "e" + k : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : e && k > 4 ? t.filter(Boolean).join(" · ") : null };
-        return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];
-      }), h("td", { class: "bi nt-" + (r.note ? r.note.data.c || "n" : "n") + (r.note && r.note.data.x ? " cut" : ""), "data-r": base + i, "data-c": NOTE }, r.note ? r.note.data.s : "")));
-    return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap((d, i) => [h("col", { class: "w-s d" + i }), h("col", { class: "w-w d" + i })]), h("col", { class: "w-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
+        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], x = e && (S.items.get(e.id) || {}).data || {}, sr = star(x), hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", mark_(x), e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : "", k > 4 ? "e" + k : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : e && k > 4 ? t.filter(Boolean).join(" · ") : null };
+        return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[1] ? "" : sr, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, t[1] ? sr : "", time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];
+      }), h("td", { class: "bi nt-" + (r.note ? r.note.data.c || "n" : "n") + (r.note && r.note.data.x ? " cut" : "") + (r.note ? mark_(r.note.data) : ""), "data-r": base + i, "data-c": NOTE }, r.note ? star(r.note.data) : "", r.note ? r.note.data.s : "")));
+    return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap((d, i) => [h("col", { class: "w-s d" + i }), h("col", { class: "w-w d" + i })]), h("col", { class: "w-b" })), top ? h("thead", {}, head) : "", h("tbody", {}, cm, body));
   }
 
   // ------------------------------------------------------------------ 고치기.  한 번에 여러 칸을 고치고 한 번에 되돌림
@@ -166,21 +168,22 @@ const WEEK = (() => {
     if (K === "Escape") { go(); clip = null; sel = null; return mark(); }
     if (cc && /^[zZㅋ]$/.test(K)) { go(); return e.shiftKey ? redo() : undo(); }
     if (cc && /^[yYㅛ]$/.test(K)) { go(); return redo(); }
+    if (cc && /^[bBㅠ]$/.test(K)) { go(); return flip("b"); }
     if (cc && /^[aAㅁ]$/.test(K)) go();
   }
   function clear() { if (!sel || !can()) return; const D = new Draft(); for (const [r, c] of cellsIn(area())) { if (c === NOTE) { if (r.note) D.note(r, (d) => { d.s = ""; }); } else if (r.ev[c >> 1]) { const both = !SITE.includes(r.ev[c >> 1].type) || (area().c <= (c | 1) - 1 && area().c2 >= (c | 1)); D.change(r, c >> 1, (d) => { if (both || r.ev[c >> 1].type !== "업무") { d.type = "업무"; d.s = d.sub = ""; } else write(d, c & 1, ""); }); } } D.done(); }
 
   // ------------------------------------------------------------------ 복사 · 붙여넣기
-  const cut4 = (r, c) => { const e = c < NOTE ? r.ev[c >> 1] : null, d = e ? (S.items.get(e.id) || {}).data || {} : c === NOTE && r.note ? r.note.data : {}; return { t: cellText(r, c), st: e && e.kind === "ev" ? { type: d.type, c: d.c || "", x: d.x || 0, ok: d.ok || 0, tm: d.tm || "종일" } : c === NOTE && r.note ? { c: d.c || "", x: d.x || 0 } : null, c }; };
+  const cut4 = (r, c) => { const e = c < NOTE ? r.ev[c >> 1] : null, d = e ? (S.items.get(e.id) || {}).data || {} : c === NOTE && r.note ? r.note.data : {}; return { t: cellText(r, c), st: e && e.kind === "ev" ? { type: d.type, c: d.c || "", x: d.x || 0, ok: d.ok || 0, tm: d.tm || "종일", b: d.b || 0, star: d.star || 0, cl: d.cl || 0 } : c === NOTE && r.note ? { c: d.c || "", x: d.x || 0, b: d.b || 0, star: d.star || 0, cl: d.cl || 0 } : null, c }; };
   const grab = () => { const a = area(), G = []; for (let r = a.r; r <= a.r2; r++) { G.push([]); for (let c = a.c; c <= a.c2; c++) G[r - a.r].push(cut4(R[r], c)); } return G; };
   const tsv = (G) => G.map((L) => L.map((x) => (/[\n\t"]/.test(x.t) ? '"' + x.t.replace(/"/g, '""') + '"' : x.t)).join("\t")).join("\n");
   function copy(e, cutIt) { if (edit || !sel) return; e.preventDefault(); const G = grab(), t = tsv(G); clip = { G, t }; e.clipboardData.setData("text/plain", t); if (cutIt) clear(); }
   function parse(t) { const G = [[]]; let s = "", q = false; t = t.replace(/\r\n?/g, "\n").replace(/\n$/, ""); for (let i = 0; i < t.length; i++) { const c = t[i]; if (q) { if (c === '"') { if (t[i + 1] === '"') { s += '"'; i++; } else q = false; } else s += c; } else if (c === '"' && !s) q = true; else if (c === "\t" || c === "\n") { G[G.length - 1].push({ t: s }); s = ""; if (c === "\n") G.push([]); } else s += c; } G[G.length - 1].push({ t: s }); return G; }
   // 구글 시트 · 엑셀의 표: 합친 칸은 한 칸으로, 배경색과 취소선도 읽음
-  const hue = (css) => { const m = /rgba?\((\d+), (\d+), (\d+)/.exec(css || ""); if (!m) return ""; const [r, g, b] = m.slice(1).map(Number), M = Math.max(r, g, b), n = M - Math.min(r, g, b); if (n < 12) return ""; const H = (60 * (M === r ? ((g - b) / n + 6) % 6 : M === g ? (b - r) / n + 2 : (r - g) / n + 4)); return H < 25 || H > 320 ? "r" : H < 75 ? "y" : H < 170 ? "g" : H < 230 ? "b" : "p"; };
+  const hue = (css) => { const m = /rgba?\((\d+), (\d+), (\d+)/.exec(css || ""); if (!m) return ""; const [r, g, b] = m.slice(1).map(Number), M = Math.max(r, g, b), n = M - Math.min(r, g, b); if (n < 12) return M > 90 && M < 241 ? "k" : ""; const H = (60 * (M === r ? ((g - b) / n + 6) % 6 : M === g ? (b - r) / n + 2 : (r - g) / n + 4)); return H < 20 || H > 345 ? "r" : H < 40 ? "o" : H < 66 ? "y" : H < 90 ? "l" : H < 165 ? "g" : H < 200 ? "t" : H < 235 ? "b" : H < 300 ? "p" : "m"; };
   function fromHtml(s) {
     const doc = new DOMParser().parseFromString(s, "text/html"), tb = doc.querySelector("table"); if (!tb) return null; const G = [], down = {};
-    [...tb.rows].forEach((tr, i) => { G[i] = []; let v = 0; for (const c of tr.cells) { while (down[i + "," + v]) { G[i].push({ t: "" }); v++; } for (const b of c.querySelectorAll("br")) b.replaceWith("\n"); const dec = [c, ...c.querySelectorAll("*")].some((x) => /line-through/.test(x.style.textDecoration + x.style.textDecorationLine) || /^(S|STRIKE|DEL)$/.test(x.tagName)); G[i].push({ t: c.textContent.replace(/\u00a0/g, " ").trim(), bg: hue(c.style.backgroundColor || (/^#/.test(c.bgColor) ? c.style.backgroundColor = c.bgColor : "")), x: dec }); for (let k = 1; k < c.rowSpan; k++) down[i + k + "," + v] = 1; v++; } });
+    [...tb.rows].forEach((tr, i) => { G[i] = []; let v = 0; for (const c of tr.cells) { while (down[i + "," + v]) { G[i].push({ t: "" }); v++; } for (const b of c.querySelectorAll("br")) b.replaceWith("\n"); const dec = [c, ...c.querySelectorAll("*")].some((x) => /line-through/.test(x.style.textDecoration + x.style.textDecorationLine) || /^(S|STRIKE|DEL)$/.test(x.tagName)); G[i].push({ t: c.textContent.replace(/\u00a0/g, " ").trim(), b: [c, ...c.querySelectorAll("*")].some((x) => /^(bold|[6-9]00)$/.test(x.style.fontWeight) || /^(B|STRONG)$/.test(x.tagName)), bg: hue(c.style.backgroundColor || (/^#/.test(c.bgColor) ? c.style.backgroundColor = c.bgColor : "")), x: dec }); for (let k = 1; k < c.rowSpan; k++) down[i + k + "," + v] = 1; v++; } });
     return G.length ? G : null;
   }
   function paste(e) {
@@ -193,8 +196,8 @@ const WEEK = (() => {
       const x = (G[i % n] || [])[j % m], r = R[a.r + i], c = a.c + j; if (!x) continue; if (!r || c > NOTE) { if (x.t) lost++; continue; } if (x.st && c !== NOTE && x.c !== NOTE && (x.c & 1) !== (c & 1)) { side = 1; }
       if (c < NOTE && x.t && T.holiday(r.days[c >> 1]) && T.holiday(r.days[c >> 1]).includes(x.t)) continue;                      // 공휴일 이름은 저절로 나옴
       put(D, r, c, x.t); if (!x.t) continue;
-      if (c === NOTE) { D.note(r, (d) => { if (x.st) Object.assign(d, x.st, { type: "비고" }); if (x.x) d.x = 1; }); continue; }
-      D.change(r, c >> 1, (d) => { if (x.st) { const off = !SITE.includes(d.type) && !SITE.includes(x.st.type); Object.assign(d, x.st, { type: off || (SITE.includes(d.type) && SITE.includes(x.st.type)) ? x.st.type : d.type }); } else { if (x.x) d.x = 1; if (x.bg === "g") d.ok = 1; else if (x.bg && !BLOCK.includes(d.type)) d.c = x.bg; } });
+      if (c === NOTE) { D.note(r, (d) => { if (x.st) Object.assign(d, x.st, { type: "비고" }); if (x.x) d.x = 1; if (x.b) d.b = 1; }); continue; }
+      D.change(r, c >> 1, (d) => { if (x.st) { const off = !SITE.includes(d.type) && !SITE.includes(x.st.type); Object.assign(d, x.st, { type: off || (SITE.includes(d.type) && SITE.includes(x.st.type)) ? x.st.type : d.type }); } else { if (x.x) d.x = 1; if (x.b) d.b = 1; if (x.bg === "g") d.ok = 1; else if (x.bg && !BLOCK.includes(d.type)) d.c = x.bg; } });
     }
     const k = D.done(); sel = { r: a.r, c: a.c, r2: Math.min(R.length - 1, a.r + H - 1), c2: Math.min(NOTE, a.c + W - 1) }; mark(); if (k) toast(lost ? `표 밖으로 나간 ${lost}칸은 넣지 못했습니다` : side ? "현장명 칸과 업무 칸이 엇갈렸습니다. 아니면 되돌리기를 눌러 주세요" : `${k}건을 넣었습니다`);
   }
@@ -202,7 +205,7 @@ const WEEK = (() => {
   // ------------------------------------------------------------------ 위 단추
   const picked = () => { if (!sel) return []; const seen = new Set(), o = []; for (const [r, c] of cellsIn(area())) { const k = c === NOTE ? "n" : c >> 1, key = r.idx + r.ws + r.sec.t + k; if (seen.has(key)) continue; seen.add(key); o.push([r, k]); } return o; };
   const dataOf = ([r, k]) => { const x = k === "n" ? r.note : r.ev[k] && S.items.get(r.ev[k].id); return x ? x.data : null; };
-  function flip(key) { if (!sel || !can()) return; const L = picked().filter(dataOf), on = !L.every((x) => dataOf(x)[key]), D = new Draft(); if (!L.length) return toast("글이 있는 칸을 골라 주세요"); for (const [r, k] of L) { const f = (d) => { if (on) d[key] = 1; else delete d[key]; }; if (k === "n") { if (key === "x") D.note(r, f); } else D.change(r, k, f); } D.done(); }
+  function flip(key) { if (!sel || !can()) return; const L = picked().filter(dataOf), on = !L.every((x) => dataOf(x)[key]), D = new Draft(); if (!L.length) return toast("글이 있는 칸을 골라 주세요"); for (const [r, k] of L) { const f = (d) => { if (on) d[key] = 1; else delete d[key]; }; if (k === "n") { if (key !== "ok") D.note(r, f); } else D.change(r, k, f); } D.done(); }
   function color(c) { if (!sel || !can()) return; const L = picked().filter(dataOf), D = new Draft(); if (!L.length) return toast("글이 있는 칸을 골라 주세요"); for (const [r, k] of L) { const f = (d) => { d.c = c; if (!c && k !== "n") delete d.ok; }; if (k === "n") D.note(r, f); else D.change(r, k, f); } D.done(); }
   // 종류 바꾸기.  빈 칸을 골라도 휴가 · 파견 · 교육은 바로 들어감 (하루에 하나)
   function kind(t) {
@@ -218,7 +221,7 @@ const WEEK = (() => {
   const btn = (t, fn, a) => h("button", { class: "tb", onmousedown: (e) => e.preventDefault(), onclick: fn, ...a }, t);
   function makeBar() {
     return h("div", { class: "bar", role: "toolbar", "aria-label": "고른 칸" }, btn("되돌리기", undo, { "data-k": "undo", title: "Ctrl+Z" }), btn("다시", redo, { "data-k": "redo", title: "Ctrl+Y" }), h("i", {}), TYPES.map(([t, c]) => btn([h("u", { class: "k-" + (c || "n") }), t], () => kind(t), { "data-k": "t:" + t })), h("i", {}),
-      btn([h("u", { class: "k-g" }), "완료"], () => flip("ok"), { "data-k": "ok" }), btn(h("s", {}, "취소선"), () => flip("x"), { "data-k": "x" }), h("i", {}), COLORS.map(([c, t]) => btn("", () => color(c), { class: "tb dot k-" + (c || "n"), "aria-label": t, title: t })), h("i", {}), btn("지우기", clear, { title: "Delete" }), btn("자세히", detail, { title: "시간 · 여러 날 · 여러 사람" }));
+      btn([h("u", { class: "k-g" }), "완료"], () => flip("ok"), { "data-k": "ok" }), btn(h("s", {}, "취소선"), () => flip("x"), { "data-k": "x" }), btn(h("b", {}, "굵게"), () => flip("b"), { "data-k": "b", title: "Ctrl+B" }), btn([h("em", { class: "st" }, "★"), "별표"], () => flip("star"), { "data-k": "star" }), btn([h("em", { class: "cld" }), "구름마크"], () => flip("cl"), { "data-k": "cl", title: "칸 둘레에 구름 모양 테두리" }), h("i", {}), COLORS.map(([c, t]) => btn("", () => color(c), { class: "tb dot k-" + (c || "n"), "aria-label": t, title: t })), h("i", {}), btn("지우기", clear, { title: "Delete" }), btn("자세히", detail, { title: "시간 · 여러 날 · 여러 사람" }));
   }
   function paintBar() { if (!bar) return; const L = sel ? picked().map(dataOf).filter(Boolean) : []; for (const b of bar.querySelectorAll("[data-k]")) { const k = b.dataset.k; if (k === "undo") b.disabled = !undoL.length; else if (k === "redo") b.disabled = !redoL.length; else { const on = L.length > 0 && L.every((d) => (k[1] === ":" ? d.type === k.slice(2) : d[k])); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); } } }
 
@@ -231,7 +234,7 @@ const WEEK = (() => {
     ed = h("textarea", { class: "ed", rows: 1, spellcheck: "false", "aria-label": "고른 칸" }); bar = makeBar();
     if (span !== ws + n) { span = ws + n; wide.clear(); }
     full_.clear(); for (const M of [by, com]) for (const [d, L] of M) { const i = (T.D_(d).getDay() + 6) % 7; if (i > 4 && L.some((e) => show(e) && !long(e) && (M === com || secs.some((s) => s.ppl.some((p) => e.w.some((w) => w[0] === p.id)))))) full_.add(i); }
-    const out = []; for (let i = 0; i < n; i++) secs.forEach((sec, k) => { const w = T.addDay(ws, 7 * i), rows = build(w, sec, by, show); const D = rows[0].days.map((d) => (com.get(d) || []).filter((e) => (e.team ? e.team === sec.t : !k))); out.push(table(rows, D, T0)); });
+    const out = []; for (let i = 0; i < n; i++) secs.forEach((sec, k) => { const w = T.addDay(ws, 7 * i), rows = build(w, sec, by, show); const D = rows[0].days.map((d) => (com.get(d) || []).filter((e) => (e.team ? e.team === sec.t : !k))); out.push(table(rows, D, T0, !k)); });
     if (!out.length) out.push(h("div", { class: "emp" }, F.key ? ["고른 것에 맞는 일정이 이 기간에 없습니다. ", h("button", { class: "bt", onclick: F.all }, "모두 보기")] : "팀에 정해진 사람이 없습니다."));
     box = h("div", { class: "wbox" }, out, h("div", { class: "fr", hidden: true }, h("b", { title: "끌어서 채우기" })), ed, h("div", { class: "hn", hidden: true })); wire(); widths();
     queueMicrotask(() => { if (!box.isConnected) return; if (sel && (!R[sel.r] || !R[sel.r2])) sel = null; mark(); const a = document.activeElement; if (sel && (!a || a === document.body) && !document.querySelector(".sh")) ed.focus({ preventScroll: true }); });
