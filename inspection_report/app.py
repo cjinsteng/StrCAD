@@ -12,7 +12,9 @@ from cad_analysis import theme as TH
 
 from . import content as CT
 from .draft import DraftError, Store, read_zip
-from .server import Session, open_window
+from pc_web.host import open_window
+
+from .server import Session
 
 F, FT = (TH.FAM, 10), (TH.FAM, 14, "bold")
 
