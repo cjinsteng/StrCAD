@@ -231,7 +231,7 @@ class Helper:
                 return {"n": n, "what": self.kinds[e["kind"]][0], "where": e["where"], "old": e["old"] if e["kind"] in ("replace", "rate") or e["kind"].startswith("delete") else "", "gone": e["kind"].startswith("delete"),
                         "new": e["text"], "note": e["note"], "late": e["late"], "now": e["now"], "can": e.get("can", True), "rows": e["rows"], "pic": e["pic"], "why": e["why"], "state": e["state"], "id": self.hand.spot(e)}
             on = self._veiled()
-            return {"local": self.cli["local"].view() if self.eng == "local" else None, "inside": self._inside(), "veil": {"on": on, "list": self.veil.list() if on else [], "words": hide_words()}, "eng": self.eng, "link": {k: v for k, v in self.link.items() if k not in ("tag", "p")}, "to": ENGINES[self.eng][0] if self.eng else "",
+            return {"local": self.cli["local"].view() if self.eng == "local" else None, "inside": self._inside(), "part": getattr(self.hand, "part", False), "veil": {"on": on, "list": self.veil.list() if on else [], "words": hide_words()}, "eng": self.eng, "link": {k: v for k, v in self.link.items() if k not in ("tag", "p")}, "to": ENGINES[self.eng][0] if self.eng else "",
                     "ready": self._ready(), "agreed": self._agreed(), "busy": self.busy, "note": self.note, "ask": self.asking,
                     "msgs": [{"r": m["r"], "t": m["t"], "n": i, "cost": m.get("cost"), "pic": m.get("pic", ""), "edits": [ed(n) for n in m.get("edits", ())]} for i, m in enumerate(self.msgs)]}
 
@@ -313,8 +313,11 @@ class Helper:
             return
         if not self._ready() or not self._agreed():
             raise DraftError("먼저 AI 연결과 안내를 확인해 주세요.")
+        self.hand.near = self._inside()                       # 로컬 AI 는 긴 글을 못 읽어 보고 있는 곳의 둘레만 (안전진단 Hands)
         L = self.hand.report()
         self._learn()
+        if self._inside() and self.sent is not None and Hands.shape(L) != Hands.shape(self.sent):
+            self._forget()                                    # 앞서 보낸 것까지 쌓이면 로컬 AI 가 읽을 수 있는 길이를 넘음
         if self._veiled() and any(self.veil.leaks(b["text"]) for m in self.hist if m["role"] == "user" for b in m["content"] if b["type"] == "text"):
             self._forget()                                    # 앞서 그대로 보낸 말을 이제 가려야 함
         if self.sent is None:

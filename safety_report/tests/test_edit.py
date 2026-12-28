@@ -249,3 +249,63 @@ def test_ai_veil(book, tmp_path, fake):
     assert D.ai.veil.show(D.ai.veil.hide(t)) == t
     assert "row_add:" in D.ai.cli["local"].guide and "rate" not in D.ai.cli["local"].guide
     S.stop()
+
+
+def test_ai_veil_more(book, tmp_path):
+    """줄여 쓴 건물 이름 · 공사와 공단 · 사장 이름 · 한 글자씩 띄운 회사 이름.  '지하주차장' 은 사람(○○○ 차장)이 아님"""
+    book.put("00-2", write(tmp_path / "s.hwpx", para("제 출 문", 0), para("(주)튼튼구조엔지니어링", 2000)), "제출문.hwpx")
+    book.put("01-3", write(tmp_path / "r.hwpx", para("진단 결과표", 0), para("가나도시공사 사장 김라온", 2000)), "결과표.hwpx")
+    book.put("10", ch7(tmp_path / "a.hwpx"), "7장.hwpx")
+    book.building = "가나지하공영주차장"
+    S = Session(book, opener=print)
+    D = S.desk("10")
+    t = "가나지하주차장 건축물은 가나도시공사 자체점검. 사장 김라온이 확인. 튼 튼 구 조 엔 지 니 어 링. 책임기술자의 판단, 지하주차장 균열"
+    D.do({"op": "text", "p": f"{bid(D.E, '균열의 진전')}/0", "paras": [[[t, "0"]]]})
+    D.ai._learn()
+    m = D.ai.veil.hide(t)
+    assert not re.search("가나|김라온|튼|링", m) and "책임기술자의 판단, 지하주차장 균열" in m and D.ai.veil.show(m) == t
+    S.stop()
+
+
+def test_ai_local(book, tmp_path, monkeypatch):
+    """로컬 AI: 이름을 가리지 않고, 긴 장은 보고 있는 곳의 둘레만.  고친 것은 카드로 와서 [적용]하면 들어감"""
+    import local_ai as LA
+    from inspection_report import ai
+    from inspection_report.tests.fake_cli import ans
+    from local_ai.tests.fake_ollama import FakeOllama
+    from safety_report import ai as mine
+    monkeypatch.setattr(ai, "SETTINGS", str(tmp_path / "set.json"))
+    monkeypatch.setattr(LA, "KEEP", str(tmp_path / "local.json"))
+    monkeypatch.setattr(LA, "JOB", LA.Job())
+    monkeypatch.setattr(LA, "find", lambda: None)
+    monkeypatch.setattr(mine, "NEAR", 700)
+    o = FakeOllama(models=["gemma4:e4b-it-qat"])
+    monkeypatch.setenv("OLLAMA_HOST", f"127.0.0.1:{o.port}")
+    book.put("10", ch7(tmp_path / "a.hwpx", more=60), "7장.hwpx")
+    S = Session(book, opener=print)
+    D = S.desk("10")
+
+    def wait():
+        t = time.time()
+        while time.time() - t < 15:
+            v = D.ai.view()
+            if not v["busy"] and not v["link"].get("wait"):
+                return v
+            time.sleep(.02)
+        raise AssertionError(v)
+    try:
+        D.ai.call("use", {"e": "local"})
+        assert wait()["ready"]
+        o.answers = [lambda q: ans("고쳤습니다.", edits=[{"kind": "replace", "target": re.findall(r"\[(T\d+)\] [^|\n]*누수를 확인", q["messages"][-1]["content"])[-1], "text": "(2) 누수를 살핀다.", "value": "", "rows": [], "why": ""}]), ans("네")]
+        D.ai.call("ask", {"text": "다듬어줘", "id": f"{bid(D.E, '누수를 확인')}/0", "pic": ""})
+        v = wait()
+        q = o.asked[0]["messages"][-1]["content"]
+        assert v["part"] and "가나주차장" not in q and "7.1 보수ㆍ보강 방안" in q and q.count("덧붙인 쪽") < 60 and "둘레만" in q
+        D.ai.call("apply", {"n": v["msgs"][-1]["edits"][0]["n"]})
+        assert "(2) 누수를 살핀다." in all_text(D.E)
+        D.ai.call("ask", {"text": "앞부분은?", "id": f"{bid(D.E, '보수 방안은 다음과')}/0", "pic": ""})      # 다른 곳을 누르면 그 둘레만 새로 보냄
+        wait()
+        assert len(o.asked[1]["messages"]) == 2 and "가나주차장의 보수 방안" in o.asked[1]["messages"][-1]["content"]
+    finally:
+        S.stop()
+        o.close()

@@ -19,9 +19,10 @@ SHAPES = [
     ("등록번호", re.compile(r"(?<!\d)\d{2,3}[가나다라마거너더러머버서어저고노도로모보소오조구누두루무부수우주아바사자하허호배]\s?\d{4}(?!\d)")),
     ("주소", re.compile(CITY + r"(?:특별자치시|특별자치도|특별시|광역시|도|시)?\s+[가-힣]{1,6}[시군구](?:\s+[가-힣\d]+(?:[시군구읍면동리가로길]|번길))*(?:\s*산?\s?\d+(?:-\d+)?(?:번지|번길)?(?!\s?[\d.]*\s?(?:m|개|층|쪽|년|월|호기|차)))?")),
     ("회사명", re.compile(r"(?:\(주\)|㈜|주식회사)\s?" + FIRM + J + r"|" + FIRM + r"\s?(?:\(주\)|㈜|주식회사)")),
+    ("회사명", re.compile(r"(?<![가-힣])[가-힣]{2,8}?(?:도시공사|도시개발공사|토지주택공사|교통공사|시설공단|시설관리공단|도시관리공단|환경공단)" + J)),
     ("회사명", re.compile(r"(?<![가-힣A-Za-z])[가-힣A-Za-z&]{2,10}?(?:엔지니어링|산업개발|이앤씨|이엔씨|종합건설|건축사사무소|기술사사무소|중공업)" + J)),
     ("회사명", re.compile(r"(?<![가-힣A-Za-z])(?!(?:토목|건축|종합|신축|도로|주택|전문|일반|해외|플랜트|교량|터널|공사)건설)[가-힣A-Za-z&]{2,6}?건설" + J)),
-    ("사람이름", re.compile(r"(?<![가-힣])" + SUR + r"[가-힣]{2}(?=\s?(?:현장소장|소장|이사|상무|전무|부장|차장|과장|대리|주임|대표이사|대표님|기술사|기사|팀장|반장|단장|감리원|씨)" + J + ")")),
+    ("사람이름", re.compile(r"(?<![가-힣])(?![가-힣]{2}주차장)" + SUR + r"[가-힣]{2}(?=\s?(?:현장소장|소장|이사|상무|전무|부장|차장|과장|대리|주임|대표이사|대표님|기술사|기사|팀장|반장|단장|감리원|씨)" + J + ")")),
 ]
 # 현장 이름을 낱말로 나눌 때 남겨 둘 흔한 말
 PLAIN = re.compile(r"[\d\W_]*|\d+\s?(?:호기|동|차|층|공구|단지|블록|호|구간)|[A-Za-z]-?\d*|제?\d+\w?|(?:지하|지상)?\d*층?|.{0,4}(?:공사|신축|증축|개축|건립|건설|조성|개발|정비|사업|용역|점검|현장|재개발|재건축|리모델링|보수|보강|설치|철거|해체)|"
@@ -84,14 +85,16 @@ def terms(d, company):
 class Veil:
     def __init__(self):
         self.of, self.back = {}, {}                           # 원래 말 → 표시, 표시 → 원래 말.  한 번 붙인 표시는 대화가 끝날 때까지 그대로
-        self.words, self.known = {}, None
+        self.words, self.flat, self.known = {}, {}, None
 
     def learn(self, found, extra):
         """가릴 말을 다시 모음 (보고서를 고치면 달라지므로 보낼 때마다).  found = {말: 갈래}, extra = 사용자가 적어 둔 말"""
         self.words = {**found, **{w: "가린말" for w in extra if len(w) >= 2}}
         L = sorted(self.words, key=len, reverse=True)
+        # 네 글자 이상은 '한 빛 건 설' 처럼 띄어 적은 것도 찾음
+        self.flat = {re.sub(r"\s", "", w): w for w in L}
         # 두 글자 이름은 다른 낱말의 한 부분일 때가 많아 낱말 첫머리에서, 뒤에 토가 올 때만
-        self.known = re.compile("|".join((r"(?<![가-힣])" + re.escape(w) + J if len(w) == 2 and w not in extra else re.escape(w)) for w in L)) if L else None
+        self.known = re.compile("|".join((r"(?<![가-힣])" + re.escape(w) + J if len(w) == 2 and w not in extra else re.escape(w) if len(w) < 4 else r"[ \u00a0]?".join(re.escape(c) for c in w if not c.isspace())) for w in L)) if L else None
 
     def _tag(self, kind, w):
         if w not in self.of:
@@ -101,7 +104,7 @@ class Veil:
 
     def hide(self, t):
         if self.known:
-            t = self.known.sub(lambda m: self._tag(self.words[m[0]], m[0]), t)
+            t = self.known.sub(lambda m: self._tag(self.words[self.flat[re.sub(r"\s", "", m[0])]], m[0]), t)
         for kind, r in SHAPES:
             t = r.sub(lambda m: self._tag(kind, m[0]), t)
         return t
