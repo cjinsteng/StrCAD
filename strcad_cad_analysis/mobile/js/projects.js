@@ -12,9 +12,9 @@ const PJ = (() => {
   const STRUCTS = ["RC", "SRC", "철골", "조적"];
   const KIND_TONE = { 정밀안전진단: "blue", 정밀점검: "violet", 내진성능평가: "amber", 구조검토: "green", 리모델링: "teal" };
   let D = { projects: [] }, loaded = false;
-  const V = { pid: null, bid: null, tab: "all", q: "", sort: "due", showDone: false };
-  try { Object.assign(V, JSON.parse(localStorage.getItem("pj:view") || "{}"), { q: "" }); if (V.tab !== "all" && !TS.STATES.includes(V.tab)) V.tab = "all"; } catch (e) { /* ignore */ }
-  const keepV = () => { try { localStorage.setItem("pj:view", JSON.stringify({ pid: V.pid, bid: V.bid, tab: V.tab, sort: V.sort, showDone: V.showDone })); } catch (e) { /* ignore */ } };
+  const V = { pid: null, bid: null, tab: "all", q: "", sort: "due", showDone: false, every: false };      // every: 회사 전체 과업 (false = 우리 팀 먼저)
+  try { Object.assign(V, JSON.parse(localStorage.getItem("pj:view") || "{}"), { q: "" }); if (V.tab !== "all" && !TS.VIEW.includes(V.tab)) V.tab = "all"; } catch (e) { /* ignore */ }
+  const keepV = () => { try { localStorage.setItem("pj:view", JSON.stringify({ pid: V.pid, bid: V.bid, tab: V.tab, sort: V.sort, showDone: V.showDone, every: V.every })); } catch (e) { /* ignore */ } };
 
   // ------------------------------------------------------------------ 저장 (IndexedDB: 같은 "strcad-survey" 의 files)
   async function load() { try { const v = await IDB.get(KEY); if (v && Array.isArray(v.projects)) D = v; canShare = true; } catch (e) { console.warn("프로젝트 불러오기", e); }
@@ -48,6 +48,7 @@ const PJ = (() => {
       if (r.away) toast(`소속이 바뀌어 예전 과업 ${r.away}개를 이 기기에서 숨겼습니다`, 4000);
       if (S.cur && !P(S.cur.pid)) S.cur = null;            // 열어 둔 조사가 예전 회사 과업
       await store();
+      if (r.ch && window.TEAM) TEAM.poke();                    // 일정관리에 새 과업 · 단계
       if (r.ch && window.HOME && HOME.isShown() && !editing()) { if (V.pid && !P(V.pid)) V.pid = null; render(); }
     } catch (e) {
       SHST.msg = e.offline ? "인터넷 연결 안 됨" : e.status === 404 ? "서버 준비 전" : "맞추지 못함";
@@ -67,7 +68,7 @@ const PJ = (() => {
   const B = (p, bid) => (p ? p.buildings.find((b) => b.id === bid) || null : null);
   const nid = (k) => k + uid().replace(/-/g, "").slice(0, 10);
   const me = () => inspector() || (window.ACC && ACC.status && ACC.status.name) || "나";
-  const blankB = (name) => ({ id: nid("b"), name: name || "", addr: "", use: "", year: "", struct: "", b1: "", f: "", area: "", found: "", target: "", owners: [], done: false, sum: null });
+  const blankB = (name) => ({ id: nid("b"), name: name || "", addr: "", use: "", year: "", struct: "", b1: "", f: "", area: "", found: "", target: "", owners: [], done: false, stage: "", sum: null });
 
   // ------------------------------------------------------------------ 날짜 · 표시
   const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
@@ -104,14 +105,7 @@ const PJ = (() => {
   const ovPct = (b) => Math.round((OV_KEYS.filter((k) => String(b[k] || "").trim() !== "").length / OV_KEYS.length) * 100);
   const scale = (b) => (b.b1 !== "" || b.f !== "" ? `B${b.b1 || 0} / ${b.f || 0}F` : "");
   const scaleLong = (b) => (b.b1 !== "" || b.f !== "" ? `지하 ${b.b1 || 0}층 / 지상 ${b.f || 0}층` : "");
-  function bStatus(b) {
-    const n = TS.nRec(D, b), g = TS.bProg(D, b);
-    if (g.st === "완료") return { t: "조사 완료", cls: "done" };
-    if (!n && g.st === "진행중") return { t: `조사 중 ${g.pct}%`, cls: "doing" };       // PC 에서 넣은 진행률
-    if (!n) return { t: "조사 전", cls: "" };
-    const tg = parseInt(b.target) || 0;
-    return { t: tg ? `조사 중 ${Math.min(100, Math.round((n / tg) * 100))}%` : `조사 중 ${n}점`, cls: "doing" };
-  }
+  const bStatus = (b) => { const t = TS.bStage(D, b); return { t, cls: ST_CLS[t] }; };
   const pRec = (p) => p.buildings.reduce((a, b) => a + TS.nRec(D, b), 0);
   const pTarget = (p) => p.buildings.reduce((a, b) => a + (parseInt(b.target) || 0), 0);
   function lastAct(p) {
@@ -122,9 +116,37 @@ const PJ = (() => {
     return best;
   }
   const workers = (p) => [...p.members, ...p.buildings.flatMap((b) => [...((b.sum && b.sum.log) || []).map((g) => g.who), ...TS.remoteWho(D, b)])];
-  const stOf = (p) => TS.stateOf(D, p), ST_CLS = { 작업전: "wait", 진행중: "doing", 완료: "done", 중지: "stop" };
+  const stOf = (p) => TS.stageOf(D, p), ST_CLS = { 조사전: "wait", 조사중: "doing", 추가조사: "more", 보고서작성: "rep", 완료: "done", 중지: "stop" };
   const stBadge = (p) => { const s = stOf(p); return el("span", { class: "pj-state " + ST_CLS[s] }, s); };
-  const pctTxt = (p) => { const v = TS.pctOf(D, p); return v == null ? "" : `진행 ${v}%`; };
+  const setStage = (p, b, st) => { const r = TS.setStage(D, p, b, st); p.lastEdit = { who: me(), at: nowIso(), what: `${b.name} ${r}` }; save(); if (r !== st) toast(`조사 기록이 있어 ${r}(으)로 둡니다`); return r; };
+
+  // ------------------------------------------------------------------ 팀 (js/team.js): 우리 팀 과업 먼저 · 다음 일정
+  const team = () => (window.TEAM && TEAM.S.mode === "live" && TEAM.S.me && TEAM.S.me.dept === "D" ? TEAM : null);
+  const ours = (p) => { const t = team(); return !t || t.ourTask(p) || p.members.includes(me()) || !!(p.lastEdit && p.lastEdit.who === me()); };
+  const pool = () => (V.every || !team() ? D.projects : D.projects.filter(ours));      // 목록에 나올 과업
+  function teamPick() {
+    if (!team()) return "";
+    const b = (all, t, n) => el("button", { class: V.every === all ? "on" : "", "aria-pressed": String(V.every === all), onclick: () => { V.every = all; keepV(); render(); } }, `${t} ${n}`);
+    return el("div", { class: "pj-team", role: "group", "aria-label": "과업 범위" }, b(false, "우리 팀", D.projects.filter(ours).length), b(true, "회사 전체", D.projects.length));
+  }
+  // 이 건물에 잡힌 일정 (일정관리의 일정과 같은 것). 고치기 · 새로 잡기는 일정관리의 창에서
+  function schedCard(p, b) {
+    const t = team(); if (!t) return "";
+    const plan = (o) => STRHOST.openModule("plan", Object.assign({ pid: p.id, bid: b.id }, o)), L = t.visits(b.id);
+    return el("div", { class: "pj-cardbox pj-sched" + (L.length ? " on" : "") }, el("div", { class: "pj-cardh" }, el("b", {}, "다음 일정"), el("span", { class: "sp" }), el("button", { class: "pj-btn-s", onclick: () => plan({ add: 1 }) }, "+ 일정 잡기")),
+      L.length ? L.slice(0, 3).map((x) => { const d = x.data.d0, n = t.diff(d, t.today()); return el("button", { class: "pj-visit", onclick: () => plan({ ev: x.id }) }, el("b", {}, n <= 0 ? "오늘" : n === 1 ? "내일" : `${+d.slice(5, 7)}.${+d.slice(8)} ${WK[pd(d).getDay()]}`), el("span", {}, el("b", {}, [x.data.tm, x.data.sub].filter(Boolean).join(" ")), el("small", {}, t.names(x.data.w).map((w) => (w === t.S.me.name ? "나" : w)).join(", "))), el("span", { "aria-hidden": "true" }, "›")); })
+        : el("p", { class: "small" }, "잡힌 일정이 없습니다."), L.length > 3 ? el("small", { class: "small" }, `외 ${L.length - 3}건`) : "");
+  }
+  function stageCard(p, b) {
+    const now = TS.bStage(D, b);
+    return el("div", { class: "pj-cardbox pj-stage" }, el("div", { class: "pj-cardh" }, el("b", {}, "진행 단계"), el("span", { class: "sp" }), stOf(p) === "중지" ? stBadge(p) : ""),
+      el("div", { class: "pj-steps5", role: "group", "aria-label": "진행 단계" }, ...TS.STAGES.map((s) => el("button", { class: s === now ? "on " + ST_CLS[s] : "", "aria-pressed": String(s === now), onclick: () => { if (s === now && !p.state) return; setStage(p, b, s); render(); } }, s === "보고서작성" ? "보고서\u200b작성" : s))));
+  }
+  // 일정관리의 [+ 새 과업] → {pid, bid}
+  function quickAdd(o) {
+    const p = { id: nid("p"), name: o.name, kind: o.kind || "", client: "", start: "", end: o.end || "", members: o.who && o.who.length ? o.who.slice() : [me()], done: false, created: nowIso(), buildings: (o.blds && o.blds.length ? o.blds : ["본동"]).map((n) => Object.assign(blankB(n), { addr: o.addr || "" })), lastEdit: { who: me(), at: nowIso(), what: "일정관리에서 만듦" } };
+    D.projects.unshift(p); save(); return { pid: p.id, bid: p.buildings[0].id };
+  }
 
   // ------------------------------------------------------------------ 조사 파일 ↔ 건물 묶기
   function infoOf(p, b) { return { name: p.name, kind: p.kind, client: p.client, start: p.start, end: p.end, members: p.members, b: Object.assign({}, b, { sum: undefined, id: undefined }) }; }
@@ -244,11 +266,11 @@ const PJ = (() => {
   const host = () => document.getElementById("home");
   function filtered(tab) {
     const qq = V.q.trim().toLowerCase();
-    let L = D.projects.filter((p) => tab === "all" || stOf(p) === tab);
+    let L = pool().filter((p) => tab === "all" || stOf(p) === tab);
     if (qq) L = L.filter((p) => [p.name, p.kind, p.client, ...p.members, ...p.buildings.map((b) => b.name), ...workers(p)].join(" ").toLowerCase().includes(qq));
     const due = (p) => { const r = period(p); return r ? r.left : 99999; };
     const last = (p) => { const a = lastAct(p); return a ? a.at : p.created || ""; };
-    const ord = (a, b) => (tab === "all" ? TS.ORDER.indexOf(stOf(a)) - TS.ORDER.indexOf(stOf(b)) : 0);      // 진행중 · 작업전 · 중지 · 완료 차례
+    const ord = (a, b) => (tab === "all" ? TS.ORDER.indexOf(stOf(a)) - TS.ORDER.indexOf(stOf(b)) : 0);      // TS.ORDER 차례
     const by = (V.sort === "name" ? (a, b) => a.name.localeCompare(b.name, "ko") : V.sort === "recent" ? (a, b) => String(last(b)).localeCompare(String(last(a))) : (a, b) => due(a) - due(b));
     return L.sort((a, b) => ord(a, b) || by(a, b));
   }
@@ -263,7 +285,7 @@ const PJ = (() => {
     i.addEventListener("input", () => { V.q = i.value; refreshLists(); });
     return el("label", { class: "pj-sbox" }, ic("search", 17), i);
   }
-  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? "해당하는 프로젝트가 없습니다" : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
+  const emptyMsg = () => el("div", { class: "pj-empty" }, D.projects.length ? (V.every || !team() || pool().length ? "해당하는 프로젝트가 없습니다" : "우리 팀 이름이 들어간 과업이 없습니다.\n[회사 전체]에서 찾아보세요.") : "아직 프로젝트가 없습니다.\n아래 [+]로 새 프로젝트를 만드세요.");
   // 상태마다 제목 줄을 넣은 목록 (item = 카드 만들기)
   function grouped(L, item) {
     const out = []; let cur = null;
@@ -280,26 +302,26 @@ const PJ = (() => {
   const mainBtn = () => el("button", { class: "pj-mainbtn", "aria-label": "메인 화면", title: "메인 화면 (현장조사 · 부재검토 · 기준확인 · 3D View)", onclick: () => HOME.show("apps") }, ic("chevl", 18), el("span", {}, "메인"));
   function card(p, sel) {
     const r = period(p), n = pRec(p), tg = pTarget(p), a = lastAct(p);
-    const incomplete = p.buildings.filter((b) => ovPct(b) < 100).length, allDone = p.buildings.length && p.buildings.every((b) => b.done);
+    const incomplete = p.buildings.filter((b) => ovPct(b) < 100).length, allDone = p.buildings.length && p.buildings.every((b) => TS.bStage(D, b) === "완료");
     return el("button", { class: "pj-card" + (sel ? " sel" : ""), onclick: () => { V.pid = p.id; V.bid = (p.buildings[0] || {}).id || null; keepV(); render(); } },
       el("div", { class: "pj-card-top" }, stBadge(p), kindBadge(p.kind), el("span", { class: "sp" }), stOf(p) === "완료" ? "" : ddBadge(p)),
       el("b", { class: "pj-title" }, p.name),
-      el("small", {}, `건물 ${p.buildings.length}동 · ${pctTxt(p) ? pctTxt(p) + " · " : ""}${allDone ? "현장조사 완료" : p.start || p.end ? `${fmtD(p.start)} ~ ${fmtD(p.end)}` : incomplete ? `개요 작성 중 ${incomplete}동` : "개요 완료"}`),
+      el("small", {}, `건물 ${p.buildings.length}동 · ${allDone ? "현장조사 완료" : p.start || p.end ? `${fmtD(p.start)} ~ ${fmtD(p.end)}` : incomplete ? `개요 작성 중 ${incomplete}동` : "개요 완료"}`),
       r && r.total ? el("div", { class: "pj-prog" }, el("div", { class: "pj-prog-l" }, el("span", {}, `기간 경과 ${r.gone} / ${r.total}일`), el("span", {}, tg ? `검측 ${n} / ${tg}점` : `검측 ${n}점`)),
-        el("div", { class: "pj-bar" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` }), tg ? el("em", { style: `left:${Math.min(100, (n / tg) * 100)}%` }) : "")) : "",
+        el("div", { class: "pj-bar" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` }))) : "",
       TF.badges(p),
       a || p.members.length ? el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, a ? `${a.who} · ${rel(a.at)} · ${a.text}` : "")) : "");
   }
   // ---------------- 휴대폰: 목록
   function phoneList() {
-    const cnt = (s) => D.projects.filter((p) => stOf(p) === s).length;
+    const all = pool(), cnt = (s) => all.filter((p) => stOf(p) === s).length;
     const sort = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t)));
     sort.onchange = () => { V.sort = sort.value; keepV(); render(); };
     return [
       el("div", { class: "pj-top" }, mainBtn(), el("div", { class: "pj-brand" }, el("div", {}, el("b", {}, "현장조사"), el("small", {}, "프로젝트"))), el("span", { class: "sp" }), userChip()),
       el("div", { class: "pj-topsearch" }, searchBox()),
-      el("div", { class: "pj-body" },
-        el("div", { class: "pj-tabs st" }, ...["all", ...TS.STATES].map((s) => el("button", { class: V.tab === s ? "on" : "", onclick: () => { V.tab = s; keepV(); render(); } }, s === "all" ? `전체 ${D.projects.length}` : `${s} ${cnt(s)}`))),
+      el("div", { class: "pj-body" }, teamPick(),
+        el("div", { class: "pj-tabs st" }, ...["all", ...TS.VIEW].map((s) => el("button", { class: V.tab === s ? "on" : "", onclick: () => { V.tab = s; keepV(); render(); } }, s === "all" ? `전체 ${all.length}` : `${s} ${cnt(s)}`))),
         el("div", { class: "pj-row" }, shareBtn(), el("span", { class: "sp" }), sort),
         el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가 — 방장의 프로젝트로 함께 조사"),
         TF.bar(),
@@ -318,13 +340,13 @@ const PJ = (() => {
     return [
       el("div", { class: "pj-dtop" },
         el("div", { class: "pj-dhead" }, el("button", { class: "pj-iconbtn", onclick: () => { V.pid = null; keepV(); render(); } }, ic("chevl", 22)),
-          el("div", { class: "pj-dtitle" }, el("b", {}, p.name), el("small", {}, [stOf(p), pctTxt(p), p.kind, `건물 ${p.buildings.length}동`].filter(Boolean).join(" · "))),
+          el("div", { class: "pj-dtitle" }, el("b", {}, p.name), el("small", {}, [stOf(p), p.kind, `건물 ${p.buildings.length}동`].filter(Boolean).join(" · "))),
           el("button", { class: "pj-iconbtn", onclick: () => projMenu(p) }, ic("edit", 20))),
         r ? el("div", { class: "pj-ddbox" }, el("div", {}, el("b", {}, r.left >= 0 ? `${r.left}일 남음` : `${-r.left}일 지남`), el("small", {}, ` 마감 ${fmtD(p.end)} (${r.wk})`),
           r.total ? el("span", { class: "pj-ddbox-r" }, `${r.gone} / ${r.total}일`) : ""), r.total ? el("div", { class: "pj-bar amber" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` })) : "") : "",
         el("div", { class: "pj-btabs" }, ...p.buildings.map((x) => el("button", { class: x.id === V.bid ? "on" : "", onclick: () => { V.bid = x.id; keepV(); render(); } }, x.name || "(이름 없음)")),
           el("button", { class: "add", onclick: () => addBuilding(p) }, "+ 건물"))),
-      el("div", { class: "pj-body" }, b ? [TF.rxCard(p), overviewCard(p, b, false), logCard(p, b)] : el("div", { class: "pj-empty" }, "건물이 없습니다. [+ 건물]로 추가하세요.")),
+      el("div", { class: "pj-body" }, b ? [TF.rxCard(p), schedCard(p, b), stageCard(p, b), overviewCard(p, b, false), logCard(p, b)] : el("div", { class: "pj-empty" }, "건물이 없습니다. [+ 건물]로 추가하세요.")),
       b ? el("div", { class: "pj-cta" }, el("button", { class: "pj-start-btn", onclick: () => startSurvey(p.id, b.id) }, "📋 ", `${b.name} 현장조사 ${b.hasSurvey ? "이어서" : "시작"}`),
         el("small", {}, `${me()} 님 이름으로 기록됩니다`)) : "",
     ];
@@ -375,7 +397,7 @@ const PJ = (() => {
     if (p && !B(p, V.bid)) V.bid = (p.buildings[0] || {}).id || null;
     const b = p ? B(p, V.bid) : null;
     const left = el("div", { class: "pj-col pj-left" },
-      el("button", { class: "pj-newbtn", onclick: () => wizard(null) }, "+ 새 프로젝트"),
+      el("button", { class: "pj-newbtn", onclick: () => wizard(null) }, "+ 새 프로젝트"), teamPick(),
       el("button", { class: "pj-join", onclick: () => window.LV && LV.search() }, "⚡ 근처 팀원 방에 참가"),
       TF.bar(),
       el("div", { class: "pj-colh" }, el("b", {}, `과업 · ${L.length}`), el("span", { class: "sp" }), (() => { const s0 = el("select", { class: "pj-sort" }, ...Object.entries(SORTS).map(([k, t]) => el("option", { value: k, selected: V.sort === k ? "" : null }, t))); s0.onchange = () => { V.sort = s0.value; keepV(); render(); }; return s0; })()),
@@ -398,8 +420,9 @@ const PJ = (() => {
         el("div", { class: "pj-rhead" }, el("div", {}, el("button", { class: "pj-crumb", onclick: () => projMenu(p) }, `${p.name} ›`), el("h2", {}, b.name)), el("span", { class: "sp" }),
           r ? el("div", { class: "pj-ddark" }, el("div", {}, el("b", {}, r.left >= 0 ? `${r.left}일 남음` : `${-r.left}일 지남`), el("small", {}, ` ~ ${fmtD(p.end)}`)),
             r.total ? el("div", { class: "pj-bar amber" }, el("i", { style: `width:${Math.min(100, (r.gone / r.total) * 100)}%` })) : "",
-            el("small", {}, `${r.total ? `${r.gone} / ${r.total}일 경과 · ` : ""}검측 ${n}${tg ? ` / ${tg}점 (${Math.round((n / tg) * 100)}%)` : "점"}`)) : el("button", { class: "pj-link", onclick: () => wizard(p) }, "과업 기간 넣기")),
+            el("small", {}, `${r.total ? `${r.gone} / ${r.total}일 경과 · ` : ""}검측 ${n}${tg ? ` / ${tg}점` : "점"}`)) : el("button", { class: "pj-link", onclick: () => wizard(p) }, "과업 기간 넣기")),
         TF.rxCard(p),
+        el("div", { class: "pj-row2 st" }, stageCard(p, b), schedCard(p, b)),
         overviewCard(p, b, true),
         el("div", { class: "pj-row2" }, logCard(p, b, 5),
           el("div", { class: "pj-survey" }, el("div", { class: "pj-survey-h" }, el("span", { class: "pj-survey-ic" }, "📋"), el("div", {}, el("b", {}, "현장조사"), el("small", {}, "검측점 · 사진 · 스케치 · 하중조사 · 전개도"))),
@@ -416,7 +439,7 @@ const PJ = (() => {
     return el("button", { class: "pj-litem" + (p.id === V.pid ? " sel" : ""), onclick: () => { V.pid = p.id; V.bid = null; keepV(); render(); } },
       el("div", { class: "pj-litem-t" }, el("b", {}, p.name), ddBadge(p)),
       TF.badges(p),
-      el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, [`건물 ${p.buildings.length}`, pctTxt(p), a ? rel(a.at) : ""].filter(Boolean).join(" · "))));
+      el("div", { class: "pj-foot" }, avs(workers(p)), el("small", {}, [`건물 ${p.buildings.length}`, a ? rel(a.at) : ""].filter(Boolean).join(" · "))));
   }
   let rT = null, lastW = window.innerWidth;
   function render() {
@@ -464,11 +487,12 @@ const PJ = (() => {
         el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: closeModal }, "닫기")));
     });
   }
-  // 과업 상태 고르기: 자동 = 건물 조사 진행에 따라
+  // 과업 전체를 한 번에: 단계를 고르면 모든 건물이 그 단계로, 중지는 과업만
   function stateRow(p) {
-    const now = p.state || "";
-    return el("div", { class: "pj-stpick" }, el("small", {}, "과업 상태"), el("div", {}, ...["", ...TS.STATES].map((s) => el("button", { type: "button", class: now === s ? "on" : "", onclick: () => {
-      p.state = s; p.lastEdit = { who: me(), at: nowIso(), what: `상태 ${s || "자동"}` }; save(); closeModal(); render(); } }, s || `자동 (${TS.autoState(D, p)})`))));
+    const now = stOf(p);
+    return el("div", { class: "pj-stpick" }, el("small", {}, p.buildings.length > 1 ? `진행 단계 · 건물 ${p.buildings.length}동을 한 번에 바꿉니다` : "진행 단계"), el("div", {}, ...TS.VIEW.map((s) => el("button", { type: "button", class: now === s ? "on" : "", onclick: () => {
+      if (s === "중지") { p.state = s; p.lastEdit = { who: me(), at: nowIso(), what: "과업 중지" }; save(); } else for (const b of p.buildings) setStage(p, b, s);
+      closeModal(); render(); } }, s))));
   }
   function addBuilding(p) {
     if (wide()) { wizard(p, true); return; }
@@ -662,8 +686,10 @@ const PJ = (() => {
   function focus(cur) { if (cur) { V.pid = cur.pid; V.bid = cur.bid; keepV(); } }
   function back() { if (document.querySelector(".pj-wiz")) { document.querySelector(".pj-wiz").remove(); return true; } if (!wide() && V.pid) { V.pid = null; keepV(); render(); return true; } return false; }
 
-  load();
-  return { render, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, toList, back, wizard,
+  load().then(() => window.TEAM && TEAM.poke());
+  // 일정이 바뀌면 열어 둔 건물의 [다음 일정] 칸만 다시 그림 (입력 중인 칸은 그대로)
+  if (window.TEAM) TEAM.on(() => { const h = host(), c = h && h.querySelector(".pj-sched"), p = P(V.pid), b = B(p, V.bid); if (c && b) c.replaceWith(schedCard(p, b) || ""); });
+  return { render, setStage, quickAdd, onOpen, ensureBound, adopt, curInfo, hasLocal, summarySoon, summarize, startSurvey, receiveFull, openLocal, focus, toList, back, wizard,
     share, blankB, saveNow: () => { save(); clearTimeout(saveT); return store(); }, get data() { return D; }, get view() { return V; }, period, dday, orgSafe: null };
 })();
 window.PJ = PJ;

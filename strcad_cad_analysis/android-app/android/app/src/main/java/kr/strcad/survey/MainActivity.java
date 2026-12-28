@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NearbyPlugin.class);          // (v2.81) 현장 실시간 협업 — 근처 기기 연결 (Nearby Connections)
         registerPlugin(GoogleAuthPlugin.class);      // (v2.82) 구글 로그인 (Credential Manager)
         registerPlugin(NoticePlugin.class);          // (v2.124) 관리자 수정요청 휴대폰 알림
+        registerPlugin(MorningPlugin.class);         // (다음 버전) 일정관리 아침 알림
         super.onCreate(savedInstanceState);
         fitSystemBars();
     }
