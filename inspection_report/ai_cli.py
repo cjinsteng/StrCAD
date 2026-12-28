@@ -2,10 +2,11 @@
 """[AI와 작업]을 내 구독으로: 이 PC에 깔려 있고 사용자가 스스로 로그인해 둔 프로그램에 묻기
 
 Claude = Claude Code 의 claude -p (Pro · Max),  Codex = codex exec (ChatGPT Plus · Pro)
-  check()  → {"ok", "need": "install" | "login" | "update" | "", "plan": 무엇으로 연결됐나, "api": API 키라 요금이 나옴, "cmd": 터미널에 넣을 명령}
+  check()  → {"ok", "need": "install" | "login" | "update" | "", "plan": 무엇으로 연결됐나, "api": API 키라 요금이 나옴, "cmd": 단추가 안 될 때 터미널에 넣을 명령}
+  install() · login() → 화면의 [설치하기] · [로그인하기].  그 회사의 공식 설치 파일과 그 프로그램의 로그인 명령을 대신 켜 줄 뿐임
   ask(글, 대화, 시작한 프로세스를 받을 함수) → (답 {say, view_photos, propose_edits}, 요금 어림)
 지킬 것 (두 회사의 규정, 2026-12 확인: code.claude.com/docs/en/legal-and-compliance · learn.chatgpt.com/docs/auth)
-  로그인은 그 프로그램에서 사용자가 직접 함. 여기서는 로그인 창을 띄우지 않고, 로그인 정보를 읽거나 저장하지 않으며, 프로그램이나 로그인 방식을 바꾸지 않음
+  로그인은 그 프로그램이 여는 그 회사의 화면에서 사용자가 직접 함. 여기서는 로그인 정보를 읽거나 저장하지 않으며, 프로그램이나 로그인 방식을 바꾸지 않음
 부를 때마다 빈 임시 폴더에서 새로 켜고 대화를 처음부터 다시 줌 → PC 에 대화가 남지 않고, 멈추면 그대로 버리면 됨
 파일 읽기 · 명령 실행 · 웹 검색 · 연결된 앱은 모두 끔: AI 가 볼 수 있는 것은 여기서 건넨 글과 사진뿐
 """
@@ -97,8 +98,42 @@ def trim(hist):
 
 
 class Cli:
+    env = {}
+
     def __init__(self, tools):
         self.schema = schema(tools)
+
+    def install(self, started):
+        """공식 설치 파일을 받아 실행 (창 없이)"""
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", f"$ErrorActionPreference='Stop'; irm {self.url}.ps1 | iex"] if WIN else ["bash", "-c", f"set -o pipefail; curl -fsSL {self.url}.sh | bash"]
+        with tempfile.TemporaryFile() as f:
+            self._wait(cmd, 900, started, stdin=subprocess.DEVNULL, stdout=f, stderr=f, env=dict(os.environ, CODEX_NON_INTERACTIVE="1"), **_opt())
+            if self.find():
+                return
+            f.seek(0)
+            t = " ".join(f.read().decode("utf-8", "replace").split())[-300:]
+        raise DraftError(f"설치하지 못했습니다. 인터넷 연결이나 백신, 회사의 보안 설정이 막았을 수 있습니다. ({t or '까닭을 알려 주지 않음'})")
+
+    def login(self, started):
+        """그 프로그램의 로그인을 켬.  브라우저가 열리지 않으면 주소나 코드를 옮겨야 해서 검은 창을 보이게 둠"""
+        exe = self.find()
+        if not exe:
+            raise Unlinked(f"{self.name}를 찾지 못했습니다.")
+        o = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if WIN else dict(_opt(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self._wait(([exe] if isinstance(exe, str) else exe) + self.enter, 900, started, **o)
+
+    def _wait(self, cmd, sec, started, **o):
+        try:
+            p = subprocess.Popen(cmd, **o)
+        except OSError as e:
+            raise DraftError(f"프로그램을 켜지 못했습니다. ({e})") from None
+        try:
+            started(p)
+            p.wait(sec)
+        except subprocess.TimeoutExpired:
+            raise DraftError("너무 오래 걸려 멈췄습니다. 다시 해 주세요.") from None
+        finally:
+            kill(p)
 
     def _go(self, cmd, d, started, stdin):
         """실행 → (끝난 값, 나온 줄, 오류 글)"""
@@ -106,7 +141,7 @@ class Cli:
         os.mkdir(room)
         with open(stdin, "rb") as fi, open(os.path.join(d, "err"), "w+b") as fe:
             try:
-                p = subprocess.Popen(cmd, stdin=fi, stdout=subprocess.PIPE, stderr=fe, cwd=room, **_opt())
+                p = subprocess.Popen(cmd, stdin=fi, stdout=subprocess.PIPE, stderr=fe, cwd=room, env=dict(os.environ, **self.env), **_opt())
             except OSError as e:
                 raise Unlinked(f"{self.name}를 켜지 못했습니다. ({e})") from None
             late = threading.Timer(LIMIT, kill, (p,))
@@ -155,7 +190,8 @@ class Cli:
 
 
 class Claude(Cli):
-    name, effort = "Claude Code", "medium"
+    name, effort, url, enter = "Claude Code", "medium", "https://claude.ai/install", ["auth", "login"]
+    env = {"DISABLE_ERROR_REPORTING": "1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"}      # 오류 보고와 설문은 보내지 않음 (code.claude.com/docs/en/data-usage)
 
     def find(self):
         w, h = shutil.which("claude"), os.path.expanduser("~")
@@ -203,7 +239,7 @@ class Claude(Cli):
 
 
 class Codex(Cli):
-    name, effort = "Codex", "medium"
+    name, effort, url, enter = "Codex", "medium", "https://chatgpt.com/codex/install", ["login"]
     OFF = ("shell_tool", "view_image", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "hooks", "tool_suggest", "goals", "sleep_tool")
 
     def find(self):

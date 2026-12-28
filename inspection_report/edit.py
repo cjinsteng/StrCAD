@@ -17,7 +17,7 @@ from .draft import DONE, WORK, DraftError
 from .report import BLANK, FULL, ST, TW
 
 FONTS = ("바탕", "돋움")                                       # 맑은 고딕(기본) 말고 고를 수 있는 글꼴
-STYLES = ("h2", "h3", "body", "list")                         # 새로 넣는 글의 모양
+STYLES = ("h1", "h2", "h3", "body", "list")                         # 새로 넣는 글의 모양
 KEEP = 100                                                    # 되돌리기 횟수
 
 
@@ -149,6 +149,32 @@ def _copy(b):
     return dict(b, rows=[dict(r, c=[dict(c) for c in r["c"]]) for r in b["rows"]]) if b["k"] == "t" else dict(b)
 
 
+def renumber(B):
+    """장 · 절 · 부록을 빼거나 넣었으면 제목의 번호를 차례대로 맞춤 → 번호가 바뀐 덩어리의 id()"""
+    ch = sec = ap = 0
+    out = set()
+    for b in B:
+        if b["k"] != "p" or b["s"] not in ("h1", "h2"):
+            continue
+        x = b["x"]
+        if b["s"] == "h1" and re.match(r"제\d+장", x):
+            ch, sec = ch + 1, 0
+            new = re.sub(r"^제\d+장", f"제{ch}장", x)
+        elif b["s"] == "h1" and re.match(r"부록 \d+", x):
+            ap += 1
+            new = re.sub(r"^부록 \d+", f"부록 {ap}", x)
+        elif b["s"] == "h2" and ch and re.match(r"\d+\.\d+(?=\s)", x):
+            sec += 1
+            new = re.sub(r"^\d+\.\d+", f"{ch}.{sec}", x)
+        else:
+            continue
+        if new != x:
+            b["x"] = new
+            b.pop("rt", None)
+            out.add(id(b))
+    return out
+
+
 def overlay(R, B, TOC):
     """자료에서 만든 덩어리 B 위에 직접 고친 것(d["ed"])을 덮음 → 새 B.  목차(TOC)도 맞춤"""
     mark(B)
@@ -167,7 +193,7 @@ def overlay(R, B, TOC):
             same = [b["id"] for b in B if b["id"].split("/")[0] == a.split("/")[0]]
             a = same[-1] if same else B[-1]["id"]
         ins.setdefault(a, []).extend(L)
-    out, brk = [], 0
+    out, brk, R.gone = [], 0, []                              # gone = 지운 덩어리 (AI 도우미가 되살릴 것을 고를 때 씀)
 
     def add(b):
         nonlocal brk
@@ -176,6 +202,7 @@ def overlay(R, B, TOC):
         out.append(b)
     for b in B:
         if b["id"] in ed["x"]:
+            R.gone.append(b)
             brk = brk or b.get("brk", 0)                      # 새 쪽에서 시작하던 것을 지우면 그다음 것이 새 쪽에서 시작
         else:
             if b["id"] in ed["k"]:
@@ -206,9 +233,9 @@ def overlay(R, B, TOC):
                 c.update({k: f[k] for k in ("al", "lh") if f.get(k)})
                 if f.get("rt") and f["x"] == c["x"]:
                     c["rt"] = f["rt"]
-    old = {id(b): (x, lv) for x, lv, b in TOC}
-    TOC[:] = [(_line(b) if b.get("me") or b.get("own") else old[id(b)][0], old[id(b)][1] if id(b) in old else 2, b)
-              for b in out if id(b) in old or (b.get("own") and b.get("s") == "h2" and _line(b))]
+    new, old = renumber(out), {id(b): (x, lv) for x, lv, b in TOC}
+    TOC[:] = [(_line(b) if b.get("me") or b.get("own") or id(b) in new else old[id(b)][0], old[id(b)][1] if id(b) in old else int(b["s"][1]), b)
+              for b in out if id(b) in old or (b.get("own") and b.get("s") in ("h1", "h2") and _line(b))]
     R.blocks = out
     return out
 
@@ -235,6 +262,17 @@ def _runs(x, rt):
         if t:
             out.append([str(t), q])
     return out if "".join(t for t, _ in out) == x and any(o for _, o in out) else None
+
+
+def _grid(cells):
+    """글로 된 표 [[글, …], …] → (칸 너비, 줄).  첫 줄이 제목 줄이고, 글이 긴 칸을 넓게"""
+    rows = [[str(x) for x in r] for r in cells if r]
+    n = max((len(r) for r in rows), default=0)
+    if not n or n > 12 or len(rows) > 60:
+        raise DraftError("표는 60줄, 12칸까지 넣을 수 있습니다.")
+    rows = [r + [""] * (n - len(r)) for r in rows]
+    w = [min(24, max(5, *(len(r[j]) for r in rows))) for j in range(n)]
+    return [TW * x / sum(w) for x in w], [{"c": [{"x": x, "s": "td" if i else "th", "bg": 0 if i else 1, "id": uid()} for x in r]} for i, r in enumerate(rows)]
 
 
 class Edit:
@@ -463,11 +501,16 @@ class Edit:
 
     # ---------------------------------------------- 덩어리 넣기 · 지우기
     def op_add(self, q):
-        """덩어리 뒤에 넣기: v = h2 · h3 · body · list(글 x) · table · pic(사진 f) → 새 자리"""
+        """덩어리 뒤에 넣기: v = h1(새 장, 새 쪽부터) · h2 · h3 · body · list(글 x) · table(rows · cols 또는 글 cells) · pic(사진 f) → 새 자리"""
         L, n = self._spot(q["after"])
         v, i = q["v"], uid()
         if v in STYLES:
             b = {"k": "p", "s": v, "x": str(q.get("x") or ""), "id": i, "keep": 1 if v[0] == "h" else 0}
+            if v == "h1":
+                b["brk"] = 1
+        elif v == "table" and q.get("cells"):
+            W, rows = _grid(q["cells"])
+            b = {"k": "t", "W": W, "line": 1, "head": 1, "id": i, "rows": rows}
         elif v == "table":
             rows, cols = min(30, max(1, int(q.get("rows", 3)))), min(8, max(1, int(q.get("cols", 3))))
             b = {"k": "t", "W": [TW / cols] * cols, "line": 1, "head": 1, "id": i,
@@ -480,6 +523,13 @@ class Edit:
             raise KeyError(v)
         L.insert(n + 1, b)
         return b["rows"][-1 if len(b["rows"]) == 1 else 1]["c"][0]["id"] if v == "table" else i
+
+    def op_fill(self, q):
+        """따로 넣은 표를 통째로 새 글 cells 로"""
+        L, n = self._spot(q["id"])
+        if n < 0 or L[n]["k"] != "t":
+            raise DraftError("따로 넣은 표만 통째로 바꿀 수 있습니다.")
+        L[n]["W"], L[n]["rows"] = _grid(q["cells"])
 
     def op_page(self, q):
         """이 쪽 뒤에 새 쪽"""
@@ -498,21 +548,29 @@ class Edit:
     def op_del(self, q):
         self._del(q["id"])
 
-    def op_unpage(self, q):
-        """이 쪽 지우기"""
-        n, P = int(q["n"]), self.M["pages"]
+    def page_ids(self, n):
+        """이 쪽에만 있는 덩어리들"""
+        P = self.M["pages"]
         ids = [b["id"] for b in P[n] if b.get("id")]
         if len(P) < 2 or any(b.get("id") in ids for m, pg in enumerate(P) if m != n for b in pg if b.get("id")):
             raise DraftError("앞뒤 쪽으로 이어지는 표가 있어 쪽째로 지울 수 없습니다.\n지울 글이나 표를 누르고 [지우기]를 써 주세요.")
+        return ids
+
+    def dels(self, ids):
+        """덩어리 여러 개 지우기"""
         L = [L for L in self.R.d["ed"]["i"].values() if any(b["id"] in ids for b in L)]
         for i in ids:
             self._del(i)
         for x in L:                                           # 글이 다 지워진 새 쪽의 끝 표시
             x[:] = [b for m, b in enumerate(x) if b["k"] != "end" or m and x[m - 1]["k"] != "end"]
 
+    def op_unpage(self, q):
+        """이 쪽 지우기"""
+        self.dels(self.page_ids(int(q["n"])))
+
     def op_revive(self, q):
-        """지운 것 모두 되살리기"""
-        self.R.d["ed"]["x"] = []
+        """지운 것 되살리기 (ids 가 없으면 모두)"""
+        self.R.d["ed"]["x"] = [i for i in self.R.d["ed"]["x"] if i not in q["ids"]] if "ids" in q else []
 
     def op_size(self, q):
         L, n = self._spot(q["id"])

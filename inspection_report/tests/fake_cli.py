@@ -16,6 +16,11 @@ if A == ["exec", "--help"]:
     print("--ignore-user-config --output-schema --effort --no-subagents --web-search"); sys.exit()
 if A == ["features", "list"]:
     print("shell_tool stable true\napps stable true"); sys.exit()
+if A in (["auth", "login"], ["login"]):
+    if S.get("slow"):
+        time.sleep(60)
+    S.update(claude={"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro"}, codex="Logged in using ChatGPT")
+    json.dump(S, open(D + "/state.json", "w")); sys.exit()
 q = sys.stdin.read()
 n = len(os.listdir(D + "/asked"))
 pic = [open(A[i + 1], "rb").read(3).hex() for i, x in enumerate(A) if x == "-i"]

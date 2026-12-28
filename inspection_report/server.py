@@ -59,6 +59,7 @@ class Session:
 
     def stop(self):
         self.ai.stop()
+        self.ai._quit()
         if self.http:
             self.http.shutdown()
             self.http.server_close()

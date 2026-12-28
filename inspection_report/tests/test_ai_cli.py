@@ -42,7 +42,7 @@ def on(S, e):
     S.ai.call("agree", {})
 
 
-E1 = {"kind": "replace", "target": "{T:벌어짐}", "text": "이음부가 벌어져 보완이 필요함", "why": "문구"}
+E1 = {"kind": "replace", "target": "{T:벌어짐}", "text": "이음부가 벌어져 보완이 필요함", "value": "", "rows": [], "why": "문구"}
 
 
 @pytest.mark.parametrize("e", ["claude", "codex"])
@@ -152,3 +152,35 @@ def test_too_many_photos(S, monkeypatch):
     wait(S)
     q = S.f.asked()[2]
     assert len(q["pic"]) == 1 and "자리가 모자라" in q["q"] and S.ai.seen == {"P2"}      # 뺀 것은 뺐다고 알리고, 다시 볼 수 있음
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_buttons(S, e, monkeypatch):
+    """[설치하기] → [로그인하기] → 바로 쓸 수 있음.  중간에 그만둘 수 있음"""
+    cli, there = S.ai.cli[e], []
+    real = cli.find
+    monkeypatch.setattr(cli, "find", lambda: real() if there else None)
+    S.f.set(claude={"loggedIn": False}, codex="Not logged in")
+    S.ai.call("use", {"e": e})
+    assert wait(S)["link"]["need"] == "install"
+    monkeypatch.setattr(cli, "url", "file:///nowhere/install")
+    S.ai.call("install", {})
+    assert S.ai.view()["link"]["doing"] == "install"
+    assert "설치하지 못했습니다" in wait(S)["link"]["why"]
+    monkeypatch.setattr(cli, "_wait", lambda *a, **k: there.append(1))
+    S.ai.call("install", {})
+    v = wait(S)
+    assert v["link"]["need"] == "login" and not v["link"].get("why")
+    monkeypatch.undo()
+    monkeypatch.setenv("PATH", S.f.d + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(ai, "SETTINGS", S.f.d + "/set.json")
+    S.f.set(slow=True)
+    S.ai.call("login", {})
+    wait(S, lambda v: S.ai.link.get("p"))
+    p = S.ai.link["p"]
+    S.ai.call("quit", {})
+    assert p.wait(5) and wait(S)["link"]["need"] == "login"
+    S.f.set(slow=False)
+    S.ai.call("login", {})
+    v = wait(S)
+    assert v["ready"] and not v["agreed"]

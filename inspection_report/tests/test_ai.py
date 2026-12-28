@@ -61,7 +61,7 @@ def test_gate(S, tmp_path):
 
 def test_rewrite(S):
     ready(S)
-    S.f.answers = [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": t_of(q, "벌어짐"), "text": "이음부가 벌어져 보완이 필요함", "why": "문구"}, {"kind": "replace", "target": "T999", "text": "", "why": ""}])],
+    S.f.answers = [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": t_of(q, "벌어짐"), "text": "이음부가 벌어져 보완이 필요함", "value": "", "rows": [], "why": "문구"}, {"kind": "replace", "target": "T999", "text": "", "value": "", "rows": [], "why": ""}])],
                    [text("고친 글을 냈습니다.")], [text("네")]]
     old = S.E.now
     S.ai.call("ask", {"text": "다듬어줘"})
@@ -83,7 +83,7 @@ def test_rewrite(S):
 
 def test_human_edit_wins(S):
     ready(S)
-    S.f.answers = [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": t_of(q, "벌어짐"), "text": "AI 글", "why": ""}])], [text("네")]]
+    S.f.answers = [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": t_of(q, "벌어짐"), "text": "AI 글", "value": "", "rows": [], "why": ""}])], [text("네")]]
     S.ai.call("ask", {"text": "다듬어줘"})
     v = wait(S)
     S.do({"op": "note", "i": "b", "x": "사람이 고침"})
@@ -119,3 +119,22 @@ def test_stop_and_errors(S):
     S.ai.call("ask", {"text": "셋"})
     assert wait(S)["msgs"][-1]["t"] == "이제 됨"
     assert len(S.f.asked[-1][1]["messages"]) == 1 and "다온지구" in said(S.f.asked[-1][1])      # 끝내지 못한 요청은 빠지고 보고서를 처음부터 보냄
+
+
+def test_chosen_photo_and_new_shape(S):
+    """고른 사진은 물음과 함께 가고, 짜임이 바뀌면 보고서를 처음부터 다시 보냄"""
+    ready(S)
+    S.f.answers = [[text("난간 사진입니다.")], [text("네")], [text("네")]]
+    S.ai.call("ask", {"text": "이 사진 어때?", "pic": "photos/002.jpg"})
+    v = wait(S)
+    c = S.f.asked[0][1]["messages"][0]["content"]
+    assert "사용자가 고른 사진: P2 (아래에 붙임)" in c[0]["text"] and c[1]["text"].startswith("P2") and c[2]["type"] == "image" and v["msgs"][0]["pic"] == "photos/002.jpg" and not v["ask"]
+    S.ai.call("ask", {"text": "하나 더", "pic": "photos/002.jpg"})
+    wait(S)
+    c = S.f.asked[1][1]["messages"][-1]["content"]
+    assert len(c) == 1 and "이미 봄" in c[0]["text"] and "다온지구" not in c[0]["text"]
+    S.do({"op": "page", "n": 3})
+    S.ai.call("ask", {"text": "이제는?", "pic": "../x"})
+    wait(S)
+    c = S.f.asked[2][1]["messages"][-1]["content"]
+    assert "처음부터 다시" in c[0]["text"] and "다온지구" in c[0]["text"] and "고른 사진" not in c[0]["text"]
