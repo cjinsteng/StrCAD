@@ -329,9 +329,9 @@ class SurveyMixin:
         def at(n, u=0):                                 # n = 선에서 오른편으로 · u = 선 방향으로 (화면 px, 아래가 +y)
             return mx - uy * n + ux * u, my + ux * n + uy * u
         self.cv.create_line(*a, *b, fill=col, width=7, capstyle="butt", tags=tag)
-        self.cv.create_polygon(*at(7), *at(49, 25), *at(49, -25), fill="", outline=col, width=2.5, joinstyle="miter", tags=tag)
+        self.cv.create_polygon(*at(5.5), *at(26.5, 12.5), *at(26.5, -12.5), fill="", outline=col, width=1.75, joinstyle="miter", tags=tag)
         t = str(name)
-        self.cv.create_text(*at(35), text=t, fill=col, font=(TH.FAM, -(11 if len(t) > 2 else 14 if len(t) > 1 else 18), "bold"), tags=tag)
+        self.cv.create_text(*at(19.6), text=t, fill=col, font=(TH.FAM, -(7 if len(t) > 2 else 9 if len(t) > 1 else 11), "bold"), tags=tag)
 
     def _draw_dev_name(self, name, x, y, col, tag):
         """(v2.110) 예전(v2.75) 전개도 이름 글자(A, B …) — 흰 바탕 네모 안 글자, 화면 기준 똑바로."""
