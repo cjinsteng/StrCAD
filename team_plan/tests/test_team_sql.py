@@ -304,6 +304,40 @@ def test_program_admin(db):
     assert "우리 회사" in q["error"] and "items" not in q
 
 
+def test_work_see(db):
+    """안전진단 과업: 직원은 자기 팀, 팀장은 맡은 팀, 실장은 부서, 본부장 · 관리자는 모두. 맞추기(work_sync)는 그대로 회사 전체"""
+    t = lambda i, *who, **k: dict({"id": i, "kind": "task", "parent": "", "data": {"name": i, "members": list(who)}, "at": 1, "deleted": False, "base": None}, **k)      # noqa: E731
+    b = lambda i, up, *who: {"id": i, "kind": "bld", "parent": up, "data": {"name": i, "owners": list(who)}, "at": 1, "deleted": False, "base": None}      # noqa: E731
+    call = lambda x, sql: json.loads(db(f"set t.uid = '{x.id}'; select {sql}"))      # noqa: E731
+    push = lambda x, *it: call(x, f"public.work_sync(0, $j${json.dumps(it, ensure_ascii=False)}$j$::jsonb, 'c:' || md5(public._work_key('company', '시험회사')))")      # noqa: E731
+
+    def see(x, tag=None):
+        r = call(x, f"public.work_see({f"'{tag}'" if tag else 'null'})")
+        return "all" if r.get("all") else "same" if r.get("same") else {i for i in r["ids"] if i.startswith("wk")}
+    one, two, l1, l2, ch, hd = Phone(db, "한직원", "D", 1), Phone(db, "두 직원", "D", 2), Phone(db, "일팀장", "D", 0, teams=(1,)), Phone(db, "이팀장", "D", 0, teams=(2,)), Phone(db, "김실장", "D", 0, "chief"), Phone(db, "박본부", "D", 0, "head")
+    new, sis, boss = Phone(db, "새사람", None, 0), Phone(db, "설계원", "S", 1), Phone(db, "운영자", None, 0)
+    db(f"update public.profiles set role = 'admin' where id = '{boss.id}'")
+    push(hd, t("wk1", "한직원"), t("wk2"), b("wk2b", "wk2", "두직원"), t("wk3"), t("wk4", "퇴사자"), t("wk5"), b("wk5b", "wk5"), t("wk6", "설계원"))
+    push(two, t("wk7"))
+    assert see(one) == {"wk1"} and see(two) == {"wk2", "wk7"} and see(sis) == {"wk6"}
+    free = {"wk3", "wk4", "wk5", "wk7"}                         # 담당자가 없거나 회원이 아닌 이름 → 팀장부터는 보고 배정
+    assert see(l1) == {"wk1"} | free and see(l2) == {"wk2"} | free and see(ch) == {"wk1", "wk2"} | free
+    assert see(hd) == see(new) == see(boss) == "all"
+    tag = call(one, "public.work_see()")["tag"]
+    assert see(one, tag) == "same"
+    # 우리 팀 일정이 잡힌 건물 · 조사한 사람 · 진행을 적은 사람
+    l1.sync(l1.ev("ev_wk", 1, {"type": "현장", "s": "조사", "d0": "2026-12-28", "bid": "wk5b"}))
+    assert see(one, tag) == {"wk1", "wk5"} and see(two) == {"wk2", "wk7"}
+    push(hd, {"id": "a:wk5b:x", "kind": "act", "parent": "wk5b", "data": {"n": 1, "who": ["두직원"]}, "at": 2, "deleted": False, "base": None},
+         {"id": "g:wk2b:x", "kind": "prog", "parent": "wk2b", "data": {"worker": "한직원", "status": "작업전"}, "at": 2, "deleted": False, "base": None})
+    assert see(two) == {"wk2", "wk5", "wk7"} and see(one) == {"wk1", "wk5"}
+    # 팀을 옮기면 바로 바뀜, 가려진 것도 서버에는 그대로
+    db(f"update public.team_members set team = 2 where user_id = '{one.id}'")
+    assert see(one) == {"wk1", "wk2", "wk5"} and see(l1) == free
+    assert {"wk1", "wk2", "wk3", "wk4", "wk5", "wk6", "wk7"} <= {x["id"] for x in push(one)["items"] if not x["deleted"]}
+    assert db("select has_function_privilege('authenticated', 'public.work_see(text)', 'execute'), has_function_privilege('anon', 'public.work_see(text)', 'execute')") == "t|f"
+
+
 def test_not_open(db):
     """안쪽 함수와 표는 로그인한 사람도 바로 못 씀"""
     for fn in ("_team_put(uuid, text, text, text, int, int[])", "_team_may(public.team_members, text, text, int)", "_team_bad(text, text, text, int, int[])"):

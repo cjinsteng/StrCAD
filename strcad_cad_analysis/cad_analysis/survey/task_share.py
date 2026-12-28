@@ -301,6 +301,23 @@ def _sync(store, user, rpc):
     return n
 
 
+def see(store, acct, rpc):
+    """직급 · 팀에 맞게 볼 과업을 받아 둠 → 바뀌었으면 True.  rpc(표시) → 서버 work_see 의 결과 (없는 서버면 None = 모두)
+
+    과업은 회사 것이 모두 이 PC 에 있고, 목록에서만 거름 (bdoi_store.Store._see)"""
+    space = store.company()["space"]
+    with store._con() as c:
+        old = c.execute("SELECT space, tag FROM share_see WHERE acct=?", (acct,)).fetchone()
+    r = rpc(old["tag"] if old and old["space"] == space else None)
+    if r and r.get("same"):
+        return False
+    with store._con() as c:
+        if r is None or r.get("all") or not isinstance(r.get("ids"), list):
+            return c.execute("DELETE FROM share_see WHERE acct=?", (acct,)).rowcount > 0
+        c.execute("INSERT OR REPLACE INTO share_see VALUES (?,?,?,?)", (acct, space, _s(r.get("tag")), json.dumps(r["ids"])))
+    return True
+
+
 def account():
     """런처에서 로그인한 계정 번호 (없으면 '')"""
     try:
@@ -333,7 +350,16 @@ def sync_account(store):
                 raise
             return accounts.rpc("work_sync", a)              # 서버가 아직 v2.101 의 03_work_share.sql
     try:
-        return sync(store, acct, rpc)
+        n = sync(store, acct, rpc)
+
+        def ask(tag):
+            try:
+                return accounts.rpc("work_see", {"p_tag": tag})
+            except accounts.AccountError as e:
+                if getattr(e, "status", None) != 404:
+                    raise
+                return None                                  # 서버가 아직 직급 전의 04_team.sql
+        return n + (1 if see(store, acct, ask) else 0)
     except accounts.AccountError as e:
         if getattr(e, "status", None) == 404:
             raise NotReady("계정 서버에 과업 공유가 아직 준비되지 않았습니다") from None

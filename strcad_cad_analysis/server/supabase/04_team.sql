@@ -318,6 +318,46 @@ begin
       where (adm or rk >= 2) and z.id <> uid and public._work_key(z.org_type, z.org) = k and public._work_ok(z) and (adm or (x.user_id is null and rk >= 4) or public._team_may(m, x.dept, x.role, x.team))));
 end $$;
 
+-- ---------------------------------------------------------------- 안전진단 과업(03 의 work_items) 가운데 내가 볼 것
+-- 과업을 만든 사람 (담당자를 아직 안 넣은 과업도 만든 사람에게는 보이게). 이 파일을 넣은 뒤에 만든 것부터 적힘
+alter table public.work_items add column if not exists by_id uuid;
+create or replace function public._work_by() returns trigger
+language plpgsql as $$ begin if new.by_id is null and pg_trigger_depth() = 1 then new.by_id := coalesce(new.owner, auth.uid()); end if; return new; end $$;      -- 깊이 2 = 회사 이름을 바꿔 통째로 옮기는 중(_work_org_changed): 옮긴 사람이 만든 것이 되지 않게
+drop trigger if exists work_items_by on public.work_items;
+create trigger work_items_by before insert on public.work_items for each row execute function public._work_by();
+-- PC 안전진단과 어플 현장조사가 목록을 거르는 데 씀 (맞추기 work_sync 는 그대로 회사 전체 — 그래서 거르다가 자료가 지워지는 일이 없음)
+--   {tag, all: true} 모두 봄: 본부장부터 위 · 프로그램 관리자 · 아직 팀을 안 정한 사람 · 회사로 확인되지 않은 사람(자기 것뿐)
+--   {tag, ids: [과업 번호]} 이것만 봄.  p_tag = 지난번 tag, 그대로면 {same: true}
+--   보이는 과업 = 우리 팀(팀장은 맡은 팀, 실장은 부서) 사람이 담당자 · 작업인원이거나 조사한 것 + 내가 만든 것 + 우리 팀 일정이 잡힌 것
+--              + 팀장부터는 담당자가 없거나 담당자 이름이 팀을 정한 회원 가운데 없는 것 (배정하게)
+create or replace function public.work_see(p_tag text default null) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare uid uuid := auth.uid(); p public.profiles; m public.team_members; ts int[]; sp text; mine text[]; known text[]; ids jsonb; tg text;
+begin
+  if uid is null then raise exception '로그인이 필요합니다'; end if;
+  select * into p from public.profiles where profiles.id = uid;
+  m := public._team_of(uid);
+  if m.user_id is null or public._is_admin() or public._team_rank(m.role) >= 4 then return jsonb_build_object('tag', 'all', 'all', true); end if;
+  ts := public._team_ts(m); sp := 'c:' || md5(m.org);
+  select array_agg(z.nm), array_agg(z.nm) filter (where z.id = uid or (z.dept = m.dept and (z.team = any(ts) or m.role = 'chief'))) into known, mine
+    from (select x.user_id as id, x.dept, x.team, regexp_replace(coalesce(q.name, ''), '\s', '', 'g') as nm from public.team_members x join public.profiles q on q.id = x.user_id
+           where x.org = m.org and public._work_ok(q) and public._work_key(q.org_type, q.org) = m.org) z where z.nm <> '';
+  with b as (select w.id, w.parent, w.data from public.work_items w where w.space = sp and w.kind = 'bld' and not w.deleted),
+    n as (                                                                              -- 과업마다 사람 이름
+      select w.id, e.v from public.work_items w cross join lateral jsonb_array_elements_text(case when jsonb_typeof(w.data -> 'members') = 'array' then w.data -> 'members' else '[]'::jsonb end) e(v) where w.space = sp and w.kind = 'task' and not w.deleted
+      union all select b.parent, e.v from b cross join lateral jsonb_array_elements_text(case when jsonb_typeof(b.data -> 'owners') = 'array' then b.data -> 'owners' else '[]'::jsonb end) e(v)
+      union all select b.parent, e.v from b join public.work_items a on a.space = sp and a.parent = b.id and a.kind = 'act' and not a.deleted cross join lateral jsonb_array_elements_text(case when jsonb_typeof(a.data -> 'who') = 'array' then a.data -> 'who' else '[]'::jsonb end) e(v)
+      union all select b.parent, g.data ->> 'worker' from b join public.work_items g on g.space = sp and g.parent = b.id and g.kind = 'prog' and not g.deleted where coalesce(g.data ->> 'status', '작업전') not in ('작업전', '해당없음')),
+    g as (select n.id, array_agg(regexp_replace(n.v, '\s', '', 'g')) as nms from n where n.v is not null group by n.id),
+    ev as (select distinct b.parent as id from public.team_items e join b on b.id = e.data ->> 'bid' where e.space = sp and e.kind = 'ev' and ((e.dept = m.dept and e.team = any(ts)) or public._team_in(e.data, uid)))
+  select coalesce(jsonb_agg(w.id order by w.id), '[]'::jsonb) into ids from public.work_items w left join g on g.id = w.id
+   where w.space = sp and w.kind = 'task' and not w.deleted
+     and (coalesce(g.nms && mine, false) or w.by_id = uid or w.id in (select ev.id from ev) or (m.lead and not coalesce(g.nms && known, false)));
+  tg := md5(ids::text);
+  if tg = p_tag then return jsonb_build_object('same', true, 'tag', tg); end if;
+  return jsonb_build_object('tag', tg, 'ids', ids);
+end $$;
+
 -- ---------------------------------------------------------------- 관리자: 팀 정하기 (예전 앱의 관리자 화면이 씀. 새 앱은 team_my 의 give)
 create or replace function public.admin_teams() returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -341,7 +381,7 @@ begin
 end $$;
 
 revoke execute on function public._team_of(uuid), public._team_in(jsonb, uuid), public._team_n(text, text), public._team_rank(text), public._team_ts(public.team_members), public._team_may(public.team_members, text, text, int),
-  public._team_bad(text, text, text, int, int[]), public._team_put(uuid, text, text, text, int, int[]) from public, anon, authenticated;
-revoke execute on function public.team_sync(text, jsonb, text, uuid), public.team_my(text, jsonb), public.admin_teams(), public.admin_team_set(uuid, text, int) from public, anon;
-grant execute on function public.team_sync(text, jsonb, text, uuid), public.team_my(text, jsonb), public.admin_teams(), public.admin_team_set(uuid, text, int) to authenticated;
+  public._work_by(), public._team_bad(text, text, text, int, int[]), public._team_put(uuid, text, text, text, int, int[]) from public, anon, authenticated;
+revoke execute on function public.team_sync(text, jsonb, text, uuid), public.team_my(text, jsonb), public.work_see(text), public.admin_teams(), public.admin_team_set(uuid, text, int) from public, anon;
+grant execute on function public.team_sync(text, jsonb, text, uuid), public.team_my(text, jsonb), public.work_see(text), public.admin_teams(), public.admin_team_set(uuid, text, int) to authenticated;
 notify pgrst, 'reload schema';
