@@ -46,3 +46,5 @@
 .np .tx { border: 0; background: transparent; padding: 0; min-height: 44px; text-align: left; font-size: 15px; } .np { flex: none; } .kp.k5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } .k5 div { padding: 8px 9px; }
 .it .k { word-break: keep-all; }
 @media (max-width: 899px) { .kp.k5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* 취소한 일정 */
+.cut b, .cut i, .cut small { text-decoration: line-through; } .wv.cut { opacity: .6; }

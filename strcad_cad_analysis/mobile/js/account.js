@@ -999,7 +999,7 @@ const ACC = (() => {
   async function admUsers(body, q) {
     const [list, co, tm] = await Promise.all([rpc("admin_users", { p_q: q || null }), rpc("admin_work_members").catch((e) => { if (e.status === 404) return {}; throw e; }),
       rpc("admin_teams").catch((e) => { if (e.status === 404) return null; throw e; })]);                        // 팀 (04_team.sql 을 넣기 전이면 null)
-    const TM = [["", "팀 없음"], ["D1", "진단1팀"], ["D2", "진단2팀"], ["D0", "진단 팀장"], ["I1", "점검1팀"], ["I2", "점검2팀"], ["I0", "점검 팀장"]], tmOf = (u) => { const m = (tm || {})[u.id]; return m ? m.dept + m.team : ""; };
+    const TM = [["", "팀 없음"], ["D1", "진단1팀"], ["D2", "진단2팀"], ["D0", "진단 팀장"], ["I1", "점검1팀"], ["I2", "점검2팀"], ["I0", "점검 팀장"], ["S1", "설계1팀"], ["S2", "설계2팀"], ["S0", "설계 팀장"]], tmOf = (u) => { const m = (tm || {})[u.id]; return m ? m.dept + m.team : ""; };
     const tmSet = async (u, v) => {
       try { const r = await rpc("admin_team_set", { p_id: u.id, p_dept: v ? v[0] : null, p_team: v ? +v[1] : 0 }); if (r && r.error) { alert(r.error); return reload(); } toast(`${u.name || u.email} 님: ${TM.find((x) => x[0] === v)[1]}`); if (window.TEAM) TEAM.sync(); await reload(); }
       catch (e) { alert(e.message || e); }
