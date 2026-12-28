@@ -284,6 +284,8 @@ class Hands:
             e["rows"] = [r for r in q["rows"] if r]
             if not e["rows"] or len(e["rows"]) > 60 or max(map(len, e["rows"])) > (60 if k == "col_add" else 12):
                 raise DraftError("rows 는 60줄, 12칸까지. 비울 수 없음")
+            if k == "add_table" and len(e["rows"]) < 2:
+                raise DraftError("제목 줄만 있고 내용 줄이 없음. rows 에 내용 줄도 모두 넣음")
         if k == "add_after":
             if v not in ("", "body", "list", "h1", "h2", "h3") or not e["text"]:
                 raise DraftError("value 나 text 가 맞지 않음")

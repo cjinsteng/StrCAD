@@ -67,7 +67,7 @@ def test_ask(S, e):
     S.ai.call("ask", {"text": "고마워"})
     wait(S)
     a, b, c = S.f.asked()
-    assert a["who"] == e and a["files"] == [] and not os.path.exists(a["cwd"]) and "다온지구" in a["q"] and "요청: 사진 보고 다듬어줘" in a["q"]
+    assert a["who"] == e and a["files"] == [] and not os.path.exists(a["cwd"]) and "[현장명1]" in a["q"] and "요청: 사진 보고 다듬어줘" in a["q"]
     if e == "claude":
         n = [sum(b["type"] == "image" for b in json.loads(x["q"])["message"]["content"]) for x in (a, b, c)]
         assert a["argv"][a["argv"].index("--tools") + 1] == "" and "--safe-mode" in a["argv"] and "--bare" not in a["argv"]
@@ -119,7 +119,7 @@ def test_errors(S, e):
     n = len(S.ai.msgs)
     S.ai.call("ask", {"text": "둘"})
     assert wait(S)["msgs"][-1]["t"] == "이제 됨" and len(S.ai.msgs) == n + 2
-    assert "멈출 것" not in S.f.asked()[-1]["q"] and re.search("다온지구", S.f.asked()[-1]["q"])
+    assert "멈출 것" not in S.f.asked()[-1]["q"] and "[현장명1]" in S.f.asked()[-1]["q"]
 
 
 def test_switch(S):

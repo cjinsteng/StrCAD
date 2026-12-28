@@ -9,7 +9,7 @@ STR Design & Check  —  런처 메인 화면
 · Information → 건물정보 분석 — 주소·시설물·높이로 풍하중·지진하중·설하중 산정 (information/)
 · BDOI(안전진단) → 건축물 진단 현장조사 관리 (과업·프로젝트·작업자별 진행 → 현장조사 화면) · SPE Manager (준비 중)
 · Structure Report → 구조계산서 작성 환경 (structure_report/) — 보고서 틀의 박스를 눌러 입력, Word 내보내기
-· 하단 ver. 1.0.0
+· 하단 ver. 1.0.0 · [로컬 AI] 모델 고르기와 설치 (local_ai/, 처음 로그인하면 한 번 저절로 뜸)
 로그인: 어플(StrCAD 현장조사)과 같은 아이디 · 비밀번호 (accounts.py → 계정 서버). 가입 · 비밀번호 찾기는 브라우저에서 구글로 본인 확인
 등급별로 열리는 프로그램: 관리자가 [🛠 관리자] 창(admin_window.py) › PC 권한 에서 정함 (기본값 = cad_analysis/license/licensing.py 의 PLAN_DEFAULT)
 """
@@ -500,6 +500,8 @@ class Launcher(tk.Tk):
         ftr = tk.Frame(self, bg=BG2, height=38); ftr.pack(fill="x", side="bottom"); ftr.pack_propagate(False)
         tk.Label(ftr, text=VER, font=("Consolas",10,"bold"), bg=BG2, fg=TX3).pack(side="right", padx=28)
         tk.Label(ftr, text="© 2025  STR Engineering", font=("Malgun Gothic",8), bg=BG2, fg=TX3).pack(side="left",padx=24)
+        self._ailb = tk.Label(ftr, text="로컬 AI", font=("Malgun Gothic",9,"underline"), bg=BG2, fg=BLU, cursor="hand2")
+        self._ailb.pack(side="right"); self._ailb.bind("<Button-1>", self._open_ai); self.after(1000, self._watch_ai)
         self._ftr_lic = tk.StringVar(value="")
         tk.Label(ftr, textvariable=self._ftr_lic, font=("Malgun Gothic",8), bg=BG2, fg=TX2).pack(side="left",padx=8)
 
@@ -575,11 +577,34 @@ class Launcher(tk.Tk):
         self._licb.pack(side="left", padx=(0,14), before=self._svl)
         self._set_plan(); st = self._lic
         if not st.get("ok"):
-            self.after(150, lambda: self._user and self._plan_dialog())
+            self.after(150, lambda: self._user and (self._plan_dialog(), self._first_ai()))
         elif LC.should_warn(st) or not quiet:                    # 자동 로그인: 알릴 것이 없으면 조용히
             msg = f"환영합니다, {nm} 님!\n\n{st['message']}"
             if LC.should_warn(st): msg += f"\n\n⚠ {st['days_left']}일 뒤에 끝납니다. 위쪽 등급 버튼에서 쿠폰을 등록할 수 있습니다."
-            self.after(150, lambda: messagebox.showinfo("로그인 성공", msg, parent=self))
+            self.after(150, lambda: (messagebox.showinfo("로그인 성공", msg, parent=self), self._first_ai()))
+        else: self.after(600, self._first_ai)
+
+    # ── 로컬 AI (local_ai/) ─────────────────────────────────
+    def _first_ai(self):
+        """프로그램을 설치하고 처음 로그인했을 때 한 번: 로컬 AI 모델 목록"""
+        if not self._user: return
+        try:
+            from local_ai import window
+            window.first(self)
+        except Exception as e: print("local_ai:", e)
+    def _open_ai(self, _=None):
+        """맨 아래 [로컬 AI] → 모델 고르기 · 설치"""
+        try:
+            from local_ai import window
+            window.show(self)
+        except Exception as e: messagebox.showerror("로컬 AI", f"로컬 AI 창을 열지 못했습니다.\n({e})", parent=self)
+    def _watch_ai(self):
+        """받는 동안 맨 아래에 몇 % 인지"""
+        try:
+            from local_ai import window
+            self._ailb.config(text=window.progress())
+        except Exception: return
+        self.after(1000, self._watch_ai)
 
     # ── 등급 (로그인 후에만 표시) ───────────────────────────
     def _set_plan(self):
@@ -1113,7 +1138,7 @@ def _selftest(out):
         import importlib
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_design"))
         for m in ("accounts", "admin_window", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
-                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app", "team_plan", "pc_web.door"):
+                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app", "team_plan", "pc_web.door", "local_ai.window"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
         try:                                     # cad_analysis 하위 폴더(common·recog·ui·sched·building·survey·link·license) 모듈 전부
