@@ -45,3 +45,19 @@ def test_screen(store, tmp_path, monkeypatch):
         pytest.skip("playwright 없음")
     bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
     assert r.returncode == 0 and not bad and "내보내기 pdf" in r.stdout, "\n".join(bad) + r.stderr
+
+
+def test_form(store, tmp_path):
+    """표 칸 합치기 · 문단 모양 · 쪽 여백과 머리말 · 목차"""
+    S = Session(store.install(*read_zip(make(tmp_path / "a.zip"))), store)
+    url = S.start()
+    try:
+        r = subprocess.run(["node", os.path.join(os.path.dirname(__file__), "web_form.js"), url, str(tmp_path)], capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        pytest.skip("node 없음")
+    finally:
+        S.stop()
+    if "Cannot find module 'playwright'" in r.stderr:
+        pytest.skip("playwright 없음")
+    bad = [x for x in r.stdout.splitlines() if not x.startswith("ok")]
+    assert r.returncode == 0 and not bad and "내보내기 pdf" in r.stdout, "\n".join(bad) + r.stderr

@@ -10,6 +10,7 @@ import re
 from . import content as CT
 from .draft import DraftError
 from .edit import FONTS, _name, day_ok, put
+from .report import NOS, SET, SHAPE, downs
 
 KINDS = {
     "replace": ("글 고치기", "target(T) 의 글 전체를 text 로 바꿈"),
@@ -24,7 +25,7 @@ KINDS = {
     "row_delete": ("줄 빼기", "target(그 줄에 있는 T) 의 줄을 뺌"),
     "col_add": ("칸 넣기", "target(그 칸에 있는 T) 오른쪽에 세로 칸. rows = [[맨 윗줄 글, 둘째 줄 글, …]]"),
     "col_delete": ("칸 빼기", "target(그 칸에 있는 T) 의 세로 칸을 뺌"),
-    "cell": ("칸 모양", "표 모양. value = 합치기(target T 를 오른쪽 칸과) · 나누기(T) · 바탕 #FFF4CC(T) · 바탕 없음(T) · 너비 1,3,2(target B, 모든 칸의 비율)"),
+    "cell": ("칸 모양", "표 모양. value = 합치기(target T 를 오른쪽 칸과) · 합치기 T30(target 부터 T30 까지, 두 칸을 모서리로 하는 네모 안의 칸을 모두. 위아래도 됨) · 나누기(합친 칸 T 를 처음 칸들로) · 나누기 2줄 3칸(한 칸 T 를 그만큼으로, 하나만 써도 됨) · 바탕 #FFF4CC(T) · 바탕 없음(T) · 너비 1,3,2(target B, 모든 칸의 비율)"),
     "move": ("옮기기", "target(T 또는 B) 을 value(T 또는 B) 바로 뒤로 옮김. target 이 장·절 제목이면 그 아래 내용까지 모두. 장 맨 앞에 두려면 value 에 그 제목의 T"),
     "page_break": ("쪽 나누기", "target(T 또는 B) 을 다음 쪽 맨 위에서 시작하게 함. 바로 위의 제목도 함께 넘어감. value 가 '빼기'면 나눈 것을 없애 앞에 이음"),
     "size": ("사진 크기", "따로 넣은 사진 target(B) 의 너비를 value(20~100, 종이 너비의 %) 로"),
@@ -32,9 +33,16 @@ KINDS = {
     "photo_in": ("사진 올리기", "사진 value(P) 를 점검 항목 target(I) 이나 '위치도' · '전경사진' 자리에. 위치도와 전경사진은 원래 사진을 바꿈. text 가 '대표'면 그 항목의 대표사진으로"),
     "photo_out": ("사진 빼기", "사진 target(P) 을 보고서에서 뺌. 파일은 남음"),
     "rate": ("평가 바꾸기", "점검 항목 target(I) 의 평가를 value(양호 · 보완 · 해당 없음) 로. 사용자가 평가를 콕 집어 말한 때만"),
+    "para": ("문단 모양", "target(T, 표 전체면 B, 같은 문단 모두면 '본문' · '목록' · '장 제목' · '절 제목' · '작은 제목') 의 문단 모양. value 에 쉼표로, 숫자는 mm: 들여쓰기 4 · 내어쓰기 4(둘째 줄부터 들어감, '· ' 목록에 씀) · 왼쪽 10 · 오른쪽 5 · 위 2 · 아래 3 · 줄간격 1.8 · 처음대로. 들여쓰기 0 이면 없앰"),
+    "page_set": ("쪽 모양", "보고서 모든 쪽의 여백과 쪽 번호. target 은 비움. value 에 쉼표로: 위 25 · 아래 23 · 왼쪽 20 · 오른쪽 20(여백 mm) · 머리말 12 · 꼬리말 12(종이 끝에서의 거리 mm) · 번호모양 1 또는 - 1 - 또는 1 / 9 또는 없음 · 번호자리 왼쪽/가운데/오른쪽 · 시작번호 1(표지 다음 쪽의 번호) · 처음대로. 바꿀 것만"),
+    "header": ("머리말", "target = 머리말 또는 꼬리말, text = 넣을 글(비우면 없앰), value = 왼쪽 · 가운데 · 오른쪽(비우면 지금 자리) · 처음대로"),
+    "toc": ("목차", "목차만 바꿈. value = 빼기(target 목차 줄 T) · 넣기(target 본문의 T 나 B 를 목차에, 목차에 쓸 글을 text 에) · 줄 넣기(target 목차 줄 T 아래에 text 를, 쪽 번호는 rows = [[번호]]) · 큰 줄 · 작은 줄(target 목차 줄 T) · 처음대로(목차 전체, target 비움). 목차 줄의 글이나 번호는 replace"),
     "style": ("모양 바꾸기", "target(T, 표 전체면 B) 글의 모양. value 에 쉼표로: 굵게 · 보통 · 기울임 · 밑줄 · 14pt · #C00000 · 바탕체 · 돋움체 · 왼쪽 · 가운데 · 오른쪽 · 줄간격 1.8"),
 }
 LEVEL, SPOTS, ALIGN = {"h1": 1, "h2": 2, "h3": 3}, {"위치도": "x-map", "전경사진": "x-view"}, {"왼쪽": "LEFT", "가운데": "CENTER", "오른쪽": "RIGHT", "양쪽": "JUSTIFY"}
+PARA = {"들여쓰기": "ind", "내어쓰기": "ind", "왼쪽": "li", "오른쪽": "ri", "위": "sb", "아래": "sa", "줄간격": "lh"}
+PAGE = {"위": "top", "아래": "bottom", "왼쪽": "left", "오른쪽": "right", "머리말": "head", "꼬리말": "foot"}
+WHOLE = {"본문": "body", "목록": "list", "장 제목": "h1", "절 제목": "h2", "작은 제목": "h3"}
 MANY = 60                                                     # 한 번에 받을 고치기 수
 
 
@@ -128,6 +136,8 @@ class Hands:
         P = {f: p for p, f in self.photos().items()}
 
         def one(c):
+            if c.get("up"):
+                return "(위 칸과 합침)"
             if c.get("img"):
                 return f"(사진 {P.get(c['img']['key'], '')})"
             if c.get("v") or not c.get("id") or c.get("s") == "ph":
@@ -136,7 +146,7 @@ class Hands:
             if t in had:
                 return f"[{t}] (위와 같은 글)"
             had.add(t)
-            return f"[{t}] {c['x']}"
+            return f"[{t}] {c['x'].strip() if c['id'].startswith('toc|') else c['x']}"
         for b in R.blocks:
             if b["k"] == "g":
                 continue
@@ -146,10 +156,15 @@ class Hands:
             if b["k"] == "p":
                 out.append({"h1": "\n## ", "h2": "\n### ", "h3": "\n#### "}.get(b["s"], "") + one(b))
             elif b.get("toc"):
-                out.append("(목차: 제목에서 자동으로 만듦)")
+                out.append("(목차: 제목과 쪽에서 자동으로 만듦)")
+                out += ["| " + " | ".join(one(c) for c in r["c"]) + " |" for r in b["rows"]]
             else:
                 out.append(f"[{self.tag('B', b['id'])}] " + ("넣은 사진" if b.get("pic") else "사진 표" if b.get("photo") else "넣은 표" if b.get("own") else "표"))
                 out += ["| " + " | ".join(one(c) for c in r["c"]) + " |" for r in b["rows"]]
+        g = self.E.M["pg"]
+        side = {v: k for k, v in ALIGN.items()}
+        out.append(f"\n## 쪽 모양\n여백 위 {g['top']} 아래 {g['bottom']} 왼쪽 {g['left']} 오른쪽 {g['right']} mm · 머리말 '{self.E.M['title'] if g['hd'] is None else g['hd']}' {side[g['hda']]} · 꼬리말 '{g['ft']}' {side[g['fta']]} · "
+                   f"쪽 번호 모양 '{g['no'] or '없음'}' {side[g['noa']]}, 표지 다음 쪽이 {g['n1']}")
         d, use = R.d, {}
         out.append("\n## 점검 항목")
         for c in d["checks"]:
@@ -196,6 +211,13 @@ class Hands:
                 return b, None
         raise DraftError("그런 자리가 없음" if not k else "그 번호에는 할 수 없는 일")
 
+    def _real(self, t):
+        i = self.keys.get(t, ("", ""))[1]
+        if not i.startswith("toc|"):
+            return t
+        b = next((b for b in self.E.R.blocks if b["k"] == "p" and b.get("id") == i.split("|", 2)[2]), None)
+        return self.tag("T", self.key(b)) if b else t
+
     def _item(self, t):
         c = next((c for c in self.E.R.d["checks"] if f"I{c['no']}" == t), None)
         if c is None:
@@ -232,8 +254,12 @@ class Hands:
                 and all(isinstance(r, list) and all(isinstance(x, str) for x in r) for r in q["rows"])):
             raise DraftError("값이 맞지 않음")
         k, t, v, E = q["kind"], q["target"].strip("[] "), q["value"].strip(), self.E
+        if k not in ("replace", "toc"):                       # 목차 줄을 가리켰으면 그 줄의 제목
+            t, v = self._real(t), self._real(v.strip("[] ")) if k == "move" else v
         e = {"kind": k, "to": t, "text": q["text"].strip("\n") if k == "replace" else q["text"].strip(), "v": v, "rows": [], "why": q["why"].strip(), "old": "", "where": "", "pic": "", "ids": [], "key": "", "state": "", "made": "", "note": "", "now": "", "late": ""}
         b = c = None
+        if k in ("para", "page_set", "header", "toc"):
+            return self._plan_form(e, q)
         if k == "style" and t[:1] == "B" or k == "cell" and v.startswith("너비"):
             b, _ = self._at(t, "B")
             e["ids"] = [b["id"]]
@@ -337,10 +363,22 @@ class Hands:
             else:
                 self._grid_ok(b, c)
                 L = next(r["c"] for r in b["rows"] if any(x is c for x in r["c"]))
-                m = re.fullmatch(r"바탕\s*(#[0-9a-fA-F]{6}|없음)", v)
-                if not (m or v == "합치기" and L[-1] is not c or v == "나누기" and (c.get("span") or 1) > 1):
-                    raise DraftError("value 가 맞지 않거나, 오른쪽에 칸이 없거나, 합친 칸이 아님. 위아래 칸은 합칠 수 없음")
-                e["cell"] = {"합치기": {"v": "mg"}, "나누기": {"v": "sp"}}.get(v) or {"v": "bg", "bg": "" if m[1] == "없음" else m[1]}
+                m, o, z = re.fullmatch(r"바탕\s*(#[0-9a-fA-F]{6}|없음)", v), re.fullmatch(r"합치기\s*\[?(T\d+)\]?", v), re.fullmatch(r"나누기(?:\s*(\d+)\s*줄)?(?:\s*(\d+)\s*칸)?", v)
+                whole = (c.get("span") or 1) > 1 or any(len(r["c"]) > j and r["c"][j] is c and downs(b["rows"], y, sum(x.get("span") or 1 for x in r["c"][:j])) > 1 for y, r in enumerate(b["rows"]) for j in range(len(r["c"])))
+                if o:
+                    b2, c2 = self._at(o[1], "T")
+                    if b2 is not b or c2 is c:
+                        raise DraftError("같은 표의 다른 칸이 아님")
+                    e["cell"], e["end"] = {"v": "mr"}, self.key(c2)
+                    e["text"] = f"'{c['x'][:20] or '빈 칸'}'부터 '{c2['x'][:20] or '빈 칸'}'까지 합치기"
+                elif z and (whole or int(z[1] or 1) * int(z[2] or 1) > 1):
+                    if whole and (z[1] or z[2]):
+                        raise DraftError("합친 칸은 먼저 '나누기'로 풂")
+                    e["cell"] = {"v": "sp", "rows": int(z[1] or 1), "cols": int(z[2] or 1)}
+                elif m or v == "합치기" and L[-1] is not c:
+                    e["cell"] = {"v": "bg", "bg": "" if m[1] == "없음" else m[1]} if m else {"v": "mg"}
+                else:
+                    raise DraftError("value 가 맞지 않거나, 오른쪽에 칸이 없거나, 합친 칸이 아님(보통 칸은 '나누기 2칸'처럼 수를 씀)")
         if e["ids"] and k != "restore":
             e["old"] = self._snap(e["ids"])
         if b is not None:
@@ -349,8 +387,96 @@ class Hands:
             e["where"] = self._head(b) + (f" › {names[a]}" if f in ("t", "f") and a in names else "")
         return e
 
+    def _plan_form(self, e, q):
+        """문단 모양 · 쪽 모양 · 머리말 · 목차"""
+        k, t, v, E = e["kind"], e["to"], e["v"], self.E
+        parts = [x.strip() for x in v.split(",") if x.strip()]
+        if k == "para":
+            if t in WHOLE:
+                e["style"], e["where"] = WHOLE[t], f"보고서의 {t} 모두"
+            else:
+                b, c = self._at(t)
+                if b.get("toc") or b.get("pic") and c is None:
+                    raise DraftError("이 자리에는 쓸 수 없음")
+                e["where"], e["old"] = self._head(b), c["x"] if c is not None else ""
+                e["key"], e["ids"] = (self.key(c), []) if c is not None else ("", [b["id"]])
+            e["set"], e["text"] = {}, v
+            for x in parts:
+                m = re.fullmatch(r"(들여쓰기|내어쓰기|왼쪽|오른쪽|위|아래|줄\s*간격)\s*(\d+(?:\.\d+)?)\s*(?:mm)?", x)
+                if x == "처음대로":
+                    e["set"].update({y: None for y in SHAPE})
+                elif m:
+                    n = float(m[2])
+                    name = PARA[m[1].replace(" ", "")]
+                    if n > (3 if name == "lh" else 40) or name == "lh" and n < 1:
+                        raise DraftError(f"값이 너무 크거나 작음: {x}")
+                    e["set"][name] = -n if m[1] == "내어쓰기" else n
+                else:
+                    raise DraftError(f"모르는 모양: {x}")
+            if not e["set"]:
+                raise DraftError("value 가 비어 있음")
+        elif k == "page_set":
+            e["where"], e["text"], e["set"] = "모든 쪽", v, {}
+            for x in parts:
+                m = re.fullmatch(r"(위|아래|왼쪽|오른쪽|머리말|꼬리말)\s*(\d+(?:\.\d+)?)\s*(?:mm)?", x)
+                s = re.fullmatch(r"번호\s*모양\s*(.+)", x)
+                a = re.fullmatch(r"번호\s*자리\s*(왼쪽|가운데|오른쪽)", x)
+                n = re.fullmatch(r"시작\s*번호\s*(\d{1,3})", x)
+                if x == "처음대로":
+                    e["set"].update({y: None for y in SET if y not in ("hd", "hda", "ft", "fta")})
+                elif m:
+                    lo, hi = (5, 40) if PAGE[m[1]] in ("head", "foot") else (10, 50)
+                    if not lo <= float(m[2]) <= hi:
+                        raise DraftError(f"{m[1]} 는 {lo}~{hi}mm")
+                    e["set"][PAGE[m[1]]] = float(m[2])
+                elif s and (s[1] in NOS or s[1] == "없음"):
+                    e["set"]["no"] = "" if s[1] == "없음" else s[1]
+                elif a:
+                    e["set"]["noa"] = ALIGN[a[1]]
+                elif n and int(n[1]):
+                    e["set"]["n1"] = int(n[1])
+                else:
+                    raise DraftError(f"모르는 값: {x}")
+            if not e["set"]:
+                raise DraftError("value 가 비어 있음")
+        elif k == "header":
+            if t not in ("머리말", "꼬리말") or v and v not in ("왼쪽", "가운데", "오른쪽", "처음대로"):
+                raise DraftError("target 은 머리말이나 꼬리말, value 는 자리")
+            a, g = "hd" if t == "머리말" else "ft", E.M["pg"]
+            e["where"], e["old"] = t, (E.M["title"] if g[a] is None else g[a]) or "(없음)"
+            e["set"] = {a: None, a + "a": None} if v == "처음대로" else {a: e["text"], **({a + "a": ALIGN[v]} if v else {})}
+            e["text"] = "처음대로" if v == "처음대로" else (e["text"] or "(없앰)") + (f"  ({v})" if v else "")
+        else:
+            m = {"빼기": "del", "넣기": "add", "줄 넣기": "line", "큰 줄": "lv", "작은 줄": "lv", "처음대로": "auto"}.get(v)
+            if not m:
+                raise DraftError("value 가 맞지 않음")
+            e["where"], e["toc"] = "목차", m
+            if m != "auto":
+                b, c = self._at(t)
+                if bool(b.get("toc")) == (m == "add"):
+                    raise DraftError("본문의 번호가 필요함" if m == "add" else "목차 줄의 T 가 필요함")
+                e["at"] = c["id"] if c is not None else b["id"]
+                if m == "add":
+                    if f"toc|x|{b['id']}" in E.R.toc:
+                        raise DraftError("이미 목차에 있음")
+                    e["at"], e["text"] = b["id"], e["text"] or _plain(b).split("\n")[0][:60]
+                else:
+                    e["at"] = "toc|x|" + e["at"].split("|", 2)[2]
+                    r = next(r for r in b["rows"] if r["c"][0]["id"] == e["at"])
+                    e["old"] = "" if m == "line" else r["c"][0]["x"].strip()
+                    if m == "lv" and (r["c"][0]["lv"] > 1) == (v == "작은 줄"):
+                        raise DraftError(f"이미 {v}임")
+                    if m == "line":
+                        if not e["text"]:
+                            raise DraftError("text 가 비어 있음")
+                        e["no"] = str(q["rows"][0][0]).strip() if q["rows"] and q["rows"][0] else ""
+                        e["note"] = f"'{r['c'][0]['x'].strip()[:40]}' 아래에 넣습니다." + (f" 쪽 번호 {e['no']}" if e["no"] else "")
+                    else:
+                        e["text"] = {"del": "", "lv": v}[m]
+        return e
+
     def _grid_ok(self, b, c):
-        if b["k"] != "t" or b.get("photo") or b.get("pic"):
+        if b["k"] != "t" or b.get("photo") or b.get("pic") or b.get("toc"):
             raise DraftError("줄과 칸을 바꿀 수 있는 표가 아님")
         if c.get("b") and len({id(x) for x, y in self.E.texts() if self.key(y) == c["b"] and x["k"] == "t"}) > 1:
             raise DraftError("여러 표에 나오는 글이라 어느 표인지 모름. 그 줄이나 칸의 다른 T 를 쓰거나 set_table 을 씀")
@@ -485,7 +611,29 @@ class Hands:
             _, c = self._find(e)
             if c is None:
                 raise DraftError("이 칸이 없어졌습니다. 다시 요청해 주세요.")
+            if e.get("end"):
+                b2, c2 = self.cell(e["end"])
+                if c2 is None or b2["id"] != E.cell(c["id"])[0]["id"]:
+                    raise DraftError("합칠 칸이 없어졌습니다. 다시 요청해 주세요.")
+                e["cell"]["to"] = c2["id"]
             E.op_table(dict(e["cell"], id=c["id"]))
+        elif k == "para":
+            c = self._find(e)[1] if e["key"] else None
+            if e["key"] and c is None:
+                raise DraftError("이 글이 없어졌습니다. 다시 요청해 주세요.")
+            E.op_shape(dict(e["set"], **({"style": e["style"]} if e.get("style") else {"ids": [c["id"]] if c else [x["id"] for x in _cells(E.block(e["ids"][0])) if x.get("id") and not x.get("img") and not x.get("up")]})))
+        elif k in ("page_set", "header"):
+            E.op_paper({"p": e["set"]})
+        elif k == "toc":
+            if e["toc"] == "line":
+                i = E.op_toc({"v": "add", "id": before if before in E.R.toc else e["at"]})
+                c = E.R.d["ed"]["c"]
+                c.setdefault("x", {})[i.split("|", 2)[2]] = e["text"]
+                if e["no"]:
+                    c.setdefault("n", {})[i.split("|", 2)[2]] = e["no"]
+                e["made"] = i
+            else:
+                E.op_toc({"v": e["toc"], "id": e.get("at"), "x": e["text"]})
         elif k in ("add_after", "add_table", "add_photo"):
             at = before
             if not at or not any(b.get("id") == at for b in E.R.blocks):

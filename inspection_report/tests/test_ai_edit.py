@@ -38,14 +38,17 @@ def no(S, x):
     assert S.ai._propose(out, [x])[1] and out["edits"] == []
 
 
+TOC = r"\| \[T\d+\] [^|]* \| \[T\d+\] \d* \|"                     # 목차의 줄
+
+
 def at(S, w, k="T"):
     """그 글이 든 줄의 번호"""
-    return next(re.search(rf"\[({k}\d+)\] [^|]*{w}", x)[1] for x in S.ai.hand.report() if re.search(rf"\[{k}\d+\] [^|]*{w}", x))
+    return next(re.search(rf"\[({k}\d+)\] [^|]*{w}", x)[1] for x in S.ai.hand.report() if re.search(rf"\[{k}\d+\] [^|]*{w}", x) and not re.fullmatch(TOC, x))
 
 
 def table_after(S, w):
     L = S.ai.hand.report()
-    i = next(n for n, x in enumerate(L) if w in x)
+    i = next(n for n, x in enumerate(L) if w in x and not re.fullmatch(TOC, x))
     return next(re.match(r"\[(B\d+)\]", x)[1] for x in L[i:] if re.match(r"\[B\d+\]", x))
 
 
@@ -64,7 +67,7 @@ def text(S):
 
 def test_new_chapter_and_numbers(S):
     n0, old = heads(S), S.E.now
-    last = [x for x in S.ai.hand.report()[:next(i for i, x in enumerate(S.ai.hand.report()) if "제3장" in x)] if re.match(r"\[[TB]\d+\]", x)][-1]
+    last = [x for x in S.ai.hand.report()[:next(i for i, x in enumerate(S.ai.hand.report()) if x.startswith("\n## ") and "제3장" in x)] if re.match(r"\[[TB]\d+\]", x)][-1]
     t = re.match(r"\[([TB]\d+)\]", last)[1]
     go(S, q("add_after", t, "제9장 추가 검토", "h1"), q("add_after", t, "9.9 검토 내용", "h2"), q("add_after", t, "첫 문단\n둘째 문단"), q("add_table", t, rows=[["부재", "결과"], ["기둥", "양호"], ["보"]]))
     n = heads(S)
@@ -284,3 +287,62 @@ def test_files(S, tmp_path):
         x = zipfile.ZipFile(tmp_path / f).read(name).decode("utf-8")
         assert "제4장 새로 넣은 장" in x and "새로 넣은 칸" in x
     assert (tmp_path / "a.pdf").stat().st_size > 5000
+
+
+def toc(S):
+    b = next(b for b in S.E.R.blocks if b.get("toc"))
+    return [[c["x"].strip() for c in r["c"]] for r in b["rows"]]
+
+
+def toc_t(S, w):
+    return re.findall(r"\[(T\d+)\]", next(x for x in S.ai.hand.report() if re.fullmatch(TOC, x) and w in x))
+
+
+def test_cells_down(S):
+    """위아래 칸 합치기와 나누기"""
+    go(S, q("add_table", at(S, "점검 결과, "), rows=[["층", "부재", "폭"], ["1층", "보", "300"], ["1층", "기둥", "400"], ["2층", "보", "250"]]))
+    B = table_after(S, "3.1 점검 결과")
+    L = [re.findall(r"\[(T\d+)\]", x) for x in S.ai.hand.report() if re.match(r"\| \[T\d+\] (층|1층|2층) ", x)]
+    no(S, q("cell", L[1][0], value="나누기"))
+    no(S, q("cell", L[1][0], value="합치기 " + at(S, "이 점검은 「건설기술")))
+    go(S, q("cell", L[1][0], value="합치기 " + L[2][0]))
+    assert grid(S, B)[1:3] == [["1층", "보", "300"], ["", "기둥", "400"]] and any("(위 칸과 합침) | " in x for x in S.ai.hand.report())
+    A = grid(S, B)                                            # 합친 표를 통째로 고쳐도 합친 칸은 그대로
+    A[2][0], A[2][2] = "(위 칸과 합침)", "450"
+    go(S, q("set_table", B, rows=A))
+    b = S.ai.hand._at(B)[0]
+    assert b["rows"][2]["c"][0]["up"] and b["rows"][2]["c"][2]["x"] == "450"
+    go(S, q("cell", L[1][0], value="나누기"), q("cell", L[3][1], value="나누기 2줄 2칸"))
+    b = S.ai.hand._at(B)[0]
+    assert len(b["W"]) == 4 and len(b["rows"]) == 5 and not b["rows"][2]["c"][0].get("up")
+
+
+def test_form(S, tmp_path):
+    """문단 모양 · 쪽 모양 · 머리말 · 목차"""
+    T = at(S, "점검 결과, ")
+    for x in (q("para", T, value="들여쓰기 큼"), q("para", T), q("page_set", "", value="위 5"), q("page_set", "", value="번호모양 가"), q("header", "제목", "x"), q("toc", T, value="빼기"), q("toc", "", value="빼기")):
+        no(S, x)
+    go(S, q("para", T, value="들여쓰기 5, 왼쪽 3, 아래 4, 줄간격 1.8"), q("para", "목록", value="내어쓰기 3"), q("page_set", "", value="왼쪽 30, 위 30, 번호모양 - 1 -, 번호자리 오른쪽, 시작번호 1"), q("header", "머리말", "다온 정기점검", "왼쪽"), q("header", "꼬리말", "구조사무소"))
+    c = S.ai.hand._at(T)[1]
+    assert (c["ind"], c["li"], c["sa"], c["lh"]) == (5, 3, 4, 1.8) and all(b["ind"] == -3 for b in S.E.R.blocks if b.get("s") == "list")
+    g = S.E.M["pg"]
+    assert (g["tw"], g["no"], g["noa"], g["n1"], g["hd"], g["ft"]) == (160, "- 1 -", "RIGHT", 1, "다온 정기점검", "구조사무소")
+    assert all(abs(sum(b["W"]) - 160) < 0.01 or b.get("toc") for b in S.E.R.blocks if b["k"] == "t")
+    n = dict(toc(S))
+    assert n["제출문"] == "1"
+    go(S, q("toc", at(S, "점검대상물 위치도"), value="넣기", text="x")) if "점검대상물 위치도" not in n else None
+    go(S, q("toc", toc_t(S, "제출문")[0], value="빼기"), q("replace", toc_t(S, "제1장")[0], "제1장 개요"), q("replace", toc_t(S, "제1장")[1], "77"), q("toc", toc_t(S, "제1장")[0], "따로 붙인 도면", "줄 넣기", [["별첨"]]), q("toc", T, "종합 의견", "넣기"))
+    L = toc(S)
+    i = L.index(["제1장 개요", "77"])
+    assert L[i + 1] == ["따로 붙인 도면", "별첨"] and "제출문" not in dict(L) and dict(L)["종합 의견"].isdigit()
+    assert any(b.get("x") == "제1장 정기안전점검의 개요" for b in S.E.R.blocks)      # 본문의 제목은 그대로
+    M = S.E.M
+    out_doc.docx(M, tmp_path / "a.docx")
+    out_doc.hwpx(M, tmp_path / "a.hwpx")
+    out_pdf.pdf(M, str(tmp_path / "a.pdf"), lambda p: p["path"])
+    w, h = zipfile.ZipFile(tmp_path / "a.docx"), zipfile.ZipFile(tmp_path / "a.hwpx")
+    d, x = w.read("word/document.xml").decode(), h.read("Contents/section0.xml").decode()
+    assert 'w:start="0"' in d and "w:hanging=" in d and "w:firstLine=" in d and "다온 정기점검" in w.read("word/header.xml").decode() and "구조사무소" in w.read("word/footer.xml").decode()
+    assert '<hp:newNum num="1" numType="PAGE"/>' in x and 'pos="BOTTOM_RIGHT"' in x and 'sideChar="-"' in x and "<hp:header" in x and "<hp:footer" in x
+    go(S, q("toc", "", value="처음대로"), q("page_set", "", value="처음대로"), q("header", "머리말", value="처음대로"), q("header", "꼬리말", value="처음대로"), q("para", "목록", value="처음대로"))
+    assert dict(toc(S))["제출문"] == "2" and S.E.R.d["ed"]["g"] == {} and not any(b.get("ind") for b in S.E.R.blocks if b.get("s") == "list")

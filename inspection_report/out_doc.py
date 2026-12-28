@@ -11,7 +11,7 @@ import zipfile
 
 from PIL import Image, ImageOps
 
-from .report import HEAD, LINE, PAGE, ST, TW, high, rows_of, runs, size, spans
+from .report import HEAD, LINE, PAGE, SET, ST, downs, gaps, high, paper, rows_of, runs, size, spans
 
 SOFT = "#F3F5F8"                                              # 사진 넣는 자리 바탕
 KEYS = list(ST)
@@ -75,6 +75,7 @@ def _pics(M):
 
 # ------------------------------------------------------------------ 워드 (.docx)
 def docx_parts(M, pics):
+    pg = M.get("pg") or paper()
     tw, emu = (lambda mm: _r(mm * 56.6929)), (lambda mm: _r(mm * 36000))
     F = '<w:rFonts w:ascii="맑은 고딕" w:hAnsi="맑은 고딕" w:eastAsia="맑은 고딕" w:cs="맑은 고딕"/>'
     n = 0
@@ -89,16 +90,22 @@ def docx_parts(M, pics):
     def text(q, k, keep=0, brk=0, cell=0):
         """글 → 문단 (줄 바꿈마다 하나)"""
         L, (z, lh) = rows_of(q, k), size(q, k)
-        return "".join(para(k, "".join(run(*x) for x in L[i] or [("", runs({}, k)[0][1])]), keep, brk and not i, cell, q=(q.get("al"), z, lh), mid=(i > 0, i < len(L) - 1)) for i in range(len(L)))
+        return "".join(para(k, "".join(run(*x) for x in L[i] or [("", runs({}, k)[0][1])]), keep, brk and not i, cell, q=(q.get("al"), z, lh), mv=q, mid=(i > 0, i < len(L) - 1)) for i in range(len(L)))
+
+    def indent(q):
+        a, li, ri = (q.get(x) or 0 for x in ("ind", "li", "ri"))
+        return f'<w:ind w:left="{tw(li + max(0, -a))}" w:right="{tw(ri)}" w:{"hanging" if a < 0 else "firstLine"}="{tw(abs(a))}"/>' if a or li or ri else ""
 
     # 줄 높이를 정해 두어 글꼴이 달라도 쪽이 밀리지 않게 함 (사진이 있는 문단은 빼고)
-    def para(k, inner, keep=0, brk=0, cell=0, pic=0, q=(None, None, LINE), mid=(0, 0)):
+    def para(k, inner, keep=0, brk=0, cell=0, pic=0, q=(None, None, LINE), mid=(0, 0), mv=None):
         z, _, _, al, pre, post = ST[k]
+        if mv and not cell:
+            pre, post = gaps(dict(mv, s=k))
         al, z, pre, post = q[0] or al, q[1] or z, 0 if mid[0] else pre, 0 if mid[1] else post
         line = "" if pic else f' w:line="{_r(z * 20 * q[2])}" w:lineRule="exact"'
         lvl = f'<w:outlineLvl w:val="{int(k[1]) - 1}"/>' if k in ("h1", "h2") else ""
         return (f'<w:p><w:pPr>{"<w:keepNext/>" if keep else ""}{"<w:pageBreakBefore/>" if brk else ""}'
-                f'<w:spacing w:before="{0 if cell else tw(pre)}" w:after="{0 if cell else tw(post)}"{line}/><w:jc w:val="{"both" if al == "JUSTIFY" else al.lower()}"/>{lvl}</w:pPr>{inner}</w:p>')
+                f'<w:spacing w:before="{0 if cell else tw(pre)}" w:after="{0 if cell else tw(post)}"{line}/>{indent(mv or {})}<w:jc w:val="{"both" if al == "JUSTIFY" else al.lower()}"/>{lvl}</w:pPr>{inner}</w:p>')
 
     def gap(mm, brk=0):
         return (f'<w:p><w:pPr>{"<w:pageBreakBefore/>" if brk else ""}<w:spacing w:before="0" w:after="0" w:line="{max(20, tw(mm))}" w:lineRule="exact"/></w:pPr></w:p>')
@@ -113,31 +120,32 @@ def docx_parts(M, pics):
                 f'<pic:blipFill><a:blip r:embed="p{i}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{a}" cy="{b}"/></a:xfrm>'
                 '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
 
-    def cell(c, w, keep):
+    def cell(c, w, keep, down=1):
         k, bg = c.get("s") or "td", back(c)
         shd = f'<w:shd w:val="clear" w:color="auto" w:fill="{bg[1:]}"/>' if bg else ""
         inner = (para("tc", image(pics[id(c["img"])], w - 4, c["h"] - 1), keep, cell=1, pic=1) if c.get("img")
                  else text(c, k, keep, cell=1))
         many = f'<w:gridSpan w:val="{c["span"]}"/>' if c.get("span", 1) > 1 else ""
+        many += "<w:vMerge/>" if c.get("up") else '<w:vMerge w:val="restart"/>' if down > 1 else ""
         return f'<w:tc><w:tcPr><w:tcW w:w="{tw(w)}" w:type="dxa"/>{many}{shd}<w:vAlign w:val="center"/></w:tcPr>{inner}</w:tc>'
 
     def tbl(b):
         W = b["W"]
         bd = "".join(f'<w:{k} w:val="single" w:sz="4" w:space="0" w:color="9AA5B4"/>' for k in ("top", "left", "bottom", "right", "insideH", "insideV"))
-        rows, mid = [], '<w:jc w:val="center"/>' if sum(W) < TW - 0.5 else ""      # 좁은 표 · 사진은 가운데
+        rows, mid = [], '<w:jc w:val="center"/>' if sum(W) < pg["tw"] - 0.5 else ""      # 좁은 표 · 사진은 가운데
         for i, r in enumerate(b["rows"]):
             mm = max(0, *(c.get("h") or 0 for c in r["c"]))
             rule = "exact" if any(c.get("img") for c in r["c"]) else "atLeast"
             hh = f'<w:trHeight w:val="{tw(mm + 2.4)}" w:hRule="{rule}"/>' if mm else ""
             rows.append(f'<w:tr><w:trPr><w:cantSplit/>{hh}{"<w:tblHeader/>" if b.get("head") and not i else ""}</w:trPr>'
-                        + "".join(cell(c, w, r.get("with")) for c, _, w in spans(r, W)) + "</w:tr>")
+                        + "".join(cell(c, w, r.get("with"), downs(b["rows"], i, x)) for c, x, w in spans(r, W)) + "</w:tr>")
         return (f'<w:tbl><w:tblPr><w:tblW w:w="{tw(sum(W))}" w:type="dxa"/>{mid}{f"<w:tblBorders>{bd}</w:tblBorders>" if b.get("line") else ""}<w:tblLayout w:type="fixed"/>'
                 '<w:tblCellMar><w:top w:w="68" w:type="dxa"/><w:left w:w="102" w:type="dxa"/><w:bottom w:w="68" w:type="dxa"/><w:right w:w="102" w:type="dxa"/></w:tblCellMar></w:tblPr>'
                 f'<w:tblGrid>{"".join(f"""<w:gridCol w:w="{tw(x)}"/>""" for x in W)}</w:tblGrid>{"".join(rows)}</w:tbl>')
     body = []
-    for pi, pg in enumerate(M["pages"]):
-        for i, b in enumerate(pg):
-            brk, pre = bool(pi and not i), pg[i - 1] if i else None
+    for pi, page in enumerate(M["pages"]):
+        for i, b in enumerate(page):
+            brk, pre = bool(pi and not i), page[i - 1] if i else None
             if b["k"] == "g":
                 body.append(gap(b["h"], brk))
             elif b["k"] == "p":
@@ -157,8 +165,27 @@ def docx_parts(M, pics):
 
     def num(t):
         return f'<w:r><w:rPr><w:sz w:val="18"/></w:rPr>{t}</w:r>'
-    foot = (num('<w:fldChar w:fldCharType="begin"/>') + num('<w:instrText xml:space="preserve"> PAGE </w:instrText>') + num('<w:fldChar w:fldCharType="separate"/>')
-            + num("<w:t>1</w:t>") + num('<w:fldChar w:fldCharType="end"/>'))
+    def field(name, v):
+        return (num('<w:fldChar w:fldCharType="begin"/>') + num(f'<w:instrText xml:space="preserve"> {name} </w:instrText>') + num('<w:fldChar w:fldCharType="separate"/>')
+                + num(f"<w:t>{v}</w:t>") + num('<w:fldChar w:fldCharType="end"/>'))
+    foot, plain = field("PAGE", 1), runs({}, "small")[0][1]
+    if pg["no"] == "- 1 -":
+        foot = num('<w:t xml:space="preserve">- </w:t>') + foot + num('<w:t xml:space="preserve"> -</w:t>')
+    elif pg["no"] == "1 / 9":                                 # 시작 번호를 바꿨으면 전체 쪽 수도 그만큼 달라 글로 적음
+        n = len(M["pages"]) + pg["n1"] - 2
+        foot += num('<w:t xml:space="preserve"> / </w:t>') + (field("NUMPAGES", n) if pg["n1"] == 2 else num(f"<w:t>{n}</w:t>"))
+    elif not pg["no"]:
+        foot = ""
+    if pg["ft"] and (not foot or pg["fta"] == pg["noa"]):
+        foot = small(pg["fta"].lower(), run(pg["ft"], plain) + (num('<w:t xml:space="preserve">   </w:t>') + foot if foot else ""))
+    elif pg["ft"]:                                            # 한 줄에 왼쪽 · 가운데 · 오른쪽
+        at = {pg["fta"]: run(pg["ft"], plain), pg["noa"]: foot}
+        foot = (f'<w:p><w:pPr><w:tabs><w:tab w:val="center" w:pos="{tw(pg["tw"] / 2)}"/><w:tab w:val="right" w:pos="{tw(pg["tw"])}"/></w:tabs></w:pPr>'
+                + "<w:r><w:tab/></w:r>".join(at.get(k, "") for k in ("LEFT", "CENTER", "RIGHT")) + "</w:p>")
+    else:
+        foot = small(pg["noa"].lower(), foot)
+    head = M["title"] if pg["hd"] is None else pg["hd"]
+    start = f'<w:pgNumType w:start="{pg["n1"] - 1}"/>' if pg["n1"] != 2 else ""
     L = [pics[id(p)] for p in M["imgs"]]
     return [
         ("[Content_Types].xml", XML + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -168,11 +195,11 @@ def docx_parts(M, pics):
          + "".join(f'<Relationship Id="p{p["i"]}" Type="{RT}image" Target="media/{p["i"]}.jpg"/>' for p in L) + "</Relationships>"),
         ("word/styles.xml", XML + f'<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>{F}<w:sz w:val="22"/>'
          '<w:lang w:val="ko-KR" w:eastAsia="ko-KR"/></w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="a"><w:name w:val="Normal"/></w:style></w:styles>'),
-        ("word/header.xml", XML + f'<w:hdr {NS}>{small("right", run(M["title"], runs({}, "small")[0][1]))}</w:hdr>'),
-        ("word/footer.xml", XML + f'<w:ftr {NS}>{small("center", foot)}</w:ftr>'),
+        ("word/header.xml", XML + f'<w:hdr {NS}>{small(pg["hda"].lower(), run(head, plain))}</w:hdr>'),
+        ("word/footer.xml", XML + f'<w:ftr {NS}>{foot}</w:ftr>'),
         ("word/document.xml", XML + f'<w:document {NS}><w:body>{body}<w:sectPr><w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/>'
-         f'<w:pgSz w:w="{tw(PAGE["w"])}" w:h="{tw(PAGE["h"])}"/><w:pgMar w:top="{tw(PAGE["top"])}" w:right="{tw(PAGE["side"])}" w:bottom="{tw(PAGE["bottom"])}" w:left="{tw(PAGE["side"])}" '
-         f'w:header="{tw(PAGE["head"])}" w:footer="{tw(PAGE["head"])}" w:gutter="0"/><w:titlePg/></w:sectPr></w:body></w:document>'),
+         f'<w:pgSz w:w="{tw(PAGE["w"])}" w:h="{tw(PAGE["h"])}"/><w:pgMar w:top="{tw(pg["top"])}" w:right="{tw(pg["right"])}" w:bottom="{tw(pg["bottom"])}" w:left="{tw(pg["left"])}" '
+         f'w:header="{tw(pg["head"])}" w:footer="{tw(pg["foot"])}" w:gutter="0"/>{start}<w:titlePg/></w:sectPr></w:body></w:document>'),
         *((f'word/media/{p["i"]}.jpg', p["bytes"]) for p in L)]
 
 
@@ -204,12 +231,21 @@ def _header(X):
                 f'<hh:underline type="{"BOTTOM" if u else "NONE"}" shape="SOLID" color="#000000"/><hh:strikeout shape="NONE" color="#000000"/><hh:outline type="NONE"/>'
                 '<hh:shadow type="NONE" color="#C0C0C0" offsetX="10" offsetY="10"/></hh:charPr>')
 
-    def pa(i, al, pre, post, keep, lh=LINE):
+    def pa(i, al, pre, post, keep, lh=LINE, mv=None):
+        def gap(k):
+            n = [HU(x) * k for x in (mv[0], mv[1], mv[2], pre, post)]
+            return ("<hh:margin>" + "".join(f'<hc:{t} value="{v}" unit="HWPUNIT"/>' for t, v in zip(("intent", "left", "right", "prev", "next"), n))
+                    + f'</hh:margin><hh:lineSpacing type="PERCENT" value="{_r(lh * 100)}" unit="HWPUNIT"/>')
+        if mv:                                                # 한글이 저장하는 모양: 새 판은 case 의 값, 옛 판은 default 의 값(두 배로 적음)을 읽음
+            space = f'<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">{gap(1)}</hp:case><hp:default>{gap(2)}</hp:default></hp:switch>'
+        else:
+            space = ('<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/>'
+                     f'<hc:right value="0" unit="HWPUNIT"/><hc:prev value="{HU(pre)}" unit="HWPUNIT"/><hc:next value="{HU(post)}" unit="HWPUNIT"/></hh:margin>'
+                     f'<hh:lineSpacing type="PERCENT" value="{_r(lh * 100)}" unit="HWPUNIT"/>')
         return (f'<hh:paraPr id="{i}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0"><hh:align horizontal="{al}" vertical="BASELINE"/>'
                 f'<hh:heading type="NONE" idRef="0" level="0"/><hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="KEEP_WORD" widowOrphan="0" keepWithNext="{keep}" keepLines="0" '
-                'pageBreakBefore="0" lineWrap="BREAK"/><hh:autoSpacing eAsianEng="0" eAsianNum="0"/><hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/>'
-                f'<hc:right value="0" unit="HWPUNIT"/><hc:prev value="{HU(pre)}" unit="HWPUNIT"/><hc:next value="{HU(post)}" unit="HWPUNIT"/></hh:margin>'
-                f'<hh:lineSpacing type="PERCENT" value="{_r(lh * 100)}" unit="HWPUNIT"/><hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/></hh:paraPr>')
+                'pageBreakBefore="0" lineWrap="BREAK"/><hh:autoSpacing eAsianEng="0" eAsianNum="0"/>'
+                f'{space}<hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/></hh:paraPr>')
     # 문단 모양은 글자 모양마다 둘: 본문용 · 표 안용
     PA = [x for k in KEYS for x in ((ST[k][3], ST[k][4], ST[k][5], 1 if k.startswith("h") else 0), (ST[k][3], 0, 0, 0))] + X["pa"]
     CH = [(*ST[k][:3], 0, 0, "") for k in KEYS] + X["ch"]
@@ -230,7 +266,7 @@ def _zero(k):
 
 
 def hwpx_parts(M, pics):
-    pid, oid, zo = 0, 1000, 0
+    pid, oid, zo, pg = 0, 1000, 0, M.get("pg") or paper()
     X = {"ch": [], "pa": [], "bg": [], "face": []}
 
     def cid(k):
@@ -251,8 +287,12 @@ def hwpx_parts(M, pics):
     def text(q, k, cell=0, brk=0):
         """글 → 문단 (줄 바꿈마다 하나)"""
         L, out, (_, _, _, al, pre, post), lh = rows_of(q, k), [], ST[k], q.get("lh") or LINE
+        mv = tuple(q.get(x) or 0 for x in ("ind", "li", "ri"))
+        new = any(mv) or not cell and ("sb" in q or "sa" in q)      # 문단 모양을 직접 정한 글
+        if new and not cell:
+            pre, post = gaps(dict(q, s=k))
         for i, x in enumerate(L):
-            v = (q.get("al") or al, 0 if cell or i else pre, 0 if cell or i < len(L) - 1 else post, 1 if k.startswith("h") and not cell else 0, lh)
+            v = (q.get("al") or al, 0 if cell or i else pre, 0 if cell or i < len(L) - 1 else post, 1 if k.startswith("h") and not cell else 0, lh) + ((mv,) if new else ())
             same = v == ((al, 0, 0, 0, LINE) if cell else (al, pre, post, v[3], LINE))
             out.append(P(cid(k) * 2 + (1 if cell else 0) if same else more("pa", v, len(KEYS) * 2),
                          "".join(run(char(k, o), f"<hp:t>{esc(t)}</hp:t>") for t, o in x) or run(cid(k), ""), brk and not i))
@@ -291,23 +331,26 @@ def hwpx_parts(M, pics):
     def tbl(b, brk):
         nonlocal oid, zo
         W, rows = b["W"], b["rows"]
-        RH = [HU(high({"k": "t", "W": W, "rows": [r]}) - 1) for r in rows]
+        RH = [HU(high({"k": "t", "W": W, "rows": [r]}) - 1) for r in rows]      # 합친 칸이 있는 표는 build() 가 줄 높이를 정해 둠
         tr = []
         for y, r in enumerate(rows):
             tc = []
             for c, x, w in spans(r, W):
+                if c.get("up"):
+                    continue
+                n = downs(rows, y, x)
                 bf = 1 if not b.get("line") else 3 if not c.get("bg") else more("bg", c["bg"], 7) if str(c["bg"]).startswith("#") else 5 if c.get("s") == "ph" else 4
                 inner = (P(cid("tc") * 2 + 1, run(cid("tc"), image(pics[id(c["img"])], w - 4, c["h"] - 5))) if c.get("img") else text(c, c.get("s") or "td", 1))
                 tc.append(f'<hp:tc name="" header="{1 if b.get("head") and not y else 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="{bf}">'
                           '<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">'
-                          f'{inner}</hp:subList><hp:cellAddr colAddr="{x}" rowAddr="{y}"/><hp:cellSpan colSpan="{c.get("span") or 1}" rowSpan="1"/><hp:cellSz width="{HU(w)}" height="{RH[y]}"/>'
+                          f'{inner}</hp:subList><hp:cellAddr colAddr="{x}" rowAddr="{y}"/><hp:cellSpan colSpan="{c.get("span") or 1}" rowSpan="{n}"/><hp:cellSz width="{HU(w)}" height="{sum(RH[y:y + n])}"/>'
                           '<hp:cellMargin left="510" right="510" top="340" bottom="340"/></hp:tc>')
             tr.append(f'<hp:tr>{"".join(tc)}</hp:tr>')
         oid += 1
         s = (f'<hp:tbl id="{oid}" zOrder="{zo}" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" '
              f'rowCnt="{len(rows)}" colCnt="{len(W)}" cellSpacing="0" borderFillIDRef="{3 if b.get("line") else 1}" noAdjust="0">'
              f'<hp:sz width="{HU(sum(W))}" widthRelTo="ABSOLUTE" height="{sum(RH)}" heightRelTo="ABSOLUTE" protect="0"/>'
-             '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="' + ("CENTER" if sum(W) < TW - 0.5 else "LEFT") + '" vertOffset="0" horzOffset="0"/>'
+             '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="' + ("CENTER" if sum(W) < pg["tw"] - 0.5 else "LEFT") + '" vertOffset="0" horzOffset="0"/>'
              f'{_zero("outMargin")}<hp:inMargin left="510" right="510" top="340" bottom="340"/>{"".join(tr)}</hp:tbl><hp:t/>')
         zo += 1
         return P(cid("gap") * 2 + 1, run(cid("gap"), s), brk)
@@ -318,19 +361,46 @@ def hwpx_parts(M, pics):
                 f'<hp:placement place="{"EACH_COLUMN" if s else "END_OF_DOCUMENT"}" beneathText="0"/></hp:{k}>')
     fills = "".join(f'<hp:pageBorderFill type="{t}" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>'
                     for t in ("BOTH", "EVEN", "ODD"))
+    # 한글의 위쪽 = 종이 끝에서 머리말까지, 머리말 = 거기서 본문까지
+    top, low = (pg[a] - PAGE["head"] if (pg[a], pg[b]) == (SET[a], SET[b]) else pg[b] for a, b in (("top", "head"), ("bottom", "foot")))
     sec = ('<hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="0" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0">'
            '<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/><hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>'
            '<hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/>'
            '<hp:lineNumberShape restartType="0" countBy="0" distance="0" startNumber="0"/><hp:pagePr landscape="WIDELY" width="59528" height="84186" gutterType="LEFT_ONLY">'
-           f'<hp:margin header="{HU(PAGE["head"])}" footer="{HU(PAGE["head"])}" gutter="0" left="{HU(PAGE["side"])}" right="{HU(PAGE["side"])}" top="{HU(PAGE["top"] - PAGE["head"])}" bottom="{HU(PAGE["bottom"] - PAGE["head"])}"/></hp:pagePr>'
+           f'<hp:margin header="{HU(pg["top"] - top)}" footer="{HU(pg["bottom"] - low)}" gutter="0" left="{HU(pg["left"])}" right="{HU(pg["right"])}" top="{HU(top)}" bottom="{HU(low)}"/></hp:pagePr>'
            f'{note("footNotePr", 1)}{note("endNotePr", 0)}{fills}</hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>')
     # 첫 문단에 쪽 모양 · 쪽 번호(표지에는 숨김)를 함께 넣음
-    top = run(cid("gap"), sec + '<hp:ctrl><hp:pageNum pos="BOTTOM_CENTER" formatType="DIGIT" sideChar=""/></hp:ctrl><hp:ctrl><hp:pageHiding hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/></hp:ctrl>')
+    def auto(kind):
+        return f'<hp:ctrl><hp:autoNum num="1" numType="{kind}"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl>'
+
+    def edge(kind, lines, up):
+        """머리말(header) · 꼬리말(footer).  lines = [(맞춤, 안에 넣을 것)]"""
+        inner = "".join(P(more("pa", (al, 0, 0, 0, LINE), len(KEYS) * 2), run(cid("small"), x)) for al, x in lines)
+        return (f'<hp:ctrl><hp:{kind} id="{1 if up else 2}" applyPageType="BOTH"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="{"TOP" if up else "BOTTOM"}" linkListIDRef="0" linkListNextIDRef="0" '
+                f'textWidth="{HU(pg["tw"])}" textHeight="{HU(pg["top"] - top if up else pg["bottom"] - low)}" hasTextRef="0" hasNumRef="0">{inner}</hp:subList></hp:{kind}></hp:ctrl>')
+
+    def t_(x):
+        return f"<hp:t>{esc(x)}</hp:t>"
+    head, ends, number = M["title"] if pg["hd"] is None else pg["hd"], "", ""
+    if head and M.get("pg"):                                  # 앱의 한글 파일에는 머리말이 없음 (pg 는 PC 만 넣음)
+        ends = edge("header", [(pg["hda"], t_(head))], 1)
+    if pg["no"] == "1 / 9" or pg["no"] and pg["ft"] and pg["fta"] == pg["noa"]:      # 번호를 꼬리말 글로
+        all_ = auto("TOTAL_PAGE") if pg["n1"] == 2 else t_(len(M["pages"]) + pg["n1"] - 2)
+        n = {"1": auto("PAGE"), "- 1 -": t_("- ") + auto("PAGE") + t_(" -"), "1 / 9": auto("PAGE") + t_(" / ") + all_}[pg["no"]]
+        ends += edge("footer", [(pg["fta"], t_(pg["ft"] + "   ") + n)] if pg["ft"] and pg["fta"] == pg["noa"] else ([(pg["fta"], t_(pg["ft"]))] if pg["ft"] else []) + [(pg["noa"], n)], 0)
+    else:
+        if pg["ft"]:
+            ends += edge("footer", [(pg["fta"], t_(pg["ft"]))], 0)
+        if pg["no"]:
+            number = f'<hp:ctrl><hp:pageNum pos="BOTTOM_{pg["noa"]}" formatType="DIGIT" sideChar="{"-" if pg["no"] == "- 1 -" else ""}"/></hp:ctrl>'
+    top = run(cid("gap"), sec + ends + number + '<hp:ctrl><hp:pageHiding hideHeader="1" hideFooter="1" hideMasterPage="0" hideBorder="0" hideFill="0" hidePageNum="1"/></hp:ctrl>')
     unit, body = ST["gap"][0] * LINE * 0.3528, [T("", "gap", 1, 0, top)]
-    for pi, pg in enumerate(M["pages"]):
-        for i, x in enumerate(pg):
+    for pi, page in enumerate(M["pages"]):
+        for i, x in enumerate(page):
             brk = bool(pi and not i)
             body.append(T("\n" * (max(1, _r(x["h"] / unit)) - 1), "gap", 1, brk) if x["k"] == "g" else text(x, x["s"], 0, brk) if x["k"] == "p" else tbl(x, brk))
+            if pi == 1 and not i and pg["n1"] != 2:           # 새 번호로 시작
+                body[-1] = body[-1].replace(">", f'><hp:run charPrIDRef="{cid("gap")}"><hp:ctrl><hp:newNum num="{pg["n1"]}" numType="PAGE"/></hp:ctrl></hp:run>', 1)
     L = [pics[id(p)] for p in M["imgs"]]
 
     def it(i, href, mt, x=""):
