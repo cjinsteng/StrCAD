@@ -22,7 +22,7 @@ window.PLAN_PC = (X) => {
   }
   // 앞으로 2주의 마감 · 회의, 이번 주 비고
   function soon(E) {
-    const T0 = T.today(), L = E.filter((e) => (e.due || !e.w.length) && !e.cut && (e.due ? e.left <= 14 : e.d >= T0 && e.d <= T.addDay(T0, 14))).slice(0, 12), N = T.all("ev").filter((x) => x.data.type === "비고" && x.data.d0 === monday(H.day) && x.data.s).sort((a, b) => a.data.i - b.data.i);
+    const T0 = T.today(), L = E.filter((e) => (e.due || !e.w.length || e.type === "납품" || e.type === "회의") && !e.cut && !e.ok && (e.due ? e.left <= 14 : e.d >= T0 && e.d <= T.addDay(T0, 14))).slice(0, 12), N = T.all("ev").filter((x) => x.data.type === "비고" && x.data.d0 === monday(H.day) && x.data.s).sort((a, b) => a.data.i - b.data.i);
     return [h("section", { class: "cd" }, h("h3", {}, "마감 · 회의", h("i", {}, String(L.length))), L.length ? L.map((e) => h("button", { class: "it", onclick: X.openEv(e) }, h("span", { class: "k" }, mdw(e.d)), h("span", { class: "g1" }, h("b", { class: "el" }, words(e)[0]), h("small", { class: "el" }, [words(e)[1], X.ppl(e).map((w) => w[1]).join(", ")].filter(Boolean).join(" · "))), e.due ? TU.dtag(e.left) : badge(e))) : h("div", { class: "emp" }, "2주 안에 잡힌 것이 없습니다.")),
       N.length ? h("section", { class: "cd" }, h("h3", {}, "비고", h("small", { class: "mu" }, `${mdw(monday(H.day))} 주`)), h("ul", { class: "nts" }, N.map((x) => h("li", { class: "nt-" + (x.data.c || "n") + (x.data.x ? " cut" : "") }, x.data.s)))) : ""];
   }

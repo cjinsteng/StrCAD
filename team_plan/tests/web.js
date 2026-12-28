@@ -71,6 +71,8 @@ const { chromium } = require("playwright");
   await p.getByRole("button", { name: "주간" }).click(); await p.getByRole("button", { name: "4주" }).click(); await p.waitForTimeout(500); await p.waitForFunction(() => !Object.keys(TEAM.S.pend).length); const n0 = (await evs()).length; await p.reload(); await p.waitForFunction(() => window.TEAM && TEAM.S.mode === "live"); await p.getByRole("tab", { name: "캘린더" }).click(); ok("다시 열어도 남아 있음", (await p.locator(".wt_").count()) === 4 && (await evs()).length === n0, [n0, (await evs()).length]);
 
   // 연습 자료로 팀마다 화면이 넘치거나 오류 나지 않는지
+  await p.evaluate(() => TEAM.demo("S1a")); await p.getByRole("tab", { name: "업무홈" }).click();
+  const due = await p.locator(".cd", { hasText: "마감 · 회의" }).first().innerText(); ok("담당자가 있는 납품도 마감에 나옴", due.includes("가람 주차타워") && due.includes("주간 업무 회의"), due);
   for (const who of ["S1a", "SL", "D1a", "DL", "I1a", "IL"]) { await p.evaluate((x) => TEAM.demo(x), who); for (const v of ["업무홈", "연간", "월간", "주간"]) { if (v === "업무홈") await p.getByRole("tab", { name: v }).click(); else { await p.getByRole("tab", { name: "캘린더" }).click(); await p.getByRole("button", { name: v, exact: true }).click(); } const w = await p.evaluate(() => document.querySelector(".mn").scrollWidth - document.querySelector(".mn").clientWidth); if (w > 1) ok(`${who} ${v} 넘침`, false, w); if (shots) await p.screenshot({ path: `${shots}/${who}_${v}.png` }); } }
   ok("오류 없음", !errs.length, errs.slice(0, 4)); await b.close();
 })().catch((e) => { console.log("FAIL 멈춤", e.stack.slice(0, 900)); process.exit(1); });
