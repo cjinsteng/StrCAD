@@ -14,6 +14,8 @@ SETTLE = dict(id=1, uid="s", no=1, purpose="부동침하", x=2000, y=5000, line=
 TILT = dict(id=2, uid="t", no=1, purpose="기울기", x=10000, y=2000, line=[10000, 2000, 10000, 5000], bx=0, by=-900, mark="none", photos=[],
             fields={"L": "20", "slope": "1/1023", "grade": "A"})
 
+HIGH = dict(TILT, id=3, uid="h", no=2, x=14000, line=[14000, 2000, 14000, 5000], fields={"way": "높이변위법", "L": "20", "hH": "8", "hH2": "2", "hD": "10", "slope": "1/600", "grade": "B"})
+
 
 def test_dxf(tmp_path):
     import ezdxf
@@ -52,19 +54,20 @@ def test_pc_window(bdoi, home):  # noqa: F811
     import os
 
     import strsv_util as U
-    recs = [(1, dict(U.rec(r["uid"], r["no"], r["x"], r["y"]), **{k: v for k, v in r.items() if k != "id"}, name="")) for r in (SETTLE, TILT)]
+    recs = [(1, dict(U.rec(r["uid"], r["no"], r["x"], r["y"]), **{k: v for k, v in r.items() if k != "id"}, name="")) for r in (SETTLE, TILT, HIGH)]
     f = U.make(home / "a.strsv", [dict(name="1F 구조평면도", suid="s1", image=U.png(1600, 1200), cat="구조평면도", lv="1F")], recs=recs)
     bdoi.mobile_import(str(f))
     wait(bdoi, lambda: bdoi.res is not None and not bdoi.busy, 10)
     pump(bdoi)
-    assert {s["purpose"]: s["line"] for s in bdoi.res.surveys} == {"부동침하": SETTLE["line"], "기울기": TILT["line"]}
+    assert {s["purpose"]: s["line"] for s in bdoi.res.surveys if s["uid"] != "h"} == {"부동침하": SETTLE["line"], "기울기": TILT["line"]}
     on = {bdoi.cv.itemcget(i, "text") for i in bdoi.cv.find_all() if bdoi.cv.type(i) == "text"}
     assert {"1520", "1523.5", "1/1023 (A)"} <= on
-    for u, want in (("s", ("부동침하", "3.5mm", "1/1686", "A")), ("t", ("기울기", "1/1023", "A"))):
+    for u, want in (("s", ("부동침하", "3.5mm", "1/1686", "A")), ("t", ("기울기", "도분초법", "θH", "1/1023", "A")), ("h", ("높이변위법", "8m", "2m", "10mm", "1/600", "B"))):
         bdoi._sv_select(next(s["id"] for s in bdoi.res.surveys if s["uid"] == u), center=True)
         pump(bdoi)
         got = texts(bdoi.sv_form)
         assert all(x in got for x in want), got
+        assert ("θH" in got) == (u == "t") and ("변위 δ" in got) == (u == "h")
         if os.environ.get("STRCAD_SHOT"):
             from PIL import ImageGrab
             bdoi.root.deiconify()
@@ -349,13 +352,10 @@ def test_tilt(app):
     assert ov.locator("tr.on th").inner_text() == "A" and ov.locator("tr").count() == 6
     shot(pg, f"tilt_criteria_{pg.tag}")
     ov.get_by_text("닫기").click()
-    m.get_by_text("도(소수)").click()                                    # 단위를 바꿔도 값 · 결과 그대로
-    assert m.get_by_label("θL").input_value() == "94.083333" and m.locator(".ts-final strong").first.inner_text() == f"1/{round(n)}"
-    m.get_by_label("θL").fill("95")
+    assert m.get_by_text("도(소수)").count() == 0                        # 각도는 도 · 분 · 초로만
+    m.get_by_label("θL 도").fill("95")
     assert m.locator(".ts-final").count() == 0                           # 값을 고치면 예전 결과는 지움
-    m.get_by_text("도 · 분 · 초").click()
     m.get_by_label("θL 도").fill("94")
-    m.get_by_label("θL 분").fill("5")
     m.locator(".b.ok").click()                                           # 저장하면 자동 계산
     assert pg.evaluate("[S.recs[0].fields.slope, S.recs[0].fields.grade]") == [f"1/{round(n)}", "A"]
     pg.wait_for_timeout(2800)
@@ -366,6 +366,59 @@ def test_tilt(app):
     pg.mouse.click(*at(pg, *pg.evaluate("bubble(S.recs[0])")))            # 번호를 누르면 고치기
     assert pg.evaluate("S.edit && S.edit.purpose") == "기울기"
     shot(pg, f"tilt_panel_{pg.tag}")
+
+
+def test_tilt_height(app):
+    """높이변위법 — (H − H₂) / δ = x → 1/x"""
+    pg = app
+    enter(pg, "기울기")
+    drag(pg, (20000, 8000), (20000, 14000))
+    m = pg.locator("#modal")
+    m.get_by_text("높이변위법", exact=True).click()
+    pg.wait_for_function("(i => i.src.includes('_hd') && i.naturalWidth > 0)(document.querySelector('#modal .ts-guide img'))")
+    assert m.get_by_label("θH 도").count() == 0
+    shot(pg, f"hd_sheet_{pg.tag}")
+    lab = {"L": "L 수평거리 (m)", "H": "H 상부 검측점 ~ 변위 검측부분 (m)", "H2": "H2 변위 검측부분 ~ 건축물 하부 (m)", "d": "δ 변위 검측부분의 변위값 (mm)"}
+    put = lambda **k: [m.get_by_label(lab[a], exact=True).fill(v) for a, v in k.items()]  # noqa: E731
+    calc = lambda: m.get_by_text("계산", exact=True).click()  # noqa: E731
+    big = m.locator(".ts-final strong")
+    put(L="20", H="8")
+    calc()
+    assert big.count() == 0                                              # 값이 덜 들어감
+    put(H2="9", d="10")
+    calc()
+    assert big.count() == 0 and "H 가 H₂ 보다" in pg.locator("body").inner_text()
+    put(H2="2")
+    calc()
+    assert big.all_inner_texts() == ["1/600", "B"] and "10.000 m" in m.locator(".ts-vals").inner_text()
+    assert pg.evaluate("() => { const w = document.querySelector('#modal .ts-tilt').getBoundingClientRect().right + 1; return [...document.querySelectorAll('#modal .ts-dms > *, #modal .ts-unit > *')].every((e) => e.getBoundingClientRect().right <= w); }")
+    pg.wait_for_timeout(3200)
+    shot(pg, f"hd_result_{pg.tag}")
+    m.get_by_text("도분초법", exact=True).click()                        # 바꿨다가 돌아와도 적은 값 그대로
+    assert big.count() == 0 and m.get_by_label(lab["L"]).input_value() == "20"
+    m.get_by_text("높이변위법", exact=True).click()
+    assert big.all_inner_texts() == ["1/600", "B"]
+    put(d="12")
+    m.locator(".b.ok").click()                                           # 저장하면 자동 계산
+    f = pg.evaluate("S.recs[0].fields")
+    assert (f["way"], f["hH"], f["hH2"], f["hD"], f["slope"], f["grade"]) == ("높이변위법", "8", "2", "12", "1/500", "B")
+    pg.evaluate("() => { selectRec(S.recs[0].uid, true); beginEdit(); renderForm(); }")
+    assert pg.locator("#panel").get_by_label(lab["d"]).input_value() == "12"
+    shot(pg, f"hd_panel_{pg.tag}")
+    assert [pg.evaluate("(a) => { const c = TLS.calcHeight({ hH: a[0], hH2: a[1], hD: a[2] }); return c.err ? 'err' : c.txt + c.g; }", a)
+            for a in (["8", "8", "1"], ["8", "0", "0"], ["8", "-1", "3"], ["7.5", "0", "10"], ["9", "1.5", "50"], ["9", "1.5", "50.1"])] == ["err", "0A", "err", "1/750A", "1/150D", "1/149E"]
+
+
+def test_tilt_old_decimal(app):
+    """예전에 도(소수)로 적은 기록 — 도 · 분 · 초로 보이고 결과는 그대로"""
+    pg = app
+    old = dict(TILT, x=20000, y=8000, line=[20000, 8000, 20000, 14000], fields={"L": "20", "thH": "65.208333", "thL": "94.083333", "thd": "0.03", "slope": "1/1018", "grade": "A"})
+    pg.evaluate("(r) => { delete r.id; saveRec(r); selectRec('t', true); beginEdit(); renderForm(); }", old)
+    p = pg.locator("#panel")
+    v = [[p.get_by_label(f"{k} {u}").input_value() for u in ("도", "분", "초")] for k in ("θH", "θL", "θd")]
+    assert v == [["65", "12", "30"], ["94", "5", "0"], ["0", "1", "48"]]
+    assert p.locator(".ts-final strong").first.inner_text() == "1/1018"
+    assert pg.evaluate("S.recs[0].fields.thH") == "65.208333"
 
 
 @pytest.mark.parametrize("n,g", [(750, "A"), (749.7, "B"), (500, "B"), (499, "C"), (250, "C"), (249, "D"), (150, "D"), (149, "E")])

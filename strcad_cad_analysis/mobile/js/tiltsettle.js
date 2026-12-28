@@ -1,8 +1,9 @@
 // (v2.125) 기울기 / 부동침하 조사 — 위 메뉴 ▸ 를 펼쳐 [기울기/부동침하] → 아래에서 [기울기] [부동침하] 고르기
 //   기록 = 검측점과 같은 surveys 한 줄. rec.line = 도면 절대좌표 [x0,y0,x1,y1 …] (mm)
-//   · 기울기  : line = 화살표 (끈 처음 → 끝).  fields = {L(m), thH, thL, thd (° 또는 도-분-초), slope "1/1023", grade "A"}
+//   · 기울기  : line = 화살표 (끈 처음 → 끝).  fields = {way 검측법 ("높이변위법", 없으면 도분초법), L(m), slope "1/1023", grade "A"} +
+//       도분초법 {thH, thL, thd (도-분-초, 예전 기록은 소수 ° 도 있음)} · 높이변위법 {hH(m), hH2(m), hD(mm)}
 //   · 부동침하: line = 측정점들.  fields = {pts: [{h: 높이 mm, d: 앞 점과의 거리 mm ("" = 도면에서 잰 거리)}], npt, diff, slope · grade = 점 사이 기울기(높이차/거리) 가운데 가장 큰 것}
-//   계산식 = calcTilt · 등급 = GRADES (둘 다 여기만 고치면 됨. PC 는 저장된 slope · grade 를 그대로 보여 줌)
+//   계산식 = calcTilt(도분초법) · calcHeight(높이변위법) · 등급 = GRADES (둘 다 여기만 고치면 됨. PC 는 저장된 slope · grade 를 그대로 보여 줌)
 "use strict";
 
 const TLS = (() => {
@@ -49,6 +50,19 @@ const TLS = (() => {
     const { n, txt, g } = ratio(H1, dl);
     return { a, b, C: tL - tH, E: L / Math.sin(tH * R), H, H2, H1, dl, n, txt, g };
   }
+  // 높이변위법: H = 상부 검측점 ~ 변위 검측부분, H2 = 변위 검측부분 ~ 건축물 하부, H1 = H + H2, dl = 변위 (L 은 기록만 하고 계산에는 안 씀)
+  function calcHeight(fl) {                        // → {err} 또는 {H, H2, H1, dl(m), n, txt, g}
+    const H = num(fl.hH), H2 = num(fl.hH2), d = num(fl.hD);
+    if (H == null || H2 == null || d == null) return { err: "H · H₂ · δ 를 모두 바르게 넣으세요" };
+    if (!(H > 0)) return { err: "H 는 0 보다 커야 합니다" };
+    if (H2 < 0 || d < 0) return { err: "H₂ 와 δ 는 0 이상으로 넣으세요" };
+    if (!(H > H2)) return { err: "H 가 H₂ 보다 커야 계산할 수 있습니다 (기울기 = (H − H₂) / δ)" };
+    const H1 = H + H2, dl = d / 1000, { n, txt, g } = ratio(+(H - H2).toFixed(6), dl);      // 1/x 의 x = (H − H2) / δ  (진 결정 2026-12-29)
+    return { H, H2, H1, dl, n, txt, g };
+  }
+  const HD = "높이변위법", DMS = "도분초법", isHD = (f) => f.way === HD;
+  const needs = (f) => (isHD(f) ? ["hH", "hH2", "hD"] : ["L", "thH", "thL", "thd"]);      // 계산에 꼭 있어야 하는 값
+  const calc = (f) => (isHD(f) ? calcHeight(f) : calcTilt(f));
   const deg = (v) => { const s = Math.round(Math.abs(v) * 3600), p = (x) => String(x).padStart(2, "0"); return `${v < 0 && s ? "−" : ""}${Math.floor(s / 3600)}°${p(Math.floor(s / 60) % 60)}′${p(s % 60)}″`; };
 
   // ------------------------------------------------------------------ 부동침하 값
@@ -265,45 +279,50 @@ const TLS = (() => {
       el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b ok", onclick: close }, "닫기"))));
   }
   const TH = [["thH", "θ", "H", "상부 검측점의 연직각"], ["thL", "θ", "L", "하부 검측점의 연직각"], ["thd", "θ", "d", "상부와 하부의 수평각"]];
-  function toUnit(v, dms) {                        // 단위를 바꿀 때 적은 값도 같이 바꿈
-    const a = ang(v); if (a == null) return ""; if (!dms) return String(+a.toFixed(6));
-    const s = Math.round(Math.abs(a) * 36000) / 10; return `${Math.floor(s / 3600)}-${Math.floor(s / 60) % 60}-${+(s % 60).toFixed(1)}`;
+  const HF = [["hH", "H", "", "상부 검측점 ~ 변위 검측부분", "m"], ["hH2", "H", "2", "변위 검측부분 ~ 건축물 하부", "m"], ["hD", "δ", "", "변위 검측부분의 변위값", "mm"]];
+  function toDms(v) {                              // 예전에 도(소수)로 적은 값 → 도-분-초 (0.1초까지)
+    if (/\d-/.test(String(v ?? ""))) return v; const a = ang(v); if (a == null) return "";
+    const t = Math.round(Math.abs(a) * 36000), s = t / 10; return `${Math.floor(s / 3600)}-${Math.floor(s / 60) % 60}-${+((t % 600) / 10).toFixed(1)}`;
   }
   function tiltBody(r, can, changed) {
     const f = r.fields = r.fields || {}, box = el("div", { class: "ts-tilt" });
-    const filled = TH.map(([k]) => f[k]).filter(Boolean); let dms = filled.length ? filled.some((v) => /\d-/.test(v)) : ls("tsDms", "1") === "1";
     const clear = () => { if (f.slope) { delete f.slope; delete f.grade; box.querySelector(".ts-res").replaceChildren(); } changed(); };
     const render = () => {
       box.innerHTML = "";
-      const img = el("img", { src: "img/tilt_guide.png", alt: "건물 기울기 검측 개념도", onclick: () => photoZoom("img/tilt_guide.png") });
+      const img = el("img", { src: isHD(f) ? "img/tilt_guide_hd.png" : "img/tilt_guide.png", alt: `건물 기울기 검측 개념도 (${f.way || DMS})`, onclick: () => photoZoom(img.getAttribute("src")) });
       const one = (k, o = {}) => { const i = el("input", Object.assign({ type: "text", inputmode: "decimal", class: "ts-num", disabled: can ? null : "" }, o)); i.value = f[k] ?? ""; i.oninput = () => { f[k] = i.value.trim(); clear(); }; return i; };
-      const three = (k, lab) => { const p = String(f[k] || "").split("-"), ins = ["°", "′", "″"].map((u, j) => { const i = el("input", { type: "text", inputmode: "decimal", class: "ts-num", "aria-label": `${lab} ${["도", "분", "초"][j]}`, disabled: can ? null : "" }); i.value = p[j] ?? "";
+      const three = (k, lab) => { const p = String(toDms(f[k])).split("-"), ins = ["°", "′", "″"].map((u, j) => { const i = el("input", { type: "text", inputmode: "decimal", class: "ts-num", "aria-label": `${lab} ${["도", "분", "초"][j]}`, disabled: can ? null : "" }); i.value = p[j] ?? "";
         i.oninput = () => { const v = ins.map((x) => x.value.trim()); f[k] = v.some(Boolean) ? v.map((x) => x || "0").join("-") : ""; clear(); }; return i; });
         return el("div", { class: "ts-dms" }, ...ins.flatMap((i, j) => [i, el("span", {}, "°′″"[j])])); };
-      const uni = (t, v) => el("button", { class: dms === v ? "on" : "", disabled: can ? null : "", onclick: () => { if (dms === v) return; dms = v; keep("tsDms", v ? "1" : "0"); for (const [k] of TH) if (f[k]) f[k] = toUnit(f[k], v); changed(); render(); } }, t);
-      box.append(el("div", { class: "ts-guide" }, img), el("p", { class: "small" }, "그림을 누르면 전체가 크게 보입니다."),
-        el("div", { class: "ts-in" }, el("label", {}, el("b", {}, "L"), el("small", {}, "수평거리")), el("div", { class: "ts-dms" }, one("L", { "aria-label": "L 수평거리 (m)" }), el("span", {}, "m"))),
-        el("div", { class: "ts-unit" }, el("span", {}, "각도 입력"), uni("도 · 분 · 초", true), uni("도(소수)", false)),
-        ...TH.map(([k, a, s, d]) => el("div", { class: "ts-in" }, el("label", {}, el("b", {}, a, el("sub", {}, s)), el("small", {}, d)), dms ? three(k, a + s) : el("div", { class: "ts-dms" }, one(k, { "aria-label": a + s }), el("span", {}, "°")))),
+      // 검측법을 바꿔도 다른 쪽에 적은 값은 그대로 두고, 결과만 고른 검측법으로 다시 계산
+      const way = (t) => { const on = (f.way || DMS) === t; return el("button", { class: on ? "on" : "", "aria-pressed": String(on), disabled: can ? null : "", onclick: () => { if (on) return; setWay(f, t); keep("tsWay", t); delete f.slope; delete f.grade;
+        const c = calc(f); if (!c.err) { f.slope = c.txt; f.grade = c.g; } changed(); render(); } }, t); };
+      const row = (k, a, s, d, u, lab) => el("div", { class: "ts-in" }, el("label", {}, el("b", {}, a, s ? el("sub", {}, s) : ""), el("small", {}, d)), el("div", { class: "ts-dms ts-one" }, one(k, { "aria-label": lab }), el("span", {}, u)));
+      box.append(el("div", { class: "ts-unit" }, el("span", {}, "검측법"), way(DMS), way(HD)), el("div", { class: "ts-guide" }, img), el("p", { class: "small" }, "그림을 누르면 전체가 크게 보입니다."),
+        row("L", "L", "", "수평거리", "m", "L 수평거리 (m)"),
+        ...(isHD(f) ? HF.map(([k, a, s, d, u]) => row(k, a, s, d, u, `${a}${s} ${d} (${u})`)) : TH.map(([k, a, s, d]) => el("div", { class: "ts-in" }, el("label", {}, el("b", {}, a, el("sub", {}, s)), el("small", {}, d)), three(k, a + s)))),
         can ? el("button", { class: "ts-calc", onclick: () => { if (compute(r)) { changed(); result(); box.querySelector(".ts-res").scrollIntoView({ block: "nearest" }); } } }, "계산") : "", el("div", { class: "ts-res" }));
       result();
     };
     const result = () => {
-      const o = box.querySelector(".ts-res"); o.replaceChildren(); if (!f.slope) return; const c = calcTilt(f); if (c.err) return;
+      const o = box.querySelector(".ts-res"); o.replaceChildren(); if (!f.slope) return; const c = calc(f); if (c.err) return;
       const g = GRADES.find((x) => x.g === c.g), m = (v) => `${v.toFixed(3)} m`, row = (n, s, v) => el("div", {}, el("span", {}, n, s ? el("sub", {}, s) : ""), el("b", {}, v));
-      o.append(el("div", { class: "ts-vals" }, row("a", "", deg(c.a)), row("b", "", deg(c.b)), row("C", "", deg(c.C)), row("E 경사거리", "", m(c.E)), row("H", "", m(c.H)), row("H", "2", m(c.H2)), row("H", "1", m(c.H1)), row("δ 수평변위", "", `${(c.dl * 1000).toFixed(1)} mm`)),
+      o.append(isHD(f) ? el("div", { class: "ts-vals" }, row("H", "1", m(c.H1)), row("H − H", "2", m(c.H - c.H2)), row("δ 변위", "", `${+(c.dl * 1000).toFixed(2)} mm`), row("(H − H₂) / δ", "", c.txt === "0" ? "-" : String(c.n)))
+        : el("div", { class: "ts-vals" }, row("a", "", deg(c.a)), row("b", "", deg(c.b)), row("C", "", deg(c.C)), row("E 경사거리", "", m(c.E)), row("H", "", m(c.H)), row("H", "2", m(c.H2)), row("H", "1", m(c.H1)), row("δ 수평변위", "", `${(c.dl * 1000).toFixed(1)} mm`)),
         el("div", { class: "ts-final" }, el("div", {}, el("small", {}, "기울기"), el("strong", {}, c.txt)), el("div", { style: `color:${g.c}` }, el("small", {}, "등급"), el("strong", {}, c.g)), el("button", { onclick: () => criteria(c.g) }, "산정기준")));
     };
     render(); return box;
   }
-  function compute(r) { const c = calcTilt(r.fields); if (c.err) { toast(c.err, 3000); return false; } r.fields.slope = c.txt; r.fields.grade = c.g; return true; }
-  const any = (r) => ["L", ...TH.map((t) => t[0])].some((k) => r.fields[k]);
-  // [계산] 을 안 누르고 저장해도 네 값이 다 있으면 계산해서 저장. false = 값이 이상해서 멈춤
+  function compute(r) { const c = calc(r.fields); if (c.err) { toast(c.err, 3000); return false; } r.fields.slope = c.txt; r.fields.grade = c.g; return true; }
+  const setWay = (f, t) => { if (t === HD) f.way = HD; else delete f.way; };
+  const any = (r) => ["L", ...TH.map((t) => t[0]), ...HF.map((t) => t[0])].some((k) => r.fields[k]);
+  // [계산] 을 안 누르고 저장해도 값이 다 있으면 계산해서 저장. false = 값이 이상해서 멈춤
   function beforeSave(r) {
     if (!isLine(r)) return true; if (!isTilt(r)) { sync(r); return true; }
-    if (r.fields.slope || !["L", "thH", "thL", "thd"].every((k) => r.fields[k])) return true; return compute(r);
+    if (r.fields.slope || !needs(r.fields).every((k) => r.fields[k])) return true; return compute(r);
   }
   function tiltSheet(r) {
+    r.fields = r.fields || {}; setWay(r.fields, ls("tsWay", DMS));      // 새 기록 = 지난번에 고른 검측법
     const m = $("#modal"), shut = () => { m.classList.remove("show"); m._back = null; delete m.dataset.lock; st.rec = null; draw(); };
     const cancel = () => { if (any(r) && !confirm("적은 값을 버리고 이 기울기 조사를 취소할까요?")) { m._back = cancel; return; } shut(); };
     sheet((b) => b.append(el("h3", {}, `기울기 ${r.no}`), tiltBody(r, true, draw), el("div", { class: "btns ts-foot" }, el("button", { class: "b gray", onclick: cancel }, "취소"), el("span", { class: "sp" }),
@@ -340,7 +359,7 @@ const TLS = (() => {
       return Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t) <= tol; });
   }
   function shift(r, dx, dy) { r.line = r.line.map((v, i) => Math.round(v + (i % 2 ? dy : dx))); [r.x, r.y] = r.line; }
-  return { isLine, isTilt, calcTilt, ang, GRADES, short, text, drawLine, drawDraft, down, move, up, form, beforeSave, opts, enter, leave, back, shift, pts, near, undoPt, redoPt, hint: () => HINT[st.kind], get rec() { return st.rec; } };
+  return { isLine, isTilt, calcTilt, calcHeight, ang, GRADES, short, text, drawLine, drawDraft, down, move, up, form, beforeSave, opts, enter, leave, back, shift, pts, near, undoPt, redoPt, hint: () => HINT[st.kind], get rec() { return st.rec; } };
 })();
 window.TLS = TLS;
 
