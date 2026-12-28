@@ -16,3 +16,6 @@ pymupdf
 # PDF 도면: 벡터 선 읽기 (pdfminer.six) · 쪽 그림/쪽 수 (pypdfium2)
 pdfminer.six
 pypdfium2
+# 정기점검 최종보고서: PDF 만들기 (reportlab) · [AI와 작업] (anthropic)
+reportlab
+anthropic>=2.25

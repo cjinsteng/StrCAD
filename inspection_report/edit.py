@@ -1,0 +1,732 @@
+# -*- coding: utf-8 -*-
+"""보고서 고치기 — 편집 화면(web/)과 AI 도우미(ai.py)가 시키는 일을 자료에 반영.  화면 없음
+
+보고서는 늘 자료(Report.d)에서 새로 만들고(report.build), 종이 위에서 고친 것을 그 위에 덮음 → 자료가 바뀌어도 직접 고친 것이 남고, 한글 · 워드 · PDF 가 모두 같음
+    자료에서 온 글(칸의 b 가 있음) → put():  그 자료를 바꿈. 같은 자료를 쓰는 다른 곳도 함께 바뀜
+    나머지 글 · 넣은 글과 표와 그림 · 지운 것 → d["ed"] (모양은 draft.new_ed()) → overlay() 가 덮음
+Edit.do({"op": 이름, …}) = 고치기 하나 (되돌리기 한 번).  할 수 있는 일은 op_이름() 들
+자리(id) = "제목/종류와 차례" (예: "종합결론/p1"), 표의 칸은 "덩어리|줄|칸".  제목의 번호는 빼므로 장 번호가 바뀌어도 그대로
+"""
+import json
+import re
+import uuid
+from datetime import date
+
+from . import content as CT
+from .draft import DONE, WORK, DraftError
+from .report import BLANK, FULL, ST, TW
+
+FONTS = ("바탕", "돋움")                                       # 맑은 고딕(기본) 말고 고를 수 있는 글꼴
+STYLES = ("h1", "h2", "h3", "body", "list")                         # 새로 넣는 글의 모양
+KEEP = 100                                                    # 되돌리기 횟수
+
+
+def uid():
+    return "n" + uuid.uuid4().hex[:10]
+
+
+def norm_date(t):
+    """'2027.1.8' · '20270108' · '2027. 1. 8.' → '2027-01-08'.  빈 글 = '',  날짜가 아니면 None"""
+    t = str(t or "").strip()
+    if not t:
+        return ""
+    m = re.fullmatch(r"(\d{4})\s*[-./년]?\s*(\d{1,2})\s*[-./월]?\s*(\d{1,2})\s*[.일]?", t)
+    try:
+        return date(*map(int, m.groups())).isoformat() if m else None
+    except ValueError:
+        return None
+
+
+# ------------------------------------------------------------------ 자료에서 온 글
+def _day(x):
+    v = norm_date(x)
+    if v is None:
+        raise DraftError("날짜는 2027. 1. 8. 처럼 적어 주세요.")
+    return v
+
+
+def put(R, b, x):
+    """보고서의 글 x 를 그 글이 나온 자료 b 에 넣음"""
+    d, x = R.d, str(x)
+    if x.strip() == BLANK:
+        x = ""
+    k, _, a = b.partition(":")
+    if k == "r":
+        d["report"][a] = _day(x) if a == "act" else x.strip()
+    elif k == "i":
+        d["inf"][a] = _day(x) if a == "date" else re.sub(r"\s*\(직인\)\s*$", "", x).replace(BLANK, "").strip()
+    elif k == "m":
+        i, f = a.split(":")
+        d["report"]["men"][int(i)][f] = x.strip()
+        if f == "lic" and i == "0":
+            d["inf"]["licAu"] = x.strip()
+    elif k == "t":
+        c = next(c for c in d["checks"] if c["id"] == a)
+        d["my"].pop(a, None) if x == CT.auto(R, c) else d["my"].__setitem__(a, x)
+    elif k == "f":
+        c = next(c for c in d["checks"] if c["id"] == a)
+        d["fixes"][a] = "" if x.strip() == c["fix"] else x
+    elif k == "c":
+        a, _, i = a.partition(":")
+        if i:                                                 # 한 줄 = 한 문단
+            L = CT.con(R, a).split("\n")
+            L[int(i)] = "\n".join(re.sub(r"^\s*·\s*", "", y) for y in x.split("\n")) if a == "care" else x
+            x = "\n".join(L)
+        d["con"].pop(a, None) if x == CT.con_auto(R, a) else d["con"].__setitem__(a, x)
+    elif k == "p":
+        d["ed"]["p"][a] = x
+    elif k == "o":
+        i, f = a.split(":")
+        d["prev"]["list"][int(i)][f] = x
+    elif k == "s":
+        name, i, j = a.rsplit(":", 2)
+        V = d["sheets"].setdefault(name, [])
+        while len(V) <= int(i):
+            V.append([""] * 4)
+        V[int(i)] = (list(V[int(i)]) + [""] * 4)[:4]
+        V[int(i)][int(j)] = x
+    elif k == "ref":
+        d["refs"][int(a)]["n"] = x
+    elif k == "a":
+        i, f = a.rsplit(":", 1)
+        d["acts"].setdefault(i, {})[f] = _day(x) if f == "day" else x
+    else:
+        raise DraftError("고칠 수 없는 자리입니다.")
+
+
+def mine(R, b):
+    """직접 쓴 글인가 (자동 글로 되돌릴 수 있는가)"""
+    k, _, a = b.partition(":")
+    return {"t": a in R.d["my"], "c": a.split(":")[0] in R.d["con"], "p": a in R.d["ed"]["p"], "f": bool(R.d["fixes"].get(a))}.get(k, False)
+
+
+# ------------------------------------------------------------------ 자리 이름 · 덮기
+def _name(x):
+    return re.sub(r"^(제\d+장|\d+\.\d+|부록 \d+|붙임 \d+\.)\s*", "", x.split("\n")[0]).strip()
+
+
+def mark(B):
+    """덩어리와 칸마다 자리 이름(id)을 붙임"""
+    had, head = {}, ""
+
+    def one(k):
+        had[k] = had.get(k, 0) + 1
+        return k if had[k] == 1 else f"{k}#{had[k]}"
+    for b in B:
+        if b["k"] == "p" and b["s"] in ("h1", "h2"):
+            head = b["id"] = one(_name(b["x"]))
+            continue
+        fx = b["k"] == "t" and any(r.get("fx") and not b.get("toc") for r in b["rows"])
+        kind = "f" if fx else b["k"]
+        n = had[(head, kind)] = had.get((head, kind), 0) + 1
+        b["id"] = f"{head}/{kind}{n}"
+        if fx:
+            b["photo"] = 1
+        if b["k"] == "t" and not b.get("toc"):
+            seen = {}
+            for i, r in enumerate(b["rows"]):
+                g = r.get("go") or f"{i}"
+                seen[g] = seen.get(g, 0) + 1
+                for j, c in enumerate(r["c"]):
+                    c["id"] = f"{b['id']}|{g}{'#' + str(seen[g]) if seen[g] > 1 else ''}|{j}"
+
+
+def _pic_block(R, b):
+    """따로 넣은 그림 = 가운데 놓인 한 칸 표 + 설명"""
+    p = R.pic(b["f"])
+    if p is None:
+        return {"k": "p", "s": "small", "x": "(사진 파일을 찾을 수 없음)", "id": b["id"], "own": 1}
+    w = TW * b["size"] / 100
+    h = (w - 4) * p["h"] / p["w"] + 3
+    if h > 190:
+        w, h = (190 - 3) * p["w"] / p["h"] + 4, 190
+    return {"k": "t", "W": [w], "line": 1, "head": 0, "id": b["id"], "own": 1, "pic": 1, "keep": b.get("keep", 0),
+            "rows": [{"with": 1, "c": [{"img": p, "x": "", "s": "ph", "h": h, "id": b["id"] + "|img"}]}, {"c": [{"x": b.get("cap") or "", "s": "tb", "id": b["id"] + "|cap"}]}]}
+
+
+def _copy(b):
+    """저장해 둔 덩어리 → 보고서에 쓸 새 dict"""
+    return dict(b, rows=[dict(r, c=[dict(c) for c in r["c"]]) for r in b["rows"]]) if b["k"] == "t" else dict(b)
+
+
+def renumber(B):
+    """장 · 절 · 부록을 빼거나 넣었으면 제목의 번호를 차례대로 맞춤 → 번호가 바뀐 덩어리의 id()"""
+    ch = sec = ap = 0
+    out = set()
+    for b in B:
+        if b["k"] != "p" or b["s"] not in ("h1", "h2"):
+            continue
+        x = b["x"]
+        if b["s"] == "h1" and re.match(r"제\d+장", x):
+            ch, sec = ch + 1, 0
+            new = re.sub(r"^제\d+장", f"제{ch}장", x)
+        elif b["s"] == "h1" and re.match(r"부록 \d+", x):
+            ap += 1
+            new = re.sub(r"^부록 \d+", f"부록 {ap}", x)
+        elif b["s"] == "h2" and ch and re.match(r"\d+\.\d+(?=\s)", x):
+            sec += 1
+            new = re.sub(r"^\d+\.\d+", f"{ch}.{sec}", x)
+        else:
+            continue
+        if new != x:
+            b["x"] = new
+            b.pop("rt", None)
+            out.add(id(b))
+    return out
+
+
+def overlay(R, B, TOC):
+    """자료에서 만든 덩어리 B 위에 직접 고친 것(d["ed"])을 덮음 → 새 B.  목차(TOC)도 맞춤"""
+    mark(B)
+    ed = R.d["ed"]
+    vals, rate = {}, {}
+    for b in B:
+        for c in [b] if b["k"] == "p" else [c for r in b.get("rows", ()) for c in r["c"]]:
+            if c.get("b"):
+                vals[c["b"]] = c["x"]
+            if c.get("v"):
+                rate[c["v"]] = c
+    # 앞 덩어리가 없어졌으면 같은 제목 아래 마지막, 그것도 없으면 맨 뒤에
+    ids, ins = {b["id"] for b in B}, {}
+    for a, L in ed["i"].items():
+        if a not in ids:
+            same = [b["id"] for b in B if b["id"].split("/")[0] == a.split("/")[0]]
+            a = same[-1] if same else B[-1]["id"]
+        ins.setdefault(a, []).extend(L)
+    out, brk, R.gone = [], 0, []                              # gone = 지운 덩어리 (AI 도우미가 되살릴 것을 고를 때 씀)
+
+    def add(b):
+        nonlocal brk
+        if brk and b["k"] != "g":
+            b["brk"], brk = 1, 0
+        out.append(b)
+    for b in B:
+        if b["id"] in ed["x"]:
+            R.gone.append(b)
+            brk = brk or b.get("brk", 0)                      # 새 쪽에서 시작하던 것을 지우면 그다음 것이 새 쪽에서 시작
+        else:
+            if b["id"] in ed["k"]:
+                b.update(_copy(ed["k"][b["id"]]), my=1)
+                for r in b["rows"]:
+                    for c in r["c"]:
+                        if c.get("b") in vals:
+                            c["x"] = vals[c["b"]]
+                        if c.get("v") in rate:
+                            c.update(x=rate[c["v"]]["x"], s=rate[c["v"]]["s"])
+            add(b)
+        for n in ins.get(b["id"], ()):
+            if n["k"] == "end":
+                brk = 1
+                continue
+            add(_pic_block(R, n) if n["k"] == "pic" else dict(_copy(n), own=1))
+            if n["k"] != "p":
+                add({"k": "g", "h": 3})
+    for b in out:
+        for c in [b] if b["k"] == "p" else [c for r in b.get("rows", ()) for c in r["c"]]:
+            i = c.get("id")
+            if not c.get("b") and i in ed["t"]:
+                c["x"], c["me"] = ed["t"][i], 1
+            elif c.get("b") and mine(R, c["b"]):
+                c["me"] = 1
+            f = ed["r"].get(i)
+            if f:
+                c.update({k: f[k] for k in ("al", "lh") if f.get(k)})
+                if f.get("rt") and f["x"] == c["x"]:
+                    c["rt"] = f["rt"]
+    new, old = renumber(out), {id(b): (x, lv) for x, lv, b in TOC}
+    TOC[:] = [(_line(b) if b.get("me") or b.get("own") or id(b) in new else old[id(b)][0], old[id(b)][1] if id(b) in old else int(b["s"][1]), b)
+              for b in out if id(b) in old or (b.get("own") and b.get("s") in ("h1", "h2") and _line(b))]
+    R.blocks = out
+    return out
+
+
+def _line(b):
+    return b["x"].split("\n")[0].strip()
+
+
+# ------------------------------------------------------------------ 고치기
+def _runs(x, rt):
+    """화면에서 온 글자 모양을 검사해 정리. 모양이 없으면 None"""
+    out = []
+    for t, o in rt or []:
+        q = {}
+        for k in ("b", "i", "u"):
+            if k in o:
+                q[k] = 1 if o[k] else 0
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", str(o.get("c") or "")):
+            q["c"] = o["c"]
+        if o.get("z"):
+            q["z"] = min(60, max(6, float(o["z"])))
+        if o.get("f") in FONTS:
+            q["f"] = o["f"]
+        if t:
+            out.append([str(t), q])
+    return out if "".join(t for t, _ in out) == x and any(o for _, o in out) else None
+
+
+def _grid(cells):
+    """글로 된 표 [[글, …], …] → (칸 너비, 줄).  첫 줄이 제목 줄이고, 글이 긴 칸을 넓게"""
+    rows = [[str(x) for x in r] for r in cells if r]
+    n = max((len(r) for r in rows), default=0)
+    if not n or n > 12 or len(rows) > 60:
+        raise DraftError("표는 60줄, 12칸까지 넣을 수 있습니다.")
+    rows = [r + [""] * (n - len(r)) for r in rows]
+    w = [min(24, max(5, *(len(r[j]) for r in rows))) for j in range(n)]
+    return [TW * x / sum(w) for x in w], [{"c": [{"x": x, "s": "td" if i else "th", "bg": 0 if i else 1, "id": uid()} for x in r]} for i, r in enumerate(rows)]
+
+
+class Edit:
+    def __init__(self, R, store):
+        self.R, self.store = R, store
+        self.hist, self.redo, self.last, self.now = [], [], None, json.dumps(R.d, ensure_ascii=False)
+        self.build()
+
+    # ---------------------------------------------- 저장 · 되돌리기
+    def build(self):
+        self.M = CT.model(self.R)
+
+    def do(self, q):
+        """고치기 하나. 잘못되면 DraftError (자료는 그대로)"""
+        f = getattr(self, "op_" + str(q.get("op")), None)
+        if f is None:
+            raise DraftError("모르는 명령입니다.")
+        try:
+            out = f(q)
+            if q["op"] != "done":
+                self.R.d["state"] = WORK
+            self.build()
+            new = json.dumps(self.R.d, ensure_ascii=False)
+            if new != self.now:
+                self._save()
+                if not (q.get("c") and q["c"] == self.last):      # 이어서 치는 글은 되돌리기 한 번으로
+                    self.hist = self.hist[-KEEP:] + [self.now]
+                self.last, self.redo, self.now = q.get("c"), [], new
+        except DraftError:
+            self._back(self.now)
+            raise
+        except OSError as e:
+            self._back(self.now)
+            raise DraftError(f"저장하지 못했습니다. 디스크 자리와 열려 있는 파일을 확인해 주세요.\n({e})") from None
+        except (KeyError, IndexError, ValueError, TypeError, StopIteration, AttributeError):
+            self._back(self.now)
+            raise DraftError("고칠 자리를 찾지 못했습니다. 화면을 새로 고친 뒤 다시 해 주세요.") from None
+        return out
+
+    def _save(self):
+        self.R.save()
+        self.store.remember(self.R)
+
+    def _back(self, s):
+        self.R.d = json.loads(s)
+        self.build()
+
+    def step(self, back=True):
+        """되돌리기 · 다시 하기"""
+        a, b = (self.hist, self.redo) if back else (self.redo, self.hist)
+        if a:
+            b.append(self.now)
+            self.now, self.last = a.pop(), None
+            self._back(self.now)
+            self._save()
+
+    def op__put(self, q):
+        """파일 넣기 (server.py 의 upload 만 씀)"""
+        return q["fn"]()
+
+    # ---------------------------------------------- 찾기
+    def block(self, i):
+        return next(b for b in self.R.blocks if b.get("id") == i)
+
+    def cell(self, i):
+        """자리 → (덩어리, 칸 또는 문단)"""
+        for b in self.R.blocks:
+            if b.get("id") == i and b["k"] == "p":
+                return b, b
+            for r in b.get("rows", ()):
+                for c in r["c"]:
+                    if c.get("id") == i:
+                        return b, c
+        raise KeyError(i)
+
+    def texts(self):
+        """고칠 수 있는 글 전부 → [(덩어리, 칸)] (AI 도우미가 씀)"""
+        return [(b, c) for b in self.R.blocks if not b.get("toc") for c in ([b] if b["k"] == "p" else [c for r in b.get("rows", ()) for c in r["c"]]) if not c.get("img") and c.get("id")]
+
+    def _spot(self, i):
+        """넣은 덩어리가 들어 있는 (목록, 번호).  자료에서 온 덩어리면 (그 뒤에 넣은 것의 목록, -1)"""
+        for L in self.R.d["ed"]["i"].values():
+            for n, b in enumerate(L):
+                if b["id"] == i:
+                    return L, n
+        self.block(i)
+        return self.R.d["ed"]["i"].setdefault(i, []), -1
+
+    # ---------------------------------------------- 글
+    def op_text(self, q):
+        ed, x = self.R.d["ed"], str(q["x"]).replace("\r", "").replace("\u200b", "")
+        _, c = self.cell(q["id"])
+        if c.get("v") or c.get("img"):
+            raise DraftError("평가는 단추로 바꿉니다.")
+        if x != c["x"]:
+            if c.get("b"):
+                put(self.R, c["b"], x)
+            else:
+                ed["t"][q["id"]] = x
+        if "rt" in q:
+            f, rt = ed["r"].setdefault(q["id"], {}), _runs(x, q["rt"])
+            f.pop("rt", None)
+            if rt:
+                f.update(x=x, rt=rt)
+            if not f:
+                ed["r"].pop(q["id"])
+
+    def op_put(self, q):
+        """입력칸에서 고침"""
+        put(self.R, str(q["b"]), q["x"])
+
+    def op_shape(self, q):
+        """맞춤 · 줄 간격"""
+        self.cell(q["id"])
+        f = self.R.d["ed"]["r"].setdefault(q["id"], {})
+        if q.get("al") in ("LEFT", "CENTER", "RIGHT", "JUSTIFY"):
+            f["al"] = q["al"]
+        if q.get("lh"):
+            f["lh"] = min(3, max(1, float(q["lh"])))
+
+    def op_auto(self, q):
+        """직접 고친 글을 자동 글로"""
+        ed, d = self.R.d["ed"], self.R.d
+        b = q.get("b")
+        if not b:
+            _, c = self.cell(q["id"])
+            b = c.get("b")
+            ed["t"].pop(q["id"], None)
+            ed["r"].pop(q["id"], None)
+        k, _, a = (b or "").partition(":")
+        {"t": d["my"], "c": d["con"], "p": ed["p"], "f": d["fixes"]}.get(k, {}).pop(a.split(":")[0] if k == "c" else a, None)
+
+    # ---------------------------------------------- 점검 항목
+    def op_rate(self, q):
+        d, i, v = self.R.d, q["i"], q["v"]
+        if v and v not in CT.RATES or i not in {c["id"] for c in d["checks"]}:
+            raise KeyError(i)
+        d["rate"].pop(i, None) if not v else d["rate"].__setitem__(i, v)
+        d["my"].pop(i, None)
+
+    def op_note(self, q):
+        self.R.d["note"][q["i"]] = str(q["x"])
+        self.R.d["my"].pop(q["i"], None)
+
+    def op_fixed(self, q):
+        """지난 보완 항목의 조치 결과"""
+        if q["v"] not in ("조치됨", "아직", ""):
+            raise KeyError
+        next(o for o in self.R.d["prev"]["list"] if "old-" + o["id"] == q["i"])["fix"] = q["v"]
+
+    def op_done(self, q):
+        self.R.d["state"] = DONE if q["v"] else WORK
+
+    # ---------------------------------------------- 사진
+    def op_photo(self, q):
+        """사진 f 를 자리 at = [갈 곳, 번호 또는 before · after] 에.  번호가 끝을 넘으면 더함"""
+        d, f, (go, n) = self.R.d, q["f"], q["at"]
+        if f not in d["photos"]:
+            raise KeyError(f)
+        if go.startswith("a:"):
+            if n not in ("before", "after") or go[2:] not in {c["id"] for c in d["checks"]}:
+                raise KeyError(n)
+            d["acts"].setdefault(go[2:], {})[n] = f
+        elif n == "before":
+            next(o for o in d["prev"]["list"] if "old-" + o["id"] == go)["before"] = f
+        else:
+            item = go in {c["id"] for c in d["checks"]}
+            if not (item or go in ("x-map", "x-view") or (go.startswith("old-") and d.get("prev"))):
+                raise KeyError(go)
+            L = [] if go in ("x-map", "x-view") else list(CT.shots(self.R, go) if item else d["put"].get(go) or [])
+            if f in L:
+                L.remove(f)
+            if item:                                          # 사진은 한 항목에만
+                for c in d["checks"]:
+                    if f in d["put"].get(c["id"], ()):
+                        d["put"][c["id"]].remove(f)
+            n = int(n)
+            L[max(n, 0):n + 1] = [f]                          # -1 = 맨 앞에 (대표사진)
+            d["put"][go] = L
+            if item and d["rate"].get(go) == "해당 없음":
+                return "해당 없음으로 평가한 항목의 사진은 보고서에 나오지 않습니다."
+
+    def op_unphoto(self, q):
+        d, (go, n) = self.R.d, q["at"]
+        if go.startswith("a:"):
+            d["acts"][go[2:]][n] = ""
+        elif n == "before":
+            next(o for o in d["prev"]["list"] if "old-" + o["id"] == go)["before"] = ""
+        else:
+            L = list(CT.shots(self.R, go) if go in {c["id"] for c in d["checks"]} else d["put"].get(go) or [])
+            L.pop(int(n))
+            d["put"][go] = L
+
+    def op_crop(self, q):
+        return self.R.crop_src(int(q["i"]), int(q["page"]), q["box"])
+
+    # ---------------------------------------------- 기술진 · 붙임 · 측정값
+    def op_man(self, q):
+        d, i = self.R.d, int(q.get("i", -1))
+        men = d["report"]["men"]
+        if men:
+            men[0]["lic"] = men[0]["lic"] or d["inf"].get("licAu") or ""      # 맨 위 사람의 자격은 inf.licAu 에도 있음
+        if q["v"] == "add":
+            n = str(q.get("n") or "")
+            men.append({"n": n, "lic": self.store.company()["lic"].get(n, ""), "work": ""})
+        elif q["v"] == "del":
+            men.pop(i)
+        elif q["v"] == "up" and i > 0:
+            men[i - 1], men[i] = men[i], men[i - 1]
+        d["inf"]["licAu"] = men[0]["lic"] if men else ""
+
+    def op_ref(self, q):
+        L, i = self.R.d["refs"], int(q.get("i", -1))
+        if q["v"] == "add":
+            L.append({"n": "", "files": []})
+        elif q["v"] == "del":
+            L.pop(i)
+        elif q["v"] == "off":
+            L[i]["files"].pop(int(q["j"]))
+
+    def op_sheet(self, q):
+        """측정값 표에 줄 더하기"""
+        name, n = next((x[1], x[2]) for x in self.R.d["form"]["sheets"] if x[1] == q["n"])
+        V = self.R.d["sheets"].setdefault(name, [])
+        V.extend([""] * 4 for _ in range(max(n, len(V)) + 1 - len(V)))
+
+    # ---------------------------------------------- 덩어리 넣기 · 지우기
+    def op_add(self, q):
+        """덩어리 뒤에 넣기: v = h1(새 장, 새 쪽부터) · h2 · h3 · body · list(글 x) · table(rows · cols 또는 글 cells) · pic(사진 f) → 새 자리"""
+        L, n = self._spot(q["after"])
+        v, i = q["v"], uid()
+        if v in STYLES:
+            b = {"k": "p", "s": v, "x": str(q.get("x") or ""), "id": i, "keep": 1 if v[0] == "h" else 0}
+            if v == "h1":
+                b["brk"] = 1
+        elif v == "table" and q.get("cells"):
+            W, rows = _grid(q["cells"])
+            b = {"k": "t", "W": W, "line": 1, "head": 1, "id": i, "rows": rows}
+        elif v == "table":
+            rows, cols = min(30, max(1, int(q.get("rows", 3)))), min(8, max(1, int(q.get("cols", 3))))
+            b = {"k": "t", "W": [TW / cols] * cols, "line": 1, "head": 1, "id": i,
+                 "rows": [{"c": [{"x": "제목" if not r else "", "s": "td" if r else "th", "bg": 0 if r else 1, "id": uid()} for _ in range(cols)]} for r in range(rows)]}
+        elif v == "pic":
+            if q["f"] not in self.R.d["photos"]:
+                raise KeyError
+            b = {"k": "pic", "f": q["f"], "size": 62, "id": i, "cap": str(q.get("x") or "사진 설명")}
+        else:
+            raise KeyError(v)
+        L.insert(n + 1, b)
+        return b["rows"][-1 if len(b["rows"]) == 1 else 1]["c"][0]["id"] if v == "table" else i
+
+    def op_fill(self, q):
+        """따로 넣은 표를 통째로 새 글 cells 로"""
+        L, n = self._spot(q["id"])
+        if n < 0 or L[n]["k"] != "t":
+            raise DraftError("따로 넣은 표만 통째로 바꿀 수 있습니다.")
+        L[n]["W"], L[n]["rows"] = _grid(q["cells"])
+
+    def op_page(self, q):
+        """이 쪽 뒤에 새 쪽"""
+        L, n = self._spot([b for b in self.M["pages"][int(q["n"])] if b.get("id")][-1]["id"])
+        i = uid()
+        L[n + 1:n + 1] = [{"k": "p", "s": "h2", "x": "새 쪽", "id": i, "brk": 1, "keep": 1}, {"k": "p", "s": "body", "x": "", "id": uid()}, {"k": "end", "id": uid()}]
+        return i
+
+    def _del(self, i):
+        L, n = self._spot(i)
+        if n >= 0:
+            L.pop(n)
+        else:
+            self.R.d["ed"]["x"].append(i)
+
+    def op_del(self, q):
+        self._del(q["id"])
+
+    def page_ids(self, n):
+        """이 쪽에만 있는 덩어리들"""
+        P = self.M["pages"]
+        ids = [b["id"] for b in P[n] if b.get("id")]
+        if len(P) < 2 or any(b.get("id") in ids for m, pg in enumerate(P) if m != n for b in pg if b.get("id")):
+            raise DraftError("앞뒤 쪽으로 이어지는 표가 있어 쪽째로 지울 수 없습니다.\n지울 글이나 표를 누르고 [지우기]를 써 주세요.")
+        return ids
+
+    def dels(self, ids):
+        """덩어리 여러 개 지우기"""
+        L = [L for L in self.R.d["ed"]["i"].values() if any(b["id"] in ids for b in L)]
+        for i in ids:
+            self._del(i)
+        for x in L:                                           # 글이 다 지워진 새 쪽의 끝 표시
+            x[:] = [b for m, b in enumerate(x) if b["k"] != "end" or m and x[m - 1]["k"] != "end"]
+
+    def op_unpage(self, q):
+        """이 쪽 지우기"""
+        self.dels(self.page_ids(int(q["n"])))
+
+    def op_revive(self, q):
+        """지운 것 되살리기 (ids 가 없으면 모두)"""
+        self.R.d["ed"]["x"] = [i for i in self.R.d["ed"]["x"] if i not in q["ids"]] if "ids" in q else []
+
+    def op_size(self, q):
+        L, n = self._spot(q["id"])
+        L[n]["size"] = min(100, max(20, float(q["size"])))
+
+    # ---------------------------------------------- 표의 줄 · 칸
+    def op_table(self, q):
+        """v = r+ r- c+ c- mg sp bg w+ w- auto,  id = 칸"""
+        ed, v = self.R.d["ed"], q["v"]
+        b, c = self.cell(q["id"])
+        if b["k"] != "t":
+            raise DraftError("먼저 종이의 표 안을 눌러 주세요.")
+        if v == "auto":
+            ed["k"].pop(b["id"], None)
+            return None
+        if b.get("photo") or b.get("pic"):
+            raise DraftError("사진 표는 줄과 칸을 바꿀 수 없습니다. 사진을 끌어 놓아 바꿔 주세요.")
+        if b.get("own"):
+            L, n = self._spot(b["id"])
+            T = L[n]
+        else:                                                 # 자료에서 온 표는 지금 모양을 저장해 두고 고침
+            T = ed["k"].setdefault(b["id"], {"k": "t", "W": list(b["W"]), "rows": [
+                dict({k: r[k] for k in ("go", "with") if r.get(k)}, c=[{k: x[k] for k in ("id", "x", "s", "bg", "h", "b", "v", "span", "go") if x.get(k) or k == "x"} for x in r["c"]]) for r in b["rows"]]})
+        rows, W = T["rows"], T["W"]
+        y = next(n for n, r in enumerate(rows) if any(x["id"] == q["id"] for x in r["c"]))
+        row = rows[y]["c"]
+        j = next(n for n, x in enumerate(row) if x["id"] == q["id"])
+        at, wide = sum(x.get("span") or 1 for x in row[:j]), row[j].get("span") or 1
+
+        def new(like):
+            return {"x": "", "s": {"bad": "tc"}.get(like.get("s"), like.get("s") or "td"), "id": uid(), **({"bg": like["bg"]} if like.get("bg") else {})}
+        if v == "r+":
+            rows.insert(y + 1, {"c": [dict(new({"s": "td" if x.get("s") == "th" and not y else x.get("s"), "bg": 0 if not y and b.get("head") else x.get("bg")}), **({"span": x["span"]} if x.get("span") else {})) for x in row]})
+            return rows[y + 1]["c"][j]["id"]
+        if v == "r-":
+            if len(rows) < 2:
+                raise DraftError("마지막 줄은 지울 수 없습니다. 표를 지우려면 [표 지우기]를 써 주세요.")
+            rows.pop(y)
+        elif v == "c+":
+            if len(W) >= 12:
+                raise DraftError("칸은 12개까지 넣을 수 있습니다.")
+            end, tot = at + wide, sum(W)
+            for r in rows:
+                x = 0
+                for n, k in enumerate(r["c"]):
+                    s = k.get("span") or 1
+                    if x + s >= end:
+                        if x + s == end:
+                            r["c"].insert(n + 1, new(k))
+                        else:
+                            k["span"] = s + 1
+                        break
+                    x += s
+            W.insert(end, tot / len(W))
+            W[:] = [w * tot / sum(W) for w in W]
+        elif v == "c-":
+            if len(W) - wide < 1:
+                raise DraftError("마지막 칸은 지울 수 없습니다. 표를 지우려면 [표 지우기]를 써 주세요.")
+            tot = sum(W)
+            for r in rows:
+                x, keep = 0, []
+                for k in r["c"]:
+                    s = k.get("span") or 1
+                    left = s - max(0, min(x + s, at + wide) - max(x, at))
+                    x += s
+                    if left:
+                        k["span"] = left
+                        keep.append(k)
+                r["c"] = keep or [new(r["c"][0])]
+                if not keep:
+                    r["c"][0]["span"] = len(W) - wide
+            del W[at:at + wide]
+            W[:] = [w * tot / sum(W) for w in W]
+        elif v == "mg":
+            if j + 1 >= len(row):
+                raise DraftError("오른쪽에 합칠 칸이 없습니다.")
+            o = row.pop(j + 1)
+            row[j]["span"] = wide + (o.get("span") or 1)
+            x = " ".join(t for t in (self.cell(i)[1]["x"] for i in (q["id"], o["id"])) if t)
+            if row[j].get("b"):
+                row[j].pop("b")                               # 두 칸을 합친 글은 자료와 이어지지 않음
+            row[j].pop("v", None)
+            ed["t"][q["id"]] = x
+            ed["r"].pop(q["id"], None)
+        elif v == "sp":
+            if wide < 2:
+                raise DraftError("합친 칸이 아닙니다.")
+            row[j].pop("span")
+            row[j + 1:j + 1] = [new(row[j]) for _ in range(wide - 1)]
+        elif v == "bg":
+            if q.get("bg"):
+                if not re.fullmatch(r"#[0-9a-fA-F]{6}", q["bg"]):
+                    raise KeyError
+                row[j]["bg"] = q["bg"]
+            else:
+                row[j].pop("bg", None)
+        elif v in ("w+", "w-"):
+            o = at + wide if at + wide < len(W) else at - 1
+            m = 5 if v == "w+" else -5
+            if o < 0 or W[o] - m < 10 or W[at] + m < 10:
+                raise DraftError("더 바꿀 수 없습니다.")
+            W[at] += m
+            W[o] -= m
+        else:
+            raise KeyError(v)
+        return None
+
+    # ---------------------------------------------- 화면에 보낼 것
+    def state(self):
+        R, d, M = self.R, self.R.d, self.M
+
+        def txt(c):
+            o = {k: c[k] for k in ("id", "x", "s", "rt", "al", "lh", "b", "me", "v") if c.get(k) or k == "x"}
+            return o
+
+        def cell(c, go):
+            o = txt(c)
+            for k in ("bg", "h", "span"):
+                if c.get(k):
+                    o[k] = c[k]
+            if c.get("img"):
+                o["img"] = c["img"]["key"]
+            if c.get("at"):
+                o["at"] = c["at"]
+            o["go"] = c.get("go") or go
+            return o
+
+        def block(b):
+            o = {k: b[k] for k in ("id", "k", "h", "W", "line", "go", "own", "my", "photo", "pic", "toc") if b.get(k)}
+            if b["k"] == "p":
+                o.update(txt(b))
+            if b["k"] == "t":
+                o["rows"] = [{"c": [cell(c, r.get("go")) for c in r["c"]], **({"page": r["page"]} if r.get("page") else {})} for r in b["rows"]]
+            return o
+        used = {}
+        for c in d["checks"]:
+            for f in CT.shots(R, c["id"]):
+                used.setdefault(f, []).append(c["no"])
+        free = set(R.left())
+        rep = d["report"]
+        fields = [[g, [[b, t, self._get(b)] for b, t in L]] for g, L in CT.info_groups(R)]
+        return {
+            "title": "  ".join(x for x in (rep["site"], rep["obj"], rep["r"]) if x), "name": M["title"], "act": rep["act"], "demo": bool(d.get("demo")), "state": d["state"], "saved": d["saved"],
+            "undo": len(self.hist), "redo": len(self.redo), "gone": len(d["ed"]["x"]), "miss": CT.missing(R),
+            "pages": [[block(b) for b in pg] for pg in M["pages"]], "toc": M["toc"],
+            "items": [{"id": c["id"], "no": c["no"], "n": c["n"], "q": c["q"], "sec": c["sec"], "rate": d["rate"].get(c["id"]) or "", "note": d["note"].get(c["id"]) or "", "fix": d["fixes"].get(c["id"]) or c["fix"],
+                       "text": CT.text(R, c), "me": c["id"] in d["my"], "ph": CT.shots(R, c["id"])} for c in d["checks"]],
+            "cons": [{"id": k, "n": CT.con_name(R, k), "x": CT.con(R, k), "me": k in d["con"]} for k in [s["id"] for s in d["secs"]] + ["all", "care"]],
+            "photos": [{"f": f, "used": used.get(f, []), "free": f in free} for f in d["photos"] if not any(f in x["pages"] for r in d["refs"] for x in r["files"])],
+            "srcs": [{"name": s["name"], "n": s["n"]} for s in d["srcs"]], "fields": fields,
+            "old": [dict(o, id="old-" + o["id"], ph=d["put"].get("old-" + o["id"]) or []) for o in (d.get("prev") or {"list": []})["list"]],
+            "acts": [{"id": "a:" + c["id"], "n": f"{c['no']}. {c['n']}", **{k: (d["acts"].get(c["id"]) or {}).get(k) or "" for k in ("day", "who", "before", "after")}} for c in d["checks"] if d["rate"].get(c["id"]) == "보완"],
+            "front": {k: (d["put"].get(k) or [""])[0] for k in ("x-map", "x-view")}, "men": rep["men"], "people": [n for n in self.store.company()["lic"] if n not in [m["n"] for m in rep["men"]] + [rep["lead"]]][:6],
+            "refs": [{"n": r["n"], "files": [{"name": f["name"], "n": len(f["pages"])} for f in r["files"]]} for r in d["refs"]], "sheets": [x[1] for x in d["form"]["sheets"]], "full": FULL,
+            "st": {k: v[:4] for k, v in ST.items()}, "gaps": {k: v[4:] for k, v in ST.items()}}
+
+    def _get(self, b):
+        k, _, a = b.partition(":")
+        return (self.R.d["report"] if k == "r" else self.R.d["inf"]).get(a) or ""
