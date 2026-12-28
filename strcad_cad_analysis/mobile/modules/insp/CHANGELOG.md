@@ -1,5 +1,10 @@
 # 정기점검 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-28 — PC 와 같은 창을 씀
+- 용역 · 회차 · 검토 · 청구 · 입금 창과 상세 칸을 `app.js` 에서 새 파일 `act.js` (`INSP`)로 옮김. PC 정기점검(`inspection_report/web/home.js`)이 같은 파일을 쓰므로 여기를 고치면 둘 다 바뀜. 앱 화면은 그대로.
+- [용역 등록]의 공종 칸에 엑셀 표(공종 · 대상 · 회수 · 금액)를 붙여 넣을 수 있음 `pasted()`.
+- `_shared/team-ui.js`: 화면 틀을 바꿔 끼우는 자리 `M.frame` (PC 만 씀).
+
 ## 2026-12-27 — PC 에서 최종보고서로 마무리
 - **[PC 프로그램용 자료]** 가 PC 의 정기점검(`inspection_report/`)에서 열림. 회차 번호, 양식과 문구, 직접 쓴 글, 보고서에 넣지 않은 사진, 지난 회차 사진까지 담음 `photo.js pcFiles()` (자료 형식 v 3).
 - `report.js` · `out.js` · `photo.js conAuto()` 를 고치면 PC 쪽(`inspection_report/report.py` · `out_doc.py` · `content.py`)도 같이 고칠 것. `inspection_report/tests/test_same_as_app.py` 가 두 쪽이 만든 파일이 같은지 확인함.

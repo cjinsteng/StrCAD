@@ -1,42 +1,42 @@
-"""목록 화면: 받기 → 편집 창 띄우기 → 창이 닫히면 목록으로"""
-import urllib.request
-
+"""작은 안내 창(Tk): 정기점검 창 띄우기 → 보고서 창이 남아 있으면 기다림 → 모두 닫히면 끝"""
 import pytest
 
-from .test_draft import make
+from pc_web.tests.fake import Account
+
+from .test_draft import make, read_zip
 
 tk = pytest.importorskip("tkinter")
 
 
-@pytest.fixture()
-def app(store, monkeypatch):
-    from inspection_report import app as A
+def test_door(store, tmp_path, monkeypatch):
+    import inspection_report
+    from inspection_report import home as HM
+    from pc_web import door
+    monkeypatch.setattr(door, "open_window", lambda H, folder: "window")
+    monkeypatch.setattr(HM, "open_window", lambda S, folder: "window")
+    monkeypatch.setattr(door, "KEEP", str(tmp_path / "k"))
+    store.install(*read_zip(make(tmp_path / "a.zip")))
     try:
         root = tk.Tk()
     except tk.TclError:
         pytest.skip("화면(DISPLAY) 없음")
-    errs = []
+    errs, got = [], []
     root.report_callback_exception = lambda *a: errs.append(a)
-    monkeypatch.setattr(A, "open_window", lambda S, folder: "window")
-    monkeypatch.setattr(A.messagebox, "askyesno", lambda *a, **k: True)
-    x = A.App(root, "시험", store)
-    yield x
+    root.withdraw()
+    D = inspection_report.open_inspection_report(root, "시험", data={"tab": "bill"}, on_module=lambda *a: got.append(a), store=store, account=Account())
+    H = D.host
+    assert D.alive()
+    H.asks.put(("plan", {"a": 1}))
+    H.open({"id": "round_1"})
+    H.seen, H.bye = 1.0, 2.0                                  # 첫 창만 닫음
+    D.root.after_cancel(D.job)
+    D.watch()
+    root.update()
+    assert got == [("plan", {"a": 1})] and D.alive() and "보고서 창 1개" in D.msg.cget("text")
+    S = H.reps["round_1"]
+    S.seen, S.bye = 1.0, 2.0
+    D.root.after_cancel(D.job)
+    D.watch()
+    root.update()
+    assert not D.alive() and S.http is None and not errs
     root.destroy()
-    assert not errs, errs
-
-
-def test_open_and_back(app, tmp_path):
-    f = str(make(tmp_path / "a.zip"))
-    app.page.receive(f)
-    app.root.update()
-    S = app.page.S
-    assert urllib.request.build_opener(urllib.request.HTTPCookieProcessor()).open(S.url(), timeout=5).status == 200 and not S.closed()
-    S.do({"op": "rate", "i": "a", "v": "해당 없음"})
-    S.seen, S.bye = 1.0, 2.0                                  # 창이 닫힘
-    app.page.watch()
-    app.root.update()
-    assert app.page.tv.get_children() == ("round_1",) and S.http is None
-    assert app.store.open("round_1").d["rate"]["a"] == "해당 없음"
-    app.page.receive(f)                                       # 다시 받아도 열림
-    app.root.update()
-    assert app.page.S.E.R.d["rate"]["a"] == "양호"

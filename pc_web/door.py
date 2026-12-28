@@ -10,7 +10,7 @@ from tkinter import ttk
 
 from cad_analysis import theme as TH
 
-from .host import KEEP, open_window
+from .host import KEEP, front, open_window
 
 F = (TH.FAM, 10)
 
@@ -46,6 +46,17 @@ class Door:
         self.msg.config(text={"window": f"{self.title} 창을 열었습니다.\n그 창을 닫으면 이 창도 닫힙니다.", "browser": f"{self.title}을(를) 인터넷 창에서 열었습니다.\n그 창을 닫으면 이 창도 닫힙니다.",
                               "": f"창을 띄우지 못했습니다. 아래 주소를 엣지나 크롬에 붙여 넣어 주세요.\n{self.host.url()}"}[how])
 
+    def again(self, data=None, frm=""):
+        """이미 열려 있을 때 다시 눌렀거나 다른 창이 값을 보냄 → 화면 창을 앞으로"""
+        if data is not None:
+            self.host.send(frm, data)
+        if not front("StrCAD " + self.title):                 # 화면의 <title> 과 같아야 함
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+            if self.host.closed():
+                self.show()
+
     def alive(self):
         return bool(self.root.winfo_exists()) and self.host.http is not None
 
@@ -54,6 +65,7 @@ class Door:
         return self.host.closed()
 
     def watch(self):
+        self.job = None
         try:
             while True:
                 m = self.host.asks.get_nowait()
@@ -70,5 +82,6 @@ class Door:
         if self.job:
             self.root.after_cancel(self.job)
             self.job = None
-        self.host.stop()
+        if self.host.http:
+            self.host.stop()
         self.root.destroy()

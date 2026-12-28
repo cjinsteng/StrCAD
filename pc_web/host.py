@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
     session = None
     protocol_version = "HTTP/1.1"
     timeout = 60
-    web = ""                                                  # 화면 폴더
+    web, page = "", "index.html"                              # 화면 폴더 · 첫 화면
     who = "StrCAD 에서 창을 열어 주세요."
 
     def log_message(self, *a):
@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, self.who.encode("utf-8"))
         if u.path == "/":
             S.seen = time.monotonic()
-            return self._file(self.web, "index.html")
+            return self._file(self.web, self.page)
         if u.path.startswith("/web/"):
             return self._file(self.web, u.path[5:])
         if u.path == "/api/ping":
@@ -316,6 +316,28 @@ def edge():
                     return f
         return None
     return next((p for p in map(shutil.which, ("microsoft-edge", "google-chrome", "chromium")) if p), None)
+
+
+def front(title):
+    """제목이 title 인 창을 앞으로 (윈도우만) → 찾았는가"""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        U = ctypes.windll.user32
+        U.FindWindowW.restype, U.FindWindowW.argtypes = ctypes.c_void_p, [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        for f in (U.IsIconic, U.SetForegroundWindow):
+            f.argtypes = [ctypes.c_void_p]
+        U.ShowWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        w = U.FindWindowW(None, title)
+        if not w:
+            return False
+        if U.IsIconic(w):
+            U.ShowWindow(w, 9)                                # 최소화한 창을 원래 크기로
+        U.SetForegroundWindow(w)
+        return True
+    except (OSError, AttributeError):
+        return False
 
 
 def open_window(S, folder):
