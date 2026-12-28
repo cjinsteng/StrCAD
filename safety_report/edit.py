@@ -7,7 +7,7 @@ E.do({"op": …}) → 새로 놓을 커서 자리 등        E.view(rev) → 화
 Block 은 바꾸지 않고 새것으로 갈아 끼움 → 되돌리기는 예전 목록(blocks)으로 돌아가기만 하면 됨
 새 일을 더하려면 op_이름(self, q) 를 만들면 됨 (맨 앞에 _ 가 없는 것만 화면에서 부를 수 있음)
 
-쪽 나눔(flow): 손대지 않은 곳은 한글이 저장한 줄 배치 그대로, 고친 문단부터 다음 쪽 나눔까지는 어림.  저장할 때 어림한 곳의 줄 배치는 지움 → 한글이 열 때 다시 계산
+줄과 쪽(layout.py): 손대지 않은 곳은 한글이 저장한 자리 그대로, 고친 문단과 그 때문에 밀린 곳(self.stale)은 한글의 규칙으로 다시 계산.  저장할 때 그곳의 줄 배치는 지움 → 한글이 열 때 다시 계산
 """
 import copy
 import io
@@ -29,6 +29,7 @@ from .paper import Look, atoms, build, name, text
 KEEPERS = ("secPr", "ctrl")
 XML = b'<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>'
 OBJ = "\ufffc"
+GAP = 14                                                               # 화면에서 종이와 종이 사이(px) = web/edit.css 의 .sheet margin
 SHOW = {"image/jpeg", "image/png", "image/gif", "image/bmp"}
 
 
@@ -68,7 +69,8 @@ class Edit:
                 self.blocks.append(Block(self.nid, s, p, p, self.nid))
         self.past, self.next, self.rev, self.sent, self.css_rev = [], [], 1, {}, 1
         self.hidden = {b.id for b in self.blocks}
-        self._est, self._txt, self._html, self._var, self.thumbs = {}, {}, {}, {}, {}
+        self._txt, self._html, self._var, self.thumbs, self._pages = {}, {}, {}, {}, (None,)
+        self._was = {}
         self.tx, self.dirty, self.saved, self.back = None, False, time.strftime("%Y-%m-%d %H:%M"), set()
         self.stat = self._stat()
 
@@ -93,8 +95,8 @@ class Edit:
             p = copy.deepcopy(b.el)
             p.tail = None
             if b.el is not b.orig:
-                for tb in p.iter(f"{HP}tbl"):
-                    TB.resize(tb, H=TB.heights(tb, self.need))
+                for tb, was in zip(p.iter(f"{HP}tbl"), b.el.iter(f"{HP}tbl")):
+                    TB.resize(tb, H=self.look.lay.rows(was))
             if b.id in self.stale:
                 for x in p.findall(f"{HP}linesegarray"):
                     p.remove(x)
@@ -212,6 +214,9 @@ class Edit:
 
     def _close(self):
         for bid, el in self.tx.items():
+            for p in el.iter(f"{HP}p"):                                # 안의 글이 바뀌었으면 그것이 든 표 · 도형의 문단도 다시 놓음
+                if p.find(f"{HP}linesegarray") is None:
+                    TB.loosen(p.getparent())
             i = next((i for i, b in enumerate(self.blocks) if b.id == bid), None)
             if i is not None:
                 self.blocks[i] = self.blocks[i]._replace(el=el)
@@ -238,102 +243,31 @@ class Edit:
             self._mark(old)
 
     # ---------------------------------------------- 쪽 나눔
-    def need(self, tc):
-        """고친 칸에 필요한 높이 (고치지 않은 칸은 0 = 적힌 높이 그대로)"""
-        ps = tc.findall(f"{HP}subList/{HP}p")
-        if all(p.find(f"{HP}linesegarray") is not None for p in ps):
-            return 0
-        return self.H._need(tc, _int(tc.find(f"{HP}cellSz"), "width"))
-
-    def _size(self, p, sec):
-        """문단 하나 → (위 간격, [(줄 높이, 줄 사이)], 아래 간격, 줄 배치 요소 목록, 어림한 줄 수, 놓인 것의 높이)"""
-        if p in self._est:
-            return self._est[p]
-        H = self.H
-        ls, pre, post, _ = H.pars.get(p.get("paraPrIDRef"), (1.6, 0, 0, 0))
-        seg = p.findall(f"{HP}linesegarray/{HP}lineseg")
-        z, n = H._font(p)[0], H.lines(p, self.body[sec][0])
-        obj = 0
-        for o in p.iterfind(f"{HP}run/*"):
-            pos = o.find(f"{HP}pos")
-            if pos is not None and (pos.get("treatAsChar") == "1" or o.get("textWrap") == "TOP_AND_BOTTOM"):
-                h = sum(TB.heights(o, self.need)) if name(o) == "tbl" else _int(o.find(f"{HP}sz"), "height")
-                obj = max(obj, h + sum(_int(o.find(f"{HP}outMargin"), k) for k in ("top", "bottom")))
-        L = [(_int(s, "vertsize"), _int(s, "spacing")) for s in seg] or [(max(z, obj) if not i else z, round(z * (ls - 1))) for i in range(n)]
-        self._est[p] = r = (pre, L, post, seg, n, obj)
-        return r
-
-    def size(self, b):
-        """지금 문단의 줄들.  파일에 있던 문단이면 한글의 배치에 바뀐 만큼만 더하고 뺌"""
-        s = self._size(b.el, b.sec)
-        if b.orig is None or b.el is b.orig:
-            return s
-        o = self._size(b.orig, b.sec)
-        L = list(o[1])
-        d = s[4] - o[4]
-        if d > 0:
-            L += [L[-1] if len(L) > 1 or not o[5] else s[1][-1]] * d
-        elif d < 0:
-            L = L[:max(1, len(L) + d)]
-        if s[5] != o[5]:
-            L[0] = (max(L[0][0] + s[5] - o[5], 600), L[0][1])
-        return s[0], L, s[2], o[3], s[4], s[5]
-
     def pages(self):
-        """→ [(문단, 첫 쪽, 끝 쪽)], 새로 어림한 문단은 self.stale"""
-        out, self.stale, self.guess = [], set(), False
-        pg, y, last, sec, loose, seq = 1, 0, -1, None, False, None
-        for b in self.blocks:
-            H = self.body[b.sec][1]
-            cut = b.el.get("pageBreak") == "1"
-            had = b.orig is not None and b.orig.get("pageBreak") == "1"
-            if b.sec != sec:
-                pg += sec is not None
-                y, last, loose, seq, sec = 0, -1, False, None, b.sec
-                cut = had = False
-            if cut:
-                pg, y, last, loose, seq = pg + 1, 0, -1, not had, None
-            elif had:
-                loose = True
-            pre, L, post, seg, _, _ = self.size(b)
-            if seq is not None and b.seq != seq + 1 or b.orig is None:
-                loose = True
-            first = None
-            if seg and not loose:
-                for s in seg:
-                    v = _int(s, "vertpos")
-                    if v < last:
-                        pg += 1
-                    last, first = v, first or pg
-                    y = v + _int(s, "vertsize") + _int(s, "spacing")
-                y += post
-                if b.el is not b.orig and L != self._size(b.orig, sec)[1]:                   # 줄이 늘거나 줄었음 → 여기부터 어림
-                    y += sum(map(sum, L)) - sum(map(sum, self._size(b.orig, sec)[1]))
-                    loose = True
-                    while y > H + 1500:
-                        pg, y = pg + 1, y - H
-            else:
-                if not seg:
-                    self.guess = True
-                y += pre if y else 0
-                for h, gap in L:
-                    if y and y + h > H + 300:
-                        pg, y = pg + 1, 0
-                    last, first = y, first or pg
-                    y += h + gap
-                y += post
-            if loose:
-                self.stale.add(b.id)
-            seq = b.seq
-            out.append((b, first, pg))
-        return out
+        """→ [(문단, 첫 쪽, 끝 쪽)].  자리는 self.spots, 한글이 저장한 자리와 달라진 문단은 self.stale"""
+        if self._pages[0] is not self.blocks:
+            L = [(b.el, b.sec, b.el.get("pageBreak") == "1" or b.el.get("columnBreak") == "1", b.el is b.orig) for b in self.blocks]
+            self.spots = self.look.lay.flow(L, self.body)
+            self.stale = {b.id for b, s in zip(self.blocks, self.spots) if s.loose}
+            self._pages = self.blocks, [(b, s.at[0][0], s.at[-1][0]) for b, s in zip(self.blocks, self.spots)]
+        return self._pages[1]
 
     # ---------------------------------------------- 화면
-    def html(self, b):
-        k = (b.el, b.id)
+    def html(self, b, spot):
+        """문단의 HTML.  쪽을 넘는 문단은 줄마다의 자리도 (종이와 종이 사이만큼 더 떨어짐)"""
+        at = None
+        if spot.at[-1][0] != spot.at[0][0]:
+            pg0, y0 = spot.at[0]
+            at = tuple((pg - pg0) * self.pitch + y - y0 for pg, y in spot.at)
+        k = (b.el, b.id, at)
         if k not in self._html:
-            self._html[k] = self.look.block(b.el, b.id)
+            self._html[k] = self.look.block(b.el, b.id, self.body[b.sec][0], at)
         return self._html[k]
+
+    @property
+    def pitch(self):
+        """앞 종이의 맨 위에서 다음 종이의 맨 위까지"""
+        return round((self.paper()["h"] + GAP) * 75)
 
     def _sides(self, P):
         """머리말 · 꼬리말 · 쪽 번호 → (쪽 정보 목록, 머리말 HTML 들)"""
@@ -346,7 +280,11 @@ class Edit:
                     key = f"{k[0]}{b.id}"
                     if key not in parts:
                         self.look.no, self.look.bid, self.look.edit = {}, 0, False
-                        parts[key] = "".join(self.look.para(p) for p in x.iterfind(f"{HP}subList/{HP}p"))
+                        sub = x.find(f"{HP}subList")
+                        ps, lay, w, page = sub.findall(f"{HP}p"), self.look.lay, self.body[b.sec][0], self.paper()
+                        room = page["header" if k == "header" else "footer"] * 75 - lay.stack(ps, w)[1]
+                        up = max(0, room) * {"CENTER": .5, "BOTTOM": 1}.get(sub.get("vertAlign"), 0) / 75
+                        parts[key] = f'<div style="padding-top:{up:.2f}px">{self.look.stack(ps, w)}</div>'
                     hd.setdefault(a, {})[k] = key
                 elif k == "newNum" and x.get("numType") == "PAGE":
                     no[a] = _int(x, "num")
@@ -368,23 +306,29 @@ class Edit:
         w, h = (h, w) if pg.get("landscape") == "NARROWLY" else (w, h)
         return {"w": w / 75, "h": h / 75, **{k: _int(m, k) / 75 for k in ("top", "bottom", "left", "right", "header", "footer")}}
 
-    def view(self, rev=0, skip=None):
-        """rev 뒤에 바뀐 것.  skip = 지금 치고 있는 문단 (화면의 것이 맞으므로 보내지 않음)"""
+    def view(self, rev=0):
+        """rev 뒤에 바뀐 것 (쪽이 밀려 줄의 자리가 달라진 문단도)"""
         with self.lock:
             P = self.pages()
             info, parts = self._sides(P)
-            pages = [[] for _ in info]
-            for b, a, _ in P:
+            pages, down, end, show = [[] for _ in info], {}, 0, {}
+            for (b, a, z), s in zip(P, self.spots):
                 pages[a - 1].append(b.id)
+                o, L = self.look.lay.par(b.el.get("paraPrIDRef")), s.lines
+                top = s.at[0][1] - o["sb"]
+                down[b.id] = [round((top - (end if len(pages[a - 1]) > 1 else 0)) / 75, 3), round(top / 75, 2)]                 # 앞 문단의 아래에서, 본문의 맨 위에서
+                end = (z - a) * self.pitch + s.at[-1][1] + L[-1].h + L[-1].gap + o["sa"]
+                show[b.id] = self.html(b, s)
             hs, at = [], {b.id: a for b, a, _ in P}
             for c in self.heads().values():
                 b = self.blocks[c.at]
                 hs.append({"b": b.id, "lv": 0, "t": self.text(b).strip(), "pg": info[at[b.id] - 1]["no"]})
                 hs += [{"b": self.blocks[i].id, "lv": lv, "t": f"{num} {t}", "pg": info[at[self.blocks[i].id] - 1]["no"]} for i, lv, num, t in c.body]
-            out = {"rev": self.rev, "pages": pages, "info": info, "sides": parts, "heads": hs, "guess": bool(self.stale), "undo": len(self.past), "redo": len(self.next), "saved": self.saved, "dirty": self.dirty,
-                   "html": {b.id: self.html(b) for b in self.blocks if b.id != skip and self.sent.get(b.id, 1) > rev}, "cssn": self.css_rev}
+            out = {"rev": self.rev, "pages": pages, "info": info, "sides": parts, "heads": hs, "down": down, "over": sorted({a - 1 for _, a, z in P if z > a}), "undo": len(self.past), "redo": len(self.next), "saved": self.saved, "dirty": self.dirty,
+                   "html": {i: h for i, h in show.items() if not rev or self.sent.get(i, 1) > rev or self._was.get(i) != h}, "cssn": self.css_rev}
+            self._was = show
             if not rev:
-                out.update(paper=self.paper(), css=self.look.css())
+                out.update(paper=self.paper(), css=self.look.css(), nofont=self.look.nofont({r.get("charPrIDRef") for b in self.blocks for r in b.el.iter(f"{HP}run")}))
             elif self.css_rev > rev:
                 out["css"] = self.look.css()
             return out
@@ -653,7 +597,6 @@ class Edit:
                 box.set("itemCnt", str(len(box)))
                 same = e
                 self.look.scan()
-                self.H.chars, self.H.pars = self.look.chars, {c.get("id"): self.H._par(c) for c in self.look.pars.values()}
                 self.css_rev = self.rev + 1
             self._var[k] = same.get("id")
         return self._var[k]
@@ -730,6 +673,7 @@ class Edit:
                 out.append((c, x, k))
             if len(out) == 1 and out[0][1] == "":
                 p.find(f"{HP}run").set("charPrIDRef", out[0][0])
+                TB.loosen(p)
             else:
                 build(p, join(out))
 
@@ -747,8 +691,7 @@ class Edit:
             if "lh" in S or "dlh" in S:
                 kw["lh"] = max(80, min(400, int(S["lh"]) if "lh" in S else (o["lh"] if o["lt"] == "PERCENT" else 160) + int(S["dlh"])))
             p.set("paraPrIDRef", self.par(i, **kw))
-            for x in p.findall(f"{HP}linesegarray"):
-                p.remove(x)
+            TB.loosen(p)
 
     # ---------------------------------------------- 문단 · 제목 넣기, 빼기, 옮기기
     def _near(self, i, ok):
@@ -940,6 +883,7 @@ class Edit:
                 tc.set("borderFillIDRef", self.border(bg.upper(), tc.get("borderFillIDRef")))
             return None
         tb, tc = self._tc(q["p"])
+        TB.loosen(tb)
         r, c, rs, cs = _addr(tc)
         new = None
         if v in ("up", "down"):
@@ -1040,6 +984,7 @@ class Edit:
         sz, cur = x.find(f"{HP}sz"), x.find(f"{HP}curSz")
         w, h = _int(sz, "width"), _int(sz, "height")
         if v == "size":
+            TB.loosen(x)
             k = max(.1, min(5, float(q.get("k") or 1)))
             full = self.body[self.blocks[self.at(int(q["b"]))].sec][0]
             tc = next(x.iterancestors(f"{HP}tc"), None)

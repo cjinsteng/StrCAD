@@ -5,7 +5,7 @@ let S = null, cur = null, busy = "", looked = false, addTo = "", tm = 0;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const part = id => S.parts.find(p => p.id === id), found = id => S.found[id] || [];
 const mb = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
-const ed = p => p.last && /\.hwpx$/i.test(p.last.name);              // 편집 창에서 고칠 수 있는 파일
+const pdf = p => p.last && /\.pdf$/i.test(p.last.name), ed = p => p.last && /\.(hwpx|pdf)$/i.test(p.last.name);     // 편집 창에서 여는 파일 (PDF 는 보기만)
 const can = p => p.last && /\.(hwpx|pdf)$/i.test(p.last.name);
 
 function say(t) { const e = $("#say"); e.textContent = t; e.classList.add("on"); clearTimeout(tm); tm = setTimeout(() => e.classList.remove("on"), Math.max(2600, t.length * 90)); }
@@ -56,7 +56,7 @@ function side() {
   if (document.activeElement && document.activeElement.id === "note") return;            // 메모를 쓰는 중
   const L = found(p.id), fx = L.map((x, n) => x.fix ? n : -1).filter(n => n >= 0);
   let h = `<h2>${esc(p.name)}</h2><div class="act">`;
-  if (p.last) h += `${ed(p) ? `<button class="${p.mine === "edit" ? "" : "p"}" data-a="edit">편집 창에서 고치기</button><button data-a="open">한글에서 열기</button>` : `<button class="${p.mine === "edit" ? "" : "p"}" data-a="open">열어서 고치기</button>`}${p.mine === "edit" ? `<button class="p" data-a="send">보내기</button>` : ""}<a class="b" href="/file?id=${encodeURIComponent(p.id)}">파일 받기</a>`;
+  if (p.last) h += `${ed(p) ? `<button class="${p.mine === "edit" ? "" : "p"}" data-a="edit">${pdf(p) ? "이 창에서 보기" : "편집 창에서 고치기"}</button><button data-a="open">${pdf(p) ? "PDF 프로그램으로 열기" : "한글에서 열기"}</button>` : `<button class="${p.mine === "edit" ? "" : "p"}" data-a="open">열어서 고치기</button>`}${p.mine === "edit" ? `<button class="p" data-a="send">보내기</button>` : ""}<a class="b" href="/file?id=${encodeURIComponent(p.id)}">파일 받기</a>`;
   h += `<button data-a="add" data-id="${p.id}">${p.last ? "다른 파일로 바꾸기" : "파일 넣기"}</button></div>`;
   if (p.mine === "edit") h += `<div class="nt">고친 내용이 이 PC에만 있습니다. 다 고쳤으면 [보내기]를 누르세요. 한글에서 열어 두었으면 저장하고 닫은 뒤에 누르세요.<div class="act"><button data-a="drop">고친 것 버리기</button></div></div>`;
   if (can(p)) {

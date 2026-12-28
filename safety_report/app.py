@@ -22,10 +22,11 @@ from inspection_report.server import WEB as INSP
 from pc_web.host import Handler as Base
 from pc_web.host import AWAY, HostError, Web
 
-from . import check
+from . import check, pdf
 from .book import Book, BookError, Clash
 from .desk import Desk, follow
 from .hwpx_tpl import TplError
+from .layout import font_file
 from .parts import BY, label, match
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -171,7 +172,11 @@ class Handler(Base):
             if path == "/api/state":
                 return self._json(S.state())
             if path == "/edit":
-                return self._file(WEB, "edit.html")
+                k = q.get("id", "")
+                return self._file(WEB, "pdf.html" if k in BY and (S.book.path(k) or "").lower().endswith(".pdf") else "edit.html")
+            if path in ("/pdf/info", "/pdf/page"):
+                k = q.get("id", "")
+                return self._pdf(path, k, q) if k in BY and S.book.path(k) else self._json({"error": "파일이 없습니다"}, 400)
             if path.startswith("/insp/"):
                 return self._file(INSP, path[6:])
             if path.startswith("/ed/"):
@@ -195,6 +200,17 @@ class Handler(Base):
             return self._send(404, str(e).encode("utf-8"))
         return self._send(404)
 
+    def _pdf(self, path, k, q):
+        B = self.session.book
+        p = B.open(k)
+        if path == "/pdf/page":
+            return self._send(200, pdf.page(p, int(q.get("n") or 0), float(q.get("z") or 1)), "image/jpeg")
+        try:
+            pages = pdf.sizes(p)
+        except Exception as e:  # noqa: BLE001      # pdfium 이 못 여는 파일
+            return self._json({"error": f"PDF 를 열지 못했습니다. ({type(e).__name__})"}, 400)
+        return self._json({"pages": pages, "name": label(k), "task": B.task, "building": B.building, "state": B.info(k)["state"]})
+
     def _ed_get(self, path, q):
         S, k = self.session, q.get("id", "")
         if path == "here":                                             # 편집 창이 살아 있음
@@ -212,6 +228,9 @@ class Handler(Base):
             except DraftError:                                         # WMF 처럼 브라우저가 못 보는 것
                 b, kind = NOPIC, "image/svg+xml"
             return self._send(200, b, kind, cache="private, max-age=600")
+        if path == "font":                                             # 한글이 저만 쓰는 글꼴
+            p = font_file(q.get("f", ""))
+            return self._file(*os.path.split(p[0])) if p else self._send(404)
         if path == "ai":
             return self._json(D.ai.view())
         return self._send(404)

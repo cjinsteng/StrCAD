@@ -4,8 +4,8 @@
 look(book) → {번호: [제안]}      제안 = {"kind": "쪽" | "값" | "계산" | "글", "at": 어디, "now": 지금, "want": 제안, "why": 까닭, "fix": 고치는 방법 또는 None}
 apply(파일, [고치는 방법], 새 파일)     [고치기]
 
-쪽 번호는 한글이 저장할 때 적어 둔 줄 배치(lineseg)에서 읽음. 한글 프로그램이 없어도 정확함.
-줄 배치가 없는 문단이 있으면 어림한 값이므로 쪽 번호 제안은 하지 않음 (한글에서 한 번 저장하면 생김)
+쪽 번호는 한글이 저장할 때 적어 둔 줄 배치(lineseg)에서 읽고, 그것이 없는 문단은 layout.py 가 한글의 규칙으로 계산. 한글 프로그램이 없어도 됨.
+그런 문단에 너비를 모르는 글꼴(이 PC 에 없는 글꼴)이 있으면 쪽 번호 제안은 하지 않음 (한글에서 한 번 저장하면 생김)
 새 검사를 더할 때는 아래 _c_ 로 시작하는 함수를 하나 더 만들면 됨
 """
 import os
@@ -13,7 +13,8 @@ import re
 from collections import Counter
 
 from . import ch7
-from .hwpx_tpl import HP, MARK, Hwpx, TplError, _int, own_text, swap_text
+from .hwpx_tpl import HP, MARK, Hwpx, TplError, _int, _parse, own_text, swap_text
+from .layout import Layout
 from .parts import APP, BY, IDS, label
 
 HEAD = re.compile(r"^\s*(\d{1,2}\.\d{1,2})\.?\s+(\S.*)")              # 7.1 보수ㆍ보강 방안
@@ -32,45 +33,23 @@ class Page:
 
     def __init__(self, path):
         self.doc = d = Hwpx(path)
-        self.guess, self.top, self.start, self.at = 0, [], None, 0      # 줄 배치 없는 문단 수, [(문단, 시작 쪽, 끝 쪽, 새 쪽인가, 맨 위, 맨 아래)]
-        pg = 1
-        for si, sec in enumerate(d.secs.values()):
-            L = sec.findall(f"{HP}p")
-            W, H = d._body(L[0])
-            pg += bool(si)
-            y, last = 0, -1
-            for i, p in enumerate(L):
-                cut = bool(i) and p.get("pageBreak") == "1"
-                if cut:
-                    pg, y, last = pg + 1, 0, -1
-                first, top = None, None
-                seg = p.findall(f"{HP}linesegarray/{HP}lineseg")
-                if seg:
-                    for s in seg:
-                        v = _int(s, "vertpos")
-                        if v < last:
-                            pg += 1
-                        last, first, top = v, first or pg, v if top is None else top
-                        y = v + _int(s, "vertsize")
-                else:
-                    self.guess += 1
-                    ls, pre, post, _ = d.pars.get(p.get("paraPrIDRef"), (1.6, 0, 0, 0))
-                    z, n = d._font(p)[0], d.lines(p, W)
-                    obj = max([_int(t.find(f"{HP}sz"), "height") for t in p.iterfind(f"{HP}run/{HP}tbl") if t.find(f"{HP}pos").get("treatAsChar") == "1"] or [0])
-                    y += pre
-                    for j in range(n):
-                        h = z if j else max(z, obj)
-                        if y + h > H:
-                            pg, y = pg + 1, 0
-                        last, first, top = y, first or pg, y if top is None else top
-                        y += h + z * (ls - 1)
-                    y += post
-                self.top.append((p, first, pg, cut, top, y, H))
-                for e in p.iterfind(f"{HP}run/{HP}ctrl/{HP}newNum"):
-                    if e.get("numType") == "PAGE":
-                        self.start, self.at = _int(e, "num"), first          # 처음 것이 아니라 마지막 것 (한 파일에 하나)
-        self.pages = pg
+        self.top, self.start, self.at = [], None, 0                     # [(문단, 시작 쪽, 끝 쪽, 새 쪽인가, 맨 위, 맨 아래, 본문 높이)]
+        head = next(b for n, b, _ in d.files if n == "Contents/header.xml")
+        lay = Layout.of(_parse(head))
+        L = [(p, s, p.get("pageBreak") == "1" or p.get("columnBreak") == "1", True) for s, sec in d.secs.items() for p in sec.findall(f"{HP}p")]
+        body = {s: d._body(sec.find(f"{HP}p")) for s, sec in d.secs.items()}
+        for (p, s, cut, _), q in zip(L, lay.flow(L, body)):
+            self.top.append((p, q.at[0][0], q.at[-1][0], bool(self.top) and cut, q.at[0][1], q.at[-1][1] + q.lines[-1].h, body[s][1]))
+            for e in p.iterfind(f"{HP}run/{HP}ctrl/{HP}newNum"):
+                if e.get("numType") == "PAGE":
+                    self.start, self.at = _int(e, "num"), q.at[0][0]      # 처음 것이 아니라 마지막 것 (한 파일에 하나)
+        self.unsure = {t[0] for t in self.top if t[0].find(f"{HP}linesegarray") is None and not lay.sure(t[0])}
+        self.guess, self.pages = len(self.unsure), self.top[-1][2]
         self.head = next((h for s in d.secs.values() for h in s.iter(f"{HP}header")), None)
+
+    def sure(self, p):
+        """그 문단의 쪽을 믿을 수 있는가"""
+        return p not in self.unsure
 
     def rows(self):
         """(쪽, 글) — 본문 문단과 표의 줄. 표의 줄은 칸을 | 로 이음"""
@@ -202,7 +181,7 @@ class Look:
                 continue
             for (p, _, b, *_), (q, c, _, cut, *_) in zip(T, T[1:]):
                 s = own_text(p).strip()
-                if not s or b == c or cut or TOC.match(s) or not self._sure(p) or not self._sure(q):
+                if not s or b == c or cut or TOC.match(s) or not f.sure(p) or not f.sure(q):
                     continue
                 tbl = q.find(f"{HP}run/{HP}tbl") is not None or q.find(f"{HP}run/{HP}pic") is not None
                 if tbl and re.match(r"[<\[]", s):
@@ -210,11 +189,11 @@ class Look:
                 elif HEAD.match(s) or re.match(r"\d+\.\d+\.\d+\s", s):
                     self.add(k, "쪽", b, s[:60], "제목 앞에서 쪽 나누기", "제목만 앞쪽 끝에 남고 내용은 다음 쪽으로 밀렸습니다", {"do": "break", "find": own_text(p)})
             for i, (p, a, b, cut, top, y, H) in enumerate(T):
-                if y > H + TOL and self._sure(p) and p.find(f"{HP}run/{HP}tbl") is not None and p.find(f"{HP}linesegarray") is not None:
+                if y > H + TOL and f.sure(p) and p.find(f"{HP}run/{HP}tbl") is not None:
                     self.add(k, "쪽", b, self._near(T, i), "표를 두 쪽으로 나누거나 줄 높이를 줄이기", f"표가 쪽 아래로 {(y - H) / 283.5:.0f} mm 넘칩니다")
             for n in range(2, f.pages + 1):
                 L = [t for t in T if t[1] <= n <= t[2]]
-                if not L or L[0][3] or any(not self._sure(t[0]) for t in L) or any(t[0].find(f".//{HP}tbl") is not None or t[0].find(f".//{HP}pic") is not None for t in L):
+                if not L or L[0][3] or any(not f.sure(t[0]) for t in L) or any(t[0].find(f".//{HP}tbl") is not None or t[0].find(f".//{HP}pic") is not None for t in L):
                     continue                                          # 일부러 나눈 쪽이거나 표 · 그림이 있음
                 end, H = L[-1][5], L[-1][6]
                 after = next((t for t in T if t[1] > n), None)
@@ -222,10 +201,6 @@ class Look:
                     s = " ".join(own_text(t[0]).strip() for t in L).strip()
                     if s:
                         self.add(k, "쪽", n, s[-60:], "앞쪽의 글을 몇 줄 줄이거나 표 높이를 조금 줄이기", "마지막 몇 줄만 다음 쪽으로 밀려 한 쪽이 거의 비었습니다")
-
-    @staticmethod
-    def _sure(p):
-        return p.find(f"{HP}linesegarray") is not None
 
     @staticmethod
     def _near(T, i):

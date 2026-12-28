@@ -20,6 +20,8 @@ const { chromium } = require("playwright");
   await pick("10"); await p.locator('#sd [data-a="open"]').click(); await idle(); ok("열기", !(await row("10").locator('[data-a="send"]').count()));
   await p.waitForTimeout(700); await p.evaluate(() => fresh()); await row("10").locator('[data-a="send"]').click(); await idle();
   ok("고친 것 보내기", !(await row("10").locator('[data-a="send"]').count()) && (await p.locator("#sd").textContent()).includes("고쳐서 보냄"), await p.locator("#sd").textContent());
+  const [v] = await Promise.all([p.waitForEvent("popup"), row("부록 1").locator('[data-a="edit"]').click()]); v.on("pageerror", e => errs.push(e.stack)); await v.waitForFunction(() => document.querySelector(".pdf img")?.naturalWidth > 100);
+  ok("PDF 도 창에서 봄", (await v.locator("#no").textContent()) === "1 / 1쪽", await v.locator("#no").textContent()); await v.close();
   for (const w of [1440, 1100]) { await p.setViewportSize({ width: w, height: 760 }); ok("가로로 넘치지 않음 " + w, await p.evaluate(() => [...document.querySelectorAll(".r, aside, header")].every(e => e.scrollWidth <= e.clientWidth + 1))); }
   ok("오류 없음", !errs.length, errs); await br.close();
 })().catch(e => { console.log("FAIL", e.message); process.exit(1); });
