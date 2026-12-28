@@ -12,6 +12,7 @@ from inspection_report.draft import read_zip  # noqa: E402
 from inspection_report.server import Session  # noqa: E402
 
 from .fake_ai import FakeAI, text, tool  # noqa: E402
+from .fake_cli import FakeCli, ans  # noqa: E402
 from .test_draft import make  # noqa: E402
 
 
@@ -19,6 +20,7 @@ def test_screen(store, tmp_path, monkeypatch):
     monkeypatch.setattr(ai, "SETTINGS", str(tmp_path / "set.json"))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     S = Session(store.install(*read_zip(make(tmp_path / "a.zip"))), store)
+    FakeCli(tmp_path / "bin", monkeypatch).set(codex="Not logged in", answers=[ans("구독으로 답함")])
     F = FakeAI()
     S.ai.make = F.client
 

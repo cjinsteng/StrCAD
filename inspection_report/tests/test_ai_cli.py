@@ -1,0 +1,154 @@
+"""AI와 작업을 내 구독으로(ai_cli.py): 가짜 claude · codex 로.  무엇을 건네는지, 끊겼을 때 어떻게 되는지"""
+import json
+import os
+import re
+import time
+
+import pytest
+
+from inspection_report import ai, ai_cli
+from inspection_report.draft import DraftError, read_zip
+from inspection_report.server import Session
+
+from .fake_cli import FakeCli, ans
+from .test_draft import make
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="가짜 프로그램이 윈도우용이 아님")
+
+
+@pytest.fixture()
+def S(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(ai, "SETTINGS", str(tmp_path / "set.json"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    s = Session(store.install(*read_zip(make(tmp_path / "a.zip"))), store)
+    s.f = FakeCli(tmp_path / "bin", monkeypatch)
+    s.store = store
+    return s
+
+
+def wait(S, f=lambda v: not v["busy"] and not v["link"].get("wait")):
+    t = time.time()
+    while time.time() - t < 15:
+        v = S.ai.view()
+        if f(v):
+            return v
+        time.sleep(0.02)
+    raise AssertionError(v)
+
+
+def on(S, e):
+    S.ai.call("use", {"e": e})
+    assert wait(S)["ready"]
+    S.ai.call("agree", {})
+
+
+E1 = {"kind": "replace", "target": "{T:벌어짐}", "text": "이음부가 벌어져 보완이 필요함", "why": "문구"}
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_ask(S, e):
+    assert S.ai.view()["eng"] == "" and not S.ai.view()["ready"]
+    S.f.set(answers=[ans(photos=["P1", "P2"]), ans("봤습니다.", edits=[E1]), ans("네")])
+    S.ai.call("use", {"e": e})
+    v = wait(S)
+    assert v["ready"] and not v["agreed"] and v["link"]["plan"] == {"claude": "Claude 구독 · Max", "codex": "ChatGPT 구독"}[e] and {"claude": "Anthropic", "codex": "OpenAI"}[e] in v["to"]
+    with pytest.raises(DraftError):                           # 안내를 확인하기 전에는 보내지 않음
+        S.ai.call("ask", {"text": "안녕"})
+    S.ai.call("agree", {})
+    old = S.E.now
+    S.ai.call("ask", {"text": "사진 보고 다듬어줘"})
+    assert wait(S, lambda v: v["ask"])["ask"]["n"] == 2 and len(S.f.asked()) == 1
+    S.ai.call("allow", {"ok": True})
+    v = wait(S)
+    (x,) = v["msgs"][-1]["edits"]
+    assert v["msgs"][-1]["t"] == "봤습니다." and not v["msgs"][-1]["cost"] and x["old"] == "벌어짐. 보완이 필요함" and S.E.now == old
+    S.ai.call("apply", {"n": str(x["n"])})
+    assert S.E.R.d["my"] == {"b": "이음부가 벌어져 보완이 필요함"}
+    S.ai.call("ask", {"text": "고마워"})
+    wait(S)
+    a, b, c = S.f.asked()
+    assert a["who"] == e and a["files"] == [] and not os.path.exists(a["cwd"]) and "다온지구" in a["q"] and "요청: 사진 보고 다듬어줘" in a["q"]
+    if e == "claude":
+        n = [sum(b["type"] == "image" for b in json.loads(x["q"])["message"]["content"]) for x in (a, b, c)]
+        assert a["argv"][a["argv"].index("--tools") + 1] == "" and "--safe-mode" in a["argv"] and "--bare" not in a["argv"]
+    else:
+        n = [len(x["pic"]) for x in (a, b, c)]
+        assert set(b["pic"]) == {"ffd8ff"} and "붙인 그림 2번째" in b["q"] and a["argv"][a["argv"].index("--sandbox") + 1] == "read-only" and "shell_tool" in a["argv"] and "--ignore-user-config" in a["argv"]
+    assert n == [0, 2, 2] and "적용함" in c["q"] and "고마워" in c["q"]
+    # 다음에 열어도 고른 연결 그대로
+    assert Session(S.E.R, S.store).ai.eng == e
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_not_ready(S, e, monkeypatch):
+    S.f.set(claude={"loggedIn": False, "authMethod": "none"}, codex="Not logged in")
+    S.ai.call("use", {"e": e})
+    v = wait(S)
+    assert not v["ready"] and v["link"]["need"] == "login" and v["link"]["cmd"].endswith("login")
+    S.f.set(claude={"loggedIn": True, "authMethod": "api_key"}, codex="Logged in using an API key - sk-***")
+    S.ai.call("check", {})
+    v = wait(S)
+    assert v["ready"] and v["link"]["api"] and "구독이 아닌" in v["link"]["plan"]      # 요금이 나오는 연결임을 숨기지 않음
+    monkeypatch.setattr(S.ai.cli[e], "find", lambda: None)
+    S.ai.call("check", {})
+    assert wait(S)["link"]["need"] == "install"
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_errors(S, e):
+    on(S, e)
+    S.f.set(answers=["You've hit your session limit · resets 3pm", "Not logged in · Please run /login", {"say": 1}, "hang", ans("이제 됨")])
+    for w in ("한도", "로그인", "형식"):
+        S.ai.call("ask", {"text": "하나"})
+        m = wait(S)["msgs"][-1]
+        assert m["r"] == "err" and w in m["t"] and S.ai.hist == []
+    S.ai.call("ask", {"text": "멈출 것"})
+    t = time.time()
+    while len(S.f.asked()) < 4 and time.time() - t < 10:
+        time.sleep(0.02)
+    S.ai.call("stop", {})
+    pid, t = S.f.asked()[3]["pid"], time.time()
+    while time.time() - t < 5:                                # 켜 둔 프로그램도 꺼짐
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("꺼지지 않음")
+    n = len(S.ai.msgs)
+    S.ai.call("ask", {"text": "둘"})
+    assert wait(S)["msgs"][-1]["t"] == "이제 됨" and len(S.ai.msgs) == n + 2
+    assert "멈출 것" not in S.f.asked()[-1]["q"] and re.search("다온지구", S.f.asked()[-1]["q"])
+
+
+def test_switch(S):
+    on(S, "claude")
+    S.f.set(answers=[ans("하나")])
+    S.ai.call("ask", {"text": "안녕"})
+    wait(S)
+    S.ai.call("use", {"e": "codex"})
+    v = wait(S)
+    assert v["msgs"] == [] and not v["agreed"]                # 다른 회사로 보내는 것은 다시 확인
+    S.ai.call("use", {"e": "claude"})
+    assert wait(S)["agreed"]
+
+
+def test_too_many_photos(S, monkeypatch):
+    real, size = ai_cli.trim, []
+
+    def trim(h):
+        size[:] = [len(b["source"]["data"]) for m in h for b in m["content"] if b["type"] == "image"]
+        monkeypatch.setattr(ai_cli, "ROOM", max(size, default=0) + 10)      # 한 장만 들어가는 자리
+        return real(h)
+    monkeypatch.setattr(ai_cli, "trim", trim)
+    on(S, "codex")
+    S.f.set(answers=[ans(photos=["P1"]), ans(photos=["P2"]), ans("끝")])
+    S.ai.call("ask", {"text": "하나"})
+    wait(S, lambda v: v["ask"])
+    S.ai.call("allow", {"ok": True})
+    wait(S, lambda v: v["ask"])
+    S.ai.call("allow", {"ok": True})
+    wait(S)
+    q = S.f.asked()[2]
+    assert len(q["pic"]) == 1 and "자리가 모자라" in q["q"] and S.ai.seen == {"P2"}      # 뺀 것은 뺐다고 알리고, 다시 볼 수 있음

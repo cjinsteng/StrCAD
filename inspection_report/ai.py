@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""[AI와 작업] — 열린 보고서를 보고 묻고 답하기 · 글 다듬기 · 사진 보고 의견 쓰기 (Claude, Anthropic API)
+"""[AI와 작업] — 열린 보고서를 보고 묻고 답하기 · 글 다듬기 · 사진 보고 의견 쓰기 
 
-Helper(session).call(이름, 값): key · agree · ask · allow · apply · skip · stop · clear → view() 화면에 보일 것
+연결은 셋 중 하나(ENGINES): 내 Claude 구독 · 내 ChatGPT 구독(ai_cli.py) · Claude API 키(_loop)
+Helper(session).call(이름, 값): use(연결 고르기) · check · key · agree · ask · allow · apply · skip · stop · clear → view() 화면에 보일 것
 보내는 것: 요청할 때 보고서의 글 전체(_report), AI 가 보겠다고 한 사진은 화면에서 [보내기]를 눌러야 보냄(_photos)
 AI 는 보고서를 직접 바꾸지 못함: propose_edits 로 낸 글이 카드로 보이고, [적용]을 누르면 Edit.do 로 들어감 (되돌리기 됨)
 글마다 T번호, 사진마다 P번호를 붙여 AI 와 주고받음.  API 키는 보고서 작성 도우미(report_design)와 같은 설정 파일에 저장
@@ -14,6 +15,7 @@ import threading
 
 from PIL import Image
 
+from . import ai_cli
 from . import content as CT
 from .draft import DraftError, _jpeg
 
@@ -51,29 +53,31 @@ TOOLS = [
 ]
 
 
+ENGINES = {"claude": ("Anthropic(Claude)", ai_cli.Claude), "codex": ("OpenAI(ChatGPT)", ai_cli.Codex), "key": ("Anthropic(Claude)", None)}      # 이름 → (글을 받는 회사, 부르는 것)
+
+
 class Stop(Exception):
     pass
 
 
-def load_key():
-    try:
-        with open(SETTINGS, encoding="utf-8") as f:
-            k = json.load(f).get("api_key")
-    except (OSError, ValueError, AttributeError):
-        k = ""
-    return k or os.environ.get("ANTHROPIC_API_KEY", "")
-
-
-def save_key(key):
-    """보고서 작성 도우미의 다른 설정은 그대로 두고 키만 바꿈"""
+def _settings():
     try:
         with open(SETTINGS, encoding="utf-8") as f:
             s = json.load(f)
     except (OSError, ValueError):
         s = {}
-    s["api_key"] = key
+    return s if isinstance(s, dict) else {}
+
+
+def save(name, v):
+    """보고서 작성 도우미의 다른 설정은 그대로 두고 하나만 바꿈"""
+    s = dict(_settings(), **{name: v})
     with open(os.open(SETTINGS, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         json.dump(s, f, ensure_ascii=False, indent=1)
+
+
+def load_key():
+    return _settings().get("api_key") or os.environ.get("ANTHROPIC_API_KEY", "")
 
 
 def client():
@@ -104,8 +108,12 @@ def _why(e):
 
 class Helper:
     def __init__(self, S):
-        self.S, self.make, self.agreed, self.gen = S, client, False, 0
+        self.S, self.make, self.agreed, self.gen = S, client, set(), 0      # agreed = 안내를 확인한 회사
         self.bad = False                                      # 키가 틀렸다는 답을 받음
+        self.cli = {k: c(TOOLS) for k, (_, c) in ENGINES.items() if c}
+        self.link, self.proc = {}, None                       # 구독 연결의 상태(ai_cli check), 지금 켜 둔 프로그램
+        e = _settings().get("insp_ai")
+        self.eng = e if e in ENGINES else "key" if load_key() else ""
         self._fresh()
 
     def _fresh(self):
@@ -115,14 +123,35 @@ class Helper:
         self.busy, self.note, self.asking, self.yes, self.ev = False, "", None, False, threading.Event()
 
     # ---------------------------------------------- 화면에서 부름
+    def _ready(self):
+        return bool(self.link.get("ok")) if self.eng in self.cli else self.eng == "key" and bool(load_key()) and not self.bad
+
+    def _check(self):
+        """구독 연결이 되어 있는지 뒤에서 알아봄 (1~2초)"""
+        eng, tag = self.eng, object()
+        self.link = {"wait": True, "tag": tag}
+
+        def go():
+            try:
+                x = self.cli[eng].check()
+            except Exception as e:  # noqa: BLE001
+                x = {"ok": False, "need": "update", "cmd": "", "why": f"{type(e).__name__}: {e}"}
+            with self.S.lock:
+                if self.link.get("tag") is tag:
+                    self.link = x
+        threading.Thread(target=go, daemon=True).start()
+
     def view(self):
         with self.S.lock:
+            if self.eng in self.cli and not self.link:
+                self._check()
             now = {k: v for k, v in ((self._key(c), c["x"]) for _, c in self.S.E.texts())}
 
             def ed(n):
                 e = self.edits[n]
                 return {"n": n, "where": e["where"], "old": e["old"] if e["kind"] == "replace" else "", "new": e["text"], "why": e["why"], "state": e["state"], "id": self._id(e["key"]) if e["key"] in now else ""}
-            return {"ready": bool(load_key()) and not self.bad, "agreed": self.agreed, "busy": self.busy, "note": self.note, "ask": self.asking,
+            return {"eng": self.eng, "link": {k: v for k, v in self.link.items() if k != "tag"}, "to": ENGINES[self.eng][0] if self.eng else "",
+                    "ready": self._ready(), "agreed": bool(self.eng) and ENGINES[self.eng][0] in self.agreed, "busy": self.busy, "note": self.note, "ask": self.asking,
                     "msgs": [{"r": m["r"], "t": m["t"], "n": i, "cost": m.get("cost"), "edits": [ed(n) for n in m.get("edits", ())]} for i, m in enumerate(self.msgs)]}
 
     def call(self, name, q):
@@ -132,10 +161,15 @@ class Helper:
                 k = str(q.get("key") or "").strip()
                 if not k.startswith("sk-ant-"):
                     raise DraftError("키는 sk-ant- 로 시작합니다. 다시 확인해 주세요.")
-                save_key(k)
+                save("api_key", k)
                 self.bad = False
-            elif name == "agree":
-                self.agreed = True
+                self._use("key")
+            elif name == "use" and q.get("e") in ENGINES:
+                self._use(q["e"])
+            elif name == "check" and self.eng in self.cli and not self.link.get("wait"):
+                self._check()
+            elif name == "agree" and self.eng:
+                self.agreed.add(ENGINES[self.eng][0])
             elif name == "ask":
                 self._ask(str(q.get("text") or "").strip(), str(q.get("id") or ""))
             elif name == "allow" and self.asking:
@@ -150,8 +184,19 @@ class Helper:
                 self._fresh()
             return dict(out, ai=self.view())
 
+    def _use(self, e):
+        """연결 바꾸기.  다른 연결로 가면 대화는 새로 시작"""
+        if e != self.eng:
+            self.stop()
+            self._fresh()
+        self.eng, self.link = e, {}
+        save("insp_ai", e)
+
     def stop(self):
         self.gen += 1
+        if self.proc:
+            threading.Thread(target=ai_cli.kill, args=(self.proc,), daemon=True).start()
+            self.proc = None
         if self.busy:
             self._drop()
         self.ev.set()
@@ -214,8 +259,8 @@ class Helper:
     def _ask(self, text, at):
         if not text or self.busy:
             return
-        if not load_key() or not self.agreed:
-            raise DraftError("먼저 API 키와 안내를 확인해 주세요.")
+        if not self._ready() or ENGINES[self.eng][0] not in self.agreed:
+            raise DraftError("먼저 AI 연결과 안내를 확인해 주세요.")
         L = self._report()
         if self.sent is None:
             body = "지금 보고서입니다.\n" + "\n".join(L)
@@ -245,11 +290,13 @@ class Helper:
     def _work(self, gen, hist):
         out, err = {"r": "ai", "t": "", "edits": [], "cost": 0.0}, None
         try:
-            hist = self._loop(gen, out, hist)
+            hist = self._cli_loop(gen, out, hist) if self.eng in self.cli else self._loop(gen, out, hist)
         except Stop:
             return
         except DraftError as e:
             err = str(e)
+            if isinstance(e, ai_cli.Unlinked) and gen == self.gen:
+                self.link = {}                                # 화면이 다시 확인함
         except Exception as e:  # noqa: BLE001
             err = _why(e)
             self.bad = type(e).__name__ == "AuthenticationError"
@@ -293,6 +340,43 @@ class Helper:
                 hist = hist + [{"role": "user", "content": res}]
             elif r.stop_reason != "pause_turn":
                 return hist
+        raise DraftError("일이 길어져 멈췄습니다. 요청을 나누어 다시 해 주세요.")
+
+    def _cli_loop(self, gen, out, hist):
+        """내 구독으로: 답의 칸(view_photos · propose_edits)을 도구처럼 씀 → 주고받은 것 전부"""
+        cli, api = self.cli[self.eng], self.link.get("api")
+
+        def started(p):
+            with self.S.lock:
+                self._live(gen)
+                self.proc = p
+        for _ in range(TURNS):
+            q, gone = ai_cli.trim(hist)
+            self.seen -= gone
+            try:
+                a, cost = cli.ask(SYSTEM, q, started)
+            except DraftError:
+                self._live(gen)                               # 멈추기로 끈 것이면 오류가 아님
+                raise
+            finally:
+                with self.S.lock:
+                    if gen == self.gen:
+                        self.proc = None
+            self._live(gen)
+            out["cost"] += cost if api else 0
+            out["t"] = "\n".join(x for x in (out["t"], a["say"].strip()) if x)
+            hist = hist + [{"role": "assistant", "content": [{"type": "text", "text": json.dumps(a, ensure_ascii=False)}]}]
+            res, more = [], bool(a["view_photos"])
+            for name, k in (("propose_edits", "edits"), ("view_photos", "photos")):
+                if a[name]:
+                    x, bad = self._tool(gen, out, name, {k: a[name]})
+                    res += [{"type": "text", "text": f"{name} 결과: {x if isinstance(x, str) else ''}"}] + ([] if isinstance(x, str) else x)
+                    more = more or bad
+            if res:
+                hist = hist + [{"role": "user", "content": res}]
+            if not more:
+                return hist
+            self.note = self.note if a["view_photos"] else "고칠 글을 다시 쓰는 중"
         raise DraftError("일이 길어져 멈췄습니다. 요청을 나누어 다시 해 주세요.")
 
     def _tool(self, gen, out, name, q):
