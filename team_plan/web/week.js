@@ -47,19 +47,27 @@ const WEEK = (() => {
 
   const shut = (r, k) => (r.hid[k] ? "골라 보기로 숨긴 일정이 있는 칸입니다" : r.ev[k] ? locked(r.ev[k]) : "");
 
-  // ------------------------------------------------------------------ 표.  칸 너비는 주말이 비어 있어도 늘 같음 (주마다 · 팀마다 표가 달라도 세로줄이 맞게) → plan_pc.css 의 .w-…
+  // ------------------------------------------------------------------ 주말 칸.  평소에는 좁고, 일정이 있거나 눌러서 적을 때만 넓음
+  //   화면에 있는 모든 표(주마다 · 팀마다)에 같이 걸어서 세로줄이 늘 맞음.  너비는 plan_pc.css 의 .n5(토) · .n6(일)
+  const full_ = new Set(), wide = new Set(); let span = "", moved = 0;                                   // full_ 주말 일정이 있는 요일(5 토 · 6 일) · wide 비었지만 눌러서 연 요일 · moved 너비가 바뀐 때
+  const long = (e) => { const d = (S.items.get(e.id) || { data: {} }).data; return BLOCK.includes(e.type) && T.diff(d.d1 || d.d0, d.d0) > 1; };      // 주말을 지나가기만 하는 긴 휴가 · 파견은 색만
+  function widths() { const was = box.className; for (const i of [5, 6]) box.classList.toggle("n" + i, !full_.has(i) && !wide.has(i)); if (was !== box.className) { moved = Date.now(); if (box.isConnected) { mark(); if (edit) grow(); } } }
+  const widen = (c) => { const i = c >> 1; if (c < NOTE && i > 4 && !full_.has(i) && !wide.has(i)) { wide.add(i); widths(); } };
+  function tidy() { if (edit || !wide.size || !box) return; const a = sel && area(); for (const i of [...wide]) if (!a || a.c2 < i * 2 || a.c > i * 2 + 1) wide.delete(i); widths(); }
+
+  // ------------------------------------------------------------------ 표
   function table(rows, common, T0) {
     const { ws, days, sec } = rows[0], base = R.length; R.push(...rows);
     const hol = days.map((d) => T.holiday(d)), m = (d) => +d.slice(5, 7);
-    const head = [h("tr", {}, h("th", { class: "mon", colspan: 2, rowspan: 2 }, `${m(ws)}월`), days.map((d, i) => h("th", { colspan: 2, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, "월화수목금토일"[i])), h("th", { class: "bi", rowspan: 2 }, "비고")),
-      h("tr", {}, days.map((d, i) => h("th", { colspan: 2, title: hol[i] || null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, String(+d.slice(8)))))];
-    const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L) => h("td", { colspan: 2 }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
+    const head = [h("tr", {}, h("th", { class: "mon", colspan: 2, rowspan: 2 }, `${m(ws)}월`), days.map((d, i) => h("th", { colspan: 2, "data-w": i > 4 ? i : null, title: i > 4 ? "누르면 넓어집니다" : null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, "월화수목금토일"[i])), h("th", { class: "bi", rowspan: 2 }, "비고")),
+      h("tr", {}, days.map((d, i) => h("th", { colspan: 2, "data-w": i > 4 ? i : null, title: hol[i] || null, class: (i > 4 || hol[i] ? "red" : "") + (d === T0 ? " now" : "") }, String(+d.slice(8)))))];
+    const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L, k) => h("td", { colspan: 2, class: k > 4 ? "e" + k : null }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
     const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm", rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
       days.flatMap((d, k) => {
-        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : null };
+        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : "", k > 4 ? "e" + k : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : e && k > 4 ? t.filter(Boolean).join(" · ") : null };
         return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];
       }), h("td", { class: "bi nt-" + (r.note ? r.note.data.c || "n" : "n") + (r.note && r.note.data.x ? " cut" : ""), "data-r": base + i, "data-c": NOTE }, r.note ? r.note.data.s : "")));
-    return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap(() => [h("col", { class: "w-s" }), h("col", { class: "w-w" })]), h("col", { class: "w-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
+    return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap((d, i) => [h("col", { class: "w-s d" + i }), h("col", { class: "w-w d" + i })]), h("col", { class: "w-b" })), h("thead", {}, head), h("tbody", {}, cm, body));
   }
 
   // ------------------------------------------------------------------ 고치기.  한 번에 여러 칸을 고치고 한 번에 되돌림
@@ -120,10 +128,10 @@ const WEEK = (() => {
     Object.assign(ed.style, { left: O.left - B.left + "px", top: O.top - B.top + "px", width: O.width + "px", minHeight: O.height + "px", height: O.height + "px" });
   }
   function pick(r, c, more) { if (edit) commit(); if (!R[r]) return; c = Math.max(0, Math.min(NOTE, c)); sel = more && sel ? { ...sel, r2: r, c2: c } : { r, c, r2: r, c2: c }; mark(); ed.focus({ preventScroll: true }); const e = td(r, c); if (e) e.scrollIntoView({ block: "nearest", inline: "nearest" }); }
-  const move = (dr, dc, more) => { if (!sel) return; const r = more ? sel.r2 : sel.r, c = more ? sel.c2 : sel.c; pick(Math.max(0, Math.min(R.length - 1, r + dr)), c + dc, more); };
+  const move = (dr, dc, more) => { if (!sel) return; const r = more ? sel.r2 : sel.r, c = more ? sel.c2 : sel.c; pick(Math.max(0, Math.min(R.length - 1, r + dr)), c + dc, more); tidy(); };
 
   // ------------------------------------------------------------------ 칸에 글 쓰기.  ed 는 늘 고른 칸 위에 있어서 한글 첫 글자부터 바로 들어감
-  function begin(keep) { if (edit) return true; if (!sel) return false; const r = R[sel.r], no = sel.c < NOTE && shut(r, sel.c >> 1); if (no || !can()) { if (no) toast(no); ed.value = ""; return false; } edit = { r: sel.r, c: sel.c, i: -1 }; V.hold = true; box.classList.add("ing"); if (keep) { ed.value = cellText(r, sel.c); ed.setSelectionRange(ed.value.length, ed.value.length); } grow(); hint(); return true; }
+  function begin(keep) { if (edit) return true; if (!sel) return false; const r = R[sel.r], no = sel.c < NOTE && shut(r, sel.c >> 1); if (no || !can()) { if (no) toast(no); ed.value = ""; return false; } widen(sel.c); edit = { r: sel.r, c: sel.c, i: -1 }; V.hold = true; box.classList.add("ing"); if (keep) { ed.value = cellText(r, sel.c); ed.setSelectionRange(ed.value.length, ed.value.length); } grow(); hint(); return true; }
   function grow() { ed.style.height = "0px"; const o = td(edit.r, edit.c); ed.style.width = Math.max(o.offsetWidth, (edit.c & 1) || edit.c === NOTE ? 170 : 110) + "px"; ed.style.height = Math.max(o.offsetHeight, ed.scrollHeight) + "px"; }
   function stop() { edit = null; V.hold = false; ed.value = ""; box.classList.remove("ing"); hint(); }
   function commit(all) { if (!edit) return; const { r, c } = edit, t = ed.value, a = all && sel ? cellsIn(area()) : [[R[r], c]]; stop(); if (!all && t === cellText(R[r], c)) return draw(); const D = new Draft(); for (const [row, k] of a) if (!all || (k & 1) === (c & 1)) put(D, row, k, t); D.done(); }
@@ -221,28 +229,32 @@ const WEEK = (() => {
     for (const e of E) if (e.d >= ws && e.d < end) { const M = e.due || !e.w.length ? com : by; if (M === by || show(e)) M.set(e.d, [...(M.get(e.d) || []), e]); }
     const has = new Set(F.site ? [...by.values()].flat().filter(show).flatMap((e) => e.w.map((w) => w[0])) : []), secs = sections().map((s, k) => ({ ...s, k, ppl: s.ppl.filter((p) => F.who(p) && (!F.site || has.has(p.id))) })).filter((s) => F.team(s.t) && s.ppl.length);
     ed = h("textarea", { class: "ed", rows: 1, spellcheck: "false", "aria-label": "고른 칸" }); bar = makeBar();
+    if (span !== ws + n) { span = ws + n; wide.clear(); }
+    full_.clear(); for (const M of [by, com]) for (const [d, L] of M) { const i = (T.D_(d).getDay() + 6) % 7; if (i > 4 && L.some((e) => show(e) && !long(e) && (M === com || secs.some((s) => s.ppl.some((p) => e.w.some((w) => w[0] === p.id)))))) full_.add(i); }
     const out = []; for (let i = 0; i < n; i++) secs.forEach((sec, k) => { const w = T.addDay(ws, 7 * i), rows = build(w, sec, by, show); const D = rows[0].days.map((d) => (com.get(d) || []).filter((e) => (e.team ? e.team === sec.t : !k))); out.push(table(rows, D, T0)); });
     if (!out.length) out.push(h("div", { class: "emp" }, F.key ? ["고른 것에 맞는 일정이 이 기간에 없습니다. ", h("button", { class: "bt", onclick: F.all }, "모두 보기")] : "팀에 정해진 사람이 없습니다."));
-    box = h("div", { class: "wbox" }, out, h("div", { class: "fr", hidden: true }, h("b", { title: "끌어서 채우기" })), ed, h("div", { class: "hn", hidden: true })); wire();
+    box = h("div", { class: "wbox" }, out, h("div", { class: "fr", hidden: true }, h("b", { title: "끌어서 채우기" })), ed, h("div", { class: "hn", hidden: true })); wire(); widths();
     queueMicrotask(() => { if (!box.isConnected) return; if (sel && (!R[sel.r] || !R[sel.r2])) sel = null; mark(); const a = document.activeElement; if (sel && (!a || a === document.body) && !document.querySelector(".sh")) ed.focus({ preventScroll: true }); });
     return [bar, box];
   }
   function wire() {
     const at = (e) => { const c = e.target.closest && e.target.closest("td[data-r]"); return c && box.contains(c) ? [+c.dataset.r, +c.dataset.c] : null; };
     box.addEventListener("mousedown", (e) => {
-      if (e.button || e.target === ed) return; if (e.target.parentNode.className === "fr") { e.preventDefault(); drag = { fill: area() }; return; }
-      const p = at(e); if (!p) return; e.preventDefault(); const again = edit; if (again) { commit(); } pick(p[0], p[1], e.shiftKey); drag = { sel: 1 };
+      if (e.button || e.target === ed) return; if (e.target.parentNode.className === "fr") { e.preventDefault(); drag = { fill: area(), x: e.clientX, y: e.clientY }; return; }
+      if (e.detail > 1 && Date.now() - moved < 700) { e.preventDefault(); return; }                             // 두 번 누르는 사이에 칸 너비가 바뀐 때
+      const p = at(e); if (!p) return; e.preventDefault(); const again = edit; if (again) { commit(); } pick(p[0], p[1], e.shiftKey); widen(p[1]); drag = { sel: 1, x: e.clientX, y: e.clientY };
     });
-    box.addEventListener("mouseover", (e) => { if (!drag || !(e.buttons & 1)) return; const p = at(e); if (!p) return; if (drag.sel) { sel = { ...sel, r2: p[0], c2: p[1] }; mark(); } else { const a = drag.fill, side = p[1] > a.c2, down = p[0] > a.r2; drag.to = side || down ? { ...a, c2: side && (!down || p[1] - a.c2 >= p[0] - a.r2) ? p[1] : a.c2, r2: down && !(side && p[1] - a.c2 >= p[0] - a.r2) ? p[0] : a.r2 } : null; const t = drag.to || a; sel = { r: t.r, c: t.c, r2: t.r2, c2: t.c2 }; mark(); } });
-    box.addEventListener("dblclick", (e) => { if (at(e)) begin(true); });
+    box.addEventListener("mouseover", (e) => { if (!drag || !(e.buttons & 1) || Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return; const p = at(e); if (!p) return; if (drag.sel) { sel = { ...sel, r2: p[0], c2: p[1] }; mark(); } else { const a = drag.fill, side = p[1] > a.c2, down = p[0] > a.r2; drag.to = side || down ? { ...a, c2: side && (!down || p[1] - a.c2 >= p[0] - a.r2) ? p[1] : a.c2, r2: down && !(side && p[1] - a.c2 >= p[0] - a.r2) ? p[0] : a.r2 } : null; const t = drag.to || a; sel = { r: t.r, c: t.c, r2: t.r2, c2: t.c2 }; mark(); } });
+    box.addEventListener("dblclick", (e) => { if (at(e) || Date.now() - moved < 900) begin(true); });
+    box.addEventListener("click", (e) => { const t = e.target.closest("th[data-w]"), i = t && +t.dataset.w; if (!t || full_.has(i)) return; if (edit) commit(); if (wide.has(i)) wide.delete(i); else wide.add(i); widths(); });
     box.addEventListener("contextmenu", (e) => { const p = at(e); if (!p) return; e.preventDefault(); const a = sel && area(); if (!a || p[0] < a.r || p[0] > a.r2 || p[1] < a.c || p[1] > a.c2) pick(...p); });
     ed.addEventListener("keydown", keys); ed.addEventListener("compositionstart", () => { after = null; if (!edit && !begin()) ed.blur(); });
     ed.addEventListener("compositionend", () => { const k = after; after = null; if (k) setTimeout(() => { last = Date.now(); if (edit) leave(k); }, 0); });
     ed.addEventListener("input", () => { if (!edit && !begin()) return; edit.i = -1; grow(); hint(); }); ed.addEventListener("blur", () => { const me = ed; setTimeout(() => { if (edit && me === ed && document.activeElement !== ed && document.hasFocus()) commit(); }, 0); });
     ed.addEventListener("copy", (e) => copy(e)); ed.addEventListener("cut", (e) => copy(e, true)); ed.addEventListener("paste", paste);
   }
-  window.addEventListener("mouseup", () => { const d = drag; drag = null; if (d && d.fill && d.to) { const G = []; const a = d.fill; for (let r = a.r; r <= a.r2; r++) { G.push([]); for (let c = a.c; c <= a.c2; c++) G[r - a.r].push(cut4(R[r], c)); } if (can()) fill(G, d.to); } });
+  window.addEventListener("mouseup", () => { const d = drag; drag = null; if (d && d.fill && d.to) { const G = []; const a = d.fill; for (let r = a.r; r <= a.r2; r++) { G.push([]); for (let c = a.c; c <= a.c2; c++) G[r - a.r].push(cut4(R[r], c)); } if (can()) fill(G, d.to); } if (d) tidy(); });
   window.addEventListener("resize", () => { if (box && box.isConnected) mark(); });
   window.addEventListener("pagehide", () => { if (edit) commit(); });
-  return { view, Draft, write, monday, sections, SITE, undo, forget: () => { undoL.length = redoL.length = 0; sel = null; }, leave: () => { if (edit) commit(); sel = null; } };
+  return { view, Draft, write, monday, sections, SITE, undo, forget: () => { undoL.length = redoL.length = 0; sel = null; }, leave: () => { if (edit) commit(); sel = null; wide.clear(); } };
 })();

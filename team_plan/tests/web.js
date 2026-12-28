@@ -65,18 +65,25 @@ const { chromium } = require("playwright");
   // 적는 중에 새 자료가 와도 글이 그대로
   await cell(r + 1, 9).click(); await type("쓰는 중"); await p.evaluate(() => TEAM.poke()); await type("입니다"); await K("Enter"); ok("쓰는 중에 새 자료", (await txt(r + 1, 9)) === "쓰는 중입니다" || (await find((d) => d.sub === "쓰는 중입니다")).length === 1);
 
-  // 주말에 적어도 모든 표의 세로줄이 그대로
-  const lines = () => p.evaluate(() => [...document.querySelectorAll(".wt_")].map((t) => [...t.querySelectorAll("tbody tr:not(.cm)")].map((tr) => [...tr.querySelectorAll("td")].map((c) => Math.round(c.getBoundingClientRect().left)).join()).filter((x, k, A) => A.indexOf(x) === k))), l0 = await lines();
-  await cell(r + 2, 10).click(); await type("한빛 주차장"); await K("Tab"); await type("주말 조사"); await K("Enter"); await cell(1, 13).click(); await type("일요일 당직"); await K("Enter"); const l1 = await lines();
-  ok("주말에 적어도 줄이 맞음", (await find((d) => d.sub === "주말 조사"))[0].d0 === D[12] && JSON.stringify(l0) === JSON.stringify(l1) && l1.every((x) => x.length === 1 && x[0] === l1[0][0]) && l1[0][0].split(",").length === 15, [l0, l1]);
-  const wid = await p.evaluate(() => [...document.querySelectorAll(".wt_ thead tr:nth-child(2) th")].map((e) => Math.round(e.getBoundingClientRect().width))); ok("월 ~ 일 너비가 같음", Math.max(...wid) - Math.min(...wid) <= 1, wid);
-  if (shots) await p.screenshot({ path: shots + "/weekend.png" });
+  // 주말: 비면 좁고, 누르거나 일정이 들어가면 넓어짐.  어느 때나 모든 표의 세로줄이 같음
+  const lines = () => p.evaluate(() => [...document.querySelectorAll(".wt_")].map((t) => [...t.querySelectorAll("tbody tr:not(.cm)")].map((tr) => [...tr.querySelectorAll("td")].map((c) => Math.round(c.getBoundingClientRect().left)).join()).filter((x, k, A) => A.indexOf(x) === k))), even = (l) => { const o = l[0][0].split(","); return o.length === 15 && l.flat().every((x) => x.split(",").every((v, k) => Math.abs(v - o[k]) <= 1)); };      // 1px 은 반올림
+  const wk = async (n, sat, sun) => { const w = await p.evaluate(() => [...document.querySelectorAll(".wt_ thead tr:nth-child(2) th")].map((e) => Math.round(e.getBoundingClientRect().width))), l = await lines(), day = w[0], bad = w.some((x, k) => { const d = k % 7; return d < 5 ? Math.abs(x - day) > 1 : (d === 5 ? sat : sun) ? Math.abs(x - day) > 1 : x > 40; }); ok(n, even(l) && !bad, [w, l]); };
+  await wk("주말이 비면 좁음"); if (shots) await p.screenshot({ path: shots + "/weekend0.png" });
+  await cell(r + 2, 10).click(); await wk("누르면 토요일만 넓어짐", 1); await cell(r + 2, 1).click(); await wk("안 적고 나오면 다시 좁음");
+  await cell(1, 9).click(); await K("ArrowRight"); await K("ArrowRight"); await wk("화살표로 지나갈 때는 그대로"); await type("ㄱ"); await wk("적기 시작하면 넓어짐", 1); await K("Escape"); await cell(1, 1).click(); await wk("버리면 다시 좁음");
+  await p.locator('.wt_ th[data-w="6"]').first().click(); await wk("요일을 눌러도 넓어짐", 0, 1); await p.locator('.wt_ th[data-w="6"]').first().click(); await wk("한 번 더 누르면 좁음");
+  await cell(r + 2, 11).dblclick(); await type("주말 조사"); await K("Enter"); await cell(1, 1).click(); await wk("토요일에 적으면 넓은 채로", 1); ok("두 번 눌러도 그 칸에", (await find((d) => d.sub === "주말 조사")).map((d) => d.d0).join() === D[12], await find((d) => d.sub === "주말 조사"));
+  await cell(1, 13).click(); await type("일요일 당직"); await K("Enter"); await cell(1, 1).click(); await wk("일요일에도", 1, 1); if (shots) await p.screenshot({ path: shots + "/weekend.png" });
+  for (const v of ["1주", "4주", "2주"]) { await p.getByRole("button", { name: v }).click(); await wk(v, v !== "1주", 1); }
+  await p.getByRole("button", { name: "다음", exact: true }).click(); await wk("다음 주부터: 토요일만", 1); await p.getByRole("button", { name: "다음", exact: true }).click(); await wk("주말 일정이 없는 주로 가면 좁음"); await p.getByRole("button", { name: "오늘" }).click(); await wk("돌아오면 넓음", 1, 1);
+  const wr = await p.locator("td.w", { hasText: "주말 조사" }).getAttribute("data-r"); await cell(wr, 11).click(); await K("Delete"); await cell(1, 1).click(); await wk("지우면 다시 좁음", 0, 1); await K("Control+z"); await wk("되돌리면 넓음", 1, 1);
+  await p.evaluate(([a, z]) => { const m = TEAM.S.people[1]; TEAM.put({ id: "ev-long", kind: "ev", team: 1, data: { type: "휴가", s: "긴 휴가", sub: "", d0: a, d1: z, tm: "종일", w: [[m.id, m.name]] } }); }, [D[13].slice(0, 10), await p.evaluate((d) => TEAM.addDay(d, 12), D[13])]); await p.getByRole("button", { name: "다음", exact: true }).click(); await p.getByRole("button", { name: "다음", exact: true }).click(); await wk("주말을 지나가는 긴 휴가는 좁은 채로 색만"); ok("좁아도 색은 보임", (await p.locator("td.e5.k-r").count()) >= 3); await p.evaluate(() => TEAM.del("ev-long")); await p.getByRole("button", { name: "오늘" }).click();
 
   // 골라 보기: 현장 · 사람 · 종류
   const vp = p.locator(".vp"), names = () => p.locator(".wt_").first().locator(".pn").allTextContents(), all = () => vp.locator("header").getByRole("button", { name: "모두 보기" }).click();
   await p.locator(".vb").click(); await vp.waitFor(); const row = (t) => vp.locator(".vr", { hasText: t }).first();
   await row("가람 주차타워").locator(".op").click(); ok("현장만 보기", (await names()).join() === ppl[2] && !(await p.locator("td.w", { hasText: "일요일 당직" }).count()) && (await p.locator("td.s", { hasText: "가람 주차타워" }).count()) >= 1 && (await p.locator(".vb").textContent()).includes("현장 1곳만"), await names()); if (shots) await p.screenshot({ path: shots + "/viewer.png" });
-  const l2 = await lines(); ok("골라 볼 때도 줄이 맞음", (await p.locator("td.hz").count()) > 2 && l2.every((x) => x.length === 1 && x[0] === l2[0][0]) && l2[0][0].split(",").length === 15, l2);
+  const l2 = await lines(); ok("골라 볼 때도 줄이 맞음", (await p.locator("td.hz").count()) > 2 && even(l2), l2);
   const hd = p.locator("td.hz.w").first(); await hd.click(); const n1 = (await evs()).length; await type("덮어쓰기"); await K("Enter"); ok("숨긴 칸은 못 고침", (await evs()).length === n1 && !(await find((d) => d.sub === "덮어쓰기")).length);
   const em = p.locator("td.w:not(.hz)", { hasText: /^$/ }).first(), er = await em.getAttribute("data-r"), ec = await em.getAttribute("data-c"); await em.click(); await type("고른 중에 적기"); await K("Enter"); ok("골라 보는 중에 적은 것은 바로 보임", (await txt(er, ec)) === "고른 중에 적기", await txt(er, ec)); await K("Control+z");
   for (const v of ["월간", "연간"]) { await p.getByRole("button", { name: v, exact: true }).click(); ok(v + "에도 같이", (await vp.count()) === 1 && (await p.locator(".vb").textContent()).includes("현장 1곳만")); } await p.getByRole("button", { name: "주간", exact: true }).click();
