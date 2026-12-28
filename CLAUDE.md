@@ -21,7 +21,7 @@
 | `strcad_cad_analysis/server/supabase/` | 계정 서버 (SQL · Edge Function) | 메인 계정 |
 | `strcad_cad_analysis/cad_analysis/` | PC 프로그램 (Python/Tkinter) | 메인 계정 |
 | `basic_design/`, `design_2d/` | PC 부재설계 (Python) — **부재검토 계산 참고용** | 읽기만 |
-| `inspection_report/` | PC 정기점검 최종보고서 (Python/Tkinter) — 어플 `modules/insp` 의 `report.js` · `out.js` 와 같은 모양이어야 함 | 메인 계정 |
+| `inspection_report/` | PC 정기점검 최종보고서 (목록은 Tkinter, 편집 창은 `web/` HTML 을 엣지 앱 창으로) — 어플 `modules/insp` 의 `report.js` · `out.js` 와 같은 모양이어야 함 | 메인 계정 |
 | `docs/` | GitHub Pages (개인정보처리방침 등) | 메인 계정 |
 | `.github/workflows/` | CI (설치파일 · APK) | 메인 계정 |
 

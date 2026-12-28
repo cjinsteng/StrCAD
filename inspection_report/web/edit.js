@@ -1,0 +1,357 @@
+"use strict";
+/* 정기점검 보고서 편집 화면.  자료와 쪽 나누기는 파이썬(edit.py · report.py)이 하고, 여기서는 그리고 고친 것을 보냄
+   고치기: act({op: …}) → /api/do → 새 상태 S 를 받아 render()          종이: page() · block() · text()   왼쪽: srcs()   가운데: list() · form()
+   글자 모양: runs [[글, {b, i, u, c, z, f}], …]  read(칸) 화면 → runs,  html(runs) runs → 화면                      AI: aiShow() · aiCall() */
+{
+const $ = i => document.getElementById(i), E = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const V = { m: "fill", src: "ph", gr: "item", fl: "all", go: "", sel: "", mn: "fmt", pic: "", pdf: 0, pg: 0, ai: false }, RT = ["양호", "보완", "해당 없음"];
+let S = null, busy = 0;
+const img = (f, big) => `/img?f=${encodeURIComponent(f)}${big ? "&big=1" : ""}`;
+let tmr; const say = (t, ms = 3200) => { $("say").textContent = t; $("say").className = "on"; clearTimeout(tmr); tmr = setTimeout(() => $("say").className = "", ms); };
+
+/* ------------------------------------------------ 서버와 주고받기 (차례대로) */
+let chain = Promise.resolve();
+const send = (url, body, opt = {}) => fetch(url, { method: "POST", headers: { "X-Strcad": "1", ...(opt.raw ? {} : { "Content-Type": "application/json" }) }, body: opt.raw ? body : JSON.stringify(body) });
+async function answer(r) {
+  if (r.ok) return r.json();
+  let j = {}; try { j = await r.json(); } catch { /* 글이 아닌 답 */ }
+  throw new Error(j.error || "StrCAD 와 연결이 끊어졌습니다. 이 창을 닫고 보고서를 다시 열어 주세요.");
+}
+function queue(fn) {
+  busy++; saved();
+  const p = chain.then(fn).catch(e => { say(e instanceof TypeError ? "StrCAD 와 연결이 끊어졌습니다. 이 창을 닫고 보고서를 다시 열어 주세요." : e.message, 6000); return null; }).finally(() => { busy--; saved(); });
+  chain = p; return p;
+}
+const act = q => { commit(); return queue(async () => { const s = await answer(await send("/api/do", q)); take(s); return s; }); };
+const saved = () => { $("sv").textContent = busy ? "저장하는 중" : S ? `저장됨 ${S.saved.slice(11, 16)}` : ""; };
+
+/* ------------------------------------------------ 글자 모양 */
+const css = o => [o.b != null && `font-weight:${o.b ? 700 : 400}`, o.i && "font-style:italic", o.u && "text-decoration:underline", o.c && `color:${o.c}`, o.z && `font-size:${o.z}pt`, o.f && `font-family:'${o.f}','${o.f == "바탕" ? "Batang" : "Dotum"}',serif`].filter(Boolean).join(";");
+const html = R => R.map(([t, o]) => { const h = E(t).replace(/\n/g, "<br>"); return Object.keys(o).length ? `<span data-s="${E(JSON.stringify(o))}" style="${css(o)}">${h}</span>` : h; }).join("") + (/\n$/.test(R.map(r => r[0]).join("")) ? "<br>" : "");
+const same = (a, b) => JSON.stringify(a) == JSON.stringify(b);
+const tidy = R => R.reduce((L, [t, o]) => { if (t) { const p = L[L.length - 1]; p && same(p[1], o) ? p[0] += t : L.push([t, o]); } return L; }, []);
+function read(el) {
+  const R = [];
+  (function walk(n, o) {
+    for (const c of n.childNodes) {
+      if (c.nodeType == 3) R.push([c.data.replace(/\u200b/g, "").replace(/\u00a0/g, " "), o]);
+      else if (c.nodeName == "BR") R.push(["\n", o]);
+      else { if (/^(DIV|P)$/.test(c.nodeName) && R.length) R.push(["\n", o]); walk(c, c.dataset?.s ? JSON.parse(c.dataset.s) : o); }
+    }
+  })(el, {});
+  let L = tidy(R); const x = L.map(r => r[0]).join("");
+  if (/\n$/.test(x)) { const e = L[L.length - 1]; L = [...L.slice(0, -1), [e[0].slice(0, -1), e[1]]].filter(r => r[0]); }   // 맨 끝의 <br> 은 자리만 잡는 것
+  return L;
+}
+const plain = R => R.map(r => r[0]).join("");
+/* 커서 자리 = 글자 수로 */
+function where(el) {
+  const s = getSelection(); if (!s.rangeCount || !el.contains(s.anchorNode)) return null;
+  const n = (c, k) => { const r = document.createRange(); r.selectNodeContents(el); r.setEnd(c, k); const d = document.createElement("div"); d.append(r.cloneContents()); let t = 0; (function w(x) { for (const y of x.childNodes) y.nodeType == 3 ? t += y.data.replace(/\u200b/g, "").length : y.nodeName == "BR" ? t++ : w(y); })(d); return t; };
+  const r = s.getRangeAt(0); return [n(r.startContainer, r.startOffset), n(r.endContainer, r.endOffset)];
+}
+function place(el, a, b = a) {
+  const spot = k => { let t = 0, f = null; (function w(n) { for (const c of n.childNodes) { if (f) return; if (c.nodeType == 3) { if (k <= t + c.data.length) return f = [c, k - t]; t += c.data.length; } else if (c.nodeName == "BR") { if (k <= t) return f = [n, [...n.childNodes].indexOf(c)]; t++; } else w(c); } })(el); return f || [el, el.childNodes.length]; };
+  el.focus({ preventScroll: true }); const r = document.createRange(); r.setStart(...spot(a)); r.setEnd(...spot(b)); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+
+/* ------------------------------------------------ 종이 그리기 */
+function text(c) {
+  const st = S.st[c.s || "td"], R = c.rt || (c.x ? [[c.x, {}]] : []), al = (c.al || st[3]).toLowerCase();
+  return `<div class="e${c.me ? " me" : ""}" contenteditable="true" spellcheck="false" data-id="${E(c.id)}"${c.b ? ` data-src="${E(c.b)}"` : ""} style="font-size:${st[0]}pt;font-weight:${st[1] ? 700 : 400};${st[2] ? `color:${st[2]};` : ""}text-align:${al};line-height:${c.lh || 1.6}">${html(R)}</div>`;
+}
+function cell(c, b) {
+  const a = `${c.span ? ` colspan="${c.span}"` : ""} data-go="${E(c.go || "")}"`, bg = c.bg ? `background:${String(c.bg)[0] == "#" ? c.bg : c.s == "ph" ? "#f3f5f8" : "#eaf0f7"};` : "", at = c.at ? ` data-at="${E(JSON.stringify(c.at))}"` : "";
+  if (c.img) return `<td class="pic${V.pic == (c.at ? JSON.stringify(c.at) : b.id) ? " on" : ""}"${a}${at}${b.pic ? ` data-own="${E(b.id)}"` : ""} style="height:${c.h + 2.6}mm"><img src="${img(c.img)}" alt="" style="height:${c.h - 1}mm" draggable="false"></td>`;
+  if (c.s == "ph") return `<td class="ph0"${a}${at} style="${bg}height:${c.h + 2.6}mm;font-size:10pt">${E(c.x)}</td>`;
+  if (c.v) return `<td${a} style="${bg}font-size:10pt;text-align:center;${S.st[c.s][1] ? "font-weight:700;" : ""}color:${S.st[c.s][2] || "inherit"}"><button class="rb" data-a="cyc:${E(c.v)}" title="누를 때마다 평가가 바뀝니다">${E(c.x || "미입력")}</button></td>`;
+  return `<td${a} style="${bg}${c.h ? `height:${c.h + 2.6}mm` : ""}">${text(c)}</td>`;
+}
+function block(b) {
+  if (b.k == "g") return `<div class="b" style="height:${b.h}mm"></div>`;
+  if (b.k == "p") { const g = S.gaps[b.s]; return `<div class="b" data-b="${E(b.id)}" data-go="${E(b.go || "")}" style="padding:${g[0]}mm 0 ${g[1]}mm">${text(b)}</div>`; }
+  const w = b.W.reduce((x, y) => x + y, 0), cols = `<colgroup>${b.W.map(x => `<col style="width:${x}mm">`).join("")}</colgroup>`;
+  if (b.toc) return `<div class="b" data-b="${E(b.id)}"><table style="width:${w}mm">${cols}${b.rows.map(r => `<tr class="tocr" data-a="page:${r.page}">${r.c.map(c => `<td style="height:${(c.h || 5) + 2.6}mm;padding:0 1.8mm;font-size:${S.st[c.s][0]}pt;font-weight:${S.st[c.s][1] ? 700 : 400};text-align:${S.st[c.s][3].toLowerCase()};white-space:pre-wrap">${E(c.x)}</td>`).join("")}</tr>`).join("")}</table></div>`;
+  return `<div class="b" data-b="${E(b.id)}"${b.my ? " data-my" : ""}><table class="${b.line ? "l" : ""}" style="width:${w}mm">${cols}${b.rows.map(r => `<tr>${r.c.map(c => cell(c, b)).join("")}</tr>`).join("")}</table></div>`;
+}
+const DOM = [];                                                   // 쪽마다 {node, L: [{h, n}]} — 바뀐 덩어리만 다시 그림
+const make = h => { const d = document.createElement("div"); d.innerHTML = h; return d.firstElementChild; };
+const cur = () => { const a = document.activeElement; return a?.classList?.contains("e") ? a : null; };
+/* 글을 치는 칸이 든 덩어리: 모양이 같으면 그 칸은 두고 나머지만 바꿈 */
+function patch(old, nu, el) {
+  const A = [...old.querySelectorAll("td,.e")], B = [...nu.querySelectorAll("td,.e")];
+  if (A.length != B.length || A.some((a, i) => a.className.split(" ")[0] != B[i].className.split(" ")[0] || a.dataset.id != B[i].dataset.id || a.colSpan != B[i].colSpan)) return false;
+  A.forEach((a, i) => { const b = B[i]; if (a.contains(el) && a != el) { a.style.cssText = b.style.cssText; return; } if (a == el) { a.className = b.className; a.style.cssText = b.style.cssText; return; } if (a.outerHTML != b.outerHTML) { a.innerHTML = b.innerHTML; for (const x of b.attributes) a.setAttribute(x.name, x.value); } });
+  const c = old.querySelector("colgroup"), d = nu.querySelector("colgroup"); if (c && c.innerHTML != d.innerHTML) c.innerHTML = d.innerHTML;
+  return true;
+}
+function paper() {
+  const el = cur(), pos = el && where(el), mine = el && el == dirty ? read(el) : null, id = el?.dataset.id;
+  S.pages.forEach((P, n) => {
+    let D = DOM[n]; if (!D) { D = DOM[n] = { L: [], node: make(`<div class="sheet" data-n="${n}"><div class="tt"></div><div class="no"></div></div>`) }; $("cv").append(D.node); }
+    const [tt, no] = D.node.querySelectorAll(":scope>.tt,:scope>.no"); tt.textContent = n ? S.name : ""; no.textContent = n ? n + 1 : "";
+    const N = P.map(block), L = [], old = [...D.L];
+    N.forEach((h, i) => {
+      let k = old.findIndex(o => o && o.h == h);
+      if (k < 0 && el) { k = old.findIndex(o => o && o.n.contains(el)); if (k >= 0 && !(old[k].n.dataset.b == P[i].id && patch(old[k].n, make(h), el))) k = -1; }
+      if (k >= 0) { L.push({ h, n: old[k].n }); old[k] = null; } else L.push({ h, n: make(h) });
+    });
+    old.forEach(o => o && o.n.remove());
+    let at = tt; for (const x of L) { if (at.nextSibling != x.n) at.after(x.n); at = x.n; }       // 자리가 맞으면 건드리지 않음 (글을 치는 중에 커서가 튀지 않게)
+    D.L = L;
+  });
+  DOM.splice(S.pages.length).forEach(D => D.node.remove());
+  if (el && document.activeElement != el && pos) { const x = document.querySelector(`.e[data-id="${CSS.escape(id)}"]`); if (x) { if (mine) { x.innerHTML = html(mine); dirty = x; } place(x, ...pos); } }
+  for (const x of document.querySelectorAll(".sheet .cur")) x.classList.remove("cur");
+  if (V.m == "fill" && V.go) for (const x of document.querySelectorAll(`.sheet td[data-go="${CSS.escape(V.go)}"]:not(.pic)`)) if (!x.style.background) x.classList.add("cur");
+}
+/* 결론은 한 줄이 한 문단: 줄을 나눈 글은 다음 문단으로 옮기고 커서도 따라감 */
+const LN = /^c:(all|care):(\d+)$/, near = (el, i) => { const L = [...document.querySelectorAll(`.e[data-src="${CSS.escape(el.dataset.src.replace(/\d+$/, i))}"]`)]; return L[L.length - 1]; };
+let fold = null;                                                  // 줄을 나눠 보낸 칸 (저장된 뒤에 풂)
+function unfold(el) {
+  const T = plain(read(el)).split("\n"), p = el == cur() && where(el); if (T.length < 2 || !p) return;
+  const k = plain(read(el)).slice(0, p[1]).split("\n"), i = +LN.exec(el.dataset.src)[2], n = k.length - 1, more = dirty == el, c = S.pages.flat().find(b => b.id == el.dataset.id);
+  const x = near(el, i + n); if (!x || !c) return;
+  const pre = i + n && /^c:care/.test(x.dataset.src) && n ? "· " : ""; el.innerHTML = html(c.rt || (c.x ? [[c.x, {}]] : []));
+  if (more) { dirty = x; x.innerHTML = html([[pre + T[n], {}]]); clearTimeout(tm); tm = setTimeout(() => { if (!comp) commit(); }, 700); }      // 저장되는 동안 더 친 글
+  const d = dirty; dirty = null; place(x, pre.length + k[n].length); dirty = d;
+}
+let wait = null, comp = false;                                    // 한글을 조합하는 동안에는 그리지 않음
+function take(s) { S = s; if (comp) wait = s; else render(); }
+function render() { wait = null; paper(); ui(); if (fold) { const f = fold; fold = null; unfold(f); } }
+
+/* ------------------------------------------------ 종이에서 고치기 */
+let dirty = null, tm = null, turn = 0, last = null;              // last = 마지막에 누른 글 칸 (단추를 눌러도 기억)
+const isDay = el => /^(r:act|i:date|a:.*:day)$/.test(el.dataset.src || "");
+function commit() {
+  clearTimeout(tm); const el = dirty; if (!el) return null; dirty = null;
+  const R = read(el), id = el.dataset.id, q = { op: "text", id, x: plain(R), rt: R.some(r => Object.keys(r[1]).length) ? R : null, c: id + turn };
+  return queue(async () => { try { const s = await answer(await send("/api/do", q)); if (LN.test(el.dataset.src) && q.x.includes("\n")) fold = el; take(s); } catch (e) { for (const D of DOM) for (const b of D.L) if (b.n.querySelector(`[data-id="${CSS.escape(id)}"]`)) b.h = ""; if (cur()?.dataset.id == id) cur().blur(); render(); throw e; } });
+}
+const cv = $("cv");
+cv.addEventListener("input", e => { const el = e.target.closest(".e"); if (!el) return; if (dirty && dirty != el) commit(); dirty = el; clearTimeout(tm); if (!isDay(el)) tm = setTimeout(() => { if (!comp) commit(); }, 700); });
+cv.addEventListener("compositionstart", () => comp = true);
+cv.addEventListener("compositionend", () => { comp = false; if (wait) render(); if (dirty && !isDay(dirty)) { clearTimeout(tm); tm = setTimeout(() => { if (!comp) commit(); }, 700); } });
+cv.addEventListener("focusin", e => { const el = e.target.closest(".e"); if (!el) return; turn++; last = el; if (/^○+$/.test(el.textContent.trim())) setTimeout(() => { if (cur() == el) { const r = document.createRange(); r.selectNodeContents(el); getSelection().removeAllRanges(); getSelection().addRange(r); } }); const td = el.closest("td"); if (V.m == "fin") { const k = td && !el.closest(".b").querySelector(".pic") ? (V.mn == "fmt" || V.mn == "ins" ? V.mn : "tbl") : V.mn == "tbl" || V.mn == "pic" ? "fmt" : V.mn; if (k != V.mn) { V.mn = k; ribbon(); } } });
+cv.addEventListener("focusout", () => { comp = false; commit(); });
+cv.addEventListener("paste", e => { e.preventDefault(); e.clipboardData.getData("text/plain").replace(/\r/g, "").split("\n").forEach((t, i) => { if (i) document.execCommand("insertLineBreak"); if (t) document.execCommand("insertText", false, t); }); });
+cv.addEventListener("dragover", e => { if (drag || e.dataTransfer.types.includes("Files")) { e.preventDefault(); mark(target(e)); } });
+cv.addEventListener("keydown", e => {
+  const el = e.target.closest(".e"); if (!el || e.isComposing) return;
+  if (e.key == "Enter") { e.preventDefault(); document.execCommand("insertLineBreak"); if (LN.test(el.dataset.src)) { dirty = el; commit(); } }
+  if (e.key == "Tab") { const L = [...el.closest(".b").querySelectorAll(".e")], x = L[L.indexOf(el) + (e.shiftKey ? -1 : 1)]; if (x) { e.preventDefault(); place(x, 0, plain(read(x)).length); } }
+  const ln = LN.exec(el.dataset.src || "");
+  if (e.key == "Backspace" && ln && +ln[2] && !plain(read(el)).replace(/^·\s*/, "")) { e.preventDefault(); dirty = null; const L = S.cons.find(c => c.id == ln[1]).x.split("\n"), b = `c:${ln[1]}`, i = +ln[2] - 1; L.splice(i + 1, 1); el.blur(); act({ op: "put", b, x: L.join("\n") }).then(() => { const x = near(el, i); if (x) place(x, plain(read(x)).length); }); return; }
+  if (e.key == "Backspace" && !plain(read(el))) { const b = el.closest(".b"); if (S.pages.flat().find(x => x.id == b.dataset.b)?.own && !el.closest("table")) { e.preventDefault(); dirty = null; act({ op: "del", id: b.dataset.b }); } }
+});
+addEventListener("keydown", e => {
+  if (!(e.ctrlKey || e.metaKey) || e.isComposing) return; const k = e.key.toLowerCase(), form = /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName);
+  if (k == "z" && !form) { e.preventDefault(); act({ op: e.shiftKey ? "redo" : "undo" }); }
+  if (k == "y" && !form) { e.preventDefault(); act({ op: "redo" }); }
+  if (cur() && "biu".includes(k)) { e.preventDefault(); shape(k); }
+  if (k == "s") { e.preventDefault(); commit(); say("고친 것은 바로 저장됩니다."); }
+});
+const base = el => { const c = S.pages.flat().flatMap(b => b.k == "p" ? [b] : b.k == "t" ? b.rows.flatMap(r => r.c) : []).find(c => c.id == el.dataset.id); return S.st[c?.s || "td"]; };
+function shape(k, v) {                                            // 고른 글의 모양
+  const el = cur() || last, p = el?.isConnected && where(el); if (!p || p[0] == p[1]) return say("먼저 종이에서 바꿀 글을 끌어 고르세요.");
+  let n = 0; const L = [], d = base(el), on = o => k == "b" ? o.b ?? d[1] : o[k];
+  for (const [t, o] of read(el)) { const a = Math.max(0, Math.min(t.length, p[0] - n)), b = Math.max(0, Math.min(t.length, p[1] - n)); L.push([t.slice(0, a), o, 0], [t.slice(a, b), o, 1], [t.slice(b), o, 0]); n += t.length; }
+  if ("biu".includes(k)) v = L.filter(x => x[2] && x[0]).every(x => on(x[1])) ? 0 : 1;
+  const R = tidy(L.map(([t, o, y]) => { if (!y) return [t, o]; const q = { ...o, [k]: v }; if (!v && !(k == "b" && d[1])) delete q[k]; if (k == "b" && v == d[1]) delete q.b; return [t, q]; }));
+  el.innerHTML = html(R); place(el, ...p); dirty = el; commit();
+}
+
+/* ------------------------------------------------ 누르기 */
+const at = td => td?.dataset.at ? JSON.parse(td.dataset.at) : null;
+cv.addEventListener("click", e => {
+  const td = e.target.closest("td.pic,td.ph0"), go = (e.target.closest("td") || e.target.closest(".b"))?.dataset.go;
+  document.querySelectorAll("td.pic.on").forEach(x => x.classList.remove("on")); V.pic = "";
+  if (td) { commit(); if (V.sel && td.dataset.at) { const f = V.sel; V.sel = ""; act({ op: "photo", f, at: at(td) }).then(note); } else if (td.classList.contains("pic")) { td.classList.add("on"); V.pic = td.dataset.at || td.dataset.own; if (V.m == "fin") { V.mn = "pic"; ribbon(); } } }
+  if (go && go != V.go) { pick(go); paper(); ui(); }
+});
+const pick = go => { V.go = go; V.gr = S.items.some(x => x.id == go) ? "item" : /^c:/.test(go) ? "con" : "etc"; };
+const note = s => { if (s?.got && typeof s.got == "string" && / /.test(s.got)) say(s.got); };
+const goPage = n => DOM[n - 1]?.node.scrollIntoView({ block: "start" });
+function show(go) { pick(go); render(); document.querySelector(`.sheet [data-go="${CSS.escape(go)}"]`)?.scrollIntoView({ block: "center" }); $("its").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }
+let up = null;                                                    // 고르고 있는 파일의 쓰임
+const files = (kind, accept, o = {}) => { up = { kind, ...o }; $("fi").accept = accept; $("fi").multiple = !o.one; $("fi").value = ""; $("fi").click(); };
+$("fi").addEventListener("change", () => { const u = up; upload([...$("fi").files], u); });
+async function upload(L, u) {
+  commit();
+  for (const f of L) {
+    const kind = u.kind == "photo" && /\.pdf$/i.test(f.name) ? "src" : u.kind;
+    const s = await queue(async () => { say(`${f.name} 넣는 중`, 60000); const s = await answer(await send(`/api/upload?kind=${kind}&i=${u.i ?? 0}&name=${encodeURIComponent(f.name)}`, f, { raw: 1 })); take(s); $("say").className = ""; return s; });
+    if (!s) return;
+    if (kind == "photo") { if (u.at) { await act({ op: "photo", f: s.got, at: u.at }).then(note); if (typeof u.at[1] == "number") u.at = [u.at[0], u.at[1] + 1]; } else if (u.after) await act({ op: "add", after: u.after, v: "pic", f: s.got }); }
+    if (kind == "src") { V.src = "pdf"; V.pdf = S.srcs.length - 1; V.pg = 0; ui(); }
+  }
+}
+const IMG = "image/jpeg,image/png,image/bmp,image/webp,image/tiff";
+const item = i => S.items.find(x => x.id == i);
+const here = () => last?.isConnected ? last.closest(".b")?.dataset.b : null;                     // 커서가 있는 덩어리
+const nowPage = () => { const e = last?.isConnected && last.closest(".sheet"); if (e) return +e.dataset.n; const m = cv.getBoundingClientRect(); return Math.max(0, DOM.findIndex(D => D.node.getBoundingClientRect().bottom > m.top + m.height / 2)); };
+const after = () => here() || [...S.pages[nowPage()]].reverse().find(b => b.id)?.id;
+const focusOn = id => { const e = document.querySelector(`.e[data-id="${CSS.escape(id)}"]`); if (e) { e.scrollIntoView({ block: "center" }); place(e, 0, plain(read(e)).length); } };
+const A = {
+  mode(m) { V.m = m; V.pic = ""; render(); zoom(); }, undo() { act({ op: "undo" }); }, redo() { act({ op: "redo" }); }, left() { $("left").hidden = !$("left").hidden; }, exm() { $("exm").hidden = !$("exm").hidden; },
+  src(v) { V.src = v; ui(); }, gr(v) { V.gr = v; const L = list(); if (!L.some(x => x[0] == V.go)) V.go = L[0]?.[0] || ""; render(); }, fl(v) { V.fl = v; ui(); }, mn(v) { V.mn = v; ribbon(); }, sel(f) { V.sel = V.sel == f ? "" : f; ui(); },
+  go(g) { $("left").hidden = true; if (V.m == "fin") V.m = "fill"; show(g); }, page(n) { goPage(+n); }, done() { act({ op: "done", v: S.state != "완료" }); },
+  cyc(i) { const r = item(i).rate; act({ op: "rate", i, v: RT[(RT.indexOf(r) + 1) % 3] }); }, rate(v) { act({ op: "rate", i: V.go, v }); }, fixed(v) { act({ op: "fixed", i: V.go, v }); },
+  auto(b) { act({ op: "auto", b }); }, link() { const f = V.sel; V.sel = ""; act({ op: "photo", f, at: spot() }).then(note); },
+  off(a) { act({ op: "unphoto", at: JSON.parse(a) }); }, first(a) { const [g, n] = JSON.parse(a), L = item(g)?.ph || S.old.find(o => o.id == g).ph; act({ op: "photo", f: L[n], at: [g, -1] }); },
+  file(a) { files("photo", IMG, a ? { at: JSON.parse(a), one: /before|after|x-/.test(a) } : {}); }, pdf() { files("src", "application/pdf", { one: 1 }); }, pg(d) { V.pg = Math.max(0, Math.min(S.srcs[V.pdf].n - 1, V.pg + +d)); srcs(); },
+  man(v) { const [k, i] = v.split("|"); act(k == "new" ? { op: "man", v: "add", n: i } : { op: "man", v: k, i: +i }); }, ref(v) { const [k, i, j] = v.split("|"); k == "file" ? files("ref", "application/pdf," + IMG, { i: +i }) : act({ op: "ref", v: k, i: +i, j: +j }); }, sheet(n) { act({ op: "sheet", n }); },
+  async exp(ext) {
+    $("exm").hidden = true; await commit(); if (S.miss.length && !await ask(`빠진 것이 ${S.miss.length}개 있습니다. 그대로 만들까요?`)) return;
+    const name = `${S.out}.${ext}`, type = { hwpx: ["한글 파일", "application/hwp+zip"], docx: ["워드 파일", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"], pdf: ["PDF", "application/pdf"] }[ext]; let h = null;
+    if (window.showSaveFilePicker) try { h = await showSaveFilePicker({ suggestedName: name, types: [{ description: type[0], accept: { [type[1]]: ["." + ext] } }] }); } catch (e) { if (e.name == "AbortError") return; }
+    queue(async () => {
+      say("파일을 만드는 중", 60000); const r = await send("/api/export", { ext }); if (!r.ok) await answer(r); const b = await r.blob();
+      if (h) { try { const w = await h.createWritable(); await w.write(b); await w.close(); } catch { throw new Error("저장하지 못했습니다. 같은 이름의 파일이 열려 있으면 닫고 다시 해 주세요."); } say(`저장했습니다: ${h.name}`); }
+      else { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); say("내려받기 폴더에 저장했습니다."); }
+    });
+  },
+  /* 메뉴 */
+  s(v) { const [k, x] = v.split("="); shape(k, k == "z" ? +x : x); }, al(al) { const e = last; if (!e?.isConnected) return say("먼저 종이의 글을 눌러 주세요."); act({ op: "shape", id: e.dataset.id, al }); },
+  lh(d) { const e = last; if (!e?.isConnected) return say("먼저 종이의 글을 눌러 주세요."); act({ op: "shape", id: e.dataset.id, lh: Math.round((parseFloat(e.style.lineHeight) + +d) * 10) / 10 }); },
+  reset() { const e = last; if (!e?.isConnected) return say("먼저 종이의 글을 눌러 주세요."); e.blur(); act({ op: "auto", id: e.dataset.id }); },
+  async add(v) { await commit(); if (v == "pic" && !V.sel) return say("왼쪽에서 사진을 먼저 고르세요."); const q = { op: "add", after: after(), v, x: { h2: "새 제목", h3: "새 작은 제목", body: "새 문단" }[v] }; if (v == "pic") { q.f = V.sel; V.sel = ""; } const s = await act(q); if (s && v != "pic") focusOn(s.got); else if (s) document.querySelector(`[data-b="${CSS.escape(s.got)}"]`)?.scrollIntoView({ block: "center" }); },
+  ch(c) { if (!cur() && last?.isConnected) last.focus(); if (!cur()) return say("먼저 종이의 글을 눌러 주세요."); document.execCommand("insertText", false, c); },
+  async tb(v) { const e = last; if (!e?.isConnected || !e.closest("td")) return say("먼저 종이의 표 안을 눌러 주세요."); await commit(); const [k, bg] = v.split("="), s = await act({ op: "table", id: e.dataset.id, v: k, bg }); if (s?.got) focusOn(s.got); },
+  async del() { const b = here(); if (!b) return say("먼저 지울 글이나 표를 눌러 주세요."); await commit(); last.blur(); last = null; if (await act({ op: "del", id: b })) say("지웠습니다. [되돌리기]로 살릴 수 있습니다."); },
+  size(d) { const o = document.querySelector("td.pic.on")?.dataset.own; if (!o) return say("따로 넣은 사진만 크기를 바꿉니다. 사진을 먼저 눌러 주세요."); const w = S.pages.flat().find(b => b.id == o).W[0] / 1.7; act({ op: "size", id: o, size: w + +d }); },
+  async nopic() { const t = document.querySelector("td.pic.on"); if (!t) return say("뺄 사진을 먼저 눌러 주세요."); const o = t.dataset.own, a = at(t); V.pic = ""; if (o) act({ op: "del", id: o }); else if (a) act({ op: "unphoto", at: a }); else say("붙임 서류는 [채우기] › [그 밖] › [붙임 서류]에서 뺍니다."); },
+  async pgadd() { await commit(); const s = await act({ op: "page", n: nowPage() }); if (s) focusOn(s.got); }, async pgdel() { await commit(); const n = nowPage(); if (await ask(`${n + 1}쪽의 내용을 지울까요? [되돌리기]로 살릴 수 있습니다.`)) { last = null; act({ op: "unpage", n }); } }, revive() { act({ op: "revive" }); },
+  ai() { V.ai = !V.ai; $("ai").hidden = !V.ai; $("mn").classList.toggle("wa", V.ai); $("aib").ariaPressed = V.ai; zoom(); if (V.ai) aiLoad(); }, aiclear() { aiCall("clear"); }, aikey() { aiCall("key", { key: $("ak").value }); }, aiagree() { aiCall("agree"); },
+  aiask(t) { const x = t || $("aq").value.trim(); if (x) { commit(); aiCall("ask", { text: x, id: last?.isConnected ? last.dataset.id : "" }); } }, aiok(v) { aiCall("allow", { ok: v == "1" }); }, aistop() { aiCall("stop"); }, aiapply(n) { aiCall("apply", { n }); }, aiskip(n) { aiCall("skip", { n }); }, aisee(id) { const e = document.querySelector(`.e[data-id="${CSS.escape(id)}"]`); if (e) { e.scrollIntoView({ block: "center" }); e.animate?.([{ background: "#fde68a" }, { background: "transparent" }], 1600); } },
+  yes() { answerAsk?.(true); }, no() { answerAsk?.(false); },
+};
+let answerAsk = null;                                             // 화면 안 물음창
+const ask = t => new Promise(r => { const d = document.createElement("dialog"); d.innerHTML = `<p>${E(t)}</p><div style="display:flex;gap:8px;justify-content:flex-end"><button data-a="no">아니요</button><button class="p" data-a="yes">예</button></div>`; d.style.cssText = "border:1px solid var(--ln);border-radius:12px;padding:18px 20px;max-width:420px"; document.body.append(d); answerAsk = v => { answerAsk = null; d.close(); d.remove(); r(v); }; d.addEventListener("cancel", e => { e.preventDefault(); answerAsk(false); }); d.showModal(); });
+document.addEventListener("mousedown", e => { if (e.target.closest("#rib button")) e.preventDefault(); });      // 메뉴를 눌러도 고른 글이 풀리지 않게
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-a]"); if (!e.target.closest("#left,#lb")) $("left").hidden = true; if (!e.target.closest(".pop")) $("exm").hidden = true;
+  if (!b || b.disabled) return; const i = b.dataset.a.indexOf(":"), k = i < 0 ? b.dataset.a : b.dataset.a.slice(0, i); A[k](i < 0 ? "" : b.dataset.a.slice(i + 1));
+});
+
+/* ------------------------------------------------ 끌어 놓기 */
+let drag = "", over = null;
+const mark = x => { if (over != x) { over?.classList.remove("drop"); over = x; x?.classList.add("drop"); } };
+const target = e => e.target.closest?.("td[data-at],.row[data-go],.dz") || (V.m == "fin" || e.target.closest?.("td[data-own]") ? e.target.closest?.(".sheet .b[data-b]") : null) || (e.target.closest?.(".sheet") && (() => { const g = e.target.closest("td")?.dataset.go; return item(g) ? e.target.closest("td") : e.target.closest(".b[data-b]"); })()) || null;
+document.addEventListener("dragstart", e => { const p = e.target.closest?.(".pt"); if (p) { drag = p.dataset.f; e.dataTransfer.setData("text/plain", ""); e.dataTransfer.effectAllowed = "copy"; } });
+document.addEventListener("dragend", () => { drag = ""; mark(null); });
+document.addEventListener("dragover", e => { e.preventDefault(); mark(target(e)); });
+document.addEventListener("drop", e => {
+  e.preventDefault(); const t = target(e), F = [...e.dataTransfer.files]; mark(null); const f = drag; drag = ""; if (!f && !F.length) return;
+  const g = t?.dataset.go, a = at(t) || (t?.classList.contains("dz") ? spot() : t?.matches(".row,td") && item(g) ? [g, item(g).ph.length] : t?.matches(".row") && /^(x-|old-)/.test(g) ? [g, 99] : null), b = !a && t?.dataset.b;
+  if (F.length) return upload(F, { kind: "photo", at: a, after: b });
+  if (a) act({ op: "photo", f, at: a }).then(note); else if (b) act({ op: "add", after: b, v: "pic", f }); else say("점검 항목이나 종이의 사진 자리에 놓아 주세요.");
+});
+
+/* ------------------------------------------------ 왼쪽: 사진 · PDF */
+const spot = () => { const i = item(V.go), o = S.old.find(x => x.id == V.go); return i ? [V.go, i.ph.length] : o ? [V.go, o.ph.length] : /^x-/.test(V.go) ? [V.go, 0] : /^a:/.test(V.go) ? [V.go, "after"] : null; };
+const HAD = new WeakMap(), inner = (e, h) => { if (HAD.get(e) != h) { const y = e.scrollTop; e.innerHTML = h; HAD.set(e, h); e.scrollTop = y; } };
+function srcs() {
+  if (V.src == "ph") {
+    inner($("src"), `<div class="ph">${S.photos.map(p => `<button class="pt" draggable="true" data-a="sel:${E(p.f)}" data-f="${E(p.f)}" aria-pressed="${V.sel == p.f}"><img src="${img(p.f)}" alt="" loading="lazy" draggable="false"><span>${p.used.length ? `항목 ${p.used.join(", ")}` : p.free ? '<b class="ng">아직 안 씀</b>' : "보고서에 씀"}</span></button>`).join("")}</div>`);
+    inner($("sf"), (V.m == "fill" && spot() ? `<button class="p" data-a="link" ${V.sel ? "" : "disabled"}>${V.sel ? "고른 사진을 여기에 넣기" : "사진을 고르거나 끌어 놓으세요"}</button>` : '<p class="note">사진을 끌어서 종이의 원하는 자리에 놓으세요.</p>') + '<button data-a="file">사진 가져오기</button>'); return;
+  }
+  const s = S.srcs[V.pdf];
+  inner($("src"), s ? `<div class="pdfs"><select id="ps" aria-label="PDF 고르기">${S.srcs.map((x, i) => `<option value="${i}" ${i == V.pdf ? "selected" : ""}>${E(x.name)}</option>`).join("")}</select><div class="pgs"><button data-a="pg:-1" ${V.pg ? "" : "disabled"}>앞</button><span>${V.pg + 1} / ${s.n}쪽</span><button data-a="pg:1" ${V.pg < s.n - 1 ? "" : "disabled"}>다음</button></div><p class="note">쓸 부분을 마우스로 그리면 사진이 됩니다.</p><div class="pdf" id="pdf"><img src="/src?i=${V.pdf}&p=${V.pg}" alt="${E(s.name)} ${V.pg + 1}쪽" draggable="false"><i hidden></i></div></div>` : '<p class="note" style="padding:12px">작업계획서 같은 PDF를 가져와 필요한 부분을 사진으로 잘라 씁니다.</p>');
+  inner($("sf"), '<button data-a="pdf">PDF 가져오기</button>');
+}
+$("src").addEventListener("change", e => { if (e.target.id == "ps") { V.pdf = +e.target.value; V.pg = 0; srcs(); } });
+$("src").addEventListener("pointerdown", e => {
+  const d = e.target.closest("#pdf"); if (!d) return; e.preventDefault(); d.setPointerCapture(e.pointerId); const b = d.getBoundingClientRect(), m = d.querySelector("i"), p = v => [Math.min(1, Math.max(0, (v.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (v.clientY - b.top) / b.height))], a = p(e); let box = null;
+  const mv = v => { const c = p(v); box = [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])]; m.hidden = false; m.style.cssText = `left:${box[0] * 100}%;top:${box[1] * 100}%;width:${(box[2] - box[0]) * 100}%;height:${(box[3] - box[1]) * 100}%`; };
+  d.onpointermove = mv; d.onpointerup = async () => { d.onpointermove = d.onpointerup = null; m.hidden = true; if (!box) return; const s = await act({ op: "crop", i: V.pdf, page: V.pg, box }); if (s) { V.src = "ph"; V.sel = s.got; ui(); $("src").scrollTop = 1e6; say("잘라 낸 그림을 사진에 넣었습니다. 끌어서 놓거나 [여기에 넣기]를 누르세요."); } };
+});
+
+/* ------------------------------------------------ 가운데: 목록 · 입력칸 */
+function list() {                                                 // [갈 곳, 글, 오른쪽 글, 색]
+  const need = g => S.miss.filter(m => m[0] == g).length, mk = n => n ? [`${n}개 빠짐`, "ng"] : ["", ""];
+  if (V.gr == "item") return S.items.filter(x => V.fl == "all" || (V.fl == "un" ? !x.rate : x.rate == "보완")).map(x => [x.id, `${x.no}. ${x.n}`, x.rate || "미입력", x.rate == "보완" ? "ng" : x.rate ? "ok" : "", x.ph.length]);
+  if (V.gr == "con") return S.cons.map(c => ["c:" + c.id, c.n, c.me ? "직접 씀" : "자동", ""]);
+  return [["i:info", "보고서 정보", ...mk(need("i:info"))], ["i:org", "점검기관", ...mk(need("i:org"))], ["i:men", "참여기술진", ...mk(need("i:men"))], ["x-map", "위치도", ...mk(need("x-map"))], ["x-view", "전경사진", ...mk(need("x-view"))],
+    ...S.old.map(o => [o.id, `지난 보완: ${o.n}`, o.fix || "확인 필요", o.fix ? "ok" : "ng"]), ...S.acts.map(a => [a.id, `조치 확인서: ${a.n}`, "", ""]), ...(S.sheets.length ? [["i:sheet", "측정값 표", ...mk(need("i:sheet"))]] : []), ["i:refs", "붙임 서류", `${S.refs.reduce((n, r) => n + r.files.length, 0)}개`, ""]];
+}
+const pics = (L, g, off = 1) => L.map((f, n) => `<div class="lk"><img src="${img(f)}" alt=""><span class="g">${off && L.length > 1 && !n ? "대표사진" : ""}</span>${off && n ? `<button data-a='first:${E(JSON.stringify([g, n]))}'>대표로</button>` : ""}<button data-a='off:${E(JSON.stringify([g, n]))}'>빼기</button></div>`).join("");
+const dz = (a, t = "사진을 여기에 끌어 놓거나") => `<div class="dz">${t}<br><button data-a='file:${E(JSON.stringify(a))}' style="margin-top:6px">PC에서 고르기</button></div>`;
+const area = (id, q, t, x, rows, tag = "") => `<label for="${id}">${t} ${tag}</label><textarea id="${id}" data-q='${E(JSON.stringify(q))}' rows="${rows}">${E(x)}</textarea>`;
+const line = (id, b, t, x) => `<label for="${id}">${t}</label><input id="${id}" data-q='${E(JSON.stringify({ op: "put", b }))}' value="${E(x)}">`;
+const mine = (me, b, on = 1) => me ? `<span class="tag me">직접 씀</span> <button data-a="auto:${E(b)}">자동 글로</button>` : on ? '<span class="tag">자동 글</span>' : "";
+function form() {
+  const g = V.go, x = item(g), c = S.cons.find(c => "c:" + c.id == g), o = S.old.find(o => o.id == g), a = S.acts.find(a => a.id == g), F = S.fields.find(f => f[0] == g);
+  if (x) return `<h2>${x.no}. ${E(x.n)}</h2><small>${E(x.q)}</small><div class="rt">${RT.map(r => `<button data-a="rate:${r}" aria-pressed="${x.rate == r}">${r}</button>`).join("")}</div>${x.rate == "보완" ? area("f1", { op: "note", i: g }, "보완할 내용", x.note, 2) + area("f2", { op: "put", b: "f:" + g }, "조치 방법", x.fix, 1) : ""}${area("f3", { op: "put", b: "t:" + g }, "조사 결과", x.text, 3, mine(x.me, "t:" + g, x.rate))}<label>사진 ${x.ph.length}장</label>${pics(x.ph, g)}${dz(spot())}`;
+  if (c) return `<h2>${E(c.n)}</h2>${area("f1", { op: "put", b: g }, g == "c:care" ? "한 줄이 한 항목입니다" : "보고서에 들어가는 글", c.x, 11, mine(c.me, g))}`;
+  if (o) return `<h2>${E(o.n)}</h2><small>지난 지적: ${E(o.was)}</small><div class="rt" style="grid-template-columns:1fr 1fr">${[["조치됨", "조치됨"], ["아직", "조치 안 됨"]].map(([v, t]) => `<button data-a="fixed:${v}" aria-pressed="${o.fix == v}">${t}</button>`).join("")}</div><label>지난 사진</label>${o.before ? pics([o.before], g).replace(/\[(.*?),0\]/g, '[$1,&quot;before&quot;]') : ""}<button data-a='file:${E(JSON.stringify([g, "before"]))}'>${o.before ? "바꾸기" : "PC에서 고르기"}</button><label>이번(조치 뒤) 사진</label>${pics(o.ph, g)}${dz(spot())}<small>비워 두면 이번 점검 항목의 대표사진이 들어갑니다.</small>`;
+  if (a) return `<h2>조치 확인서</h2><small>${E(a.n)}<br>비워 두면 시공자가 적고 사진을 붙이는 빈칸으로 나옵니다.</small>${line("f1", g + ":day", "조치한 날", a.day)}${line("f2", g + ":who", "확인한 사람", a.who)}${[["before", "조치 전 사진"], ["after", "조치 후 사진"]].map(([k, t]) => `<label>${t}</label>${a[k] ? `<div class="lk"><img src="${img(a[k])}" alt=""><span class="g"></span><button data-a='off:${E(JSON.stringify([g, k]))}'>빼기</button></div>` : ""}<button data-a='file:${E(JSON.stringify([g, k]))}'>PC에서 고르기</button>`).join("")}`;
+  if (/^x-/.test(g)) return `<h2>${g == "x-map" ? "위치도" : "전경사진"}</h2>${S.front[g] ? pics([S.front[g]], g, 0) : ""}${dz([g, 0])}`;
+  if (g == "i:refs") return `<h2>붙임 서류</h2><small>PDF나 그림을 붙이면 보고서 맨 뒤에 한 쪽씩 들어가고 목차에도 나옵니다.</small>${S.refs.map((r, i) => `${line("r" + i, "ref:" + i, `자료 ${i + 1}`, r.n)}${r.files.map((f, j) => `<div class="lk"><span class="g">${E(f.name)} (${f.n}쪽)</span><button data-a="ref:off|${i}|${j}">빼기</button></div>`).join("")}<div class="lk"><button data-a="ref:file|${i}">파일 붙이기</button><button data-a="ref:del|${i}">자료 빼기</button></div>`).join("")}<p><button data-a="ref:add">+ 자료</button></p>`;
+  if (g == "i:sheet") return `<h2>측정값 표</h2><small>값은 오른쪽 보고서의 표에 바로 적습니다. 비워 둔 줄은 빈칸으로 나옵니다.</small>${S.sheets.map(n => `<div class="lk"><span class="g">${E(n)}</span><button data-a="sheet:${E(n)}">+ 줄</button></div>`).join("")}`;
+  if (F) return `<h2>${{ "i:info": "보고서 정보", "i:org": "점검기관", "i:men": "참여기술진" }[g]}</h2><small>비워 두면 보고서에 ○○○○로 나옵니다.</small>${F[1].map(([b, t, v], i) => line("f" + i, b, t, v)).join("")}${g == "i:men" ? S.men.map((m, i) => `<label>참여기술자 ${i + 1}</label><div class="lk"><b class="g">${E(m.n || "이름 없음")}</b>${i ? `<button data-a="man:up|${i}">위로</button>` : ""}<button data-a="man:del|${i}">빼기</button></div>${line(`n${i}`, `m:${i}:n`, "이름", m.n)}${line(`l${i}`, `m:${i}:lic`, "자격", m.lic || "")}${line(`w${i}`, `m:${i}:work`, "담당", m.work || "")}`).join("") + `<p style="display:flex;gap:6px;flex-wrap:wrap"><button data-a="man:new|">+ 참여기술자</button>${S.people.map(n => `<button data-a="man:new|${E(n)}">+ ${E(n)}</button>`).join("")}</p>` : ""}`;
+  return "";
+}
+/* 입력칸에서 친 글: 종이로 바로 */
+let ft = null, fq = null, fn = 0, fc = false;
+const fsend = () => { clearTimeout(ft); if (!fq) return; const q = fq; fq = null; act(q); };
+$("fm").addEventListener("focusin", () => fn++);
+$("fm").addEventListener("compositionstart", () => fc = true); $("fm").addEventListener("compositionend", () => fc = false);
+$("fm").addEventListener("input", e => { const q = e.target.dataset.q; if (!q) return; fq = { ...JSON.parse(q), x: e.target.value, c: "f" + fn }; clearTimeout(ft); if (!/^(r:act|i:date)$|:day$/.test(fq.b || "")) ft = setTimeout(fsend, 500); });
+$("fm").addEventListener("focusout", () => { fsend(); setTimeout(ui); });
+
+/* ------------------------------------------------ 메뉴 · 위쪽 */
+const B = (a, t, x = "") => `<button data-a="${a}" ${x}>${t}</button>`, bar = '<i class="v"></i>';
+const TL = {
+  fmt: () => `<select id="ff" aria-label="글꼴"><option value="">맑은 고딕</option><option>바탕</option><option>돋움</option></select><select id="fz" aria-label="글자 크기"><option value="">크기</option>${[8, 9, 10, 11, 12, 13, 14, 16, 18, 22, 28].map(x => `<option>${x}</option>`).join("")}</select>${B("s:b", "<b>가</b>", 'title="굵게 Ctrl+B"')}${B("s:i", "<i>가</i>", 'title="기울임 Ctrl+I"')}${B("s:u", "<u>가</u>", 'title="밑줄 Ctrl+U"')}${B("s:c=#b42318", "빨강", 'style="color:#b42318"')}${B("s:c=#1f3a5f", "남색", 'style="color:#1f3a5f"')}${B("s:c=#111111", "검정")}${bar}${B("al:LEFT", "왼쪽")}${B("al:CENTER", "가운데")}${B("al:RIGHT", "오른쪽")}${B("al:JUSTIFY", "양쪽")}${bar}${B("lh:-0.2", "줄 좁게")}${B("lh:0.2", "줄 넓게")}${bar}${B("reset", "처음 글로")}`,
+  ins: () => `${B("add:h2", "제목")}${B("add:h3", "작은 제목")}${B("add:body", "문단")}${B("add:table", "표")}${B("add:pic", "고른 사진")}${bar}${["※", "·", "○", "℃", "±", "φ", "㎡", "→"].map(c => B("ch:" + c, c)).join("")}${bar}${B("del", "지우기")}`,
+  tbl: () => `${B("tb:r+", "아래에 줄 추가")}${B("tb:r-", "줄 지우기")}${bar}${B("tb:c+", "오른쪽에 칸 추가")}${B("tb:c-", "칸 지우기")}${bar}${B("tb:w+", "칸 넓게")}${B("tb:w-", "칸 좁게")}${bar}${B("tb:mg", "오른쪽 칸과 합치기")}${B("tb:sp", "나누기")}${bar}${B("tb:bg=#fff4cc", "노란 바탕")}${B("tb:bg=#eaf0f7", "하늘 바탕")}${B("tb:bg", "바탕 없음")}${bar}${B("tb:auto", "처음 표로")}${B("del", "표 지우기")}`,
+  pic: () => `${B("size:12", "크게")}${B("size:-12", "작게")}${B("nopic", "보고서에서 빼기")}<small>종이의 사진을 누른 뒤 씁니다. 왼쪽 사진을 그 위에 끌어 놓으면 바뀝니다.</small>`,
+  pag: () => `${B("pgadd", "뒤에 쪽 추가")}${B("pgdel", "이 쪽 지우기")}${S.gone ? B("revive", `지운 것 ${S.gone}개 되살리기`) : ""}`,
+};
+function ribbon() { inner($("mnu"), [["fmt", "서식"], ["ins", "입력"], ["tbl", "표"], ["pic", "그림"], ["pag", "쪽"]].map(([k, t]) => `<button data-a="mn:${k}" aria-pressed="${V.mn == k}">${t}</button>`).join("")); inner($("tl"), TL[V.mn]()); }
+$("tl").addEventListener("change", e => { const k = e.target.id == "ff" ? "f" : "z", v = e.target.value; const p = last?.isConnected && sel; if (p) place(last, ...p); shape(k, k == "z" ? +v : v); if (k == "z") e.target.value = ""; });
+let sel = null; document.addEventListener("selectionchange", () => { const e = cur(); if (e) sel = where(e); });
+function zoom() { const v = +$("zm").value, w = 794, room = cv.clientWidth - 30; cv.style.setProperty("--z", 1); for (const D of DOM) D.node.style.zoom = v ? v / 100 : Math.min(1.35, Math.max(0.5, room / w)); }
+addEventListener("resize", zoom); $("zm").addEventListener("change", zoom); $("toc").addEventListener("change", e => { goPage(+e.target.value); });
+function ui() {
+  if (!S) return; const n = S.items.filter(x => x.rate).length, c = k => S.items.filter(x => x.rate == k).length, fin = V.m == "fin";
+  $("mn").classList.toggle("fin", fin); $("m1").ariaPressed = !fin; $("m2").ariaPressed = fin;
+  document.title = S.title + " - 정기점검 보고서"; $("ti").textContent = S.title; $("ts").textContent = `점검일 ${S.act.replace(/-/g, ".")}${S.demo ? "  (연습)" : ""}`;
+  $("dn").textContent = `완료 ${n}/${S.items.length}`; $("br").style.width = n / S.items.length * 100 + "%"; $("c1").textContent = "양호 " + c("양호"); $("c2").textContent = "보완 " + c("보완");
+  $("lb").textContent = S.miss.length ? `남은 일 ${S.miss.length}` : "남은 일 없음"; inner($("left"), S.miss.map(([g, t]) => `<button data-a="go:${E(g)}">${E(t)}</button>`).join("") || '<p class="note" style="padding:8px">모두 채웠습니다.</p>');
+  $("un").disabled = !S.undo; $("re").disabled = !S.redo; $("db").textContent = S.state == "완료" ? "완료됨 (다시 고치기)" : "완료로 표시"; saved();
+  for (const b of document.querySelectorAll('[data-a^="src:"],[data-a^="fl:"],[data-a^="gr:"]')) { const [k, v] = b.dataset.a.split(":"); b.ariaPressed = V[k] == v; }
+  $("flb").hidden = V.gr != "item"; const page = +$("toc").value; inner($("toc"), `<option value="1">목차로 가기</option>${S.toc.map(([t, lv, p]) => `<option value="${p}">${lv > 1 ? "\u00a0\u00a0" : ""}${E(t)}  (${p}쪽)</option>`).join("")}`); if (page) $("toc").selectedIndex = 0;
+  srcs(); const L = list();
+  inner($("its"), L.map(([g, t, r, k, p]) => `<button class="row" data-a="go:${E(g)}" data-go="${E(g)}" ${V.go == g ? 'aria-current="true"' : ""}><span>${E(t)}</span>${p == null ? "" : `<small>사진 ${p}</small>`}<b class="${k}">${E(r)}</b></button>`).join("") || '<p class="note" style="padding:12px">해당하는 항목이 없습니다.</p>');
+  const f = $("fm"), a = document.activeElement; if (!(f.contains(a) && a.dataset.q && f.dataset.go == V.go)) { inner(f, form()); if (f.dataset.go != V.go) { f.dataset.go = V.go; f.scrollTop = 0; } for (const x of f.querySelectorAll("textarea,input")) if (x.value != x.defaultValue && x != a) x.value = x.defaultValue; }
+  ribbon(); for (const D of DOM) if (!D.node.style.zoom) { zoom(); break; }
+}
+
+/* ------------------------------------------------ AI와 작업 */
+let G = null, poll = null, draft = "";
+async function aiCall(k, q = {}) { try { const r = await answer(await send("/api/ai/" + k, q)); if (r.state) take(r.state); aiShow(r.ai || r); } catch (e) { say(e.message, 6000); } }
+async function aiLoad() { try { aiShow(await answer(await fetch("/api/ai"))); } catch (e) { say(e.message, 6000); } }
+function aiShow(g) {
+  const sent = G && !G.busy && g.busy, end = $("al").scrollHeight - $("al").scrollTop - $("al").clientHeight < 60; if ($("aq") && !sent) draft = $("aq").value; if (sent) draft = ""; G = g; clearTimeout(poll); if (g.busy && !g.ask) poll = setTimeout(aiLoad, 600);
+  const Q = ["2장 외관조사 결론을 깔끔하게 다듬어줘", "외관조사 사진을 모두 보고 조사 결과를 의견으로 써줘", "종합결론에 빠진 내용이 있는지 봐줘"];
+  inner($("al"), (g.msgs.length ? "" : `<p class="note">이 보고서를 보고 답하거나 글을 고쳐 드립니다. 고친 글은 먼저 보여 드리고, [적용]을 눌러야 보고서에 들어갑니다.</p>${g.ready && g.agreed ? `<div class="qs">${Q.map(q => `<button data-a="aiask:${q}">${q}</button>`).join("")}</div>` : ""}`)
+    + g.msgs.map(m => (m.t ? `<div class="mg ${m.r}">${E(m.t)}</div>` : "") + (m.edits || []).map(e => `<div class="ed${e.state ? " f" : ""}"><b>${E(e.where)}</b>${e.old ? `<div class="o">${E(e.old)}</div>` : ""}<div class="n">${E(e.new)}</div>${e.why ? `<small>${E(e.why)}</small>` : ""}<div class="bt">${e.state ? `<span class="tag">${e.state == "done" ? "적용함" : "안 씀"}</span>` : `<button class="p" data-a="aiapply:${e.n}">적용</button><button data-a="aiskip:${e.n}">안 씀</button>`}<button data-a="aisee:${E(e.id)}">자리 보기</button></div></div>`).join("") + ((m.edits || []).filter(e => !e.state).length > 1 ? `<button class="p" data-a="aiapply:all:${m.n}">${m.edits.filter(e => !e.state).length}개 모두 적용</button>` : "") + (m.cost ? `<small>이번 요청의 요금 약 $${m.cost.toFixed(2)}</small>` : "")).join("") + (g.busy && !g.ask ? `<p class="note" role="status">${E(g.note || "생각하는 중")}…</p>` : ""));
+  if (end) $("al").scrollTop = 1e6;
+  inner($("ab"), !g.ready ? `<b>처음 한 번, Claude API 키를 넣어 주세요</b><p class="note">console.anthropic.com 에서 만듭니다. 이 PC에만 저장하고, 쓴 만큼 그 계정에 요금이 나옵니다.</p><input id="ak" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="p" data-a="aikey">저장</button>`
+    : !g.agreed ? `<b>보고서 내용이 PC 밖으로 나갑니다</b><p class="note">요청할 때마다 이 보고서의 글 전체를 Anthropic(Claude)에 보냅니다. 현장 이름과 사람 이름도 들어 있습니다. 사진은 필요할 때 몇 장인지 물어보고 보냅니다.</p><button class="p" data-a="aiagree">알겠습니다</button>`
+      : g.ask ? `<b>사진 ${g.ask.n}장을 보낼까요?</b><p class="note">${E(g.ask.t)}</p><div class="bt"><button class="p" data-a="aiok:1">보내기</button><button data-a="aiok:0">안 보냄</button></div>`
+        : `<textarea id="aq" rows="3" placeholder="예: 2.4 결론 문구를 깔끔하게 수정해줘" aria-label="AI에게 할 말"></textarea>${g.busy ? '<button data-a="aistop">멈추기</button>' : '<button class="p" data-a="aiask">보내기</button>'}`);
+  if ($("aq") && $("aq").value != draft && document.activeElement != $("aq")) $("aq").value = draft; if (sent && $("aq")) $("aq").value = "";
+}
+$("ab").addEventListener("keydown", e => { if (e.key == "Enter" && !e.shiftKey && !e.isComposing) { if (e.target.id == "aq" && !G.busy) { e.preventDefault(); A.aiask(""); } if (e.target.id == "ak") A.aikey(); } });
+
+/* ------------------------------------------------ 시작 */
+queue(async () => { const s = await answer(await fetch("/api/state")); S = s; V.go = (S.items.find(x => !x.rate) || S.items[0]).id; render(); zoom(); });
+let lost = 0; const ping = async () => { try { if (!(await fetch("/api/ping")).ok) throw 0; lost = 0; } catch { if (++lost == 2) document.body.innerHTML = '<p style="margin:auto;text-align:center;font-size:16px">편집을 마쳤습니다. 고친 것은 저장되어 있습니다.<br>이 창을 닫아 주세요.</p>'; } };
+setInterval(ping, 4000);
+addEventListener("pagehide", () => { navigator.sendBeacon("/api/bye", ""); });
+addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
+addEventListener("beforeunload", e => { if (dirty || fq || busy) { commit(); fsend(); e.preventDefault(); } });
+}

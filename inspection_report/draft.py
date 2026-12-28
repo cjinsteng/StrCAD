@@ -32,6 +32,11 @@ class DraftError(Exception):
     """화면에 그대로 보여 주는 글"""
 
 
+def new_ed():
+    """보고서 종이 위에서 직접 고친 것 (edit.py):  t 글 {자리: 글} · r 모양 {자리: {x, rt, al, lh}} · x 지운 덩어리 [자리] · i 넣은 덩어리 {앞 덩어리: [덩어리]} · k 줄이나 칸을 바꾼 표 {자리: 표} · p 사진 설명 {파일: 글}"""
+    return {"t": {}, "r": {}, "x": [], "i": {}, "k": {}, "p": {}}
+
+
 def _now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -116,7 +121,7 @@ def _state(j, pics):
              "checks": [{"id": str(c["id"]), "no": int(c["no"]), "sec": str(c["sec"]), "n": str(c["n"]), "q": str(c["q"]), "fix": str(c["fix"]), "say": {k: str(c["say"][k]) for k in ("양호", "보완", "해당 없음")}} for c in j["checks"]],
              "rate": {k: v for k, v in j["rate"].items() if v in ("양호", "보완", "해당 없음")}, "note": dict(j["note"]), "my": dict(j["my"]), "con": dict(j["con"]),
              "photos": photos, "put": {k: [f for f in L if f in photos] for k, L in j["put"].items()}, "prev": None,
-             "sheets": {}, "acts": {}, "fixes": {}}
+             "sheets": {}, "acts": {}, "fixes": {}, "ed": new_ed(), "srcs": []}
         p = j.get("prev")
         if p and p.get("list"):
             d["prev"] = {"r": str(p["r"]), "act": str(p.get("act") or ""), "list": [{"id": str(o["id"]), "n": str(o["n"]), "was": str(o["was"]), "fix": str(o.get("fix") or ""), "before": o.get("before") or ""} for o in p["list"]]}
@@ -135,6 +140,8 @@ class Report:
                 self.d = json.load(f)
         except (OSError, ValueError):
             raise DraftError("보고서를 읽지 못했습니다.") from None
+        self.d.setdefault("ed", new_ed())                     # 예전 판에서 만든 보고서
+        self.d.setdefault("srcs", [])
         self._pic = {}
 
     def file(self, name):
@@ -200,9 +207,42 @@ class Report:
         finally:
             pdf.close()
 
+    # PDF 자료: 쪽을 보여 주고, 고른 부분을 사진으로 잘라 냄
+    def add_src(self, path, name):
+        import pypdfium2 as pdfium
+        try:
+            pdf = pdfium.PdfDocument(path)
+            n = len(pdf)
+            pdf.close()
+        except Exception:  # noqa: BLE001
+            raise DraftError(f"PDF 를 열지 못했습니다: {name}\n암호가 걸린 파일이면 암호를 풀어 주세요.") from None
+        f = f"src/{uuid.uuid4().hex[:12]}.pdf"
+        os.makedirs(os.path.join(self.folder, "src"), exist_ok=True)
+        shutil.copyfile(path, self.file(f))
+        self.d["srcs"].append({"f": f, "name": name, "n": n})
+
+    def src_page(self, i, page, dpi=110):
+        """PDF 자료의 한 쪽 → PIL 그림"""
+        import pypdfium2 as pdfium
+        pdf = pdfium.PdfDocument(self.file(self.d["srcs"][i]["f"]))
+        try:
+            pg = pdf[page]
+            return pg.render(scale=min(dpi / 72, 6000 / max(pg.get_size()))).to_pil().convert("RGB")
+        finally:
+            pdf.close()
+
+    def crop_src(self, i, page, box):
+        """box = 쪽 크기에 대한 비율 (왼쪽, 위, 오른쪽, 아래) → 사진 이름"""
+        a, b, c, d = (min(1, max(0, float(v))) for v in box)
+        if c - a < 0.02 or d - b < 0.01:
+            raise DraftError("쓸 부분을 조금 더 크게 그려 주세요.")
+        im = self.src_page(i, page, 300)
+        return self._add(im.crop((int(a * im.width), int(b * im.height), int(c * im.width), int(d * im.height))))
+
     def left(self):
         """아직 어디에도 넣지 않은 사진"""
         used = {f for L in self.d["put"].values() for f in L} | {f for r in self.d["refs"] for x in r["files"] for f in x["pages"]}
+        used |= {b["f"] for L in self.d["ed"]["i"].values() for b in L if b.get("f")}
         used |= {a.get(k) for a in self.d["acts"].values() for k in ("before", "after")} | {o["before"] for o in (self.d.get("prev") or {"list": []})["list"]}
         return [f for f in self.d["photos"] if f not in used]
 
@@ -308,6 +348,13 @@ class Store:
                 mine = [f for f in L if f.startswith("photos/pc-")]
                 if mine:
                     d["put"][k] = d["put"].get(k, []) + mine
+        # 종이 위에서 고친 것과 PDF 자료도 그대로. 어플 사진에 붙인 설명과 어플 사진으로 넣은 그림은 뺌
+        ed = dict(new_ed(), **old.get("ed") or {})
+        ed["p"] = {f: v for f, v in ed["p"].items() if f.startswith("photos/pc-")}
+        ed["i"] = {k: [b for b in L if not b.get("f") or b["f"].startswith("photos/pc-")] for k, L in ed["i"].items()}
+        d["ed"], d["srcs"] = ed, old.get("srcs") or []
+        if os.path.isdir(os.path.join(src, "src")):
+            shutil.copytree(os.path.join(src, "src"), os.path.join(dst, "src"))
         for f, v in old["photos"].items():
             if f.startswith("photos/pc-") and os.path.exists(os.path.join(src, *f.split("/"))):
                 shutil.copy2(os.path.join(src, *f.split("/")), os.path.join(dst, *f.split("/")))
@@ -324,8 +371,6 @@ class Store:
                     o.write(b)
             if self.has(key):
                 self._carry(self.open(key).d, d, self.path(key), tmp)
-                if os.path.isdir(os.path.join(self.path(key), "hwp")):      # 한글에서 고치던 최종본 (hwp_work.py)
-                    shutil.copytree(os.path.join(self.path(key), "hwp"), os.path.join(tmp, "hwp"))
             self._fill(d)
             _write(os.path.join(tmp, "report.json"), d)
             bak = None

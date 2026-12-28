@@ -7,6 +7,7 @@ R = draft.Report (R.d = 저장되는 내용).  직접 고친 글(my · con)이 �
 import os
 import re
 
+from . import edit
 from .report import BLANK, build
 
 RATES = ("양호", "보완", "해당 없음")
@@ -76,6 +77,13 @@ def shots(R, cid):
     return R.d["put"].get(cid) or R.d["put"].get("old-" + cid) or []
 
 
+def info_groups(R):
+    """입력칸으로도 고치는 정보 [(묶음 이름, [(자료 b, 화면 글)])]"""
+    must, meas = info_fields(R)
+    return [("i:info", [("i:date", "제출일"), ("r:site", "용역(현장) 이름"), ("r:con", "시공자"), ("r:obj", "점검 대상"), ("r:r", "회차"), ("r:act", "점검일")] + [("i:" + k, t) for k, t in must[1:] + meas]),
+            ("i:org", [("r:org", ORG[0][1])] + [("i:" + k, t) for k, t in ORG[1:4]]), ("i:men", [("r:lead", "책임기술자"), ("i:licLead", "책임기술자 자격")])]
+
+
 def data(R):
     """보고서에 넣을 내용 → report.build()"""
     d, pic = R.d, R.pic
@@ -101,6 +109,7 @@ def data(R):
     return {"F": d["form"], "secs": [dict(s, items=[c for c in C if c["sec"] == s["id"]]) for s in d["secs"]], "checks": C, "con_": lambda k: con(R, k), "inf": d["inf"],
             "site": rep["site"], "con": rep["con"], "obj": rep["obj"], "r": rep["r"], "when": rep["when"], "act": rep["act"], "org": rep["org"], "lead": rep["lead"], "men": rep["men"],
             "map": first("x-map"), "view": first("x-view"), "prev": prev or None, "sheet_v": d["sheets"], "refs": refs, "atts": atts,
+            "caps": d["ed"]["p"], "edit": lambda B, TOC: edit.overlay(R, B, TOC),
             "act_x": {k: dict(v, before=pic(v.get("before")), after=pic(v.get("after"))) for k, v in d["acts"].items()}}
 
 

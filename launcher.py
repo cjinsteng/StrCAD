@@ -1093,7 +1093,7 @@ def _selftest(out):
         import importlib
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "report_design"))
         for m in ("accounts", "admin_window", "cad_analysis.ui.app", "cad_analysis.survey.bdoi_app", "cad_analysis.license.licensing", "cad_analysis.license.licensing_ui", "design_2d", "design_2d.section.panel", "design_2d.plan.panel", "basic_design", "basic_design.rc.slab_lite", "basic_design.rc.slab_table_app", "basic_design.rc.slab_pro_app", "basic_design.rc.beam_lite", "basic_design.rc.beam_pro", "basic_design.rc.column_lite", "basic_design.steel", "basic_design.steel.sections", "basic_design.steel.section_list", "basic_design.steel.member_calc", "basic_design.steel.beam_column",
-                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "inspection_report.app"):
+                  "olefile", "docx", "hwp_reader", "docx_doc", "docx_table", "docx_pages", "hwp_to_word", "report_core", "report_assistant", "reportlab", "anthropic", "inspection_report.app"):
             try: importlib.import_module(m); lines.append("OK " + m)
             except Exception as e: lines.append(f"FAIL {m} {e!r}")
         try:                                     # cad_analysis 하위 폴더(common·recog·ui·sched·building·survey·link·license) 모듈 전부
@@ -1116,6 +1116,10 @@ def _selftest(out):
         from cad_analysis import theme
         for rel in (("cad_analysis", "assets", "icon.ico"), ("mobile", "index.html"), ("mobile", "js", "sketch.js"), ("mobile", "css", "theme.css")):
             p = theme.resource(*rel); lines.append(f"{'OK' if os.path.exists(p) else 'MISSING'} {'/'.join(rel)}")
+        try:                                     # 정기점검 편집 화면
+            from inspection_report.server import WEB
+            for f in ("index.html", "edit.js", "edit.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(WEB, f)) else 'MISSING'} inspection_report/web/{f}")
+        except Exception as e: lines.append(f"FAIL inspection_report web {e!r}")
         lines.append("license " + LC.status().get("state", "?") if LC else "FAIL license")
         try:                                     # 도면 사진 인식 (OpenCV + 글자 인식 모델)
             import numpy as np, cv2

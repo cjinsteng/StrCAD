@@ -3,11 +3,13 @@
 
 어플 strcad_cad_analysis/mobile/modules/insp/report.js 를 그대로 옮긴 것이라 앱 보고서와 모양이 같음.
 **한쪽을 고치면 다른 쪽도 고칠 것** — tests/test_same_as_app.py 가 둘이 만든 한글 · 워드 파일이 같은지 확인함.
-PC 에만 있는 것: 측정값 표에 적은 값(D["sheet_v"]) · 붙임 자료(D["refs"] · D["atts"]) · 조치 확인서 사진과 날짜(D["act_x"]) · 기술진마다 자격과 담당
+PC 에만 있는 것: 측정값 표에 적은 값(D["sheet_v"]) · 붙임 자료(D["refs"] · D["atts"]) · 조치 확인서 사진과 날짜(D["act_x"]) · 기술진마다 자격과 담당 ·
+    글의 출처 b(고치면 어느 자료가 바뀌는지, edit.py 가 씀) · 종이 위에서 직접 고친 것(D["edit"] = edit.py 의 overlay)
 
 build(D) → {"title", "pages": [[덩어리, …], …], "imgs": [사진 …], "none": 평가 안 한 항목 수}      D 는 content.data() 가 만듦
 덩어리 = {k:"p", s 글자 모양, x 글} · {k:"g", h 빈 자리 mm} · {k:"t", W 칸 너비 mm, rows [{c:[칸], go 누르면 고칠 것}], head 제목 줄, line 테두리}
-칸     = {x 글, s 글자 모양, bg 회색 바탕, img 사진, h 높이 mm}
+칸     = {x 글, s 글자 모양, bg 회색 바탕(1) 또는 색("#…"), img 사진, h 높이 mm, span 가로로 합친 칸 수}
+글이 있는 문단 · 칸에 더할 수 있는 것: rt 글자마다 다른 모양 [[글, {b 굵게, i 기울임, u 밑줄, c 색, z 크기 pt, f 글꼴}], …] · al 맞춤 · lh 줄 간격
 사진   = {"key", "path", "w", "h"} (같은 사진은 같은 dict)
 고칠 곳: 글자 크기 · 색 = ST,  쪽 여백 = PAGE,  사진 칸 높이(가장 작게, 가장 크게) = PH,  글 = build()
 """
@@ -38,6 +40,39 @@ def _em(c):
     if c == " ":
         return 0.36
     return 0.64 if re.match(r"[A-Z0-9mw%]", c) else 0.5
+
+
+def runs(q, k):
+    """문단 · 칸의 글 → [(글, 모양)] 모양을 다 채운 것. k = 글자 모양 이름"""
+    z, b, c = ST[k][:3]
+    base = {"b": b, "i": 0, "u": 0, "c": c, "z": z, "f": ""}
+    return [(t, dict(base, **o)) for t, o in q.get("rt") or [[q.get("x") or "", {}]]]
+
+
+def size(q, k):
+    """문단 · 칸에서 가장 큰 글자(pt), 줄 간격"""
+    return max([ST[k][0]] if not q.get("rt") else [o.get("z") or ST[k][0] for _, o in q["rt"]]), q.get("lh") or LINE
+
+
+def rows_of(q, k):
+    """글을 줄 바꿈마다 나눔 → [[(글, 모양), …], …]"""
+    out = [[]]
+    for t, o in runs(q, k):
+        for i, x in enumerate(re.split(r"\r?\n", t)):
+            if i:
+                out.append([])
+            if x:
+                out[-1].append((x, o))
+    return out
+
+
+def spans(r, W):
+    """한 줄의 칸들 → (칸, 몇 번째 자리, 너비 mm)"""
+    x = 0
+    for c in r["c"]:
+        n = c.get("span") or 1
+        yield c, x, sum(W[x:x + n])
+        x += n
 
 
 _seen = {}
@@ -72,14 +107,14 @@ def wraps(t, w, pt):
 
 
 def cell_h(c, w):
-    size = ST[c.get("s") or "td"][0]
-    return max(c.get("h") or 0, 0 if c.get("img") else wraps(c.get("x"), w - 4, size) * size * PT * LINE) + CELL
+    z, lh = size(c, c.get("s") or "td")
+    return max(c.get("h") or 0, 0 if c.get("img") else wraps(c.get("x"), w - 4, z) * z * PT * lh) + CELL
 
 
 def row_h(r, W):
     if not r.get("fx") and "_h" in r:                         # 사진 줄(fx)만 높이가 바뀜
         return r["_h"]
-    h = max(cell_h(c, W[i]) for i, c in enumerate(r["c"]))
+    h = max(cell_h(c, w) for c, _, w in spans(r, W))
     if not r.get("fx"):
         r["_h"] = h
     return h
@@ -89,8 +124,8 @@ def high(b):
     if b["k"] == "g":
         return b["h"]
     if b["k"] == "p":
-        s = ST[b["s"]]
-        return wraps(b["x"], TW, s[0]) * s[0] * PT * LINE + s[4] + s[5]
+        s, (z, lh) = ST[b["s"]], size(b, b["s"])
+        return wraps(b["x"], TW, z) * z * PT * lh + s[4] + s[5]
     return sum(row_h(r, b["W"]) for r in b["rows"]) + 1
 
 
@@ -169,14 +204,14 @@ def fit(B):
     """사진 칸 높이를 바꿔 가며 쪽을 나눠 보고 빈 자리가 가장 적은 것을 고름. 쪽마다 남은 자리는 그 쪽의 사진 칸을 키워 채움"""
     FX = [r for b in B if b["k"] == "t" for r in b["rows"] if r.get("fx")]
 
-    def size(r, h):
+    def grow(r, h):
         for c in r["c"]:
             c["h"] = h
 
     def run(a, b):
         for r in FX:
             lo, hi = PH[r["fx"]]
-            size(r, lo + (hi - lo) * (a if r["fx"].startswith("wide") else b if r["fx"].startswith("tall") else 0))
+            grow(r, lo + (hi - lo) * (a if r["fx"].startswith("wide") else b if r["fx"].startswith("tall") else 0))
         pages, bad = lay(B), 0
         for i, P in enumerate(pages):
             left = FULL - sum(high(x) for x in P)
@@ -186,7 +221,7 @@ def fit(B):
                 for r in L:
                     h = min(PH[r["fx"]][1], r["c"][0]["h"] + add)
                     left -= h - r["c"][0]["h"]
-                    size(r, h)
+                    grow(r, h)
                 L = [r for r in L if r["c"][0]["h"] < PH[r["fx"]][1] - 0.01]
             if i and i < len(pages) - 1:
                 bad += left * left
@@ -201,8 +236,20 @@ def fit(B):
 
 
 # ------------------------------------------------------------------ 덩어리 만들기
+class Src(str):
+    """글 + 어느 자료에서 왔는지(b).  고칠 수 있는 자료의 목록은 edit.py 의 put()"""
+    def __new__(cls, x, b):
+        s = super().__new__(cls, "" if x is None else x)
+        s.b = b
+        return s
+
+
+def _b(x):
+    return {"b": x.b} if isinstance(x, Src) else {}
+
+
 def P(x, s="body", **o):
-    return dict({"k": "p", "s": s, "x": x}, **o)
+    return dict({"k": "p", "s": s, "x": str(x)}, **_b(x), **o)
 
 
 def G(h=4, **o):
@@ -216,7 +263,7 @@ def table(W, head, rows, S=None, **o):
         out.append({"c": [{"x": x, "s": "th", "bg": 1} for x in head]})
     for r in rows:
         R = dict(r) if isinstance(r, dict) else {"c": r}
-        R["c"] = [c if isinstance(c, dict) else {"x": "" if c is None else str(c), "s": S[i] if i < len(S) else "td"} for i, c in enumerate(R["c"])]
+        R["c"] = [c if isinstance(c, dict) else dict({"x": "" if c is None else str(c), "s": S[i] if i < len(S) else "td"}, **_b(c)) for i, c in enumerate(R["c"])]
         out.append(R)
     return dict({"k": "t", "W": [w * TW / tot for w in W], "line": 1, "head": 1 if head else 0, "rows": out}, **o)
 
@@ -240,8 +287,8 @@ def photos(L, empty=""):
             q = Q[i:i + m]
             fx = ("tall" if any(is_tall(x["img"]) if x.get("img") else x.get("tall") for x in q) else "wide") + ("3" if m == 3 else "")
             rows.append({"with": 1, "fx": fx, "c": [{"img": x.get("img"), "x": "" if x.get("img") else x.get("empty") or empty, "s": "ph",
-                                                       "h": PH[fx][0], "bg": 0 if x.get("img") else 1, "go": x.get("go")} for x in q]})
-            rows.append({"c": [{"x": x["cap"].replace(" (양호)", "", 1) if m == 3 else x["cap"], "s": "bad" if x.get("bad") else "tb", "go": x.get("go")} for x in q]})
+                                                       "h": PH[fx][0], "bg": 0 if x.get("img") else 1, "go": x.get("go"), "at": x.get("at")} for x in q]})
+            rows.append({"c": [{"x": x["cap"].replace(" (양호)", "", 1) if m == 3 else x["cap"], "s": "bad" if x.get("bad") else "tb", "go": x.get("go"), **_b(x["cap"])} for x in q]})
         return table([1] * m, None, rows, None, split=1)
     return ([grid(L[:two], 2)] if two else []) + ([G(2)] if two and two < n else []) + ([grid(L[two:], n - two)] if two < n else [])
 
@@ -259,7 +306,9 @@ def build(D):
     site, con, obj, org = D["site"] or BLANK, D["con"] or BLANK, D["obj"], D["org"] or BLANK
 
     def V(k):
-        return str(inf.get(k) or "").strip() or BLANK
+        return Src(str(inf.get(k) or "").strip() or BLANK, "i:" + k)
+    # 표에 들어가는 글 (고치면 자료가 바뀜)
+    Site, Con, Obj, Org, Lead, Act, Date = (Src(x, b) for x, b in ((site, "r:site"), (con, "r:con"), (obj, "r:obj"), (org, "r:org"), (D["lead"] or BLANK, "r:lead"), (ymd(D["act"]), "r:act"), (ymd(inf.get("date")), "i:date")))
 
     def add(*a):
         B.extend(a)
@@ -275,61 +324,65 @@ def build(D):
         return H(f"{n}.{chap['n']} {x}", 2, **o)
 
     def one(img, empty, go):
-        return table([TW], None, [{"fx": "view", "c": [{"img": img, "x": "" if img else empty, "s": "ph", "h": PH["view"][0], "bg": 0 if img else 1, "go": go}]}])
+        return table([TW], None, [{"fx": "view", "c": [{"img": img, "x": "" if img else empty, "s": "ph", "h": PH["view"][0], "bg": 0 if img else 1, "go": go, "at": (go, 0)}]}])
 
     def grade(x):
-        return {"x": x["rate"], "s": "bad" if x["rate"] == "보완" else "tc"}
+        return {"x": x["rate"], "s": "bad" if x["rate"] == "보완" else "tc", "v": x["id"]}
     bad, none, out = [x for x in C if x["rate"] == "보완"], [x for x in C if not x["rate"]], inf.get("date") or ""
 
     # 표지 · 제출문 · 기술진
-    add(G(45, top=1), P(site, "name", go="i:info"), G(12), table([TW], None, [[{"x": "정기안전점검 보고서", "s": "title", "bg": 1, "h": 26}]]), G(12),
+    add(G(45, top=1), P(Site, "name", go="i:info"), G(12), table([TW], None, [[{"x": "정기안전점검 보고서", "s": "title", "bg": 1, "h": 26}]]), G(12),
         P("  ".join(x for x in (obj, D["r"] and D["r"] + " 점검") if x), "big", go="i:info"), G(70),
-        P(re.sub(r" \d+일$", "", kor(out)) if out else f"{BLANK}년 ○월", "mid", go="i:info"), G(16), P(org, "name", go="i:org"))
+        P(re.sub(r" \d+일$", "", kor(out)) if out else f"{BLANK}년 ○월", "mid", go="i:info"), G(16), P(Org, "name", go="i:org"))
     add(H("제출문", 1, brk=1), G(8), P(f"{con} 대표이사 귀하", "to", go="i:info"),
         P(f"귀사와 계약한 「{site} 정기안전점검 용역」 가운데 {' '.join(x for x in (obj, D['r']) if x)} 정기안전점검을 마치고, 그 결과를 이 보고서로 제출합니다."),
         P("이 점검은 「건설기술 진흥법」 제62조와 같은 법 시행령 제100조, 「건설공사 안전관리 업무수행 지침」에 따라 실시했습니다."), G(28), P(kor(out), "mid", go="i:info"), G(24),
-        kv([["점검기관", org], ["등록번호", V("orgNo")], ["주소", V("orgAddr")], ["대표자", f"{V('ceo')}      (직인)"]], [46, 114], go="i:org"))
+        kv([["점검기관", Org], ["등록번호", V("orgNo")], ["주소", V("orgAddr")], ["대표자", Src(f"{V('ceo')}      (직인)", "i:ceo")]], [46, 114], go="i:org"))
     men = [{"n": m} if isinstance(m, str) else m for m in D["men"]]
     add(H("참여기술진 명단", 1, brk=2, room=30), table([30, 28, 46, 28, 28], ["구분", "성명", "자격", "담당", "서명"],
-        [{"go": "i:men", "c": [{"x": "책임기술자", "h": 11}, D["lead"] or BLANK, V("licLead"), "총괄 · 검토", ""]}] +
-        [{"go": "i:men", "c": [{"x": "참여기술자", "h": 11}, m["n"] or BLANK, m.get("lic") or (BLANK if i else V("licAu")),
-                                m.get("work") or ("현장조사" if i else "현장조사 · 작성"), ""]} for i, m in enumerate(men)], ["tc"] * 5))
+        [{"go": "i:men", "c": [{"x": "책임기술자", "h": 11}, Lead, V("licLead"), "총괄 · 검토", ""]}] +
+        [{"go": "i:men", "c": [{"x": "참여기술자", "h": 11}, Src(m["n"] or BLANK, f"m:{i}:n"), Src(m.get("lic") or (BLANK if i else V("licAu")), f"m:{i}:lic"),
+                                Src(m.get("work") or ("현장조사" if i else "현장조사 · 작성"), f"m:{i}:work"), ""]} for i, m in enumerate(men)], ["tc"] * 5))
     # 목차 (쪽 번호는 쪽을 나눈 뒤에 채움)
-    toc = {"k": "t", "W": [TW - 16, 16], "line": 0, "rows": []}
+    toc = {"k": "t", "W": [TW - 16, 16], "line": 0, "rows": [], "toc": 1}
     add(P("목차", "h1", brk=1, keep=1), toc)
     add(H("점검대상물 위치도", 1, brk=1), one(D["map"], "위치도 넣는 자리", "x-map"), G(6), H("점검대상물 전경사진", 1), one(D["view"], "전경사진 넣는 자리", "x-view"))
 
     # 요약문
     def cnt(L):
         return [str(sum(x["rate"] == r for x in L)) for r in ("양호", "보완", "해당 없음")]
-    add(H("정기안전점검 실시결과 요약문", 1, brk=1), P(D["con_"]("all").split("\n")[0], go="c:all"),
-        kv([["공사명", site, "시공자", con], ["점검대상", obj, "점검일", ymd(D["act"])], ["점검 시기", D["when"] or D["r"] or BLANK, "점검기관", org]], go="i:info"),
+    add(H("정기안전점검 실시결과 요약문", 1, brk=1), P(Src(D["con_"]("all").split("\n")[0], "c:all:0"), go="c:all"),
+        kv([["공사명", Site, "시공자", Con], ["점검대상", Obj, "점검일", Act], ["점검 시기", Src(D["when"] or D["r"] or BLANK, "r:when"), "점검기관", Org]], go="i:info"),
         P("분야별 결과", "h3", keep=1),
         table([60, 25, 25, 25, 25], ["분야", "항목 수", "양호", "보완", "해당 없음"],
               [[s["n"], str(len(s["items"]))] + cnt(s["items"]) for s in D["secs"]] + [[{"x": x, "s": "tb"} for x in ["합계", str(len(C))] + cnt(C)]], ["td", "tc", "tc", "tc", "tc"]))
     if bad:
         add(P("보완이 필요한 사항", "h3", keep=1), table([11, 53, 55, 51], ["번호", "항목", "확인된 상태", "조치 방법"],
-            [{"go": x["id"], "c": [str(x["no"]), x["n"], x["text"], x["fix"]]} for x in bad], ["tc"]))
+            [{"go": x["id"], "c": [str(x["no"]), x["n"], Src(x["text"], "t:" + x["id"]), Src(x["fix"], "f:" + x["id"])]} for x in bad], ["tc"]))
     # 1장
     MS = [m for m in F["meas"] if str(inf.get(m[0]) or "").strip()]
     sp = [[m[1], V(m[0])] for m in F["spec"]]
     pr = [sp[i] + (sp[i + 1] if i + 1 < len(sp) else ["", ""]) for i in range(0, len(sp), 2)]
     names = [m["n"] for m in men]
     add(H("제1장 정기안전점검의 개요", 1, brk=2), H2(1, "점검대상물 개요"),
-        kv([["공사명", site, "공사 위치", V("addr")], ["발주자", V("client"), "시공자", con], ["공사 기간", V("term"), "점검대상", obj]] + pr, go="i:info"),
+        kv([["공사명", Site, "공사 위치", V("addr")], ["발주자", V("client"), "시공자", Con], ["공사 기간", V("term"), "점검대상", Obj]] + pr, go="i:info"),
         H2(1, "점검 목적과 근거"), P(F["why"] + (f" 이번 점검 시기는 {D['when']}입니다." if D["when"] else "")),
         P("· 「건설기술 진흥법」 제62조, 같은 법 시행령 제98조와 제100조", "list"), P("· 「건설공사 안전관리 업무수행 지침」 제21조, 제23조와 별표 1, 별표 4", "list"),
         H2(1, "점검 범위"), table([40, 120], ["구분", "점검 내용"], [[{"x": s["n"], "s": "th", "bg": 1}, ", ".join(x["n"] for x in s["items"])] for s in D["secs"]]),
         H2(1, "사용장비"), table([53, 54, 53], ["장비", "용도", "비고"], [{"go": "i:info", "c": r} for r in [["카메라", "외관 상태 기록", ""]] + [[m[3], m[4], ""] for m in MS]]),
         H2(1, "점검 수행 일정"), table([53, 54, 53], ["단계", "날짜", "담당"], [{"go": "i:info", "c": r} for r in [
-            ["현장조사", ymd(D["act"]), ", ".join(n for n in names if n)], ["보고서 작성", f"~ {ymd(out)}", (names[0] if names else "") or BLANK], ["검토와 제출", ymd(out), D["lead"] or BLANK]]]))
+            ["현장조사", Act, ", ".join(n for n in names if n)], ["보고서 작성", f"~ {ymd(out)}", (names[0] if names else "") or BLANK], ["검토와 제출", Date, Lead]]]))
     # 2장: 표 → 결론 → 항목마다 대표사진
-    chap["n"] = 0
+    chap["n"], caps = 0, D.get("caps") or {}
+
+    def cap(t, q):
+        """사진 설명 (직접 고친 것이 있으면 그것)"""
+        return Src(caps.get(q["key"], t), "p:" + q["key"]) if q else t
 
     def shot(x):
         return {"img": x["ph"][0] if x["ph"] else None, "tall": x["sec"] == "doc", "go": x["id"], "bad": x["rate"] == "보완",
-                "cap": f"사진 {x['no']}. {x['n']}" + (f" ({x['rate']})" if x["rate"] else "")}
-    more = [{"img": q, "go": x["id"], "bad": x["rate"] == "보완", "cap": f"사진 {x['no']}-{i + 1}. {x['n']}"} for x in C for i, q in enumerate(x["ph"][1:])]
+                "cap": cap(f"사진 {x['no']}. {x['n']}" + (f" ({x['rate']})" if x["rate"] else ""), x["ph"][0] if x["ph"] else None), "at": (x["id"], 0)}
+    more = [{"img": q, "go": x["id"], "bad": x["rate"] == "보완", "cap": cap(f"사진 {x['no']}-{i + 1}. {x['n']}", q), "at": (x["id"], i + 1)} for x in C for i, q in enumerate(x["ph"][1:])]
     add(H("제2장 점검대상물의 평가", 1, brk=2), P("평가는 현장에서 확인한 상태에 따라 양호, 보완, 해당 없음으로 나누었습니다. 표 아래에는 결론과 점검 항목마다 대표사진을 한 장씩 실었고, 사진 번호는 항목 번호와 같습니다."))
     # 지난 회차에 보완이던 항목: 조치 결과 표 → 지난 사진과 이번 사진을 나란히
     if D.get("prev"):
@@ -342,28 +395,28 @@ def build(D):
         when = f"({ymd(D['prev']['act'])})" if D["prev"]["act"] else ""
         add(H2(2, "이전 점검 지적사항 조치 결과", keep=1),
             P(f"{D['prev']['r']} 점검{when}에서 보완이 필요했던 {len(O)}개 항목을 다시 확인했습니다. {tail}{'.' if tail else ''}".strip(), "body", keep=1),
-            table([11, 49, 82, 28], ["번호", "점검 항목", "지난 점검 지적 내용", "조치 결과"], [{"go": x["id"], "c": [str(i + 1), x["n"], x["was"], res(x)]} for i, x in enumerate(O)], ["tc"]), G(3),
-            *photos([y for i, x in enumerate(O) for y in ({"img": x["before"], "go": x["id"], "cap": f"{i + 1}. {x['n']} (지난)", "empty": "지난 사진 넣는 자리"},
-                                                          {"img": x["after"], "go": x["id"], "cap": f"{i + 1}. {x['n']} (이번)"})], "이번 사진 넣는 자리"))
+            table([11, 49, 82, 28], ["번호", "점검 항목", "지난 점검 지적 내용", "조치 결과"], [{"go": x["id"], "c": [str(i + 1), Src(x["n"], f"o:{i}:n"), Src(x["was"], f"o:{i}:was"), res(x)]} for i, x in enumerate(O)], ["tc"]), G(3),
+            *photos([y for i, x in enumerate(O) for y in ({"img": x["before"], "go": x["id"], "cap": f"{i + 1}. {x['n']} (지난)", "at": (x["id"], "before"), "empty": "지난 사진 넣는 자리"},
+                                                          {"img": x["after"], "go": x["id"], "cap": f"{i + 1}. {x['n']} (이번)", "at": (x["id"], 0)})], "이번 사진 넣는 자리"))
     for i, s in enumerate(D["secs"]):
         if i == len(D["secs"]) - 1:
             T = [next((x for x in C if x["id"] == k), None) for k in F["temp"]]
             add(H2(2, "임시시설과 가설공법의 안전성"), table([11, 54, 85, 20], ["번호", "점검 항목", "조사 결과", "평가"],
-                [{"go": x["id"], "c": [str(x["no"]), x["n"], x["text"], grade(x)]} for x in T if x], ["tc"]))
+                [{"go": x["id"], "c": [str(x["no"]), x["n"], Src(x["text"], "t:" + x["id"]), grade(x)]} for x in T if x], ["tc"]))
         add(H2(2, s["h"]), table([11, 54, 74, 20, 11], ["번호", "점검 항목", "조사 결과", "평가", "사진"],
-            [{"go": x["id"], "c": [str(x["no"]), x["n"], x["text"], grade(x), str(x["no"]) if x["ph"] else "-"]} for x in s["items"]], ["tc", "td", "td", "tc", "tc"], keep=1),
-            G(3, keep=1), table([20, 150], None, [{"go": "c:" + s["id"], "c": [{"x": "결론", "s": "th", "bg": 1}, D["con_"](s["id"])]}]), G(3),
+            [{"go": x["id"], "c": [str(x["no"]), x["n"], Src(x["text"], "t:" + x["id"]), grade(x), str(x["no"]) if x["ph"] else "-"]} for x in s["items"]], ["tc", "td", "td", "tc", "tc"], keep=1),
+            G(3, keep=1), table([20, 150], None, [{"go": "c:" + s["id"], "c": [{"x": "결론", "s": "th", "bg": 1}, Src(D["con_"](s["id"]), "c:" + s["id"])]}]), G(3),
             *photos([shot(x) for x in s["items"] if x["rate"] != "해당 없음"], "대표사진 넣는 자리"))
     add(H2(2, "기본조사 결과"), P(" ".join([f"{m[2]} 측정값은 {str(inf[m[0]]).strip()}입니다." for m in MS] + [F["basic"]]), go="i:info"))
     for sid, x, n in F["sheets"]:
         val = (D.get("sheet_v") or {}).get(x) or []
-        rows = [[str(i + 1)] + [(val[i][j] if i < len(val) and j < len(val[i]) else "") for j in range(4)] for i in range(max(n, len(val)))]
+        rows = [[str(i + 1)] + [Src(val[i][j] if i < len(val) and j < len(val[i]) else "", f"s:{x}:{i}:{j}") for j in range(4)] for i in range(max(n, len(val)))]
         add(P(x, "h3", keep=1), P("이번 점검에 해당하지 않습니다.") if any(c["id"] == sid and c["rate"] == "해당 없음" for c in C)
             else table([14, 56, 34, 34, 32], ["번호", "측정 위치", "설계값", "측정값", "판정"], [{"go": "i:sheet", "c": r} for r in rows], ["tc"]))
     # 3장
     chap["n"] = 0
-    add(H("제3장 종합결론", 1, brk=2), H2(3, "점검 결과 종합결론"), *[P(x, "body", go="c:all") for x in D["con_"]("all").split("\n")],
-        H2(3, "시공할 때 특별히 관리할 사항"), *[P("· " + x, "list", go="c:care") for x in D["con_"]("care").split("\n") if x])
+    add(H("제3장 종합결론", 1, brk=2), H2(3, "점검 결과 종합결론"), *[P(Src(x, f"c:all:{i}"), "body", go="c:all") for i, x in enumerate(D["con_"]("all").split("\n"))],
+        H2(3, "시공할 때 특별히 관리할 사항"), *[P(Src("· " + x, f"c:care:{i}"), "list", go="c:care") for i, x in enumerate(D["con_"]("care").split("\n")) if x or D.get("edit")])
     if bad:
         add(H2(3, "그 밖에 필요한 사항"), P("시공자는 보완 사항을 조치한 뒤 부록의 조치 확인서에 사진을 붙여 보관하고, 점검기관에 결과를 알려 주시기 바랍니다."))
     # 부록
@@ -378,11 +431,11 @@ def build(D):
         add(ap("보완사항 조치 확인서"))
         for x in bad:
             A, go = (D.get("act_x") or {}).get(x["id"]) or {}, "a:" + x["id"]
-            pic = [{"img": A.get(k), "x": "" if A.get(k) else y, "s": "ph", "bg": 0 if A.get(k) else 1, "h": PH["act"][0], "go": go} for k, y in (("before", "조치 전 사진"), ("after", "조치 후 사진"))]
-            add(kv([["항목", f"{x['no']}. {x['n']}", "조치할 내용", x["fix"]], ["조치한 날", ymd(A["day"]) if A.get("day") else "", "확인한 사람", A.get("who") or ""]], [22, 62, 26, 60], go=go, keep=1),
+            pic = [{"img": A.get(k), "x": "" if A.get(k) else y, "s": "ph", "bg": 0 if A.get(k) else 1, "h": PH["act"][0], "go": go, "at": (go, k)} for k, y in (("before", "조치 전 사진"), ("after", "조치 후 사진"))]
+            add(kv([["항목", f"{x['no']}. {x['n']}", "조치할 내용", Src(x["fix"], "f:" + x["id"])], ["조치한 날", Src(ymd(A["day"]) if A.get("day") else "", go + ":day"), "확인한 사람", Src(A.get("who"), go + ":who")]], [22, 62, 26, 60], go=go, keep=1),
                 G(2, keep=1), table([1, 1], None, [{"fx": "act", "c": pic}]), G(6))
     refs = D.get("refs") or [{"n": x} for x in F["refs"]]
-    add(ap("참고자료 목록", room=30), table([16, 94, 50], ["번호", "자료", "붙임 여부"], [{"go": "i:refs", "c": [str(i + 1), x["n"], x.get("mark") or ""]} for i, x in enumerate(refs)], ["tc", "td", "tc"]))
+    add(ap("참고자료 목록", room=30), table([16, 94, 50], ["번호", "자료", "붙임 여부"], [{"go": "i:refs", "c": [str(i + 1), Src(x["n"], f"ref:{i}") if D.get("refs") else x["n"], x.get("mark") or ""]} for i, x in enumerate(refs)], ["tc", "td", "tc"]))
     # 붙임 자료: 서류 한 쪽 = 보고서 한 쪽
     for name, imgs in D.get("atts") or []:
         for i, q in enumerate(imgs):
@@ -392,9 +445,11 @@ def build(D):
                 TOC.append((name, 1, b))
             add(b, table([TW], None, [{"c": [{"img": q, "x": "", "s": "ph", "h": 215, "bg": 0, "go": "i:refs"}]}]))
 
+    if D.get("edit"):                                         # 종이 위에서 직접 고친 것
+        B = D["edit"](B, TOC)
     # 목차는 한 쪽에: 줄이 많으면 제3장의 작은 제목은 뺌
     if len(TOC) > 27:
-        c3 = next(i for i, x in enumerate(TOC) if x[0].startswith("제3장"))
+        c3 = next((i for i, x in enumerate(TOC) if x[0].startswith("제3장")), len(TOC))
         while c3 + 1 < len(TOC) and TOC[c3 + 1][1] > 1:
             TOC.pop(c3 + 1)
     toc["rows"] = [{"fx": "toc", "c": [{"x": ("    " if lv > 1 else "") + x, "s": "toc2" if lv > 1 else "toc1"}, {"x": "00", "s": "tocn"}]} for x, lv, _ in TOC]
@@ -412,4 +467,4 @@ def build(D):
                         had.add(id(q))
                         imgs.append(q)
     return {"title": f"{D['site'] or ''} 정기안전점검 보고서".strip(), "pages": pages, "imgs": imgs, "none": len(none),
-            "toc": [(x, lv, b["page"]) for x, lv, b in TOC], "blocks": B}      # blocks = 쪽으로 나누기 전의 덩어리 (hwp_work.py 가 씀)
+            "toc": [(x, lv, b["page"]) for x, lv, b in TOC]}

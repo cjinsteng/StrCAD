@@ -10,7 +10,7 @@
 | Auto Table | `autotable/` | 보·기둥·벽·슬래브 배근 일람표 — 엑셀처럼 방향키로 입력, 가져오기(CAD DXF·MIDAS Gen txt·엑셀·PDF·사진), 내보내기(CAD DXF 원본 양식·엑셀·TXT). 사용법: [autotable/README.md](autotable/README.md) |
 | Information | `information/` | 건물정보 분석 — 입력을 개요·풍하중·지진·설하중 탭으로 나눔. **풍하중**: 그림 5.5-1 기본풍속을 좌표로 바로 조회(선형보간 · 인근 등풍속선 중 큰 값), 지표면조도는 반경 40H·3km 안 8방위 부채꼴의 건물 밀도·층수·수면으로 A~D 자동 판정(지도 그림·방위별 수정), 지형계수 식 (5.5-3) Kzt = 1 + kt·s·φ′/(1+3.7Iz)를 DEM 지형단면으로 계산. **지진하중**: 국가지진위험지도 S(직선보간·올림), 국토지반정보 시추자료 반경 취합 → 공별 지반분류와 거리가중 현재 위치 추정, Fa·Fv·SDS·SD1·내진설계범주. **설하중**: 그림 4.2-1 지상설하중(선형보간·큰 값) → 지붕설하중. 각 값은 [🗺 상세]에서 KDS 그림 위 핀으로 확인. 점검: `python -m information.selftest` |
 | Report Design | `report_design/` | 진단·검토 보고서(한글 .hwp) 작성 도우미 — 반복 내용 동기화, 절 단위 AI 검토(Claude / Ollama 무료), 번호 검사, 한글 파일 반영 |
-| 정기점검 | `inspection_report/` | 어플 정기점검에서 만든 초안(PC 프로그램용 자료 .zip)을 받아 최종보고서로 마무리 — A4 미리보기를 눌러 글 · 사진 · 기술진 · 측정값 · 첨부서류를 고치고, 빠진 것을 확인한 뒤 한글(.hwpx) · 워드(.docx) · PDF 로 내보냄. **[한글에서 마무리]** 를 누르면 진짜 한글(설치 필요)로 열리고 옆의 도우미 창에서 사진 · 글 · 표를 커서 자리에 넣음. 저장 위치 `~/.strcad/insp/`. 시험: `python -m pytest inspection_report/tests` |
+| 정기점검 | `inspection_report/` | 어플 정기점검에서 만든 초안(PC 프로그램용 자료 .zip)을 받아 최종보고서로 마무리 — 편집 창에서 **채우기**(사진 · 점검 항목 · 보고서를 나란히)와 **다듬기**(글자 모양 · 표 · 그림 · 쪽)로 고치고, **[AI와 작업]** 에 글 다듬기나 사진 의견을 맡긴 뒤(Claude API 키 필요, 적용은 사람이) 한글(.hwpx) · 워드(.docx) · PDF 로 내보냄. 저장 위치 `~/.strcad/insp/`. 시험: `python -m pytest inspection_report/tests` |
 | (구버전) | `autocad_structure_analyzer/`, `modules/` | 이전 DXF 분석기 |
 
 ## 실행
