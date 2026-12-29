@@ -16,6 +16,7 @@ import threading
 import time
 from datetime import datetime
 
+from .hwpx_tpl import mend
 from .parts import IDS, PARTS, label
 
 STATES = ("작업 전", "작성 중", "완료")
@@ -181,6 +182,7 @@ class Book:
             src, L = self.path(k), self.info(k)["files"]
             d, b, p = self._w(k)
             if p and (self.mine(k) == "edit" or (L and b["v"] == L[-1]["v"])):
+                mend(p)
                 return p
             if not src:
                 raise BookError("아직 파일이 없습니다. [파일 넣기]로 먼저 넣어 주세요")
@@ -193,6 +195,7 @@ class Book:
             name = self.file_name(k)
             p = os.path.join(d, name)
             shutil.copyfile(src, p)
+            mend(p)
             self._base(d, p, L[-1]["v"])
             if self.info(k)["state"] == STATES[0]:
                 self.set_state(k, STATES[1])

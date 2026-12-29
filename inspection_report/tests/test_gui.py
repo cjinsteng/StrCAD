@@ -1,4 +1,4 @@
-"""작은 안내 창(Tk): 정기점검 창 띄우기 → 보고서 창이 남아 있으면 기다림 → 모두 닫히면 끝"""
+"""뒤에서 지켜보는 창(Tk, 보이지 않음): 정기점검 창 띄우기 → 보고서 창이 남아 있으면 기다림 → 모두 닫히면 끝"""
 import pytest
 
 from pc_web.tests.fake import Account
@@ -32,7 +32,7 @@ def test_door(store, tmp_path, monkeypatch):
     D.root.after_cancel(D.job)
     D.watch()
     root.update()
-    assert got == [("plan", {"a": 1})] and D.alive() and "보고서 창 1개" in D.msg.cget("text")
+    assert got == [("plan", {"a": 1})] and D.alive() and D.root.state() == "withdrawn"
     S = H.reps["round_1"]
     S.seen, S.bye = 1.0, 2.0
     D.root.after_cancel(D.job)

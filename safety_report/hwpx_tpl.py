@@ -10,7 +10,11 @@ doc.save("결과.hwpx")                                              안 채운 
 표나 글을 채우면 줄 배치(linesegarray)를 모두 지움 → 한글이 열 때 다시 계산함. 남겨 두면 글이 겹쳐 보임
 길이 단위 HWPUNIT = 1/7200 인치
 """
+import contextlib
 import copy
+import hashlib
+import json
+import os
 import re
 import unicodedata
 import zipfile
@@ -141,11 +145,29 @@ def _high(tr):
 
 
 # ------------------------------------------------------------------ 파일
+LINES = ".lines"
+
+
+def mend(path):
+    """줄 배치를 일부에만 남겨 저장하던 때의 파일(한글이 열다가 멈춘 일이 있음, 2026-12-29)이면 고쳐 둠 → 고쳤는가"""
+    if not path.lower().endswith(".hwpx"):
+        return False
+    try:
+        H = Hwpx(path)
+        if not H.torn():
+            return False
+        H.bare(path)
+    except (TplError, OSError):
+        return False
+    return True
+
+
 class Hwpx:
     def __init__(self, path):
         try:
             with zipfile.ZipFile(path) as z:
                 self.files = [(i.filename, z.read(i), i.compress_type) for i in z.infolist()]
+                self.native = all(i.create_system == 11 for i in z.infolist())      # 한글이 저장한 파일의 표시
         except (zipfile.BadZipFile, OSError) as e:
             raise TplError(f"한글(.hwpx) 파일을 열 수 없습니다: {e}") from e
         self.secs = {n: _parse(b) for n, b, _ in self.files if re.fullmatch(r"Contents/section\d+\.xml", n)}
@@ -404,6 +426,49 @@ class Hwpx:
         x.tbl.find(f"{HP}sz").set("height", str(sum(H) + sum(map(_high, x.head)) + sum(map(_high, foot))))
 
     # ---------------------------------------------- 저장
+    def torn(self):
+        """이 프로그램이 저장했고 줄 배치가 일부에만 있는 파일인가.  한글이 저장한 것은 일부가 비어 있어도 그대로 둠"""
+        if self.native:
+            return False
+        for s in self.secs.values():
+            L = [p.find(f"{HP}linesegarray") is not None for p in s.findall(f"{HP}p")]
+            if False in L and True in L[L.index(False):]:
+                return True
+        return False
+
+    def bare(self, path):
+        """줄 배치를 모두 빼고 저장 (한글이 열 때 스스로 다시 놓음).  뺀 것은 옆 파일(path + LINES)에 적어 두고, 이 프로그램이 다시 열 때 recall() 로 씀"""
+        gone = {n: [b"".join(etree.tostring(x, with_tail=False) for x in p.findall(f"{HP}linesegarray")).decode() for p in s.iter(f"{HP}p")] for n, s in self.secs.items()}
+        self.moved, tmp = True, path + ".tmp"
+        try:
+            self.save(tmp)
+            with open(tmp, "rb") as f:
+                key = hashlib.sha256(f.read()).hexdigest()
+            os.replace(tmp, path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+            raise
+        with contextlib.suppress(OSError), open(path + LINES, "w", encoding="utf-8") as f:      # 못 적어도 다시 계산하면 됨
+            json.dump({"sum": key, "lines": gone}, f)
+
+    def recall(self, path):
+        """bare() 가 적어 둔 줄 배치를 제자리에.  그 뒤에 파일이 바뀌었으면 쓰지 않음"""
+        try:
+            with open(path + LINES, encoding="utf-8") as f:
+                v = json.load(f)
+            with open(path, "rb") as f:
+                if hashlib.sha256(f.read()).hexdigest() != v["sum"]:
+                    return
+            for n, s in self.secs.items():
+                L = list(s.iter(f"{HP}p"))
+                if len(L) == len(v["lines"][n]):
+                    for p, x in zip(L, v["lines"][n]):
+                        if x and p.find(f"{HP}linesegarray") is None:
+                            p.append(_parse(x.encode()))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
     def save(self, path):
         if self.moved:
             for sec in self.secs.values():

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""창(Host)이 떠 있는 동안의 작은 안내 창.  화면 창을 닫으면 같이 닫힘
+"""창(Host)이 떠 있는 동안 뒤에서 지켜보다가 화면 창이 닫히면 서버도 닫음.  안내 창은 화면 창을 띄우지 못했을 때만 보임
 
 Door(부모, Host, 제목, on_module)      on_module(id, data) = 화면이 다른 모듈을 열어 달라고 할 때 (Tk 쪽에서 불림)
 """
@@ -19,6 +19,7 @@ class Door:
     def __init__(self, parent, host, title, on_module=None):
         self.host, self.on_module = host, on_module
         self.root = w = tk.Toplevel(parent) if parent is not None else tk.Tk()
+        w.withdraw()
         TH.ensure(w)
         w.title(f"StrCAD - {title}")
         w.geometry("460x190")
@@ -43,19 +44,19 @@ class Door:
     def show(self):
         """화면 창 띄우기 (닫았으면 다시)"""
         how = open_window(self.host, os.path.join(os.path.dirname(KEEP), "window"))
-        self.msg.config(text={"window": f"{self.title} 창을 열었습니다.\n그 창을 닫으면 이 창도 닫힙니다.", "browser": f"{self.title}을(를) 인터넷 창에서 열었습니다.\n그 창을 닫으면 이 창도 닫힙니다.",
-                              "": f"창을 띄우지 못했습니다. 아래 주소를 엣지나 크롬에 붙여 넣어 주세요.\n{self.host.url()}"}[how])
+        if how:
+            self.root.withdraw()
+        else:
+            self.msg.config(text=f"창을 띄우지 못했습니다. 아래 주소를 엣지나 크롬에 붙여 넣어 주세요.\n{self.host.url()}")
+            self.root.deiconify()
+            self.root.lift()
 
     def again(self, data=None, frm=""):
         """이미 열려 있을 때 다시 눌렀거나 다른 창이 값을 보냄 → 화면 창을 앞으로"""
         if data is not None:
             self.host.send(frm, data)
         if not front("StrCAD " + self.title):                 # 화면의 <title> 과 같아야 함
-            self.root.deiconify()
-            self.root.lift()
-            self.root.focus_force()
-            if self.host.closed():
-                self.show()
+            self.show()
 
     def alive(self):
         return bool(self.root.winfo_exists()) and self.host.http is not None

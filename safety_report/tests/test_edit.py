@@ -67,12 +67,14 @@ def test_text(E, tmp_path):
 
 
 def test_untouched(E, tmp_path):
-    """고치지 않은 문단은 바이트까지 그대로 (한글의 배치 정보도)"""
+    """고치지 않은 문단은 한글이 다시 놓을 줄 배치만 빼고 바이트까지 그대로"""
     a = Hwpx(E.path).secs["Contents/section0.xml"]
     E.do({"op": "replace", "a": "누수를 확인한다", "b": "누수를 본다"})
     E.save()
     b = Hwpx(E.path).secs["Contents/section0.xml"]
     from lxml import etree
+    for x in list(a.iter(f"{HP}linesegarray")):
+        x.getparent().remove(x)
     same = [etree.tostring(x) == etree.tostring(y) for x, y in zip(a, b)]
     assert len(a) == len(b) and same[:12] == [True] * 12 and not all(same)
 
@@ -309,3 +311,40 @@ def test_ai_local(book, tmp_path, monkeypatch):
     finally:
         S.stop()
         o.close()
+
+
+def test_toc_row(tmp_path):
+    """목차 옆에 '7.3 제목 II-21' 을 치면 옆 줄과 같은 점선 탭이 들어감"""
+    p = write(tmp_path / "t.hwpx", para("목 차", 0), *[para(s, 2000 * (i + 1)).replace("@", '<hp:tab width="9000" leader="3" type="2"/>') for i, s in enumerate(["제 7 장  보수@Ⅱ-15", "7.1 방안@Ⅱ-17", "7.2 유지@Ⅱ-19"])], para("그 밖", 9000))
+    E = Edit(p)
+    b = bid(E, "7.2 유지")
+    n = E.do({"op": "text", "p": f"{b}/0", "paras": [[["7.2 유지", "0"], {"o": 0}, ["Ⅱ-19", "0"]], []]})["focus"]
+    E.do({"op": "text", "p": n, "paras": [[["7.3 추가 조사 II-2", "0"]]]})
+    assert "7.3 추가 조사\tⅡ-2" in all_text(E)
+    E.do({"op": "text", "p": n, "paras": [[["7.3 추가 조사 II-21", "0"]]]})      # 이어서 친 것
+    p2 = E.p(n, False)
+    assert text(p2) == "7.3 추가 조사\tⅡ-21" and p2.find(f".//{HP}tab").get("leader") == "3"
+    E.do({"op": "text", "p": f"{bid(E, '그 밖')}/0", "paras": [[["그 밖 I 구역 2-3", "0"]]]})
+    assert "그 밖 I 구역 2-3" in all_text(E)
+
+
+def test_save_bare(tmp_path):
+    """저장한 파일에는 줄 배치가 하나도 없고(한글이 다시 놓음), 다시 열면 손대지 않은 곳은 저장된 자리 그대로.  예전에 일부만 남겨 저장한 파일은 열 때 고침"""
+    def count(p):
+        return [q.find(f"{HP}linesegarray") is not None for s in Hwpx(p).secs.values() for q in s.iter(f"{HP}p")]
+    p = ch7(tmp_path / "a.hwpx")
+    E = Edit(p)
+    E.do({"op": "text", "p": f"{bid(E, '균열의 진전')}/0", "paras": [[["(1) 고친 글", "0"]]]})
+    E.pages()
+    was = [s.at for s in E.spots]
+    E.save()
+    assert not any(count(p))
+    E = Edit(p)
+    E.pages()
+    assert [s.at for s in E.spots] == was and any(q.find(f"{HP}linesegarray") is not None for b in E.blocks for q in b.el.iter(f"{HP}p"))
+    old = ch7(tmp_path / "b.hwpx")
+    H = Hwpx(old)
+    q = next(iter(H.secs.values())).findall(f"{HP}p")[5]
+    q.remove(q.find(f"{HP}linesegarray"))
+    H.save(old)
+    assert H.torn() and Edit(old) and not any(count(old))

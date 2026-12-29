@@ -313,6 +313,14 @@ class Layout:
             A = [_int(u.x, "width") if u.k == "t" else a for u, a in zip(U[ln.a:ln.b], A)]
         return A
 
+    def stretch(self, p, width):
+        """문단의 탭에 적힌 너비를 지금 글에 맞춤 (한글이 저장하는 값과 같게)"""
+        U, o = self.units(p), self.par(p.get("paraPrIDRef"))
+        for ln in self._break(p, width):
+            for u, a in zip(U[ln.a:ln.b], self._adv(U, ln.a, ln.b, ln.x - o["li"], ln.w, o)):
+                if u.k == "t":
+                    u.x.set("width", str(int(a)))
+
     def tab(self, U, i, x, w, o):
         """탭의 너비: 다음 탭 자리까지.  오른쪽 탭이면 뒤의 글이 그 자리에서 끝나게"""
         T = self.tabs.get((o or {}).get("tab"))
