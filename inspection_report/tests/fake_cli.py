@@ -21,6 +21,12 @@ if A in (["auth", "login"], ["login"]):
         time.sleep(60)
     S.update(claude={"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro"}, codex="Logged in using ChatGPT")
     json.dump(S, open(D + "/state.json", "w")); sys.exit()
+if A in (["auth", "logout"], ["logout"]):
+    if not S.get("stuck"):
+        S.update(claude={"loggedIn": False, "authMethod": "none"}) if who == "claude" else S.update(codex="Not logged in")
+        json.dump(S, open(D + "/state.json", "w"))
+    print(S.get("bye", ""))
+    sys.exit(S.get("stuck") == "error" and "network down")
 q = sys.stdin.read()
 n = len(os.listdir(D + "/asked"))
 pic = [open(A[i + 1], "rb").read(3).hex() for i, x in enumerate(A) if x == "-i"]

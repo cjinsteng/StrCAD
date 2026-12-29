@@ -184,3 +184,42 @@ def test_buttons(S, e, monkeypatch):
     S.ai.call("login", {})
     v = wait(S)
     assert v["ready"] and not v["agreed"]
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_logout(S, e):
+    """[로그아웃] → 로그인 화면 → 다시 로그인하면 안내부터 새로"""
+    on(S, e)
+    S.f.set(answers=[ans("하나"), ans("둘")])
+    S.ai.call("ask", {"text": "안녕"})
+    wait(S)
+    S.ai.call("logout", {})
+    assert S.ai.view()["link"]["doing"] == "logout" and not S.ai.view()["ready"]
+    v = wait(S)
+    assert v["link"]["need"] == "login" and not v["link"].get("why") and v["msgs"] == [] and S.ai.hist == [] and v["eng"] == e
+    with pytest.raises(DraftError):
+        S.ai.call("ask", {"text": "안녕"})
+    S.ai.call("login", {})
+    v = wait(S)
+    assert v["ready"] and not v["agreed"]                     # 다른 계정일 수 있어 안내를 다시 확인
+    S.ai.call("agree", {})
+    S.ai.call("ask", {"text": "다시"})
+    assert wait(S)["msgs"][-1]["t"] == "둘" and "안녕" not in S.f.asked()[-1]["q"]
+
+
+@pytest.mark.parametrize("stuck, word", [("key", "환경 변수"), ("error", "network down")])
+def test_logout_stuck(S, stuck, word):
+    """풀리지 않았으면 풀렸다고 하지 않음"""
+    on(S, "claude")
+    S.f.set(stuck=stuck)
+    S.ai.call("logout", {})
+    v = wait(S)
+    assert v["ready"] and v["msgs"][-1]["r"] == "err" and word in v["msgs"][-1]["t"]
+
+
+def test_logout_offline(S):
+    on(S, "claude")
+    S.f.set(bye="Logged out on this computer, but Anthropic didn't confirm the login was revoked.")
+    S.ai.call("logout", {})
+    v = wait(S)
+    assert v["link"]["need"] == "login" and "알리지 못했습니다" in v["link"]["why"] and v["msgs"] == []
