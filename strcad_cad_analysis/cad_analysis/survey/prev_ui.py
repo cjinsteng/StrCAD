@@ -13,20 +13,25 @@ CMP_OPTS = ("변화없음", "범위확대", "보수완료")
 
 
 class PrevOpenDialog(tk.Toplevel):
-    """외관조사망도 PDF → [야장도면 선택] [손상물량표 선택] [등록] → 짝 목록 → [분석]"""
+    """외관조사망도 PDF → [야장도면 선택] [손상물량표 선택] [등록] → 짝 목록 → [분석]
+    book = prev_report.Book (PDF 여러 개를 이어 붙인 것) · ask(parent) = PDF 고르기 창 → [경로 …] ([+ PDF 추가])"""
 
-    def __init__(self, master, path, kinds, on_ok, scale="100"):
+    def __init__(self, master, book, on_ok, scale="100", ask=None):
         super().__init__(master)
         self.title("전차보고서 열기 — 외관조사망도")
         self.transient(master)
         self.resizable(False, False)
         self.configure(bg=TH.SURFACE)
-        self.path, self.kinds, self.on_ok = path, kinds, on_ok
-        self.n = len(kinds)
+        self.book, self.kinds, self.on_ok, self.ask = book, book.kinds, on_ok, ask
         self.dw, self.tb = [], []
         f = ttk.Frame(self, padding=16)
         f.grid(row=0, column=0, sticky="n")
-        ttk.Label(f, text=os.path.basename(path), font=TH.FONT_B).grid(row=0, column=0, columnspan=3, sticky="w")
+        fh = ttk.Frame(f)
+        fh.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.file_lbl = ttk.Label(fh, text="", font=TH.FONT_B, justify="left")
+        self.file_lbl.pack(side="left", fill="x", expand=True)
+        if ask is not None:
+            ttk.Button(fh, text="+ PDF 추가", command=self._add_pdf).pack(side="right", anchor="n", padx=(8, 0))
         ttk.Label(f, text="오른쪽 쪽 그림에서 고르고 (Ctrl·Shift = 여러 장) → 야장도면 선택 / 손상물량표 선택 → 등록\n"
                           "글자·선 분석 없이 야장도면은 원본 그대로 '전차도면' 으로 넣고, 표만 읽습니다.",
                   foreground=TH.MUTED, font=TH.FONT_S, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 10))
@@ -50,13 +55,14 @@ class PrevOpenDialog(tk.Toplevel):
         b.grid(row=6, column=0, columnspan=3, sticky="e", pady=(14, 0))
         ttk.Button(b, text="취소", command=self.close).pack(side="right")
         ttk.Button(b, text="분석", style="Accent.TButton", width=10, command=self._ok).pack(side="right", padx=6)
-        tags = {i: {"dwg": "위치도", "table": "현황표", "photo": "사진"}.get(k, "") for i, (k, _t) in enumerate(kinds)}
-        self.grid_ = PageGrid(self, path, self.n, multi=lambda: True, tags=tags, on_change=lambda s: self._show_cur())
+        self.grid_ = PageGrid(self, book.paths[0], len(book), multi=lambda: True, tags=self._tags(),
+                              on_change=lambda s: self._show_cur(), locate=book.locate)
         self.grid_.configure(padding=(0, 16, 16, 16))
         self.grid_.grid(row=0, column=1, sticky="ns")
         self.grid_.hint.config(text="클릭 = 그 쪽 · Ctrl·Shift = 여러 장")
         self.grid_.start()
-        self.pairs = []
+        self.pairs, self.touched = [], False           # touched = 짝을 직접 고침 → PDF 를 더해도 그대로 둠
+        self._show_files()
         self._auto()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.bind("<Escape>", lambda e: self.close())
@@ -65,6 +71,33 @@ class PrevOpenDialog(tk.Toplevel):
         except Exception:       # noqa: BLE001
             pass
         self.grab_set()
+
+    def _tags(self):
+        return {i: {"dwg": "위치도", "table": "현황표", "photo": "사진"}.get(k, "") for i, (k, _t) in enumerate(self.kinds)}
+
+    def _show_files(self):
+        fs = self.book.files
+        rows = []
+        for path, start, n in fs:
+            nm = os.path.basename(path)
+            nm = nm if len(nm) <= 30 else nm[:18] + "…" + nm[-11:]
+            rows.append(nm if len(fs) == 1 else f"{nm}   {format_pages(range(start, start + n))}쪽")
+        self.file_lbl.config(text="\n".join(rows))
+
+    def _add_pdf(self):
+        """[+ PDF 추가] — 다른 폴더에 있는 PDF 도 뒤에 이어 붙임"""
+        n0 = len(self.book)
+        for p in self.ask(self) or ():
+            try:
+                self.book.add(p)
+            except Exception as e:      # noqa: BLE001
+                messagebox.showerror("PDF 추가", f"{os.path.basename(p)}\n{e}", parent=self)
+        if len(self.book) == n0:
+            return
+        self._show_files()
+        self.grid_.extend(len(self.book), self._tags())
+        if not (self.touched and self.pairs):
+            self._auto()
 
     def _title(self, pages):
         for p in pages:
@@ -91,13 +124,18 @@ class PrevOpenDialog(tk.Toplevel):
             messagebox.showinfo("등록", "손상물량표 쪽을 먼저 고르세요 (손상물량표 선택).", parent=self)
             return
         self.pairs.append((list(self.dw), list(self.tb)))
+        self.touched = True
         self.dw, self.tb = [], []
         self._show_cur()
         self._fill()
 
     def _auto(self):
-        from cad_analysis.survey import prev_report as PR
-        self.pairs = PR.auto_pairs(self.kinds)
+        self.pairs, self.touched = self.book.pairs(), False
+        self._fill()
+
+    def _del(self, i):
+        self.pairs.pop(i)
+        self.touched = True
         self._fill()
 
     def _fill(self):
@@ -109,9 +147,13 @@ class PrevOpenDialog(tk.Toplevel):
             r = tk.Frame(self.lst, bg="white")
             r.pack(fill="x", pady=2)
             t = self._title(tb) or self._title(dw)
-            tk.Label(r, text=f"야장도면 {format_pages(dw) or '—'}쪽   →   {format_pages(tb)}" + (f"   ({t})" if t else ""),
+            tk.Label(r, text=f"야장도면 {format_pages(dw) or '—'}쪽   →   {format_pages(tb)}쪽" + (f"   ({t})" if t else ""),
                      bg="white", fg=TH.NAVY, font=TH.FONT, anchor="w").pack(side="left", fill="x", expand=True)
-            ttk.Button(r, text="-삭제", width=6, command=lambda i=i: (self.pairs.pop(i), self._fill())).pack(side="right")
+            ttk.Button(r, text="-삭제", width=6, command=lambda i=i: self._del(i)).pack(side="right")
+        left = self.book.left(self.pairs)
+        if left:
+            tk.Label(self.lst, text=f"짝이 없는 위치도: {format_pages(left)}쪽 — 오른쪽에서 골라 등록하세요", bg="white", fg="#E0452B",
+                     font=TH.FONT_S).pack(anchor="w", pady=(4, 0))
 
     def _ok(self):
         if not self.pairs:
@@ -124,7 +166,7 @@ class PrevOpenDialog(tk.Toplevel):
             return
         pairs = list(self.pairs)
         self.close()
-        self.on_ok({"path": self.path, "pairs": pairs, "scale": sc})
+        self.on_ok({"book": self.book, "pairs": pairs, "scale": sc})
 
     def close(self):
         self.grid_.stop()
