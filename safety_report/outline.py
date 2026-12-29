@@ -19,6 +19,7 @@ LINE = re.compile(r"^\s*(.*?)\s*\t?\s*([ⅠⅡ])\s*-\s*(\d+)\s*$")              
 class Chap:
     def __init__(self, no, at, title):
         self.no, self.at, self.title = no, at, title                   # at = 본문의 '제 n 장' 이 몇 번째 문단인가
+        self.lost = False                                              # 본문에 '제 n 장' 줄이 없음 (at = 본문의 첫 절 제목)
         self.cover, self.body = [], []                                  # [(문단, n.m 의 m, 제목)] · [(문단, 단계, 번호, 제목)]
 
     def ideal(self):
@@ -53,13 +54,21 @@ def heads(T):
         m = m2 or H1.match(s)
         if m and int(m[1]) in at:
             got.setdefault(int(m[1]), []).append((i, 2 if m2 else 1, m2 and f"{int(m[1])}.{int(m[2])}.{int(m[3])}" or f"{int(m[1])}.{int(m[2])}", m[m.lastindex].strip()))
+    lost = set()
+    for n, L in got.items():                                           # 앞의 목록에만 '제 n 장' 이 있고 본문에는 그 줄이 빠진 장: 마지막 'n.1 제목' 부터가 본문
+        end = min([a for a, _ in at.values() if a > at[n][0]], default=len(T))
+        far = [i for i, lv, num, _ in L if i > end and num == f"{n}.1"]
+        if far and not any(at[n][0] < x[0] < end for x in L):
+            at[n] = far[-1], at[n][1]
+            lost.add(n)
     out = {}
     for n, L in sorted(got.items(), key=lambda x: at[x[0]][0]):
         i, title = at[n]
         end = min([a for k, (a, _) in at.items() if a > i and k in got], default=len(T))
         c = Chap(n, i, title)
         c.cover = [(j, int(num.split(".")[1]), t) for j, lv, num, t in L if j < i and lv == 1]
-        c.body = [x for x in L if i < x[0] < end]
+        c.lost = n in lost
+        c.body = [x for x in L if i - c.lost < x[0] < end]
         if c.body or c.cover:
             out[n] = c
     return out

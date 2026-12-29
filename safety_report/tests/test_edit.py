@@ -348,3 +348,17 @@ def test_save_bare(tmp_path):
     q.remove(q.find(f"{HP}linesegarray"))
     H.save(old)
     assert H.torn() and Edit(old) and not any(count(old))
+
+
+def test_lost_chapter(tmp_path):
+    """앞의 목록에만 '제 2 장' 이 있고 본문에는 그 제목 줄이 빠진 장도 차례에 나오고, 검사가 알려 줌"""
+    p = write(tmp_path / "a.hwpx", para("제 1 장  서론", 0), para("제 2 장  평가", 2000), para("제 3 장  관리", 4000), para("1.1 목적", 6000), para("제 1 장  서론", 0, 1), para("1.1 목적", 2000), para("글", 4000),
+              para("2.1 총칙", 0, 1), para("2.2 절차", 2000), para("2.1 총칙", 0, 1), para("2.1.1 목적", 2000), para("글", 4000), para("2.2 절차", 6000), para("3.1 개요", 0, 1), para("제 3 장  관리", 0, 1), para("3.1 개요", 2000))
+    E = Edit(p)
+    L = [(x["lv"], x["t"]) for x in E.view(0)["heads"]]
+    assert L == [(0, "제 1 장  서론"), (1, "1.1 목적"), (0, "제 2 장  평가"), (1, "2.1 총칙"), (2, "2.1.1 목적"), (1, "2.2 절차"), (0, "제 3 장  관리"), (1, "3.1 개요")]
+    assert [t for _, _, t in E.heads()[2].cover] == ["총칙", "절차"] and len(E.section(E.blocks[E.heads()[2].at].id)) == 3
+    from safety_report import check
+    k = check.Look({"03": check.load(p)}, "")
+    k._c_chap()
+    assert "제 2 장  평가" in str(k.out) and "제 3 장" not in str(k.out)

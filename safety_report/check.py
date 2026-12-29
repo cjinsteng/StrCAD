@@ -15,6 +15,7 @@ from collections import Counter
 from . import ch7
 from .hwpx_tpl import HP, MARK, Hwpx, TplError, _int, _parse, own_text, swap_text
 from .layout import Layout
+from .outline import titles
 from .parts import APP, BY, IDS, label
 
 HEAD = re.compile(r"^\s*(\d{1,2}\.\d{1,2})\.?\s+(\S.*)")              # 7.1 보수ㆍ보강 방안
@@ -113,7 +114,7 @@ class Look:
         return f"{part}-{s + n - f.at}쪽" if part and s is not None else f"{n}쪽"
 
     def run(self):
-        for f in (self._c_start, self._c_toc, self._c_move, self._c_caption, self._c_blank, self._c_head, self._c_cost, self._c_floor, self._c_year, self._c_guide, self._c_ch7):
+        for f in (self._c_start, self._c_toc, self._c_move, self._c_caption, self._c_chap, self._c_blank, self._c_head, self._c_cost, self._c_floor, self._c_year, self._c_guide, self._c_ch7):
             f()
         return self.out
 
@@ -224,6 +225,13 @@ class Look:
                     elif old and n > old[0] + 1:
                         self.add(k, "글", a, f"{kind} {c}.{old[0]} 다음에 {c}.{n}", f"{kind} {c}.{old[0] + 1} 부터 이어지게 하기", "번호가 건너뛰었습니다")
                     old = (n, s)
+
+    def _c_chap(self):
+        """본문에 '제 n 장' 제목 줄이 빠진 장"""
+        for k, f in self.H.items():
+            for n, c in titles(f.doc).items():
+                if c.lost:
+                    self.add(k, "글", f.top[c.at][1], f"{c.body[0][2]} {c.body[0][3]}"[:60], f"이 제목 앞에 '제 {n} 장  {c.title}' 넣기", "본문에 장 제목이 없습니다. 앞의 목록에만 있습니다")
 
     def _c_blank(self):
         for k, f in self.H.items():

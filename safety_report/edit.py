@@ -324,7 +324,7 @@ class Edit:
             hs, at = [], {b.id: a for b, a, _ in P}
             for c in self.heads().values():
                 b = self.blocks[c.at]
-                hs.append({"b": b.id, "lv": 0, "t": self.text(b).strip(), "pg": info[at[b.id] - 1]["no"]})
+                hs.append({"b": b.id, "lv": 0, "t": f"제 {c.no} 장  {c.title}" if c.lost else self.text(b).strip(), "pg": info[at[b.id] - 1]["no"]})
                 hs += [{"b": self.blocks[i].id, "lv": lv, "t": f"{num} {t}", "pg": info[at[self.blocks[i].id] - 1]["no"]} for i, lv, num, t in c.body]
             out = {"rev": self.rev, "pages": pages, "info": info, "sides": parts, "heads": hs, "down": down, "over": sorted({a - 1 for _, a, z in P if z > a}), "undo": len(self.past), "redo": len(self.next), "saved": self.saved, "dirty": self.dirty,
                    "html": {i: h for i, h in show.items() if not rev or self.sent.get(i, 1) > rev or self._was.get(i) != h}, "cssn": self.css_rev}
@@ -832,7 +832,7 @@ class Edit:
         """제목 bid 와 다음 같은 단계 제목 앞까지의 문단들"""
         i = self.at(bid)
         for c in self.heads().values():
-            L = [(c.at, 0)] + [x[:2] for x in c.body]
+            L = ([] if c.lost else [(c.at, 0)]) + [x[:2] for x in c.body]
             me = next((x for x in L if x[0] == i), None)
             if me:
                 end = min([x[0] for x in L if x[0] > i and x[1] <= me[1]] + [d.at for d in self.heads().values() if d.at > i], default=len(self.blocks))
