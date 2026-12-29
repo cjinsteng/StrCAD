@@ -22,8 +22,8 @@ from lxml import etree
 from PIL import Image
 
 from . import table as TB
-from .hwpx_tpl import HC, HH, HP, Hwpx, TplError, _addr, _int, _parse
-from .outline import CH, H1, heads, join, renum, retext
+from .hwpx_tpl import HC, HH, HP, Hwpx, TplError, _addr, _int, _parse, mend
+from .outline import CH, H1, LINE, heads, join, renum, retext
 from .paper import Look, atoms, build, name, text
 
 KEEPERS = ("secPr", "ctrl")
@@ -52,8 +52,10 @@ class Edit:
 
     # ---------------------------------------------- 파일
     def load(self):
+        mend(self.path)
         try:
             self.H = H = Hwpx(self.path)
+            H.recall(self.path)
         except TplError as e:
             raise EditError(str(e)) from None
         self.files = {n: b for n, b, _ in H.files}
@@ -124,13 +126,9 @@ class Edit:
                 return
             if self.outside():
                 raise EditError("이 파일이 한글에서도 바뀌었습니다. 이 창에서 고친 것은 아직 저장되지 않았습니다.")
-            H, tmp = self.doc(), self.path + ".tmp"
             try:
-                H.save(tmp)
-                os.replace(tmp, self.path)
+                self.doc().bare(self.path)
             except OSError:
-                if os.path.exists(tmp):
-                    os.remove(tmp)
                 raise EditError("파일을 저장하지 못했습니다. 한글에서 이 파일을 열어 두었으면 닫아 주세요.") from None
             self.dirty, self.stat, self.saved = False, self._stat(), time.strftime("%Y-%m-%d %H:%M")
 
@@ -194,6 +192,8 @@ class Edit:
                 self._close()
                 self._titles(old, typed)
                 self._close()
+                self._dots(old)
+                self._close()
             except TB.TableError as e:
                 self.blocks = old
                 raise EditError(str(e)) from None
@@ -219,6 +219,8 @@ class Edit:
                     TB.loosen(p.getparent())
             i = next((i for i, b in enumerate(self.blocks) if b.id == bid), None)
             if i is not None:
+                if el.find(f"{HP}run/{HP}t/{HP}tab") is not None and el.find(f"{HP}linesegarray") is None:
+                    self.look.lay.stretch(el, self.body[self.blocks[i].sec][0])
                 self.blocks[i] = self.blocks[i]._replace(el=el)
         self.tx = {}
 
@@ -354,6 +356,32 @@ class Edit:
         return t if isinstance(t, tuple) else (b, t)
 
     # ---------------------------------------------- 제목 · 차례
+    def _row(self, b):
+        """목차의 줄(제목 ┈┈ Ⅰ-3)이면 그 가운데의 점선 탭"""
+        t = next((x for _, x, k in atoms(b.el) if k == "t" and x.get("leader", "0") != "0"), None)
+        return t if t is not None and LINE.match(self.text(b)) else None
+
+    def _dots(self, old):
+        """목차 옆에 '2.3 제목 I-21' 처럼 친 줄: 옆의 줄과 같은 모양으로 하고 쪽 앞에 점선 탭을 넣음"""
+        was = {b.id: b.el for b in old}
+        for i, b in enumerate(self.blocks):
+            if was.get(b.id) is b.el or any(k in "tob" for _, _, k in atoms(b.el)):
+                continue
+            m = re.fullmatch(r"\s*(\S.*?)\s*(?:(Ⅰ|I)|(Ⅱ|II))\s*-\s*(\d+)\s*", self.text(b))
+            if not m:
+                continue
+            L = [x for x in self.blocks[max(0, i - 6):i][::-1] + self.blocks[i + 1:i + 7] if x.sec == b.sec and self._row(x) is not None]
+            if not L:
+                continue
+            kind = bool(CH.match(m[1])), bool(H1.match(m[1]))
+            q = next((x for x in L if (bool(CH.match(self.text(x))), bool(H1.match(self.text(x)))) == kind), L[0])
+            p, t = self.el(b.id), copy.deepcopy(self._row(q))
+            c = next(c for c, x, k in atoms(q.el) if k == "s" and x.strip())
+            t.tail = None
+            for k in ("paraPrIDRef", "styleIDRef"):
+                p.set(k, q.el.get(k, "0"))
+            build(p, [x for x in atoms(p) if x[2] == "h"] + [(c, m[1], "s"), (c, t, "t"), (c, f"{'Ⅰ' if m[2] else 'Ⅱ'}-{m[4]}", "s")])
+
     def _titles(self, old, typed):
         """제목을 넣고 빼고 옮기고 고쳤으면: 뒤의 번호를 다시 매기고, 장 표지의 차례를 맞춤"""
         def table(blocks):
@@ -732,7 +760,7 @@ class Edit:
         else:
             m = self._near(i, lambda x: len(self.text(x)) > 12 and x.sec == b.sec and all(a[2] in "sh" for a in atoms(x.el)) and not H1.match(self.text(x)) and not CH.match(self.text(x)))
             same = self.text(b).strip() and all(a[2] in "sh" for a in atoms(b.el)) and not any(x[0] == i for k in T.values() for x in k.body + k.cover)
-            el = self.like((b if same else m or b).el, str(q.get("text") or ""))
+            el = self.like((b if same or self._row(b) is not None else m or b).el, str(q.get("text") or ""))
         new = self.new(b.sec, el)
         self.blocks.insert(i + 1, new)
         first = next((k for k, p in enumerate(el.iter(f"{HP}p")) if k or v != "table"), 0)
