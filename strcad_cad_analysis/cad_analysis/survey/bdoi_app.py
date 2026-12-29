@@ -854,7 +854,9 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             n = PR.link_photos(d.setdefault("items", []), photos)
             self._pinfo_save(info)
             nn = sum(1 for p in photos if p.get("no") is not None)
-            self.log(f"현장조사 사진첩: 사진 {len(photos)}장 (번호 No. {nn}장 · 외관사진 {len(photos) - nn}장) · 손상 {n}개에 연결")
+            miss = sum(1 for it in d["items"] if it.get("photos") and not it.get("ph"))
+            self.log(f"현장조사 사진첩: 사진 {len(photos)}장 (번호 No. {nn}장 · 외관사진 {len(photos) - nn}장) · 손상 {n}개에 연결"
+                     + (f" · 사진번호는 있는데 맞는 사진이 없는 손상 {miss}개" if miss else ""))
             w = self.bd_prev_show()
             if w is not None:
                 try:
