@@ -21,5 +21,14 @@ const { chromium } = require("playwright");
   await p.locator("#aq").waitFor(); ok("받으면 바로 씀", (await ab()).includes("로컬 AI · Gemma 4 E4B") && !(await ab()).includes("이름 가림"));
   await p.locator("#aq").fill("안녕"); await p.keyboard.press("Enter"); await p.locator(".mg.ai", { hasText: "여기서 답함" }).waitFor(); ok("로컬로 답함", true);
   await a("ailoc").click(); ok("모델 바꾸기", (await ab()).includes("쓰는 중")); await a("ailoc").click(); ok("닫기", await p.locator("#aq").count() == 1);
+  { // 좌우 칸의 너비 바꾸기
+    const wide = c => p.locator(c).evaluate(e => e.offsetWidth), drag = async (i, d) => { const g = await p.locator(".grip").nth(i).boundingBox(), x = g.x + g.width / 2, y = g.y + 200; await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + d / 2, y); await p.mouse.move(x + d, y); await p.mouse.up(); await p.waitForTimeout(80); };
+    await p.setViewportSize({ width: 1500, height: 900 }); if (await p.locator("#ai").isHidden()) await p.click("#aib"); await p.waitForTimeout(200); const l = await wide(".da"), a = await wide("#ai"), r = await wide(".re");
+    await drag(0, 90); await drag(1, -70); ok("끌어서 넓힘", Math.abs(await wide(".da") - l - 90) < 3 && Math.abs(await wide("#ai") - a - 70) < 3 && Math.abs(r - await wide(".re") - 160) < 5, [l, a, r, await wide(".da"), await wide("#ai"), await wide(".re")]);
+    await drag(0, -900); await drag(1, 900); ok("가장 좁은 너비", await wide(".da") == 170 && await wide("#ai") == 280, [await wide(".da"), await wide("#ai")]);
+    await drag(1, -1400); ok("종이 자리는 남김", await wide(".re") >= 379, await wide(".re")); ok("기억함", /strcad_w_\w+=l170\.a\d+/.test(await p.evaluate(() => document.cookie)), await p.evaluate(() => document.cookie));
+    await p.click('#ai [data-a="ai"]'); await p.waitForTimeout(100); ok("AI 칸을 닫으면 경계도 없음", await p.locator(".grip:visible").count() == 1); await p.click("#aib"); await p.waitForTimeout(100);
+    await p.locator(".grip").nth(0).dblclick(); await p.locator(".grip").nth(1).dblclick(); await p.waitForTimeout(80); ok("두 번 누르면 처음 너비", await wide(".da") == l && await wide("#ai") == a, [await wide(".da"), await wide("#ai")]);
+  }
   ok("오류 없음", !errs.length, errs.slice(0, 3)); await b.close();
 })().catch(e => { console.log("FAIL 멈춤", e.message.slice(0, 900)); process.exit(1); });
