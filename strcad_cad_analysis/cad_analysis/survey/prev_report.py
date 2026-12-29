@@ -136,6 +136,44 @@ def page_kinds(path, texts=None):
             out.append(("photo", ""))
         else:
             out.append(("", ""))
+    return _drawing_kinds(path, out) if path else out
+
+
+ZONE = re.compile(r"([가-힣A-Za-z]+\s*-\s*\d+)\s+(?:\S+\s+){0,3}?\S*\s*외관\s*조사\s*망도")      # '계단실-3 지하 1층 외관조사망도'
+DWG_OBJS = 500                                         # 선 · 도형이 이만큼 있으면 도면 (표 쪽은 150개쯤)
+
+
+def _drawing_kinds(path, kinds):
+    """글자로 종류를 못 찾은 쪽 가운데 도면(선이 아주 많은 쪽) → 'dwg' — 제목이 글자가 아니라 선으로 그려진 손상위치도.
+    현황표가 있는 PDF 에서는 바로 쓰고, 없는 PDF 에서는 쪽에 '망도' 라고 적힌 것만"""
+    todo = [i for i, (k, _t) in enumerate(kinds) if not k]
+    if not todo:
+        return kinds
+    has_table = any(k == "table" for k, _t in kinds)
+    import pypdfium2 as pdfium
+    out = list(kinds)
+    doc = pdfium.PdfDocument(path)
+    try:
+        for i in todo:
+            pg = doc[i]
+            txt = pg.get_textpage().get_text_range() or ""
+            if not has_table and "망도" not in re.sub(r"\s+", "", txt):
+                continue
+            if sum(1 for _o in pg.get_objects(max_depth=3)) < DWG_OBJS:
+                continue
+            names = []
+            for m in ZONE.finditer(txt):
+                nm = re.sub(r"\s+", "", m.group(1))
+                if nm not in names:
+                    names.append(nm)
+            if not names:
+                m = re.search(r"(\S+)\s*외관\s*조사\s*망도", txt)
+                names = [m.group(1)] if m else []
+            out[i] = ("dwg", "·".join(names))
+    except Exception:       # noqa: BLE001
+        return kinds
+    finally:
+        doc.close()
     return out
 
 
@@ -174,9 +212,12 @@ class Book:
         raise IndexError(page)
 
     def pairs(self):
-        if len(self.files) < 2:
-            return auto_pairs(self.kinds)
-        return match_pairs(self.kinds, [start for _p, start, _n in self.files])
+        return match_pairs(self.kinds, [start for _p, start, _n in self.files] or [0])
+
+    def left(self, pairs):
+        """짝에 안 들어간 위치도 쪽"""
+        used = {p for dw, _tb in pairs for p in dw}
+        return [i for i, (k, _t) in enumerate(self.kinds) if k == "dwg" and i not in used]
 
 
 def name_kinds(path, texts, kinds):
@@ -209,62 +250,69 @@ def story_key(s):
     return (m.group(1) + "F") if m else s
 
 
-def match_pairs(kinds, starts):
-    """PDF 여러 개 → 짝. 한 PDF 안에서 위치도 바로 뒤에 같은 층 현황표가 있으면 그대로, 나머지는 층 이름으로 맞춤.
-    starts = PDF 마다 첫 쪽. 위치도를 못 찾은 현황표는 ([], 쪽들)"""
+def pair_key(s):
+    """짝 비교용 이름: 층 부분만 같은 모양으로, 나머지는 그대로 — '지하2층수직' → 'B2수직' · '지상1층' → '1F' · '계단실-3' → '계단실3'"""
+    s = re.sub(r"[\s◈-]", "", s or "").upper()
+    s = re.sub(r"지하(\d*)층|B(\d+)F?", lambda m: "B" + (m.group(1) or m.group(2) or "1"), s)
+    s = re.sub(r"(?:지상)?(\d+)(?:층|F)", r"\1F", s)
+    return re.sub(r"지붕층?|옥상층?|^RF$|^ROOF$", "RF", s)
+
+
+def match_pairs(kinds, starts=(0,)):
+    """위치도 ↔ 현황표 짝 (PDF 하나든 여러 개든). 위치도 바로 뒤에 현황표가 한 가지만 이어지면 그대로, 나머지는 이름으로 맞춤.
+    starts = PDF 마다 첫 쪽. 위치도를 못 찾은 현황표는 ([], 쪽들) · 한 위치도에 여러 곳(계단실 1~2)이 있으면 짝마다 같은 쪽을 씀"""
     ends = list(starts[1:]) + [len(kinds)]
-    pairs, dws, tbs = [], {}, {}                       # dws · tbs = {층 이름: [쪽 …]}
+    pairs, one, dws, tbs = [], [], [], {}                       # dws = [[이름들, 쪽들]] · tbs = {이름: 쪽들}
     for a, b in zip(starts, ends):
-        runs = [["", [], []]]                          # 위치도 쪽들 + 바로 뒤 현황표 쪽들
-        title = {"dwg": "", "table": ""}
+        runs, title = [([], [])], {"dwg": "", "table": ""}
         names = {}
         for p in range(a, b):
             k, t = kinds[p]
             if k not in title:
                 continue
             t = re.sub(r"[\s◈]", "", t)
-            title[k] = names[p] = t or title[k]        # 제목이 없는 쪽 = 앞 쪽에 이어지는 것
-            if k == "dwg" and runs[-1][2]:
-                runs.append(["", [], []])
-            runs[-1][1 if k == "dwg" else 2].append(p)
-        for _x, dw, tb in runs:
-            keys = {story_key(names[p]) for p in dw + tb if names[p]}
-            if dw and tb and len(keys) <= 1:
-                pairs.append((dw, tb))
-                continue
-            for p in dw:
-                dws.setdefault(names[p], []).append(p)
+            names[p] = t
+            if k == "table":                           # 제목이 없는 표 = 앞 쪽에 이어지는 것
+                names[p] = title[k] = t or title[k]
+            if k == "dwg" and runs[-1][1]:
+                runs.append(([], []))
+                title["table"] = ""
+            runs[-1][0 if k == "dwg" else 1].append(p)
+        for dw, tb in runs:
+            grp = {}
             for p in tb:
-                tbs.setdefault(names[p], []).append(p)
-
-    def take(d, t):
-        pairs.append((dws.pop(d), tbs.pop(t)))
-    for t in [t for t in tbs if t and t in dws]:       # ① 같은 이름
-        take(t, t)
-    for t in [t for t in tbs if t]:                    # ② 같은 층 (지하1층 = B1F) — 하나씩일 때만
-        d = [x for x in dws if x and story_key(x) == story_key(t)]
-        if len(d) == 1 and sum(1 for x in tbs if x and story_key(x) == story_key(t)) == 1:
-            take(d[0], t)
-    if len(dws) == len(tbs) == 1 and ("" in dws or "" in tbs):      # ③ 하나씩 남았고 층 이름이 안 적힌 것
-        take(next(iter(dws)), next(iter(tbs)))
+                grp.setdefault(names[p], []).append(p)
+            dk = [{pair_key(x) for x in names[p].split("·") if x} for p in dw]
+            tk = {pair_key(x) for x in grp if x}
+            if dw and len(grp) == 1 and all(not d or not tk or d & tk for d in dk):
+                pairs += [(dw, t) for t in grp.values()]
+                continue
+            if len(dw) == 1 and not dk[0] and len(grp) > 1:
+                one.append((dw[0], list(grp)))         # 이름 없는 위치도 한 장 + 현황표 여러 가지
+            for p in dw:                               # 이름 없는 쪽은 앞 위치도에 이어지는 것
+                if dws and dws[-1][1][-1] == p - 1 and p != dw[0] and (not names[p] or [names[p]] == ["·".join(dws[-1][0])]):
+                    dws[-1][1].append(p)
+                else:
+                    dws.append([[x for x in names[p].split("·") if x], [p]])
+            for t, ps in grp.items():
+                tbs.setdefault(t, []).extend(ps)
+    used = set()
+    for same in (lambda x: x, pair_key):               # ① 같은 이름 → ② 같은 층 (지하1층 = B1F)
+        for t in [t for t in tbs if t]:
+            hit = [i for i, (ns, _ps) in enumerate(dws) if any(same(n) == same(t) for n in ns)]
+            if len(hit) == 1 and (hit[0] not in used or len(dws[hit[0]][0]) > 1):
+                used.add(hit[0])
+                pairs.append((dws[hit[0]][1], tbs.pop(t)))
+    for p, ts in one:                                  # ③ 이름으로 못 찾은 표는 바로 앞에 있던 위치도 한 장에
+        i = next(i for i, d in enumerate(dws) if p in d[1])
+        for t in [t for t in ts if t in tbs]:
+            used.add(i)
+            pairs.append((dws[i][1], tbs.pop(t)))
+    rest = [d for i, d in enumerate(dws) if i not in used]
+    if len(rest) == len(tbs) == 1 and (not rest[0][0] or "" in tbs):    # ④ 하나씩 남았고 이름이 안 적힌 것
+        pairs.append((rest[0][1], tbs.pop(next(iter(tbs)))))
     pairs += [([], tb) for tb in tbs.values()]
-    return sorted(pairs, key=lambda x: x[1][0])
-
-
-def auto_pairs(kinds):
-    """손상위치도 쪽(연속) → 바로 뒤의 손상현황표 쪽들"""
-    pairs, dw, tb = [], [], []
-    for p, (k, _t) in enumerate(kinds):
-        if k == "dwg":
-            if tb:
-                pairs.append((dw, tb))
-                dw, tb = [], []
-            dw.append(p)
-        elif k == "table":
-            tb.append(p)
-    if tb:
-        pairs.append((dw, tb))
-    return [(d, t) for d, t in pairs if t]
+    return sorted(((list(d), list(t)) for d, t in pairs), key=lambda x: x[1][0])
 
 
 def table_title(lines):
@@ -393,6 +441,178 @@ def _red(col):
     return r > 0.6 and g < 0.35 and b < 0.35
 
 
+def _axis(c):
+    """막대 모양 → 가운데 줄의 두 끝 · 길이 (화살표 막대 · 머리는 가늘고 긴 채운 네모로 그려짐)"""
+    ps = [tuple(p) for p in (getattr(c, "pts", None) or [])]
+    if len(ps) < 4:
+        return None
+    ps = ps[:4]
+    e = sorted(((_dist(ps[i], ps[(i + 1) % 4]), i) for i in range(4)))
+    mid = [((ps[i][0] + ps[(i + 1) % 4][0]) / 2, (ps[i][1] + ps[(i + 1) % 4][1]) / 2) for _d, i in e[:2]]
+    ln = _dist(*mid)
+    return (mid[0], mid[1], ln) if ln > 1.8 * max(e[1][0], 0.1) else None
+
+
+def _rings(shapes):
+    """색 있는 번호 동그라미 → [(cx, cy, r, 색)] — 짧은 선 여러 개로 된 것도, 곡선 하나로 된 것도"""
+    out, segs = [], {}
+
+    def ring(pts, col):
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+        c, r = ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - x0 + y1 - y0) / 4
+        if 4 < r < 25 and abs((x1 - x0) - (y1 - y0)) < 0.12 * r and all(abs(_dist(p, c) - r) < 0.12 * r for p in pts):
+            out.append((c[0], c[1], r, col))
+    for col, c in shapes:
+        ps = [tuple(p) for p in (getattr(c, "pts", None) or [])]
+        if getattr(c, "fill", False) or len(ps) < 2:
+            continue
+        if len(ps) == 2:
+            if _dist(*ps) < 12:
+                segs.setdefault(col, []).append(ps)
+        elif len(ps) >= 5:
+            ring(ps, col)
+    for col, lst in segs.items():                      # 끝이 이어지는 짧은 선끼리 묶기
+        near, seen = {}, set()
+        k = lambda p: (round(p[0] * 8), round(p[1] * 8))        # noqa: E731
+        for i, s in enumerate(lst):
+            for p in s:
+                near.setdefault(k(p), []).append(i)
+        for i in range(len(lst)):
+            if i in seen:
+                continue
+            seen.add(i)
+            grp, todo = [], [i]
+            while todo:
+                j = todo.pop()
+                grp.append(j)
+                for p in lst[j]:
+                    a, b = k(p)
+                    for q in ((a + dx, b + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+                        for m in near.get(q, ()):
+                            if m not in seen:
+                                seen.add(m)
+                                todo.append(m)
+            if len(grp) >= 8:
+                ring([p for j in grp for p in lst[j]], col)
+    return out
+
+
+def ring_bubbles(pl):
+    """번호와 같은 색 동그라미 안의 번호 (초록 · 갈색 · 회색 … · 돌려 놓은 글자 · '3.12' 도) → parse_bubbles 와 같은 모양.
+    검은 동그라미(축 번호)는 뺌. 화살표가 여러 개면 끝마다 하나씩, 없으면 번호 자리"""
+    from pdfminer.layout import LTChar, LTCurve, LTLine, LTRect
+
+    def color(v):
+        if not isinstance(v, (tuple, list)) or len(v) != 3:
+            return None
+        v = tuple(round(float(x), 2) for x in v)
+        return v if 0.2 < max(v) and min(v) < 0.95 else None    # 검정 · 흰색 빼고
+    chars, shapes = [], []
+    for c in _walk(pl):
+        if isinstance(c, LTChar):
+            t, col = c.get_text(), color(getattr(c.graphicstate, "ncolor", None))
+            if col and (t.isdigit() or t == "."):
+                chars.append((col, c, (c.bbox[0] + c.bbox[2]) / 2, (c.bbox[1] + c.bbox[3]) / 2))
+        elif isinstance(c, (LTLine, LTRect, LTCurve)):
+            fill = getattr(c, "fill", False)
+            col = color(getattr(c, "non_stroking_color" if fill else "stroking_color", None))
+            if col:
+                shapes.append((col, c))
+    if not chars:
+        return []
+    nums = []
+    rings = _rings(shapes)
+    inside = {}                                        # 글자 → 가장 가까운 같은 색 동그라미 (겹친 동그라미가 많음)
+    for col, c, x, y in chars:
+        i = min((i for i, g in enumerate(rings) if g[3] == col), key=lambda i: _dist((x, y), rings[i][:2]), default=None)
+        if i is not None and _dist((x, y), rings[i][:2]) < rings[i][2]:
+            inside.setdefault(i, []).append((c, x, y))
+    for i, (cx, cy, r, col) in enumerate(rings):
+        inn = inside.get(i)
+        if not inn:
+            continue
+        a, b = inn[0][0].matrix[0], inn[0][0].matrix[1]        # 글자가 놓인 방향으로 늘어놓기
+        t = "".join(c.get_text() for c, x, y in sorted(inn, key=lambda v: v[1] * a + v[2] * b))
+        if re.fullmatch(r"\d+(\.\d+)*", t) and not any(_dist((cx, cy), n["c"]) < 2 and n["t"] == t for n in nums):
+            nums.append({"t": t, "c": (cx, cy), "r": r, "col": col, "tips": []})
+    bars = {}
+    for col, c in shapes:
+        ax = _axis(c) if getattr(c, "fill", False) else None
+        if ax and ax[2] < 90:
+            bars.setdefault(col, []).append(ax)
+    cols = {}
+    for n in nums:
+        cols.setdefault(n["col"], []).append(n)
+    for col, ns in cols.items():
+        _arrow_tips(ns, bars.get(col, []))
+    out = []
+    for n in nums:
+        cx, cy = n["c"]
+        for x, y in n["tips"] or [(cx, cy)]:
+            out.append({"no": n["t"], "x": x, "y": y, "bx": cx, "by": cy, "dot": False, "arrow": bool(n["tips"]), "col": n["col"]})
+    return out
+
+
+def _arrow_tips(nums, bars):
+    """같은 색 번호들과 막대들 → 번호['tips'] = 화살표 끝. 머리 = 길이가 같은 막대 둘이 한 점에서 벌어진 것"""
+    heads = []                                         # (끝점, 머리 막대 둘, 자루)
+    for i, a in enumerate(bars):
+        for j in range(i + 1, len(bars)):
+            b = bars[j]
+            if not 2.5 < a[2] < 14 or abs(a[2] - b[2]) > 0.2 * a[2] or _dist(a[0], b[0]) > 40:
+                continue
+            d, p, a2, b2 = min(((_dist(a[u], b[v]), ((a[u][0] + b[v][0]) / 2, (a[u][1] + b[v][1]) / 2), a[1 - u], b[1 - v])
+                                for u in (0, 1) for v in (0, 1)), key=lambda q: q[0])
+            if d < 1.6 and a[2] < _dist(a2, b2) < 1.75 * a[2]:                  # 벌어진 각 60° ~ 120°
+                m = ((a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2)
+                k = _shaft(bars, p, m, (i, j))
+                if k is not None:
+                    heads.append((p, i, j, k))
+    hb = {k for _p, i, j, _s in heads for k in (i, j)}
+    for p, i, j, shaft in heads:                       # 자루를 거꾸로 따라가 동그라미에 닿는 번호 (꺾인 자루 · 여러 갈래도)
+        seen, todo, hit = {shaft}, [shaft], None
+        while todo and hit is None and len(seen) < 12:
+            nxt = []
+            for k in todo:
+                b = bars[k]
+                for e in b[:2]:
+                    n = min(nums, key=lambda n: abs(_dist(n["c"], e) - n["r"]))
+                    if abs(_dist(n["c"], e) - n["r"]) < 2.6 and _dist(e, p) > 2.6:
+                        hit = hit or n
+                for q, c in enumerate(bars):
+                    if q not in seen and q not in hb and (min((_seg_dist(e, c) for e in b[:2] if _dist(e, p) > 2.6), default=9) < 1.2
+                                                          or min(_seg_dist(e, b) for e in c[:2]) < 1.2):
+                        seen.add(q)
+                        nxt.append(q)
+            todo = nxt
+        if hit is not None and not any(_dist(p, q) < 1.5 for q in hit["tips"]):
+            hit["tips"].append(p)
+
+
+def _shaft(bars, p, m, skip):
+    """화살표 끝 p 로 들어오는 자루 막대 (머리 가운데 m 쪽으로 뻗은 것) → 번호 · 없으면 None (화살표가 아니라 꺾인 곳)"""
+    best = None
+    for k, s in enumerate(bars):
+        if k in skip or s[2] <= 2.5:
+            continue
+        for u in (0, 1):
+            far = s[1 - u]
+            if _dist(s[u], p) < 3.2:
+                q = ((far[0] - p[0]) * (m[0] - p[0]) + (far[1] - p[1]) * (m[1] - p[1])) / max(_dist(far, p) * _dist(m, p), 1e-6)
+                if q > 0.9 and (best is None or q > best[0]):
+                    best = (q, k)
+    return best[1] if best else None
+
+
+def _seg_dist(p, b):
+    """점 ↔ 막대(가운데 줄) 거리"""
+    (x0, y0), (x1, y1) = b[0], b[1]
+    t = ((p[0] - x0) * (x1 - x0) + (p[1] - y0) * (y1 - y0)) / max(b[2] ** 2, 1e-9)
+    t = min(1.0, max(0.0, t))
+    return _dist(p, (x0 + t * (x1 - x0), y0 + t * (y1 - y0)))
+
+
 def parse_bubbles(path, page):
     """빨간 번호 → [{'no': '12', 'x': pt, 'y': pt, 'bx': 번호 x, 'by': 번호 y, 'dot': True/False}] (쪽 pt, 아래가 0)
     위치 = ① 지시선 끝 빨간 점  ② 화살표 끝  ③ 바로 옆 빨간 점  ④ 번호 자리"""
@@ -400,6 +620,9 @@ def parse_bubbles(path, page):
     pl = _layout(path, page, laparams=False)
     if pl is None:
         return []
+    many = ring_bubbles(pl)
+    if any(not _red(b["col"]) for b in many):          # 빨강 말고 다른 색 번호가 있는 도면
+        return many
     chars, dots, segs = [], [], []
     for c in _walk(pl):
         if isinstance(c, LTChar):
@@ -496,7 +719,8 @@ def place_items(items, bubbles_by_page, scale):
             pool.setdefault(b["no"], []).append((page, b))
     k = PT_MM * scale
     for it in items:
-        lst = pool.get(it["no"]) or []
+        m = re.search(r"(?<![\d.])\d+(?:\.\d+)*(?![\d.]|\s*층)", it["no"])       # '1 기둥+벽체' · '지하 6.2 2층' 처럼 옆 칸 글자가 섞여도 번호만
+        lst = pool.get(it["no"]) or (pool.get(m.group()) if m else None) or []
         it["pts"] = [[round(b["x"] * k, 1), round(b["y"] * k, 1), round(b["bx"] * k, 1), round(b["by"] * k, 1), page] for page, b in lst]
         if lst:
             it["dwg_page"] = lst[0][0]
