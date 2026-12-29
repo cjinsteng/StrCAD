@@ -150,6 +150,10 @@ class PrevOpenDialog(tk.Toplevel):
             tk.Label(r, text=f"야장도면 {format_pages(dw) or '—'}쪽   →   {format_pages(tb)}쪽" + (f"   ({t})" if t else ""),
                      bg="white", fg=TH.NAVY, font=TH.FONT, anchor="w").pack(side="left", fill="x", expand=True)
             ttk.Button(r, text="-삭제", width=6, command=lambda i=i: self._del(i)).pack(side="right")
+        left = self.book.left(self.pairs)
+        if left:
+            tk.Label(self.lst, text=f"짝이 없는 위치도: {format_pages(left)}쪽 — 오른쪽에서 골라 등록하세요", bg="white", fg="#E0452B",
+                     font=TH.FONT_S).pack(anchor="w", pady=(4, 0))
 
     def _ok(self):
         if not self.pairs:

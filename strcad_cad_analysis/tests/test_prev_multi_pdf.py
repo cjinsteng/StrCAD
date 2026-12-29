@@ -99,6 +99,95 @@ def test_pairs_variants():
     assert PR.match_pairs([D("1층"), D("1층(증축)"), T("1층(증축)"), T("1층")], [0, 2]) == [([1], [2]), ([0], [3])]
 
 
+def test_pairs_one_drawing_many_tables():
+    D, T = (lambda t="": ("dwg", t)), (lambda t="": ("table", t))
+    # 계단실 1~2 가 한 장 → 두 짝이 같은 쪽 · 이름 없는 위치도(지상층)는 억지로 안 묶음
+    k = [D(), T("지하2층바닥"), T(""), D(), D("계단실-1·계단실-2"), T("지하1층상부"), T("지상1층"), T("계단실1"), T("계단실2")]
+    assert PR.match_pairs(k) == [([0], [1, 2]), ([], [5]), ([], [6]), ([4], [7]), ([4], [8])]
+    # 이름 없는 위치도 한 장 뒤에 현황표가 여러 가지 → 전처럼 그 위치도에
+    assert PR.match_pairs([D(), T("1층"), T("2층")]) == [([0], [1]), ([0], [2])]
+    # 같은 층이라도 바닥 · 수직은 다른 것
+    assert PR.match_pairs([D("지하1층바닥"), D("지하1층수직"), T("B1F수직"), T("B1F바닥")]) == [([1], [2]), ([0], [3])]
+
+
+COLORS = {"초록": (0, .5, .37), "갈색": (.65, .16, 0), "회색": (.5, .5, .5)}
+
+
+def make_color(path):
+    """제목이 글자가 아닌 위치도: 색 있는 동그라미 번호 + 굽은 화살표, 90° 돌려 놓은 글자, 검은 축 번호, 선이 많은 도면"""
+    import math
+    font = _font()
+    c = rl.Canvas(str(path), pagesize=(842, 1190))
+    c.setStrokeColorRGB(0, 0, 0)
+    for i in range(520):
+        c.line(60 + i, 1000, 60 + i, 1010)
+
+    def ring(x, y, no, col, n=20, r=10):
+        c.setStrokeColorRGB(*col)
+        c.setFillColorRGB(*col)
+        p = [(x + r * math.cos(2 * math.pi * k / n), y + r * math.sin(2 * math.pi * k / n)) for k in range(n + 1)]
+        for a, b in zip(p, p[1:]):
+            c.line(*a, *b)
+        c.saveState()
+        c.translate(x + 3, y - 3 * len(no))
+        c.rotate(90)
+        c.setFont("Helvetica", 9)
+        c.drawString(0, 0, no)
+        c.restoreState()
+
+    def bar(a, b, w=1.3):
+        d = math.dist(a, b)
+        ux, uy = (b[0] - a[0]) / d * w / 2, (b[1] - a[1]) / d * w / 2
+        q = c.beginPath()
+        q.moveTo(a[0] - uy, a[1] + ux)
+        for x, y in ((b[0] - uy, b[1] + ux), (b[0] + uy, b[1] - ux), (a[0] + uy, a[1] - ux)):
+            q.lineTo(x, y)
+        q.close()
+        c.drawPath(q, stroke=1, fill=1)
+
+    def head(x, y):                                    # ↑ 끝이 (x, y)
+        bar((x, y), (x - 4, y - 4))
+        bar((x, y), (x + 4, y - 4))
+    ring(200, 300, "1", COLORS["초록"])                 # 꺾인 화살표
+    bar((210, 300), (230, 300))
+    bar((230, 300), (230, 330))
+    head(230, 330)
+    ring(300, 300, "12", COLORS["갈색"])                # 두 갈래
+    bar((300, 310), (300, 330))
+    head(300, 330)
+    bar((310, 300), (330, 300))
+    bar((330, 300), (330, 340))
+    head(330, 340)
+    ring(400, 300, "3.1", COLORS["회색"])               # 화살표 없음
+    ring(420, 300, "2", COLORS["초록"])                 # 맞닿은 동그라미
+    ring(100, 300, "7", (0, 0, 0))                      # 축 번호 → 아님
+    c.showPage()
+    c.setPageSize((842, 595))
+    c.setFillColorRGB(0, 0, 0)
+    c.setStrokeColorRGB(0, 0, 0)
+    _table(c, "지하2층바닥", font)
+    c.save()
+    return str(path)
+
+
+def test_color_bubbles(tmp_path):
+    p = make_color(tmp_path / "a.pdf")
+    b = PR.Book([p])
+    assert b.kinds == [("dwg", ""), ("table", "지하2층바닥")] and b.pairs() == [([0], [1])]
+    got = {}
+    for x in PR.parse_bubbles(p, 0):
+        got.setdefault(x["no"], []).append((round(x["x"]), round(x["y"]), x["arrow"]))
+    assert set(got) == {"1", "2", "12", "3.1"}
+    assert got["1"] == [(230, 330, True)] and sorted(got["12"]) == [(300, 330, True), (330, 340, True)]
+    assert got["3.1"] == [(400, 300, False)] and got["2"] == [(420, 300, False)]
+
+
+def test_place_items_number_only():
+    bs = [(0, [{"no": n, "x": 1, "y": 1, "bx": 1, "by": 1} for n in ("1", "6.2")])]
+    its = PR.place_items([{"no": n} for n in ("1", "1 기둥+벽체(조)", "지하 6.2 2층", "지하 1층", "2")], bs, 1)
+    assert [len(i["pts"]) for i in its] == [1, 1, 1, 0, 0]
+
+
 def test_file_name_hint(tmp_path):
     p = make(tmp_path / "외관조사망도.pdf", [("dwg", "")])
     assert PR.Book([p]).kinds == [("dwg", "")]

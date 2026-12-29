@@ -742,7 +742,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             return
 
         def work():
-            out = []
+            out, pages = [], {}                         # pages = 이미 그린 위치도 쪽 (계단실 1~2 처럼 여러 짝이 같이 쓰는 쪽은 한 번만)
             os.makedirs(SH.SHEET_DIR, exist_ok=True)
             for dw, tb in pairs:
                 items, st = [], ""
@@ -752,6 +752,9 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     items += its
                 dws = []
                 for p in dw:
+                    if p in pages:
+                        dws.append(pages[p])
+                        continue
                     path, k = book.locate(p)            # p = 이어진 쪽 번호, k = 그 PDF 안의 쪽
                     pil, mm_px = PD.render(path, k, 6000)
                     uid = SH.new_uid()
@@ -759,7 +762,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     pil.save(fp)
                     SH.keep_pdf_page(path, k, uid)
                     rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
-                    dws.append({"page": p, "src": path, "src_page": k, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, k)})
+                    pages[p] = {"page": p, "src": path, "src_page": k, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, k)}
+                    dws.append(pages[p])
                 if not st and dw:
                     try:
                         st = PR.drawing_title(PR.text_lines(*book.locate(dw[0]))[0])
@@ -782,10 +786,18 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self.bd_type_cb.config(values=self._bd_types())
             floors, items = [], []
             have = set(self._bd_levels(t))
+            aids, users = {}, {}                         # 쪽 → 넣은 전차도면 · 그 쪽을 쓰는 층 이름들
+            for pr in out:
+                for dd in pr["dws"]:
+                    if pr["story"] not in users.setdefault(dd["page"], []):
+                        users[dd["page"]].append(pr["story"])
             for k, pr in enumerate(out, 1):
                 page_aid = {}
                 for j, dd in enumerate(pr["dws"]):
-                    story = pr["story"] if j == 0 else f"{pr['story']}-{j + 1}"
+                    if dd["page"] in aids:
+                        page_aid[dd["page"]] = aids[dd["page"]]
+                        continue
+                    story = "·".join(users[dd["page"]]) if len(pr["dws"]) == 1 else pr["story"] if j == 0 else f"{pr['story']}-{j + 1}"
                     nm, n2 = story, 2
                     while nm in have:
                         nm, n2 = f"{story} ({n2})", n2 + 1
@@ -801,7 +813,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     res.pdf_page, res.pdf_scale = dd["src_page"], scale
                     aid = self._bd_save_new(res, f"{nm} {t}", t, nm)
                     if aid is not None:
-                        page_aid[dd["page"]] = aid
+                        page_aid[dd["page"]] = aids[dd["page"]] = aid
                 for i, it in enumerate(pr["items"], 1):
                     it["key"] = f"{k}-{i}"
                     it["story"] = pr["story"]
@@ -820,7 +832,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self._pinfo_save(info)
             self._works_fill()
             npl = sum(1 for it in items if it.get("pts"))
-            self.log(f"외관조사망도 분석: 층 {len(floors)} · 손상 {len(items)}개 (위치 {npl}개) · 전차도면 {sum(len(f['sheets']) for f in floors)}장"
+            self.log(f"외관조사망도 분석: 층 {len(floors)} · 손상 {len(items)}개 (위치 {npl}개) · 전차도면 {len(aids)}장"
                      + (f" · 예전 전차도면 {len(gone)}장 지움" if gone else "") + (f" · 기록이 있어 남김 {len(kept)}장" if kept else ""))
             self.bd_prev_show()
         self._run_bg(work, done, f"외관조사망도 분석 중… ({len(pairs)}개 층)")
