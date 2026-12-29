@@ -50,14 +50,15 @@ def format_pages(pages):
 
 class PageGrid(ttk.Frame):
     """PDF 쪽 그림 목록 (3열) — 클릭 = 고르기, multi() 가 참이면 Ctrl = 더하기·빼기, Shift = 범위.
-    tags = {쪽: '위치도'} 처럼 번호 옆에 작은 글"""
+    tags = {쪽: '위치도'} 처럼 번호 옆에 작은 글 · locate = 쪽 → (PDF 경로, 그 PDF 안의 쪽) — PDF 여러 개를 이어 볼 때"""
     TW, TH_, GAP, COLS = 104, 78, 10, 3
 
-    def __init__(self, master, path, n, on_change=None, multi=lambda: False, height=470, title="페이지", tags=None):
+    def __init__(self, master, path, n, on_change=None, multi=lambda: False, height=470, title="페이지", tags=None, locate=None):
         super().__init__(master)
         self.path, self.n, self.on_change, self.multi, self.tags = path, n, on_change, multi, dict(tags or {})
         self.sel, self.anchor, self.thumbs = [0], 0, {}
-        self._doc, self._job, self.on = None, None, False
+        self.locate = locate or (lambda i: (self.path, i))
+        self._docs, self._job, self.on = {}, None, False
         hd = ttk.Frame(self)
         hd.pack(fill="x")
         tk.Label(hd, text=title, fg="#E0452B", bg=TH.SURFACE, font=TH.FONT_B).pack(side="left")
@@ -90,12 +91,12 @@ class PageGrid(ttk.Frame):
             except Exception:       # noqa: BLE001
                 pass
             self._job = None
-        if self._doc is not None:
+        for d in self._docs.values():
             try:
-                self._doc.close()
+                d.close()
             except Exception:       # noqa: BLE001
                 pass
-            self._doc = None
+        self._docs = {}
 
     def _cell(self, i):
         r, c = divmod(i, self.COLS)
@@ -120,6 +121,11 @@ class PageGrid(ttk.Frame):
         if self.on:
             self.layout()
 
+    def extend(self, n, tags):
+        """뒤에 쪽이 더 붙음 (PDF 추가) — 이미 그린 쪽 그림은 그대로"""
+        self.n, self.tags = n, dict(tags or {})
+        self.start()
+
     def _render_next(self):
         self._job = None
         try:
@@ -135,9 +141,10 @@ class PageGrid(ttk.Frame):
         try:
             from PIL import ImageTk
             from cad_analysis.recog import pdf_plan as PD
-            if self._doc is None:
-                self._doc = PD._doc(self.path)
-            pg = self._doc[i]
+            path, p = self.locate(i)
+            if path not in self._docs:
+                self._docs[path] = PD._doc(path)
+            pg = self._docs[path][p]
             w, h = pg.get_size()
             k = min((self.TW - 6) / w, (self.TH_ - 6) / h)
             img = pg.render(scale=k * 4, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")      # 크게 그려 줄이기 (가는 선이 까맣게 뭉치지 않게)
@@ -147,6 +154,8 @@ class PageGrid(ttk.Frame):
             x, y = self._cell(i)
             self.cv.create_image(x + self.TW / 2, y + self.TH_ / 2, image=self.thumbs[i], tags=("img",))
             self.cv.tag_raise("sel")
+            for k in self.sel:                         # 고른 쪽 번호가 빨간 칸에 가려지지 않게
+                self.cv.tag_raise(f"n{k}")
         except Exception:       # noqa: BLE001
             self.thumbs[i] = None
         self._job = self.after(10, self._render_next)

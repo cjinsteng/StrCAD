@@ -139,6 +139,118 @@ def page_kinds(path, texts=None):
     return out
 
 
+class Book:
+    """PDF 여러 개를 한 권처럼 — 쪽 번호는 앞 PDF 뒤에 이어짐 (kinds 도 같은 순서)
+    손상위치도와 손상현황표가 따로 된 PDF 를 같이 열 때"""
+
+    def __init__(self, paths=()):
+        self.files, self.kinds = [], []                # [(경로, 첫 쪽, 쪽 수)]
+        for p in paths:
+            self.add(p)
+
+    def __len__(self):
+        return len(self.kinds)
+
+    @property
+    def paths(self):
+        return [f[0] for f in self.files]
+
+    def add(self, path):
+        """→ True 넣음 · False 이미 있는 PDF. 못 여는 PDF 는 오류 (앞에 넣은 것은 그대로)"""
+        key = os.path.normcase(os.path.abspath(path))
+        if any(os.path.normcase(os.path.abspath(p)) == key for p in self.paths):
+            return False
+        texts = page_texts(path)
+        kinds = name_kinds(path, texts, page_kinds(path, texts))
+        self.files.append((path, len(self.kinds), len(kinds)))
+        self.kinds += kinds
+        return True
+
+    def locate(self, page):
+        """이어진 쪽 번호 → (PDF 경로, 그 PDF 안의 쪽)"""
+        for path, start, n in self.files:
+            if start <= page < start + n:
+                return path, page - start
+        raise IndexError(page)
+
+    def pairs(self):
+        if len(self.files) < 2:
+            return auto_pairs(self.kinds)
+        return match_pairs(self.kinds, [start for _p, start, _n in self.files])
+
+
+def name_kinds(path, texts, kinds):
+    """쪽 글자로 종류를 하나도 못 찾은 PDF → 파일 이름으로 (…현황표.pdf · …위치도.pdf)"""
+    if any(k for k, _t in kinds):
+        return kinds
+    nm = re.sub(r"\s+", "", os.path.splitext(os.path.basename(path))[0])
+    kind = "table" if re.search(r"현황표|물량표", nm) else "dwg" if re.search(r"위치도|망도|야장", nm) else ""
+    if not kind:
+        return kinds
+    out = []
+    for txt in texts:
+        m = re.search(r"(\S+)\s*(?:외관\s*조사\s*망도|평면도|현황표|물량표)", txt)
+        out.append((kind, m.group(1) if m else ""))
+    return out
+
+
+def story_key(s):
+    """층 이름 비교용: '지하1층' · 'B1F' → 'B1' / '지붕층' · '옥상' → 'RF' / '1층' · '지상1층' → '1F' / 그 밖은 그대로"""
+    s = re.sub(r"[\s◈]", "", s or "")
+    m = re.search(r"지하(\d*)층?", s)
+    if m:
+        return "B" + (m.group(1) or "1")
+    m = re.match(r"B(\d+)F?", s, re.I)
+    if m:
+        return "B" + m.group(1)
+    if re.search(r"지붕|옥상|^RF|Roof|PH", s, re.I):
+        return "RF"
+    m = re.search(r"(\d+)층", s) or re.match(r"(\d+)F", s, re.I)
+    return (m.group(1) + "F") if m else s
+
+
+def match_pairs(kinds, starts):
+    """PDF 여러 개 → 짝. 한 PDF 안에서 위치도 바로 뒤에 같은 층 현황표가 있으면 그대로, 나머지는 층 이름으로 맞춤.
+    starts = PDF 마다 첫 쪽. 위치도를 못 찾은 현황표는 ([], 쪽들)"""
+    ends = list(starts[1:]) + [len(kinds)]
+    pairs, dws, tbs = [], {}, {}                       # dws · tbs = {층 이름: [쪽 …]}
+    for a, b in zip(starts, ends):
+        runs = [["", [], []]]                          # 위치도 쪽들 + 바로 뒤 현황표 쪽들
+        title = {"dwg": "", "table": ""}
+        names = {}
+        for p in range(a, b):
+            k, t = kinds[p]
+            if k not in title:
+                continue
+            t = re.sub(r"[\s◈]", "", t)
+            title[k] = names[p] = t or title[k]        # 제목이 없는 쪽 = 앞 쪽에 이어지는 것
+            if k == "dwg" and runs[-1][2]:
+                runs.append(["", [], []])
+            runs[-1][1 if k == "dwg" else 2].append(p)
+        for _x, dw, tb in runs:
+            keys = {story_key(names[p]) for p in dw + tb if names[p]}
+            if dw and tb and len(keys) <= 1:
+                pairs.append((dw, tb))
+                continue
+            for p in dw:
+                dws.setdefault(names[p], []).append(p)
+            for p in tb:
+                tbs.setdefault(names[p], []).append(p)
+
+    def take(d, t):
+        pairs.append((dws.pop(d), tbs.pop(t)))
+    for t in [t for t in tbs if t and t in dws]:       # ① 같은 이름
+        take(t, t)
+    for t in [t for t in tbs if t]:                    # ② 같은 층 (지하1층 = B1F) — 하나씩일 때만
+        d = [x for x in dws if x and story_key(x) == story_key(t)]
+        if len(d) == 1 and sum(1 for x in tbs if x and story_key(x) == story_key(t)) == 1:
+            take(d[0], t)
+    if len(dws) == len(tbs) == 1 and ("" in dws or "" in tbs):      # ③ 하나씩 남았고 층 이름이 안 적힌 것
+        take(next(iter(dws)), next(iter(tbs)))
+    pairs += [([], tb) for tb in tbs.values()]
+    return sorted(pairs, key=lambda x: x[1][0])
+
+
 def auto_pairs(kinds):
     """손상위치도 쪽(연속) → 바로 뒤의 손상현황표 쪽들"""
     pairs, dw, tb = [], [], []

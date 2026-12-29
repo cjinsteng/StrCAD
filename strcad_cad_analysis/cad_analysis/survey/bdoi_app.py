@@ -671,22 +671,35 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self._save_cfg()
         return path
 
+    def _prev_ask_pdfs(self, title, parent=None):
+        """PDF 여러 개 고르기 → [경로 …]"""
+        paths = filedialog.askopenfilenames(parent=parent or self.root, title=title, initialdir=self.cfg.get("last_dir") or None,
+                                            filetypes=[("PDF", "*.pdf"), ("모든 파일", "*.*")])
+        paths = list(paths or ())
+        if paths:
+            self.cfg["last_dir"] = os.path.dirname(paths[0])
+            self._save_cfg()
+        return paths
+
     def bd_prev_dmg(self):
-        """외관조사망도 PDF → 야장도면(손상위치도) ↔ 손상물량표 짝 → 분석"""
+        """외관조사망도 PDF (여러 개 가능 — 손상위치도 · 손상현황표가 따로인 것) → 야장도면(손상위치도) ↔ 손상물량표 짝 → 분석"""
         if self.busy or not self._prev_ready():
             return
-        path = self._prev_ask_pdf("전차보고서 — 외관조사망도 PDF")
-        if not path:
+        title = "전차보고서 — 외관조사망도 PDF (Ctrl = 여러 개)"
+        paths = self._prev_ask_pdfs(title)
+        if not paths:
             return
         from cad_analysis.survey import prev_report as PR
         from cad_analysis.survey.prev_ui import PrevOpenDialog
-        try:
-            kinds = PR.page_kinds(path)
-        except Exception as e:      # noqa: BLE001
-            messagebox.showerror("외관조사망도", str(e), parent=self.root)
-            return
+        book = PR.Book()
+        for p in paths:
+            try:
+                book.add(p)
+            except Exception as e:      # noqa: BLE001
+                messagebox.showerror("외관조사망도", f"{os.path.basename(p)}\n{e}", parent=self.root)
+                return
         sc = self.cfg.get("prev_scale", self.cfg.get("pdf_scale", 100))
-        self._prev_dlg = PrevOpenDialog(self.root, path, kinds, self._bd_prev_go,
+        self._prev_dlg = PrevOpenDialog(self.root, book, self._bd_prev_go, ask=lambda w: self._prev_ask_pdfs(title, w),
                                         scale=str(int(sc)) if float(sc).is_integer() else str(sc))
 
     def _prev_drop_old(self, info):
@@ -719,7 +732,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         from cad_analysis.recog import pdf_plan as PD
         from cad_analysis.survey import prev_report as PR
         from cad_analysis.survey import sheets as SH
-        path, pairs, scale = o["path"], o["pairs"], float(o["scale"])
+        book, pairs, scale = o["book"], o["pairs"], float(o["scale"])
         self.cfg["prev_scale"] = scale
         self._save_cfg()
         info = self._pinfo()
@@ -734,21 +747,22 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             for dw, tb in pairs:
                 items, st = [], ""
                 for p in tb:
-                    t, its = PR.parse_table(path, p)
+                    t, its = PR.parse_table(*book.locate(p))
                     st = st or t
                     items += its
                 dws = []
                 for p in dw:
-                    pil, mm_px = PD.render(path, p, 6000)
+                    path, k = book.locate(p)            # p = 이어진 쪽 번호, k = 그 PDF 안의 쪽
+                    pil, mm_px = PD.render(path, k, 6000)
                     uid = SH.new_uid()
                     fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
                     pil.save(fp)
-                    SH.keep_pdf_page(path, p, uid)
+                    SH.keep_pdf_page(path, k, uid)
                     rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
-                    dws.append({"page": p, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, p)})
+                    dws.append({"page": p, "src": path, "src_page": k, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, k)})
                 if not st and dw:
                     try:
-                        st = PR.drawing_title(PR.text_lines(path, dw[0])[0])
+                        st = PR.drawing_title(PR.text_lines(*book.locate(dw[0]))[0])
                     except Exception:       # noqa: BLE001
                         st = ""
                 PR.place_items(items, [(d["page"], d["bub"]) for d in dws], scale)
@@ -781,10 +795,10 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     if nm not in lv:
                         lv.append(nm)
                     self._pinfo_save(inf)
-                    res = AnalysisResult(extents=tuple(dd["rect"]), source_file=path, kind="struct")
+                    res = AnalysisResult(extents=tuple(dd["rect"]), source_file=dd["src"], kind="struct")
                     res.region, res.axes, res.layer_roles = tuple(dd["rect"]), [], {}
                     res.bg_image, res.bg_rect, res.sheet_uid = dd["fp"], tuple(dd["rect"]), dd["uid"]
-                    res.pdf_page, res.pdf_scale = dd["page"], scale
+                    res.pdf_page, res.pdf_scale = dd["src_page"], scale
                     aid = self._bd_save_new(res, f"{nm} {t}", t, nm)
                     if aid is not None:
                         page_aid[dd["page"]] = aid
@@ -801,7 +815,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             PR.link_photos(items, photos)
             live = {int(k) for k in info.get("bdoi_sheets", {})}
             ovs = [o for o in old.get("overlays", []) if o.get("src") in live]       # 지운 전차도면의 겹치기는 버림
-            info["prev_report"] = {"src": path, "photo_src": old.get("photo_src", ""), "scale": scale,
+            info["prev_report"] = {"src": book.paths[0], "srcs": book.paths, "photo_src": old.get("photo_src", ""), "scale": scale,
                                    "floors": floors, "items": items, "photos": photos, "overlays": ovs}
             self._pinfo_save(info)
             self._works_fill()
@@ -952,18 +966,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
 
     @staticmethod
     def _norm_story(s):
-        import re as _re
-        s = (s or "").replace(" ", "")
-        m = _re.search(r"지하(\d*)층?", s)
-        if m:
-            return "B" + (m.group(1) or "1")
-        m = _re.match(r"B(\d+)F?", s, _re.I)
-        if m:
-            return "B" + m.group(1)
-        if _re.search(r"지붕|옥상|^RF|Roof|PH", s, _re.I):
-            return "RF"
-        m = _re.search(r"(\d+)층", s) or _re.match(r"(\d+)F", s, _re.I)
-        return (m.group(1) + "F") if m else s
+        from cad_analysis.survey import prev_report as PR
+        return PR.story_key(s)
 
     def bd_prev_overlay(self):
         """전차도면을 구조평면도/건축평면도에 겹치기: ① 전차도면에서 기준점 2개 → ② 평면도에서 같은 점 2개 → 색 있는 부분만 그림으로"""
