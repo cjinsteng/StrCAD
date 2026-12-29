@@ -19,10 +19,11 @@ header.top .ex{color:#203650;font-weight:600}.pop{position:relative}.pop>div,#le
 #left{top:100%;left:16px;width:330px;max-height:60vh;overflow:auto}
 .bar{width:120px;height:7px;border-radius:9px;background:var(--ln);overflow:hidden}.bar i{display:block;height:100%;background:var(--pr)}
 .ok{color:var(--ok)}.ng{color:var(--ng);font-weight:600}
-main{flex:1;min-height:0;display:grid;gap:7px;padding:7px;grid-template-columns:260px minmax(290px,370px) minmax(0,1fr)}
-main.fin{grid-template-columns:260px minmax(0,1fr)}main.fin .it{display:none}
-main.wa{grid-template-columns:200px minmax(270px,310px) minmax(0,1fr) 370px}main.wa.fin{grid-template-columns:220px minmax(0,1fr) 380px}
-@media(max-width:1350px){main.wa:not(.fin){grid-template-columns:minmax(270px,310px) minmax(0,1fr) 350px}main.wa:not(.fin) .da{display:none}}
+main{flex:1;min-height:0;display:grid;position:relative;gap:7px;padding:7px;grid-template-columns:var(--wl,260px) minmax(290px,370px) minmax(0,1fr)}
+main.fin{grid-template-columns:var(--wl,260px) minmax(0,1fr)}main.fin .it{display:none}
+main.wa{grid-template-columns:var(--wl,200px) minmax(270px,310px) minmax(0,1fr) var(--wa,370px)}main.wa.fin{grid-template-columns:var(--wl,220px) minmax(0,1fr) var(--wa,380px)}
+.grip{position:absolute;top:7px;bottom:7px;width:7px;cursor:col-resize;touch-action:none;z-index:20;border-radius:4px}.grip[hidden]{display:none}.grip::before{content:"";position:absolute;inset:0 -3px}.grip::after{content:"";position:absolute;left:2px;top:50%;width:3px;height:44px;margin-top:-22px;border-radius:2px;background:#aeb6c2}.grip:hover,.grip.on,.grip:focus-visible{background:#2563a833;outline:0}.grip:hover::after,.grip.on::after,.grip:focus-visible::after{background:#2563a8}
+@media(max-width:1350px){main.wa:not(.fin){grid-template-columns:minmax(270px,310px) minmax(0,1fr) var(--wa,350px)}main.wa:not(.fin) .da{display:none}}
 .pn{background:var(--sf);border:1px solid var(--ln);border-radius:9px;display:flex;flex-direction:column;overflow:hidden}
 .hd{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--ln)}
 .sg{display:inline-flex;background:var(--so);border-radius:8px;padding:2px}.sg button{border:0;background:none;padding:4px 10px;min-height:30px;flex:1}.sg button[aria-pressed=true]{background:var(--sf);font-weight:600;box-shadow:0 1px 2px #0002}

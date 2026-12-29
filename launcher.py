@@ -1163,7 +1163,7 @@ def _selftest(out):
             p = theme.resource(*rel); lines.append(f"{'OK' if os.path.exists(p) else 'MISSING'} {'/'.join(rel)}")
         try:                                     # 정기점검 편집 화면
             from inspection_report.server import WEB
-            for f in ("index.html", "edit.js", "ai.js", "edit.css", "home.html", "home.js", "home.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(WEB, f)) else 'MISSING'} inspection_report/web/{f}")
+            for f in ("index.html", "edit.js", "ai.js", "split.js", "edit.css", "home.html", "home.js", "home.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(WEB, f)) else 'MISSING'} inspection_report/web/{f}")
         except Exception as e: lines.append(f"FAIL inspection_report web {e!r}")
         try:                                     # 앱의 팀 자료를 쓰는 창 (정기점검 · 일정관리)
             from pc_web import host as PW

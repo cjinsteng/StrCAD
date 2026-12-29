@@ -382,7 +382,7 @@ function ribbon() { inner($("mnu"), [["fmt", "서식"], ["ins", "입력"], ["tbl
 $("tl").addEventListener("change", e => { const k = e.target.id == "ff" ? "f" : "z", v = e.target.value; const p = last?.isConnected && sel; if (p) place(last, ...p); shape(k, k == "z" ? +v : v); if (k == "z") e.target.value = ""; });
 let sel = null; document.addEventListener("selectionchange", () => { const e = cur(); if (e) sel = where(e); });
 function zoom() { const v = +$("zm").value, w = 794, room = cv.clientWidth - 30; cv.style.setProperty("--z", 1); for (const D of DOM) D.node.style.zoom = v ? v / 100 : Math.min(1.35, Math.max(0.5, room / w)); }
-addEventListener("resize", zoom); $("zm").addEventListener("change", zoom); $("toc").addEventListener("change", e => { goPage(+e.target.value); });
+addEventListener("resize", zoom); splits("insp", zoom); $("zm").addEventListener("change", zoom); $("toc").addEventListener("change", e => { goPage(+e.target.value); });
 function ui() {
   if (!S) return; aiChip(); const n = S.items.filter(x => x.rate).length, c = k => S.items.filter(x => x.rate == k).length, fin = V.m == "fin";
   $("mn").classList.toggle("fin", fin); $("m1").ariaPressed = !fin; $("m2").ariaPressed = fin;

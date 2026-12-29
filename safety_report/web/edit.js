@@ -258,7 +258,7 @@ const TL = {
 A.color = () => A.sty($("co").value);
 function ribbon() { inner($("mnu"), [["fmt", "서식"], ["ins", "넣기 · 빼기"], ["tbl", "표"], ["pic", "그림"]].map(([k, t]) => `<button data-a="mn:${k}" aria-pressed="${V.mn == k}">${t}</button>`).join("")); inner($("tl"), TL[V.mn]()); }
 function zoom() { const v = +$("zm").value, w = S?.paper?.w || 794, room = cv.clientWidth - 30; for (const D of DOM) D.style.zoom = v ? v / 100 : Math.min(1.35, Math.max(.5, room / w)); }
-addEventListener("resize", zoom); $("zm").addEventListener("change", zoom);
+addEventListener("resize", zoom); $("zm").addEventListener("change", zoom); splits("safe", zoom);
 document.addEventListener("mousedown", e => { if (e.target.closest("#rib button")) e.preventDefault(); });      // 메뉴를 눌러도 고른 글이 풀리지 않게
 document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (!b || b.disabled) return; const i = b.dataset.a.indexOf(":"), k = i < 0 ? b.dataset.a : b.dataset.a.slice(0, i); A[k](i < 0 ? "" : b.dataset.a.slice(i + 1)); });
 $("stt").addEventListener("change", e => queue(async () => { await answer(await post("/api/do", { op: "state", id: K, v: e.target.value })); }));
