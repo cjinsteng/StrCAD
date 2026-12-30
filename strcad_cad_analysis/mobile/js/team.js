@@ -8,6 +8,10 @@
 //     claim 청구   data {no, date, a 금액(부가세 포함), pays [{d, a}]}
 //     ev    일정   data {type 현장 · 납품 · 업무 · 파견 · 휴가 · 교육 · 회의 · 기타, s 제목(현장 · 업무 · 파견은 현장 이름), sub, d0, d1, tm, w, ok 완료, x 취소선, c 칸 색, b 굵게, star 별표, cl 구름마크 (c · b · cl 은 PC 주간표만)}     team 0 = 부서 전체
 //             PC 주간표가 더 씀: ln 몇째 줄(0 ~ 2), c 칸 색.  d0 가 빈 업무 = 날짜 없는 할 일.  type 비고 = 주간표의 비고 칸 {d0 월요일, i 몇째 줄, s, c} — 달력에는 안 나옴
+//     co    전체일정표 (회사에 하나, 모든 팀이 보고 팀장부터 고침. 화면은 PC 의 team_plan/web/board.js)  team 늘 0, data.c 로 나뉨
+//             run 진행과업 · tri 3종시설물 정기점검 {b 업체 0 ~ 2, no 번호, s 용역명, sh 짧은 이름, a 착수, z 준공, n 기간(준공 날짜가 없을 때만), pm, done 완료한 날, cr 적은 날}
+//             new 신규 안전점검 {m 달 YYYY-MM, no, cl 발주처, s, k 금액(만원)} · soon 진행예정 {s, d 예정일} · memo 달력에 적은 글 {d, s, off 휴무} · set 업체 이름과 제목 {names, tri, new}
+//             일정(ev)의 data.co = 이 과업의 번호 → 이름을 그때그때 가져옴
 "use strict";
 
 const TEAM = (() => {
@@ -161,6 +165,12 @@ const TEAM = (() => {
   const jobs = (ts) => all("job").filter((x) => !ts || ts.includes(x.team)).sort((a, b) => String(a.data.s).localeCompare(b.data.s, "ko"));
   const sum = (a, f) => a.reduce((x, y) => x + (+f(y) || 0), 0);
   const left = (x) => (x.data.act && !x.data.del && x.data.due ? diff(x.data.due, today()) : null);   // 납품까지 남은 날 (음수 = 지남)
+  // 전체일정표의 과업 (진행과업 · 3종).  이름은 짧은 이름, 없으면 앞의 (발주처)를 뺀 용역명
+  const cos = (c) => all("co").filter((x) => !c || x.data.c === c), coOn = () => S.mode === "demo" || !!(S.me && S.me.co), nosp = (s) => String(s || "").replace(/\s/g, "").toLowerCase();
+  const coS = (d) => d.sh || d.s.replace(/^(\s*\([^)]*\))+\s*/, "") || d.s;
+  const coOf = (d) => { const x = d.co && ["업무", "현장", "파견", "납품"].includes(d.type) && S.items.get(d.co); return x && x.kind === "co" ? x : null; }, coName = (d) => { const x = coOf(d); return x ? coS(x.data) : ""; };
+  const coList = () => [...cos("run"), ...cos("tri")].filter((x) => !x.data.done).sort((a, b) => (a.data.no || "~").localeCompare(b.data.no || "~", "ko", { numeric: true }));      // 아직 안 끝난 과업, 번호 차례
+  const coFind = (t) => { const q = nosp(t), L = q ? coList().filter((x) => nosp(coS(x.data)) === q || nosp(x.data.s) === q) : []; return L.length === 1 ? L[0].id : ""; };      // 적은 글이 꼭 한 과업의 이름이면 그 번호
   const vat = (n) => Math.round(n * 1.1);
   const reports = (ts) => all("round").filter((x) => !x.sup && x.data.act && !x.data.del && (!ts || ts.includes(x.team))).sort((a, b) => (left(a) ?? 9999) - (left(b) ?? 9999));
   // 용역 하나의 회수 · 돈
@@ -186,7 +196,7 @@ const TEAM = (() => {
     const X = S.me && S.me.dept === "D" ? new Map(sites().map((x) => [x.bid, x])) : new Map();      // 현장조사와 이어진 일정은 이름 · 단계를 그때그때 가져옴
     for (const x of all("ev")) {
       const d = x.data, sv = d.bid && X.get(d.bid); if (!d.d0 || d.type === "비고" || (!x.sup && !see(x.team))) continue;
-      for (let k = d.d0, n = 0; k <= (d.d1 || d.d0) && n < 366; k = addDay(k, 1), n++) o.push({ id: x.id, kind: "ev", d: k, team: x.team, tm: d.tm || "종일", s: (sv && sv.s) || d.s || d.type, sub: d.sub || d.type, w: d.w || [], sv: sv || null, off: d.type !== "현장", type: d.type, sup: !!x.sup, cut: !!d.x, star: !!d.star, ok: !!d.ok, done: !!d.ok || (d.type === "현장" && k < today()) });
+      for (let k = d.d0, n = 0; k <= (d.d1 || d.d0) && n < 366; k = addDay(k, 1), n++) o.push({ id: x.id, kind: "ev", d: k, team: x.team, tm: d.tm || "종일", s: (sv && sv.s) || coName(d) || d.s || d.type, sub: d.sub || d.type, w: d.w || [], sv: sv || null, off: d.type !== "현장", type: d.type, sup: !!x.sup, cut: !!d.x, star: !!d.star, ok: !!d.ok, done: !!d.ok || (d.type === "현장" && k < today()) });
     }
     // 과업 마감일: 과업마다 하나 (우리 팀 과업, 완료 · 중지 빼고)
     const G = new Map(); if (X.size) for (const x of surveys(ts)) G.set(x.pid, [...(G.get(x.pid) || []), x]);
@@ -266,8 +276,17 @@ const TEAM = (() => {
     E("I", 0, "회의", "연말 안전 회의", "", 7, 7, [], "15:00"); E("I", 1, "교육", "보수교육", "", 4, 5, ["I1c"]); E("I", 2, "휴가", "휴가", "", 5, 6, ["I2a"]); E("I", 1, "휴가", "휴가", "", 6, 6, ["I1b"], "오후");
     E("D", 0, "회의", "주간 업무 회의", "", 4, 4, [], "09:00"); E("D", 1, "현장", "가온빌딩 별관", "외관조사", -1, 0, ["D1a", "D1b"]); E("D", 1, "현장", "솔빛도서관 본관", "추가조사", 4, 5, ["D1a", "D1b"]); E("D", 1, "현장", "가온빌딩 본관", "외관조사", -16, -14, ["D1a"]); E("D", 1, "현장", "가온빌딩 본관", "재료시험", 2, 2, ["D1a"], "오전");
     E("D", 2, "현장", "해솔중학교 체육관", "외관조사", 0, 0, ["D2a"]); E("D", 2, "현장", "늘봄아파트 101동", "하중조사", 4, 6, ["D2a", "D2b"]); E("D", 2, "휴가", "휴가", "", 3, 3, ["D2b"]);
-    week(E, o);
+    week(E, o); board(o);
     return o;
+  }
+  // 전체일정표 연습
+  function board(o) {
+    const T0 = today(), M = T0.slice(0, 7), at = (n) => addDay(M + "-10", n), y = T0.slice(2, 4), add = (c, d) => o.push({ id: "xc" + o.length, kind: "co", dept: "D", team: 0, job: "", data: { c, ...d }, at: 1, rev: 1 }), R = (b, no, s, a, z, pm, more) => add("run", { b, no: no.replace("26", y), s, sh: "", a: a == null ? "" : at(a), z: z == null ? "" : at(z), pm, done: "", cr: at(-90), ...more });
+    o.push({ id: "co_set", kind: "co", dept: "D", team: 0, job: "", data: { c: "set", names: ["예시구조엔지니어링", "예시이앤씨", "예시안전"], tri: "3종시설물 정기점검", new: "신규 건설공사 안전점검(계약진행)" }, at: 1, rev: 1 });
+    R(0, "a26-01", "(예시시) 다온 업무시설 구조설계", -120, 12, "마팀장/가다온", { sh: "다온 업무시설" }); R(0, "a26-02", "한빛 주차장 구조안전성 검토", -6, 60, "마팀장"); R(0, "a26-03", "가람 주차타워 보강설계", -40, 5, "마팀장/나로운"); R(0, "a26-04", "늘봄아파트 정밀안전점검", 8, 90, "강팀장"); R(0, "a26-05", "육교 현판 구조검토", null, null, "강팀장", { n: 15 });
+    R(1, "e26-01", "(모형구) 솔빛도서관 내진성능평가", -30, 45, "강팀장/서지안"); R(1, "e26-02", "제3종시설물 실태조사 (14개소)", -20, 14, "강팀장"); R(1, "e26-03", "해솔중학교 정기안전점검", 2, 33, "강팀장/민도윤"); R(2, "s26-01", "(모형시) 풍경고가 정밀안전점검", -60, 100, "한팀장"); R(2, "s26-02", "급경사지 안전점검", -8, 19, "한팀장");
+    R(0, "a26-00", "의료시설 실태조사 (5개소)", -50, -3, "강팀장", { done: at(-3) }); add("tri", { b: 0, no: `a${y}-C01`, s: "예시중학교 (상반기)", sh: "", a: at(3), z: at(31), pm: "", done: "", cr: at(-9) }); add("tri", { b: 1, no: `e${y}-C02`, s: "모형여고 (상반기)", sh: "", a: at(16), z: at(150), pm: "", done: "", cr: at(-9) });
+    add("new", { m: M, no: `b${y}-30`, cl: "모형시", s: "예시 4구역", k: 9000 }); add("new", { m: M, no: `b${y}-31`, cl: "가상본부", s: "가-00시설", k: 390 }); add("soon", { s: "제2공장 옥상층 구조안전진단", d: at(40) }); add("soon", { s: "모형시 3종 실태조사 (2개소)", d: "" });
   }
   // 주간표 연습: 이번 주와 지난주 (월요일 기준 a · b 번째 날)
   function week(E, o) {
@@ -285,8 +304,8 @@ const TEAM = (() => {
     .map(([p, b, st, n, who, e, k, l], i) => ({ pid: "demo-" + k, bid: "demo-b" + i, p, b, s: p + " " + b, st, n, last: l == null ? "" : addDay(today(), l), who: [who], all: [who], addr: "서울특별시 중구 세종대로 110", end: addDay(today(), e), stop: false }));
   const pick = (id, at) => { const d = dm().P.find((x) => x.id === id), lead = d.role !== "staff", all_ = rank(d.role) > 3, dp = (all_ && at) || d.dept, n = dm().n[dp], ts = !lead ? [d.team] : d.role === "lead" ? d.teams : Array.from({ length: n }, (_, i) => i + 1), me = { id, name: d.name, dept: dp, team: d.team, lead, role: d.role, teams: ts, n, all: all_ };
     if (demoAll) for (const x of S.items.values()) if (!x.sup) { const i = demoAll.findIndex((y) => y.id === x.id), v = Object.assign({ dept: S.me.dept }, x); if (i < 0) demoAll.push(v); else demoAll[i] = v; }      // 방금 고친 것 기억
-    if (demoAll && S.me) demoAll = demoAll.filter((x) => x.dept !== S.me.dept || !(x.team === 0 || S.me.teams.includes(x.team)) || S.items.has(x.id)); else demoAll = sample();
-    const see = demoAll.filter((x) => x.dept === me.dept), L = see.filter((x) => x.team === 0 || ts.includes(x.team)), sup = see.filter((x) => !L.includes(x) && (x.data.w || []).some((w) => w[0] === id)).map((x) => ({ id: x.id, kind: x.kind, team: x.team, job: "", sup: true, data: Object.assign({}, x.data, { s: x.data.s || (see.find((y) => y.id === x.job) || { data: {} }).data.s }) }));
+    if (demoAll && S.me) demoAll = demoAll.filter((x) => (x.dept !== S.me.dept && x.kind !== "co") || !(x.team === 0 || S.me.teams.includes(x.team)) || S.items.has(x.id)); else demoAll = sample();
+    const see = demoAll.filter((x) => x.dept === me.dept || x.kind === "co"), L = see.filter((x) => x.team === 0 || ts.includes(x.team)), sup = see.filter((x) => !L.includes(x) && (x.data.w || []).some((w) => w[0] === id)).map((x) => ({ id: x.id, kind: x.kind, team: x.team, job: "", sup: true, data: Object.assign({}, x.data, { s: x.data.s || (see.find((y) => y.id === x.job) || { data: {} }).data.s }) }));
     Object.assign(S, { mode: "demo", why: "", org: "연습", me, todo: dm().Q.filter((q) => q.id !== id && may(d, q.to)).length, people: dm().P.filter((x) => x.dept === dp && (lead || x.role === "chief" || x.team === d.team || x.teams.includes(d.team))).map((x) => ({ id: x.id, name: x.name, team: x.team, lead: x.role !== "staff", role: x.role, teams: x.teams })), items: new Map([...L, ...sup].map((x) => [x.id, JSON.parse(JSON.stringify(x))])), pend: {}, tag: null, msg: "" }); };
   function demo(id) { if (S.mode !== "demo") { demoSaved = Object.assign({}, S); S.me = null; demoAll = null; demoSur = null; demoNew = null; } pick(id || "I1a"); emit(); }
   function endDemo() { const v = demoSaved; demoSaved = null; demoAll = null; demoSur = null; demoNew = null; if (v) Object.assign(S, v); else clear(""); emit(); soon(0); }
@@ -334,6 +353,6 @@ const TEAM = (() => {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { start(); if (wantUid) soon(500); } });
     window.addEventListener("online", () => soon(500));
   }
-  return { S, DN, ROLE, RK, ROLES, see, look, my, may, free, rank, span, seat, crew, leads, boss, myTeams, title, on, start, sync, put, edit, del, demo, endDemo, dept, today, addDay, addMonth, diff, holiday, rest, morning, nid, all, teams, nameOf, staff, isMe, names, jobOf, rName, rounds, claims, jobs, sum, left, vat, reports, stat, events, surveys, hasSites, site, visits, ourTask, wholeCo, setStage, addTask, poke, D_ };
+  return { S, DN, ROLE, RK, ROLES, see, look, my, may, free, rank, span, seat, crew, leads, boss, myTeams, title, on, start, sync, put, edit, del, demo, endDemo, dept, today, addDay, addMonth, diff, holiday, rest, morning, nid, all, teams, nameOf, staff, isMe, names, jobOf, rName, rounds, claims, jobs, sum, left, vat, reports, stat, events, cos, coOn, coS, coOf, coName, coList, coFind, nosp, surveys, hasSites, site, visits, ourTask, wholeCo, setStage, addTask, poke, D_ };
 })();
 window.TEAM = TEAM;

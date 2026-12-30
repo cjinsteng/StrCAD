@@ -10,6 +10,7 @@
 --   보고서 승인 · 용역 지우기 · 용역의 팀 바꾸기는 팀장부터 (자기가 맡은 팀 안에서)
 --   프로그램 관리자(앱 관리자: profiles.role = admin)는 직급이나 팀이 없어도 자기 회사의 모든 부서 · 모든 팀을 보고 고침. 다른 직원의 화면도 그대로 열어 봄(p_as, 볼 수만 있음). 다른 회사 것은 못 봄
 -- 줄 종류(kind): job 용역 · round 회차(점검 1번) · claim 기성 청구 · ev 그 밖의 일정(진단 현장 · 휴가 · 교육 · 회의)
+-- · co 전체일정표(회사에 하나): 팀이 있는 회원 모두가 보고, 팀장부터 위가 고침. dept 는 처음 적은 사람의 부서일 뿐 뜻이 없음, team 은 늘 0
 --   round · claim 의 팀은 늘 용역(job)의 팀을 따름.  team 0 = 부서 전체(회의)
 
 create table if not exists public.team_members (
@@ -98,7 +99,7 @@ $$;
 --   결과: {me, org, people, tag, ok: {id: rev}, bad: {id: 까닭}, items: [...]}   팀이 없으면 {me: null, wait: 회사 확인 전인가}
 --   p_as: 프로그램 관리자만 — 같은 회사의 그 회원이 보는 그대로 받음. p_items 를 같이 보낼 수 없음
 --   p_dept: 본부장부터 위 · 프로그램 관리자만 — 볼 부서 (없으면 자기 부서)
---   me: {id, name, dept, team, lead 팀장부터 위인가, role, teams 볼 수 있는 팀들, n 그 부서의 팀 수, all 모든 부서를 보나}.  todo = 내가 허가할 요청 수
+--   me: {id, name, dept, team, lead 팀장부터 위인가, role, teams 볼 수 있는 팀들, n 그 부서의 팀 수, all 모든 부서를 보나, co 전체일정표를 받는 서버인가}.  todo = 내가 허가할 요청 수
 drop function if exists public.team_sync(text, jsonb);
 drop function if exists public.team_sync(text, jsonb, text);
 create or replace function public.team_sync(p_tag text default null, p_items jsonb default '[]'::jsonb, p_dept text default null, p_as uuid default null) returns jsonb
@@ -140,11 +141,14 @@ begin
   for it in select * from jsonb_array_elements(p_items) loop
     v_id := it ->> 'id'; v_kind := it ->> 'kind'; v_del := coalesce((it ->> 'deleted')::boolean, false); v_job := coalesce(it ->> 'job', '');
     v_at := least(coalesce((it ->> 'at')::bigint, 0), nowms); v_data := coalesce(it -> 'data', '{}'::jsonb);
-    if v_id is null or v_id !~ '^[A-Za-z0-9_-]{4,60}$' or v_kind is null or v_kind not in ('job', 'round', 'claim', 'ev') then raise exception '번호가 맞지 않습니다'; end if;
+    if v_id is null or v_id !~ '^[A-Za-z0-9_-]{4,60}$' or v_kind is null or v_kind not in ('job', 'round', 'claim', 'ev', 'co') then raise exception '번호가 맞지 않습니다'; end if;
     if jsonb_typeof(v_data) <> 'object' or length(v_data::text) > 20000 then raise exception '내용이 너무 깁니다'; end if;
     why := null; v_dept := m.dept; v_team := case when m.lead then coalesce((it ->> 'team')::int, -1) else m.team end;
     select * into r from public.team_items t where t.space = sp and t.id = v_id;
-    if r.id is not null and (r.dept <> m.dept or r.kind <> v_kind or not r.team = any(es)) then
+    if v_kind = 'co' then v_team := 0; end if;
+    if v_kind = 'co' and not m.lead then
+      why := '전체일정표는 팀장부터 고칠 수 있습니다';
+    elsif r.id is not null and ((r.dept <> m.dept and v_kind <> 'co') or r.kind <> v_kind or not r.team = any(es)) then
       why := '다른 팀 것은 고칠 수 없습니다';
     elsif r.id is null and (v_del or it ->> 'base' is not null) then
       if v_del then ok := ok || jsonb_build_object(v_id, 0); continue; end if;
@@ -192,14 +196,14 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object('id', x.user_id, 'name', coalesce(q.name, ''), 'team', x.team, 'lead', x.lead, 'role', x.role, 'teams', x.teams) order by x.lead desc, x.team, q.name), '[]'::jsonb) into ppl
     from public.team_members x join public.profiles q on q.id = x.user_id
    where x.org = m.org and x.dept = m.dept and (m.lead or x.team = m.team or m.team = any(x.teams) or x.role = 'chief') and public._work_ok(q) and public._work_key(q.org_type, q.org) = m.org;
-  head := jsonb_build_object('me', jsonb_build_object('id', uid, 'name', coalesce(p.name, ''), 'dept', m.dept, 'team', m.team, 'lead', m.lead, 'role', case when adm then 'admin' else m.role end, 'teams', to_jsonb(ts), 'n', public._team_n(m.org, m.dept), 'all', public._team_rank(m.role) >= 4), 'org', p.org, 'people', ppl);
+  head := jsonb_build_object('me', jsonb_build_object('id', uid, 'name', coalesce(p.name, ''), 'dept', m.dept, 'team', m.team, 'lead', m.lead, 'role', case when adm then 'admin' else m.role end, 'teams', to_jsonb(ts), 'n', public._team_n(m.org, m.dept), 'co', true, 'all', public._team_rank(m.role) >= 4), 'org', p.org, 'people', ppl);
   hd := md5(head::text); tg := hd || ':' || cur;
   if tg = rtrim(p_tag, '+') and jsonb_array_length(p_items) = 0 then return jsonb_build_object('same', true, 'me', head -> 'me', 'tag', tg, 'todo', todo); end if;
   if p_tag ~ '^[0-9a-f]{32}:[0-9]{1,18}[+]$' and split_part(p_tag, ':', 1) = hd then since := rtrim(split_part(p_tag, ':', 2), '+')::bigint; end if;
   if since > cur then since := -1; end if;                                            -- 서버 자료를 새로 만든 경우
   select coalesce(jsonb_agg(x.o), '[]'::jsonb) into outs from (
     select jsonb_build_object('id', t.id, 'kind', t.kind, 'dept', t.dept, 'team', t.team, 'job', t.job, 'data', t.data, 'at', t.at, 'rev', t.rev) as o
-      from public.team_items t where t.space = sp and t.dept = m.dept and t.team = any(vs) and (since < 0 or t.rev > since or bad ? t.id)
+      from public.team_items t where t.space = sp and (t.kind = 'co' or (t.dept = m.dept and t.team = any(vs))) and (since < 0 or t.rev > since or bad ? t.id)
     union all                                                                         -- 다른 팀 일정에 지원 나가는 날 (그 줄만, 필요한 칸만)
     select jsonb_build_object('id', t.id, 'kind', t.kind, 'dept', t.dept, 'team', t.team, 'job', '', 'at', t.at, 'rev', t.rev, 'sup', true,
         'data', jsonb_strip_nulls(jsonb_build_object('s', coalesce(g.data ->> 's', t.data ->> 's'), 'sub', t.data -> 'sub', 'type', t.data -> 'type', 'l', t.data -> 'l', 't', t.data -> 't', 'r', t.data -> 'r',

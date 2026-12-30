@@ -32,5 +32,7 @@ const { chromium } = require("playwright");
   const v = await g.evaluate(() => { const n = TEAM.S.items.size, r = TEAM.put({ kind: "ev", team: 2, data: { type: "업무", s: "몰래", d0: TEAM.today() } }); return { me: TEAM.S.me.name, t: TEAM.teams().join(), five: TEAM.all("ev").some((x) => x.team === 5), same: n === TEAM.S.items.size && !r.length && !Object.keys(TEAM.S.pend).length }; }); ok("직원이 보는 그대로, 고칠 수 없음", v.me === "신입" && v.t === "2" && !v.five && v.same, v);
   if (process.env.SHOTS) await g.screenshot({ path: process.env.SHOTS + "/as.png" });
   await g.getByRole("button", { name: "내 화면으로" }).click(); await g.waitForFunction(() => TEAM.S.me && TEAM.S.me.role === "admin"); ok("내 화면으로 돌아옴", !(await g.locator(".as").count()));
+  // 전체일정표: 본부장이 적으면 직원에게도 나옴, 직원은 못 고침
+  await h.evaluate(() => TEAM.put({ kind: "co", team: 0, data: { c: "run", b: 0, no: "t26-01", s: "(예시시) 두 사람 과업", sh: "", a: TEAM.today(), z: "", pm: "", done: "", cr: TEAM.today() } })); await w.keyboard.press("Escape"); await w.getByRole("tab", { name: "전체일정표" }).click(); await w.locator(".b-co td", { hasText: "두 사람 과업" }).waitFor(); ok("전체일정표는 모두 봄", !(await w.locator(".b-co .bt").count()) && !(await h.evaluate(() => Object.keys(TEAM.S.pend).length))); await w.locator(".b-co td.l button").first().click(); ok("직원은 못 고침", !(await dlg(w).count()));
   ok("오류 없음", !errs.length, errs.slice(0, 3)); await b.close();
 })().catch((e) => { console.log("FAIL 멈춤", e.stack.slice(0, 900)); process.exit(1); });
