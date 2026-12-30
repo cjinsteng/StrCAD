@@ -14,7 +14,7 @@ class Account:
 
     def __init__(self, dept="I", team=0, name="한팀장"):
         self.id, self.items, self.off, self.rev = "u-1", {}, False, 0
-        self.head = {"id": self.id, "name": name, "dept": dept, "team": team, "lead": team == 0}
+        self.head = {"id": self.id, "name": name, "dept": dept, "team": team, "lead": team == 0, "co": True}
 
     def uid(self):
         return self.id

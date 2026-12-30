@@ -294,7 +294,7 @@
   }
 
   const M0 = { title: "일정관리", tabs: [["home", "업무홈"], ["cal", "캘린더"]], filter: false, render: (t) => (t === "home" ? home() : cal()), back: () => { if (V.tab !== "home") { go("home"); return true; } return false; } };
-  TU.mount(window.PLAN_PC ? Object.assign(M0, window.PLAN_PC({ TU, C, VIEWS, KIND, COL, kindOf, ppl, mine, seen, late, pref, keep, showAll, hidden, viewBtn, viewBody, WHO, cal, todo, list, openEv, daySheet, seeDay, dueName, between })) : M0);
+  TU.mount(window.PLAN_PC ? Object.assign(M0, { first: "home", tabs: [["all", "전체일정표"], ...M0.tabs] }, window.PLAN_PC({ TU, C, VIEWS, KIND, COL, kindOf, ppl, mine, seen, late, pref, keep, showAll, hidden, viewBtn, viewBody, WHO, cal, todo, list, openEv, daySheet, seeDay, dueName, between })) : M0);
   // 현장조사의 [다음 일정] 에서 넘어옴: 창을 닫으면 그 건물로 돌아감
   const box = STR.inbox(), o = box && box.data; if (o && o.bid && S.mode === "live") { go("cal"); schedule(Object.assign(o.ev ? { ev: o.ev } : { bid: o.bid }, { closed: () => STR.openSurvey && STR.openSurvey(o.pid, o.bid) })); }
 })();

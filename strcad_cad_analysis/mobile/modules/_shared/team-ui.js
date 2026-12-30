@@ -25,7 +25,7 @@ const TU = (() => {
   const app = document.getElementById("app"); let M = null, last = "", auto = 0;
   const V = { tab: "", f: 0, hold: false };                     // f: 팀장이 고른 팀 (0 전체) · hold: 일정을 끄는 동안에는 다시 그리지 않음
   const vis = () => (S.me && S.me.lead && V.f && T.teams().includes(V.f) ? [V.f] : T.teams());
-  function mount(m) { M = m; V.tab = m.tabs[0][0]; const off = T.on(draw, true); window.addEventListener("pagehide", () => { off(); T.look(""); }); window.addEventListener("resize", () => { const w = String(wide()); if (w !== mount.w) { mount.w = w; draw(); } }); mount.w = String(wide()); STR.onBack(back); if (STR.standalone && S.mode === "none") T.demo(); draw(); T.sync(); }
+  function mount(m) { M = m; V.tab = m.first || m.tabs[0][0]; const off = T.on(draw, true); window.addEventListener("pagehide", () => { off(); T.look(""); }); window.addEventListener("resize", () => { const w = String(wide()); if (w !== mount.w) { mount.w = w; draw(); } }); mount.w = String(wide()); STR.onBack(back); if (STR.standalone && S.mode === "none") T.demo(); draw(); T.sync(); }
   function go(tab, o) { Object.assign(V, o || {}, { tab }); draw(); }
   function back() { if (sheets.length) { sheets[sheets.length - 1](); return true; } return !!(M.back && M.back()); }
   const NONE = { login: ["로그인이 필요합니다", "로그인하면 우리 팀 자료가 나옵니다."], load: ["불러오는 중", "잠시만 기다려 주세요."], wait: ["회사 확인을 기다리는 중입니다", "관리자가 회사를 확인하면 내 팀을 정하고 쓸 수 있습니다."], team: ["아직 팀이 정해지지 않았습니다", "내 부서와 팀을 정하면 우리 팀 일정이 나옵니다."],
@@ -173,7 +173,7 @@ const TU = (() => {
     if (!can()) return;
     const ins = S.me.dept === "I", R0 = o.round && S.items.get(o.round), E0 = o.ev && S.items.get(o.ev), src = R0 || E0, d0 = src ? src.data : {};
     if (src && src.sup) { toast("다른 팀 일정은 볼 수만 있습니다"); return; }
-    const F = { type: E0 ? d0.type : o.type || (S.me.dept === "S" ? "업무" : "현장"), job: R0 ? R0.job : "", rid: o.round || "", s: d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || (S.me.dept === "S" ? "종일" : "오전"), w: (d0.w || o.w || []).slice(), team: src ? src.team : o.team || T.teams()[0], pid: d0.pid || "", bid: d0.bid || "", free: (E0 || ins || S.me.dept === "S" || !T.hasSites()) && !d0.bid ? 1 : 0 };
+    const F = { type: E0 ? d0.type : o.type || (S.me.dept === "S" ? "업무" : "현장"), job: R0 ? R0.job : "", rid: o.round || "", s: T.coName(d0) || d0.s || "", sub: d0.sub || "", d: (R0 ? d0.plan : d0.d0) || o.day || T.today(), d1: d0.d1 || "", tm: d0.tm || (S.me.dept === "S" ? "종일" : "오전"), w: (d0.w || o.w || []).slice(), team: src ? src.team : o.team || T.teams()[0], pid: d0.pid || "", bid: d0.bid || "", free: (E0 || ins || S.me.dept === "S" || !T.hasSites()) && !d0.bid ? 1 : 0 };
     // 건물을 고르면 이름 · 담당자를 채움 (사람을 직접 고른 뒤에는 그대로 둠)
     const take = (x) => { F.pid = x.pid; F.bid = x.bid; F.s = x.s; if (!F.sub && x.st === "추가조사") F.sub = "추가조사"; const P0 = T.staff(0).filter((p) => x.who.includes(p.name)); if (P0.length && (!F.w.length || F.w === F.auto)) F.w = F.auto = P0.map((p) => [p.id, p.name]); if (S.me.lead && P0.length && T.teams().includes(P0[0].team)) F.team = P0[0].team; };
     if (!src && o.bid) { const x = T.site(o.bid); if (x) take(x); }
@@ -186,7 +186,7 @@ const TU = (() => {
       const team = byRound ? (S.items.get(F.job) || {}).team || 0 : F.team, ppl = team || F.type === "회의" ? T.staff(team) : T.staff(0);
       const set = (k, v) => () => { F[k] = v; paint(); };
       const dIn = h("input", { class: "in", type: "date", value: F.d, onchange: (e) => { if (e.target.value) { F.d = e.target.value; if (F.d1 && F.d1 < F.d) F.d1 = F.d; paint(); } } });
-      const names = byRound || R0 ? [] : [...new Set(T.surveys(T.teams()).map((x) => x.s))].slice(0, 12);
+      const names = byRound || R0 ? [] : [...new Set([...T.surveys(T.teams()).map((x) => x.s).slice(0, 12), ...T.coList().map((x) => T.coS(x.data))])];
       const body = [
         src ? "" : group("무슨 일정인가요", chips(ins ? TYPES : [TYPES[0], ["납품", "납품"], ...TYPES.slice(1)], F.type, (k) => { F.type = k; if (k === "회의" && lead) F.team = 0; else if (!F.team) F.team = T.teams()[0]; paint(); })),
         R0 ? h("div", {}, h("b", { style: "display:block;font-size:17px" }, (T.jobOf(R0) || { data: {} }).data.s), T.rName(d0)) : "",
@@ -209,7 +209,8 @@ const TU = (() => {
         } else {
           if (bySite && !F.bid) return fail("건물을 골라 주세요"); if ((F.type === "현장" || F.type === "납품") && !F.s.trim()) return fail("현장 이름을 적어 주세요"); if (F.type === "업무" && !F.s.trim() && !F.sub.trim()) return fail("무슨 일인지 적어 주세요"); if (F.type !== "회의" && F.type !== "기타" && !F.w.length) return fail("사람을 골라 주세요");
           if (F.d1 && (F.d1 < F.d || T.diff(F.d1, F.d) > 365)) return fail("끝 날짜를 확인해 주세요");
-          close(); T.put({ id: E0 ? E0.id : null, kind: "ev", team: F.team, data: { ...(E0 ? E0.data : {}), type: F.type, s: F.s.trim() || (F.type === "업무" || F.type === "파견" ? "" : F.type), sub: F.sub.trim(), d0: F.d, d1: F.d1 && F.d1 !== F.d ? F.d1 : "", tm: F.tm, w: F.w, ...(bySite ? { pid: F.pid, bid: F.bid } : { pid: "", bid: "" }) } });
+          const same = E0 && F.s.trim() === T.coName(d0), co = !atSite() || bySite ? "" : same ? d0.co : T.coFind(F.s);      // 전체일정표의 과업과 이어 둠
+          close(); T.put({ id: E0 ? E0.id : null, kind: "ev", team: F.team, data: { ...(E0 ? E0.data : {}), type: F.type, s: F.s.trim() || (F.type === "업무" || F.type === "파견" ? "" : F.type), sub: F.sub.trim(), d0: F.d, d1: F.d1 && F.d1 !== F.d ? F.d1 : "", tm: F.tm, w: F.w, ...(bySite ? { pid: F.pid, bid: F.bid } : { pid: "", bid: "" }), ...(co || d0.co ? { co } : {}) } });
         }
         toast(`${mdw(F.d)} 일정에 넣었습니다`); if (o.done) o.done(F.d);
       };

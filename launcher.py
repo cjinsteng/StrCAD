@@ -1171,7 +1171,7 @@ def _selftest(out):
         except Exception as e: lines.append(f"FAIL pc_web {e!r}")
         try:                                     # 일정관리 화면
             from team_plan import WEB as TW
-            for f in ("index.html", "week.js", "home.js", "plan_pc.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(TW, f)) else 'MISSING'} team_plan/web/{f}")
+            for f in ("index.html", "week.js", "board.js", "home.js", "plan_pc.css", "board.css"): lines.append(f"{'OK' if os.path.exists(os.path.join(TW, f)) else 'MISSING'} team_plan/web/{f}")
         except Exception as e: lines.append(f"FAIL team_plan web {e!r}")
         try:                                     # 안전진단 보고서 화면
             from safety_report.app import WEB as SW
