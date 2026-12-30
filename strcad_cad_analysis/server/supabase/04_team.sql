@@ -206,7 +206,7 @@ begin
       from public.team_items t where t.space = sp and (t.kind = 'co' or (t.dept = m.dept and t.team = any(vs))) and (since < 0 or t.rev > since or bad ? t.id)
     union all                                                                         -- 다른 팀 일정에 지원 나가는 날 (그 줄만, 필요한 칸만)
     select jsonb_build_object('id', t.id, 'kind', t.kind, 'dept', t.dept, 'team', t.team, 'job', '', 'at', t.at, 'rev', t.rev, 'sup', true,
-        'data', jsonb_strip_nulls(jsonb_build_object('s', coalesce(g.data ->> 's', t.data ->> 's'), 'sub', t.data -> 'sub', 'type', t.data -> 'type', 'l', t.data -> 'l', 't', t.data -> 't', 'r', t.data -> 'r',
+        'data', jsonb_strip_nulls(jsonb_build_object('s', coalesce(g.data ->> 's', t.data ->> 's'), 'sub', t.data -> 'sub', 'pj', t.data -> 'pj', 'type', t.data -> 'type', 'l', t.data -> 'l', 't', t.data -> 't', 'r', t.data -> 'r',
           'plan', t.data -> 'plan', 'act', t.data -> 'act', 'd0', t.data -> 'd0', 'd1', t.data -> 'd1', 'tm', t.data -> 'tm', 'w', t.data -> 'w', 'ln', t.data -> 'ln', 'c', t.data -> 'c', 'x', t.data -> 'x', 'ok', t.data -> 'ok')))
       from public.team_items t left join public.team_items g on g.space = t.space and g.id = t.job
      where t.space = sp and t.dept = m.dept and not t.team = any(vs) and t.kind in ('round', 'ev') and public._team_in(t.data, uid) and (since < 0 or t.rev > since or g.rev > since or bad ? t.id)) x;

@@ -1,5 +1,5 @@
 // StrCAD PC 일정관리 — 주간표 (구글 시트처럼 쓰는 표)
-//   한 사람 세 줄, 요일마다 [현장명 | 업무 내용] 두 칸, 맨 오른쪽 비고.  칸 하나 = 일정(ev) 하나 (자료 설명은 mobile/js/team.js 맨 위)
+//   한 사람 세 줄, 요일마다 [과업 | 진행업무] 두 칸, 맨 오른쪽 비고.  진행업무 칸은 위 = 프로젝트(점검팀은 공정, data.pj) · 아래 = 내용(data.sub).  칸 하나 = 일정(ev) 하나 (자료 설명은 mobile/js/team.js 맨 위)
 //   줄 세우기 layout() · 표 그리기 table() · 고치기 Draft · 글 → 일정 write() · 고르기와 자판 keys() · 붙여넣기 paste() (구글 시트 · 엑셀의 색과 취소선도 읽음)
 //   골라 보기로 숨긴 일정은 자리만 남기고(점 하나) 못 고침 → build() 의 hid, 방금 적은 것은 고른 것에 안 맞아도 보임 → fresh
 //   여러 날 · 여러 사람 일정의 한 칸만 고치면 그 칸만 떼어 냄 → Draft.piece()
@@ -39,7 +39,8 @@ const WEEK = (() => {
   // 칸에 보이는 글.  [현장명, 내용]
   function text(e) {
     const x = S.items.get(e.id), d = x ? x.data : {};
-    if (e.kind !== "ev") return [e.s, e.sub];
+    if (e.kind !== "ev") return [e.s, e.sub + "\n"];                                                  // 점검 회차: 위 공정, 아래 시간
+    if (d.pj && SITE.includes(e.type)) return [e.sv ? e.sv.s : T.coName(d) || (d.s === e.type ? "" : d.s || ""), d.pj + "\n" + (d.sub || "")];      // 위 프로젝트 · 공정, 아래 내용
     if (SITE.includes(e.type)) return [e.sv ? e.sv.s : T.coName(d) || (d.s === e.type ? "" : d.s || ""), d.sub || (d.s && d.s !== e.type ? "" : e.type === "업무" ? "" : e.type)];
     return ["", [d.s || e.type, d.sub].filter(Boolean).join(" ")];
   }
@@ -68,8 +69,8 @@ const WEEK = (() => {
     const cm = common.some((L) => L.length) ? h("tr", { class: "cm" }, h("th", { colspan: 2 }, "마감 · 회의"), common.map((L, k) => h("td", { colspan: 2, class: k > 4 ? "e" + k : null }, L.map((e) => h("button", { class: "due" + (e.due ? (e.left < 0 ? " late" : "") : " meet"), title: [e.s, e.sub].join(" · "), onclick: X.openEv(e) }, h("b", {}, e.due ? X.dueName(e, e.left < 0) : e.type), " " + (e.due || e.s !== e.type ? e.s : ""))))), h("td", { class: "bi" })) : "";
     const body = rows.map((r, i) => h("tr", { class: (r.ln === 0 ? "p0" : "") + (r.p.id === S.me.id ? " me" : "") }, i ? "" : h("th", { class: "tm" + (S.me.lead ? " tc" + (sec.t % 2 ? 1 : 2) : ""), rowspan: rows.length }, h("span", {}, T.nameOf(sec.t))), r.ln ? "" : h("th", { class: "pn", rowspan: r.n }, r.p.name),
       days.flatMap((d, k) => {
-        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], x = e && (S.items.get(e.id) || {}).data || {}, sr = star(x), hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", mark_(x), e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : "", k > 4 ? "e" + k : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : e && k > 4 ? t.filter(Boolean).join(" · ") : null };
-        return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[1] ? "" : sr, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, t[1] ? sr : "", time ? h("i", {}, time + " ") : "", t[1], hd ? h("em", {}, hd) : "")];
+        const e = r.ev[k], f = r.full[k], c = e && tone(e) || (f ? tone(f) : ""), t = e ? text(e) : ["", ""], x = e && (S.items.get(e.id) || {}).data || {}, pj = e && (e.kind !== "ev" || (x.pj && SITE.includes(e.type))) ? t[1].slice(0, t[1].indexOf("\n")) : "", sr = star(x), hd = !e && !r.hid[k] && hol[k] && r.ln === 1 && !r.full[k] ? hol[k] : "", time = e && e.type !== "업무" && !["종일", "기한"].includes(e.tm) ? e.tm : "", a = { "data-r": base + i, class: [c ? "k-" + c : hol[k] ? "k-h" : "", e && e.cut ? "cut" : "", mark_(x), e && locked(e) ? "ro" : "", d === T0 ? "now" : "", r.hid[k] ? "hz" : "", k > 4 ? "e" + k : ""].join(" "), title: r.hid[k] ? "숨긴 일정" : e && k > 4 ? t.filter(Boolean).join(" · ") : null };
+        return [h("td", { ...a, class: a.class + " s", "data-c": k * 2 }, t[1] ? "" : sr, t[0]), h("td", { ...a, class: a.class + " w", "data-c": k * 2 + 1 }, t[1] ? sr : "", pj ? h("b", { class: "pj" }, pj) : "", time ? h("i", {}, time + " ") : "", pj ? t[1].slice(pj.length + 1) : t[1], hd ? h("em", {}, hd) : "")];
       }), h("td", { class: "bi nt-" + (r.note ? r.note.data.c || "n" : "n") + (r.note && r.note.data.x ? " cut" : "") + (r.note ? mark_(r.note.data) : ""), "data-r": base + i, "data-c": NOTE }, r.note ? star(r.note.data) : "", r.note ? r.note.data.s : "")));
     return h("table", { class: "wt_", "data-ws": ws }, h("colgroup", {}, h("col", { class: "w-t" }), h("col", { class: "w-p" }), days.flatMap((d, i) => [h("col", { class: "w-s d" + i }), h("col", { class: "w-w d" + i })]), h("col", { class: "w-b" })), top ? h("thead", {}, head) : "", h("tbody", {}, cm, body));
   }
@@ -100,7 +101,7 @@ const WEEK = (() => {
     }
     note(r, fn) { const key = "n" + r.ws + r.idx + r.sec.t; let id = this.at_[key] || (r.note && r.note.id); if (!id) { id = this.at_[key] = T.nid("ev"); this.set(id, { team: r.sec.t, data: { type: "비고", d0: r.ws, i: r.idx, s: "", c: "r" } }); } const x = this.get(id), d = { ...x.data }; fn(d); this.set(id, { team: x.team, data: d }); }
     done() {
-      const L = []; for (const [id, x] of this.M) { const d = x && x.data, was = S.items.get(id), gone = !x || (!d.s && !d.sub && (d.type === "업무" || d.type === "비고")); if (gone && !was) continue; if (!gone && was && JSON.stringify(was.data) === JSON.stringify(d)) continue; L.push({ id, was: was ? { id, kind: "ev", team: was.team, job: "", data: was.data } : null, now: gone ? null : x }); }
+      const L = []; for (const [id, x] of this.M) { const d = x && x.data, was = S.items.get(id), gone = !x || (!d.s && !d.sub && !d.pj && (d.type === "업무" || d.type === "비고")); if (gone && !was) continue; if (!gone && was && JSON.stringify(was.data) === JSON.stringify(d)) continue; L.push({ id, was: was ? { id, kind: "ev", team: was.team, job: "", data: was.data } : null, now: gone ? null : x }); }
       if (this.no.size) toast([...this.no][0]); if (L.length) { L.forEach((x) => fresh.add(x.id)); undoL.push(L); if (undoL.length > 100) undoL.shift(); redoL.length = 0; apply(L, "now"); } else draw(); return L.length;
     }
   }
@@ -112,11 +113,11 @@ const WEEK = (() => {
   const OFF = /^(오전|오후)?\s*(연차|휴가|월차|병가|반차|반반차|경조사|대체휴무)\s*(\(.*\)|휴가)?$/;
   let chosen = null;                                                                          // 목록에서 고른 과업 {t 글, id}
   function write(d, col, t) {
-    t = t.replace(/\s*\n\s*/g, "\n").trim();
+    t = t.replace(/\s*\n\s*/g, "\n"); const cut = col ? t.indexOf("\n") : -1, top = cut > 0 ? t.slice(0, cut).trim() : "", low = top ? t.slice(cut + 1).trim() : ""; t = t.trim();      // 두 줄이면 첫 줄 = 프로젝트 · 공정
     if (!col) { if (!SITE.includes(d.type)) { if (!t) return; if (d.type !== "휴가") d.sub = d.s === d.type ? "" : d.s; d.type = "업무"; } if (t !== d.s) { d.s = t; d.pid = d.bid = ""; } link(d, chosen && chosen.t === t ? chosen.id : T.coOf(d) && [d.s, T.coName(d)].includes(t) ? d.co : T.coFind(t)); return; }
-    if (OFF.test(t)) { d.type = "휴가"; d.s = t; d.sub = ""; link(d); if (/반차/.test(t)) d.tm = /오후/.test(t) ? "오후" : "오전"; return; }
+    if (OFF.test(t)) { d.type = "휴가"; d.s = t; d.sub = ""; delete d.pj; link(d); if (/반차/.test(t)) d.tm = /오후/.test(t) ? "오후" : "오전"; return; }
     if (d.type === "휴가" || (!SITE.includes(d.type) && !t)) { d.type = "업무"; d.s = ""; d.tm = "종일"; }
-    if (SITE.includes(d.type)) { d.sub = t; if (d.type === "업무" && /파견$/.test(t)) d.type = "파견"; else if (d.type === "파견" && !/파견/.test(t)) d.type = "업무"; } else { d.s = t; d.sub = ""; }
+    if (SITE.includes(d.type)) { d.sub = top ? low : t; if (top) d.pj = top; else delete d.pj; if (d.type === "업무" && /파견$/.test(t)) d.type = "파견"; else if (d.type === "파견" && !/파견/.test(t)) d.type = "업무"; } else { d.s = t; d.sub = ""; }
     if (/\(완료\)$/.test(t)) d.ok = 1;
   }
   const link = (d, id) => { if (id) d.co = id; else delete d.co; };                             // 전체일정표의 과업과 잇기
@@ -142,22 +143,37 @@ const WEEK = (() => {
   function stop() { edit = null; V.hold = false; ed.value = ""; box.classList.remove("ing"); hint(); }
   function commit(all) { if (!edit) return; const { r, c } = edit, t = ed.value, a = all && sel ? cellsIn(area()) : [[R[r], c]]; stop(); if (!all && t === cellText(R[r], c)) return draw(); const D = new Draft(); for (const [row, k] of a) if (!all || (k & 1) === (c & 1)) put(D, row, k, t); D.done(); }
   function cancel() { stop(); draw(); }
-  // 과업 칸의 목록: 전체일정표의 과업(번호 · 이름 · 발주처 · PM 으로 찾음) 다음에 전에 쓴 이름(많이 쓴 것부터).  진행업무 칸은 목록 없이 자유롭게
+  // 과업 칸의 목록: 전체일정표의 과업(번호 · 이름 · 발주처 · PM 으로 찾음) 다음에 전에 쓴 이름(많이 쓴 것부터).  진행업무 칸의 목록은 tops()
   function names() {
     const L = T.coList().map((x) => ({ id: x.id, t: T.coS(x.data), no: x.data.no, more: [x.data.s !== T.coS(x.data) ? x.data.s : "", x.data.pm].filter(Boolean).join(" · ") })), had = new Set(L.map((x) => T.nosp(x.t))), M = new Map(), from = T.addDay(T.today(), -120);
     for (const x of T.all("ev")) { const d = x.data; if (d.s && d.s !== d.type && !T.coOf(d) && SITE.includes(d.type) && (d.d0 || "9") > from) M.set(d.s, (M.get(d.s) || 0) + 1); } for (const j of T.jobs(T.teams())) if (!M.has(j.data.s)) M.set(j.data.s, 0);
     return [...L, ...[...M].filter(([t]) => !had.has(T.nosp(t))).sort((a, b) => b[1] - a[1]).map(([t]) => ({ id: "", t, no: "", more: "" }))];
   }
+  // 진행업무 칸의 첫 줄 목록: 점검팀은 그 용역의 공정(회차), 그 밖은 같은 과업에 전에 적은 프로젝트.  고르면 위 줄에 들어가고 아래 줄에 내용을 이어 적음
+  const TOP = () => (S.me.dept === "I" ? "공정" : "프로젝트");
+  function tops() {
+    const r = R[edit.r], e = r.ev[edit.c >> 1], d = e && (S.items.get(e.id) || {}).data || {}, name = T.nosp(cellText(r, edit.c - 1)), M = new Map(), from = T.addDay(T.today(), -365), add = (t, n) => { if (t) M.set(t, (M.get(t) || 0) + n); };
+    const same = (x) => !!name && ((d.co && x.co === d.co) || T.nosp(T.coName(x) || x.s) === name);
+    for (const x of T.all("ev")) if (x.data.pj && (x.data.d0 || "9") > from) add(x.data.pj, same(x.data) ? 1e6 : 1);
+    if (S.me.dept === "I") { const J = T.jobs(T.teams()).filter((j) => name && T.nosp(j.data.s) === name); if (J.length) for (const j of J) T.rounds(j.id).filter((x) => !x.data.act).forEach((x, i) => add(T.rName(x.data), 9e5 - i)); else for (const x of T.rounds()) add(x.data.l, 1); }
+    const L = [...M].sort((a, b) => b[1] - a[1]), near = L.filter((x) => x[1] >= 1e5); return { near: near.length || name ? near : L, all: L };
+  }
+  function topList() {
+    const v = ed.value, cut = v.indexOf("\n"), one = (cut < 0 ? v : v.slice(0, cut)).trim(), q = T.nosp(one), was = v === cellText(R[edit.r], edit.c); if (cut >= 0 && (was || ed.selectionStart > cut)) return [];
+    const { near, all } = tops(), L = (!q || was ? near : all.filter(([t]) => T.nosp(t).includes(q))).slice(0, 40).map(([t]) => ({ id: "", t, no: "", more: "" })); if (one && !L.some((x) => T.nosp(x.t) === q)) L.push({ id: "", t: one, no: TOP() + "로", more: "위 줄에 두고 아래 줄에 내용 적기", own: 1 }); return L;
+  }
+  function takeTop(x) { const v = ed.value, cut = v.indexOf("\n"), low = cut >= 0 ? v.slice(cut + 1) : !x.own && v === cellText(R[edit.r], edit.c) ? v : ""; ed.value = x.t + "\n" + low; ed.setSelectionRange(ed.value.length, ed.value.length); edit.i = -1; grow(); hint(); }
+
   let list = [];                                                                               // 지금 펼친 목록
   function hint() {
-    const b = box.querySelector(".hn"); b.hidden = true; list = []; if (!edit || edit.c & 1 || edit.c === NOTE || ed.value.includes("\n")) return; const q = T.nosp(ed.value), was = T.nosp(cellText(R[edit.r], edit.c));
-    list = names().filter((x) => !q || q === was || T.nosp(x.no + x.t + x.more).includes(q)).slice(0, 60); if (!list.length) return; edit.i = Math.min(edit.i, list.length - 1);
+    const b = box.querySelector(".hn"); b.hidden = true; list = []; if (!edit || edit.c === NOTE || (!(edit.c & 1) && ed.value.includes("\n"))) return; const q = T.nosp(ed.value), was = T.nosp(cellText(R[edit.r], edit.c));
+    list = edit.c & 1 ? topList() : names().filter((x) => !q || q === was || T.nosp(x.no + x.t + x.more).includes(q)).slice(0, 60); if (!list.length) return; edit.i = Math.min(edit.i, list.length - 1);
     b.replaceChildren(...list.map((x, i) => h("button", { class: i === edit.i ? "on" : "", role: "option", "aria-selected": String(i === edit.i), onmousedown: (e) => { e.preventDefault(); take(i); } }, x.no ? h("i", {}, x.no) : "", h("b", {}, x.t), x.more ? h("small", {}, x.more) : ""))); b.hidden = false; b.style.left = ed.style.left; const e = ed.getBoundingClientRect(), w = box.getBoundingClientRect(), up = Math.min(w.bottom, innerHeight) - e.bottom < b.offsetHeight + 4 && e.top - Math.max(w.top, 90) > b.offsetHeight; b.style.top = (up ? ed.offsetTop - b.offsetHeight - 2 : ed.offsetTop + ed.offsetHeight + 2) + "px";      // 아래에 자리가 없으면 위로
     const on = b.children[edit.i]; b.scrollTop = on ? Math.max(0, on.offsetTop - 120) : 0;
   }
   const step_ = (n) => { edit.i = Math.max(-1, Math.min(list.length - 1, edit.i + n)); hint(); };
   // 고른 과업을 넣고 옆의 진행업무 칸으로
-  function take(i, all) { const x = list[i]; ed.value = x.t; chosen = x; commit(all); chosen = null; if (!all) move(0, 1); }
+  function take(i, all) { const x = list[i]; if (edit.c & 1) return takeTop(x); ed.value = x.t; chosen = x; commit(all); chosen = null; if (!all) move(0, 1); }
 
   let after = null, last = 0;                                                               // 한글 조합 중에 누른 Enter · Tab 은 조합이 끝난 뒤에
   function leave(k) { if (k.ctrl) return commit(true); commit(); if (k.key === "Tab") move(0, k.shift ? -1 : 1); else move(k.shift ? -1 : 1, 0); }
@@ -168,7 +184,7 @@ const WEEK = (() => {
     if (edit) {
       if (K === "Escape") { go(); return cancel(); }
       if ((K === "ArrowDown" || K === "ArrowUp") && list.length) { go(); return step_(K === "ArrowDown" ? 1 : -1); }
-      if (K === "Enter" && e.altKey) { go(); ed.setRangeText("\n", ed.selectionStart, ed.selectionEnd, "end"); return grow(); }
+      if (K === "Enter" && e.altKey) { go(); ed.setRangeText("\n", ed.selectionStart, ed.selectionEnd, "end"); edit.i = -1; grow(); return hint(); }
       if (K === "Enter" || K === "Tab") { go(); if (edit.i >= 0 && list[edit.i]) return take(edit.i, cc); return leave({ key: K, shift: e.shiftKey, ctrl: cc }); }
       return;
     }
@@ -184,7 +200,7 @@ const WEEK = (() => {
     if (cc && /^[rRㄱ]$/.test(K)) { go(); return stretch(); }
     if (cc && /^[aAㅁ]$/.test(K)) go();
   }
-  function clear() { if (!sel || !can()) return; const D = new Draft(); for (const [r, c] of cellsIn(area())) { if (c === NOTE) { if (r.note) D.note(r, (d) => { d.s = ""; }); } else if (r.ev[c >> 1]) { const both = !SITE.includes(r.ev[c >> 1].type) || (area().c <= (c | 1) - 1 && area().c2 >= (c | 1)); D.change(r, c >> 1, (d) => { if (both || r.ev[c >> 1].type !== "업무") { d.type = "업무"; d.s = d.sub = ""; } else write(d, c & 1, ""); }); } } D.done(); }
+  function clear() { if (!sel || !can()) return; const D = new Draft(); for (const [r, c] of cellsIn(area())) { if (c === NOTE) { if (r.note) D.note(r, (d) => { d.s = ""; }); } else if (r.ev[c >> 1]) { const both = !SITE.includes(r.ev[c >> 1].type) || (area().c <= (c | 1) - 1 && area().c2 >= (c | 1)); D.change(r, c >> 1, (d) => { if (both || r.ev[c >> 1].type !== "업무") { d.type = "업무"; d.s = d.sub = ""; delete d.pj; } else write(d, c & 1, ""); }); } } D.done(); }
 
   // ------------------------------------------------------------------ 복사 · 붙여넣기
   const cut4 = (r, c) => { const e = c < NOTE ? r.ev[c >> 1] : null, d = e ? (S.items.get(e.id) || {}).data || {} : c === NOTE && r.note ? r.note.data : {}; return { t: cellText(r, c), st: e && e.kind === "ev" ? { type: d.type, c: d.c || "", x: d.x || 0, ok: d.ok || 0, co: d.co || "", tm: d.tm || "종일", b: d.b || 0, star: d.star || 0, cl: d.cl || 0 } : c === NOTE && r.note ? { c: d.c || "", x: d.x || 0, b: d.b || 0, star: d.star || 0, cl: d.cl || 0 } : null, c }; };
@@ -235,7 +251,7 @@ const WEEK = (() => {
     if (!sel || !can()) return; const L = picked().filter((x) => x[1] !== "n"), D = new Draft(), had = new Set(L.filter(dataOf).map(([r, k]) => r.p.id + r.days[k])), made = new Set(); let empty = 0;
     for (const [r, k] of L) {
       const key = r.p.id + r.days[k], e = r.ev[k]; if (!e) { if (!BLOCK.includes(t)) { empty++; continue; } if (had.has(key) || made.has(key) || (L.length > 1 && T.rest(r.days[k]))) continue; made.add(key); }
-      D.change(r, k, (d) => { if (d.type === t) return; const to = SITE.includes(t), was = SITE.includes(d.type); if (was && !to) { d.s = [d.s, d.sub].filter(Boolean).join(" ") || t; d.sub = ""; d.pid = d.bid = ""; link(d); } else if (!was && to) { d.sub = d.s === d.type ? "" : d.s; d.s = ""; } d.type = t; }, { type: t, s: SITE.includes(t) ? "" : t });
+      D.change(r, k, (d) => { if (d.type === t) return; const to = SITE.includes(t), was = SITE.includes(d.type); if (was && !to) { d.s = [d.s, d.pj, d.sub].filter(Boolean).join(" ") || t; d.sub = ""; delete d.pj; d.pid = d.bid = ""; link(d); } else if (!was && to) { d.sub = d.s === d.type ? "" : d.s; d.s = ""; } d.type = t; }, { type: t, s: SITE.includes(t) ? "" : t });
     }
     if (!D.done() && empty) toast("글이 있는 칸을 골라 주세요");
   }

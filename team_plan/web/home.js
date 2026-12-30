@@ -38,7 +38,7 @@ window.PLAN_PC = (X) => {
   // 같은 일을 다른 날에도 (지난 기록은 그대로 둠)
   function again(e, to) {
     if (!can()) return; const x = S.items.get(e.id), d = x.data; if (T.events(T.teams()).some((y) => y.d === to && T.isMe(y.w) && y.s === e.s && y.sub === e.sub)) return toast("그날에 이미 있습니다");
-    add({ type: d.type, s: d.s, sub: d.sub, d0: to, tm: d.tm, ...(d.pid ? { pid: d.pid, bid: d.bid } : {}), ...(d.co ? { co: d.co } : {}) }); toast(`${mdw(to)}요일에도 넣었습니다`);
+    add({ type: d.type, s: d.s, sub: d.sub, ...(d.pj ? { pj: d.pj } : {}), d0: to, tm: d.tm, ...(d.pid ? { pid: d.pid, bid: d.bid } : {}), ...(d.co ? { co: d.co } : {}) }); toast(`${mdw(to)}요일에도 넣었습니다`);
   }
   const add = (o) => { const D = new Draft(); D.set(T.nid("ev"), { team: S.me.team, data: { d1: "", tm: "종일", w: [[S.me.id, S.me.name]], ...o } }); D.done(); };
   function form() {
@@ -53,7 +53,7 @@ window.PLAN_PC = (X) => {
     const head = (t, n) => h("div", { class: "gh" }, t, h("i", {}, String(n)));
     return h("section", { class: "cd todo" }, h("h3", {}, "내가 할 일", h("small", { class: "mu" }, "적은 일은 주간표 내 줄에도 들어갑니다")), form(),
       head("오늘", now.filter((e) => !e.ok && !e.cut).length), now.length ? now.map((e) => line(e, nextWork(T0))) : h("div", { class: "emp" }, "오늘 할 일을 위 칸에 적어 보세요."),
-      free.length ? [head("날짜 없는 일", free.length), free.map((x) => h("div", { class: "td" }, check(false, () => { if (!can()) return; const D = new Draft(); D.set(x.id, { team: x.team, data: { ...x.data, d0: T0, ok: 1 } }); D.done(); toast("오늘 한 일로 넣었습니다"); }), h("button", { class: "tx", onclick: () => schedule({ ev: x.id }) }, h("b", {}, x.data.s || x.data.sub), x.data.s && x.data.sub ? h("span", {}, x.data.sub) : ""), h("button", { class: "bt sm", onclick: () => { if (!can()) return; const D = new Draft(); D.set(x.id, { team: x.team, data: { ...x.data, d0: T0 } }); D.done(); } }, "오늘로"), h("button", { class: "bt sm x", onclick: () => { if (!can()) return; const D = new Draft(); D.set(x.id, null); D.done(); TU.undo("할 일을 지웠습니다", WEEK.undo); } }, "지우기")))] : "",
+      free.length ? [head("날짜 없는 일", free.length), free.map((x) => h("div", { class: "td" }, check(false, () => { if (!can()) return; const D = new Draft(); D.set(x.id, { team: x.team, data: { ...x.data, d0: T0, ok: 1 } }); D.done(); toast("오늘 한 일로 넣었습니다"); }), h("button", { class: "tx", onclick: () => schedule({ ev: x.id }) }, h("b", {}, x.data.s || T.subOf(x.data)), x.data.s && T.subOf(x.data) ? h("span", {}, T.subOf(x.data)) : ""), h("button", { class: "bt sm", onclick: () => { if (!can()) return; const D = new Draft(); D.set(x.id, { team: x.team, data: { ...x.data, d0: T0 } }); D.done(); } }, "오늘로"), h("button", { class: "bt sm x", onclick: () => { if (!can()) return; const D = new Draft(); D.set(x.id, null); D.done(); TU.undo("할 일을 지웠습니다", WEEK.undo); } }, "지우기")))] : "",
       next.length ? [head("앞으로 7일", next.length), group(next)] : "",
       H.past ? [head("지난 일", past.length), past.length ? group(past, T0) : h("div", { class: "emp" }, "적은 일이 없습니다.")] : "",
       h("button", { class: "more", onclick: () => { H.past += 14; draw(); } }, H.past ? `${H.past}일보다 더 지난 일 보기` : left ? `지난 일 보기 · 지난 7일 중 완료 표시 없는 것 ${left}건` : "지난 일 보기"));
@@ -81,7 +81,7 @@ window.PLAN_PC = (X) => {
   function week() {
     const p = pref(), ws = monday(C.day), n = [1, 2, 4].includes(pref().h.weeks) ? pref().h.weeks : 2, we = T.addDay(ws, 7 * n - 1), T0 = T.today(), f = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
     return h("main", { class: "mn wkm" }, top(`${ws.slice(0, 4)}년 ${f(ws)} ~ ${f(we)}`, (k) => { WEEK.leave(); X.seeDay(T.addDay(ws, 7 * k)); }, T0 >= ws && T0 <= T.addDay(ws, 6), h("div", { class: "vw", role: "group", "aria-label": "몇 주" }, [1, 2, 4].map((k) => h("button", { class: k === n ? "on" : "", "aria-pressed": String(k === n), onclick: () => { WEEK.leave(); C.day = ws; pref().h.weeks = k; keep(); draw(); } }, k + "주")))),
-      filter(false), WEEK.view(X, ws, n, { key: any() ? JSON.stringify([p.who, [...p.off], [...p.kind], [...p.site]]) : "", who: (x) => !p.off.has(x.id) && (S.me.lead || p.who === "all" || x.id === S.me.id), team: (t) => !S.me.lead || p.who === "all" || +p.who === t, site: p.site.size > 0, all }), h("p", { class: "mu tip" }, "칸을 누르고 바로 적습니다. 앞 칸은 과업(↓ ↑ 로 고르고 Enter), 뒤 칸은 진행업무입니다. 같은 일이 이어지면 [이어쓰기 →]를 하루에 한 번씩 누르거나 고른 칸의 파란 점을 옆으로 끄세요. Enter 아래 칸 · Tab 오른쪽 칸 · Delete 지우기 · 여러 칸을 고르고 적은 뒤 Ctrl+Enter 는 모두 같은 글. 구글 시트에서 복사한 칸도 붙여넣을 수 있습니다."));
+      filter(false), WEEK.view(X, ws, n, { key: any() ? JSON.stringify([p.who, [...p.off], [...p.kind], [...p.site]]) : "", who: (x) => !p.off.has(x.id) && (S.me.lead || p.who === "all" || x.id === S.me.id), team: (t) => !S.me.lead || p.who === "all" || +p.who === t, site: p.site.size > 0, all }), h("p", { class: "mu tip" }, "칸을 누르고 바로 적습니다. 앞 칸은 과업(↓ ↑ 로 고르고 Enter), 뒤 칸은 진행업무입니다. 진행업무 칸의 위 줄에는 ", S.me.dept === "I" ? "공정을, 아래 줄에는 시간이나 업무 내용을" : "프로젝트명을(있을 때만), 아래 줄에는 내용을", " 적습니다. 목록에서 고르거나 Alt+Enter 를 누르면 아래 줄로 갑니다. 같은 일이 이어지면 [이어쓰기 →]를 하루에 한 번씩 누르거나 고른 칸의 파란 점을 옆으로 끄세요. Enter 아래 칸 · Tab 오른쪽 칸 · Delete 지우기 · 여러 칸을 고르고 적은 뒤 Ctrl+Enter 는 모두 같은 글. 구글 시트에서 복사한 칸도 붙여넣을 수 있습니다."));
   }
 
   // ------------------------------------------------------------------ 연간: 열두 달.  점 = 그날 있는 종류, 달 아래 = 마감 · 회의
