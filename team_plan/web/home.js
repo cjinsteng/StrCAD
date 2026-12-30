@@ -38,13 +38,13 @@ window.PLAN_PC = (X) => {
   // 같은 일을 다른 날에도 (지난 기록은 그대로 둠)
   function again(e, to) {
     if (!can()) return; const x = S.items.get(e.id), d = x.data; if (T.events(T.teams()).some((y) => y.d === to && T.isMe(y.w) && y.s === e.s && y.sub === e.sub)) return toast("그날에 이미 있습니다");
-    add({ type: d.type, s: d.s, sub: d.sub, d0: to, tm: d.tm, ...(d.pid ? { pid: d.pid, bid: d.bid } : {}) }); toast(`${mdw(to)}요일에도 넣었습니다`);
+    add({ type: d.type, s: d.s, sub: d.sub, d0: to, tm: d.tm, ...(d.pid ? { pid: d.pid, bid: d.bid } : {}), ...(d.co ? { co: d.co } : {}) }); toast(`${mdw(to)}요일에도 넣었습니다`);
   }
   const add = (o) => { const D = new Draft(); D.set(T.nid("ev"), { team: S.me.team, data: { d1: "", tm: "종일", w: [[S.me.id, S.me.name]], ...o } }); D.done(); };
   function form() {
-    const T0 = T.today(), n = nextWork(T0), hold = { oncompositionstart: () => { V.hold = true; }, oncompositionend: () => { V.hold = false; } }, box = (k, a) => h("input", { class: "in", value: H[k], "data-f": "td-" + k, maxlength: 200, autocomplete: "off", oninput: (e) => { H[k] = e.target.value; }, ...hold, ...a }), sites = [...new Set([...T.all("ev").filter((x) => SITE.includes(x.data.type) && x.data.s && x.data.s !== x.data.type).map((x) => x.data.s).reverse(), ...T.jobs(T.teams()).map((j) => j.data.s)])].slice(0, 40);
+    const T0 = T.today(), n = nextWork(T0), hold = { oncompositionstart: () => { V.hold = true; }, oncompositionend: () => { V.hold = false; } }, box = (k, a) => h("input", { class: "in", value: H[k], "data-f": "td-" + k, maxlength: 200, autocomplete: "off", oninput: (e) => { H[k] = e.target.value; }, ...hold, ...a }), sites = [...new Set([...T.coList().map((x) => T.coS(x.data)), ...T.all("ev").filter((x) => SITE.includes(x.data.type) && x.data.s && x.data.s !== x.data.type).map((x) => x.data.s).reverse(), ...T.jobs(T.teams()).map((j) => j.data.s)])].slice(0, 200);
     return h("form", { class: "addf", onsubmit: (e) => { e.preventDefault(); if (!can()) return; const s = H.s.trim(), sub = H.sub.trim(); if (!s && !sub) return toast("할 일을 적어 주세요"); const d0 = H.when === "0" ? T0 : H.when === "1" ? n : H.when === "x" ? "" : H.date || T0, d = { type: "업무", s: "", sub: "", d0 }; WEEK.write(d, 1, sub); if (s) WEEK.write(d, 0, s); H.sub = ""; V.hold = false; add(d); const f = document.querySelector('[data-f="td-sub"]'); if (f) f.focus(); } },
-      box("s", { list: "tdSites", placeholder: "현장명 (없으면 비움)", "aria-label": "현장명", style: "flex:2" }), box("sub", { placeholder: "할 일을 적고 Enter", "aria-label": "할 일", style: "flex:4" }), h("datalist", { id: "tdSites" }, sites.map((x) => h("option", { value: x }))), h("button", { class: "bt p", type: "submit" }, "넣기"),
+      box("s", { list: "tdSites", placeholder: "과업 (없으면 비움)", "aria-label": "과업", style: "flex:2" }), box("sub", { placeholder: "할 일을 적고 Enter", "aria-label": "할 일", style: "flex:4" }), h("datalist", { id: "tdSites" }, sites.map((x) => h("option", { value: x }))), h("button", { class: "bt p", type: "submit" }, "넣기"),
       h("div", { class: "row wrap", style: "flex-basis:100%" }, chips([["0", "오늘"], ["1", mdw(n)], ["d", "날짜 고르기"], ["x", "날짜 없이"]], H.when, (k) => { H.when = k; draw(); }), H.when === "d" ? h("input", { class: "in", type: "date", style: "width:auto", "aria-label": "날짜", value: H.date || T0, onchange: (e) => { H.date = e.target.value; } }) : ""));
   }
   function mine(E) {
@@ -81,7 +81,7 @@ window.PLAN_PC = (X) => {
   function week() {
     const p = pref(), ws = monday(C.day), n = [1, 2, 4].includes(pref().h.weeks) ? pref().h.weeks : 2, we = T.addDay(ws, 7 * n - 1), T0 = T.today(), f = (d) => `${+d.slice(5, 7)}월 ${+d.slice(8)}일`;
     return h("main", { class: "mn wkm" }, top(`${ws.slice(0, 4)}년 ${f(ws)} ~ ${f(we)}`, (k) => { WEEK.leave(); X.seeDay(T.addDay(ws, 7 * k)); }, T0 >= ws && T0 <= T.addDay(ws, 6), h("div", { class: "vw", role: "group", "aria-label": "몇 주" }, [1, 2, 4].map((k) => h("button", { class: k === n ? "on" : "", "aria-pressed": String(k === n), onclick: () => { WEEK.leave(); C.day = ws; pref().h.weeks = k; keep(); draw(); } }, k + "주")))),
-      filter(false), WEEK.view(X, ws, n, { key: any() ? JSON.stringify([p.who, [...p.off], [...p.kind], [...p.site]]) : "", who: (x) => !p.off.has(x.id) && (S.me.lead || p.who === "all" || x.id === S.me.id), team: (t) => !S.me.lead || p.who === "all" || +p.who === t, site: p.site.size > 0, all }), h("p", { class: "mu tip" }, "칸을 누르고 바로 적습니다. Enter 아래 칸 · Tab 오른쪽 칸 · Delete 지우기 · 여러 칸을 고르고 적은 뒤 Ctrl+Enter 를 누르면 모두 같은 글. 고른 칸의 파란 점을 끌면 옆으로 채워지고, 구글 시트에서 복사한 칸을 그대로 붙여넣을 수 있습니다."));
+      filter(false), WEEK.view(X, ws, n, { key: any() ? JSON.stringify([p.who, [...p.off], [...p.kind], [...p.site]]) : "", who: (x) => !p.off.has(x.id) && (S.me.lead || p.who === "all" || x.id === S.me.id), team: (t) => !S.me.lead || p.who === "all" || +p.who === t, site: p.site.size > 0, all }), h("p", { class: "mu tip" }, "칸을 누르고 바로 적습니다. 앞 칸은 과업(↓ ↑ 로 고르고 Enter), 뒤 칸은 진행업무입니다. 같은 일이 이어지면 [이어쓰기 →]를 하루에 한 번씩 누르거나 고른 칸의 파란 점을 옆으로 끄세요. Enter 아래 칸 · Tab 오른쪽 칸 · Delete 지우기 · 여러 칸을 고르고 적은 뒤 Ctrl+Enter 는 모두 같은 글. 구글 시트에서 복사한 칸도 붙여넣을 수 있습니다."));
   }
 
   // ------------------------------------------------------------------ 연간: 열두 달.  점 = 그날 있는 종류, 달 아래 = 마감 · 회의
@@ -98,5 +98,5 @@ window.PLAN_PC = (X) => {
   }
 
   let who = "";
-  return { render: (t) => { const k = S.mode + (S.me && S.me.id + S.me.dept); if (k !== who) { who = k; WEEK.forget(); H.past = 0; H.s = H.sub = ""; } if (t === "home") return home(); const v = pref().view; return viewer(v === "w" ? week() : v === "y" ? year() : X.cal()); }, viewer: toggle, leave: () => WEEK.leave() };
+  return { render: (t) => { const k = S.mode + (S.me && S.me.id + S.me.dept); if (k !== who) { who = k; WEEK.forget(); H.past = 0; H.s = H.sub = ""; } if (t === "all") return BOARD.view(); if (t === "home") return home(); const v = pref().view; return viewer(v === "w" ? week() : v === "y" ? year() : X.cal()); }, viewer: toggle, leave: () => WEEK.leave() };
 };

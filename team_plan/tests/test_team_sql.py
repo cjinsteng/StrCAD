@@ -304,6 +304,25 @@ def test_program_admin(db):
     assert "우리 회사" in q["error"] and "items" not in q
 
 
+def test_board(db):
+    """전체일정표(co): 부서 · 팀과 상관없이 모두 보고, 팀장부터 고침.  다른 회사는 못 봄"""
+    lead, a, b, i2, out = Phone(db, "다팀장", "S", 0, teams=(1,)), Phone(db, "라직원", "S", 1), Phone(db, "바직원", "D", 2), Phone(db, "사팀장", "I", 0, teams=(2,)), Phone(db, "타사", "S", 0)
+    db(f"update public.profiles set org = '딴회사' where id = '{out.id}'; insert into public.work_members (user_id, org) values ('{out.id}', '딴회사') on conflict (user_id) do update set org = excluded.org; update public.team_members set org = '딴회사' where user_id = '{out.id}'")
+    co = lambda p, i, d, **k: p.ev(i, 0, d, kind="co", **k)      # noqa: E731
+    assert a.sync()["me"]["co"] and "co_t1" not in a.M
+    assert not lead.sync(co(lead, "co_t1", {"c": "run", "s": "가"}))["bad"]
+    a.sync(), b.sync(), i2.sync(), out.sync()
+    assert all("co_t1" in p.M for p in (a, b, i2)) and "co_t1" not in out.M
+    r = a.sync(co(a, "co_t1", {"c": "run", "s": "몰래"}), co(a, "co_t2", {"c": "run", "s": "몰래"}), dict(co(a, "co_t1", {}), deleted=True))
+    assert set(r["bad"]) == {"co_t1", "co_t2"} and a.M["co_t1"]["data"]["s"] == "가"
+    assert not i2.sync(co(i2, "co_t1", {"c": "run", "s": "나"}))["bad"]      # 다른 부서의 팀장도
+    b.sync(), lead.sync()
+    assert b.M["co_t1"]["data"]["s"] == lead.M["co_t1"]["data"]["s"] == "나"
+    assert not lead.sync(dict(co(lead, "co_t1", {}), deleted=True))["bad"]
+    b.sync(), i2.sync()
+    assert "co_t1" not in b.M and "co_t1" not in i2.M
+
+
 def test_work_see(db):
     """안전진단 과업: 직원은 자기 팀, 팀장은 맡은 팀, 실장은 부서, 본부장 · 관리자는 모두. 맞추기(work_sync)는 그대로 회사 전체"""
     t = lambda i, *who, **k: dict({"id": i, "kind": "task", "parent": "", "data": {"name": i, "members": list(who)}, "at": 1, "deleted": False, "base": None}, **k)      # noqa: E731
