@@ -185,12 +185,13 @@ class Edit:
     def run(self, fn, key=None, typed=False):
         """fn 을 하고 바뀐 것을 되돌리기에 쌓음.  key 가 앞의 것과 같으면 되돌리기 한 번으로 묶음"""
         with self.lock:
-            old, self.tx = self.blocks, {}
+            old, self.tx, self._plain = self.blocks, {}, False
             self.blocks = list(old)
             try:
                 got = fn()
                 self._close()
-                self._titles(old, typed)
+                if not self._plain:
+                    self._titles(old, typed)
                 self._close()
                 self._dots(old)
                 self._close()
@@ -765,6 +766,26 @@ class Edit:
         self.blocks.insert(i + 1, new)
         first = next((k for k, p in enumerate(el.iter(f"{HP}p")) if k or v != "table"), 0)
         return {"focus": f"{new.id}/{first}", "b": new.id, "all": v in ("h1", "h2")}
+
+    def op_chap(self, q):
+        """제1편처럼 장이 여럿인 파일: v = add 누른 장 뒤에 새 장 (text = 이름) · del 누른 장 지우기.  뒤의 장 번호와 편 표지의 목록도 함께"""
+        from .plan import chap_add, chap_drop
+        from .share import BookError
+        i, got = self.at(int(q.get("b") or 0)), []
+
+        def fn(_H, L):
+            try:
+                if q.get("v") == "del":
+                    return chap_drop(L, i)
+                new, head = chap_add(L, i, str(q.get("text") or "").strip()[:60] or "새 장")
+            except BookError as e:
+                raise EditError(f"{e}.") from None
+            got.append(head)
+            return new
+        self.op_whole({"fn": fn})
+        self._plain = True
+        b = next((b for b in self.blocks if got and b.el is got[0]), None)
+        return {"focus": f"{b.id}/0", "b": b.id, "all": True} if b else None
 
     def _table(self, rows, b):
         """새 표: 본문 너비, 가는 선"""

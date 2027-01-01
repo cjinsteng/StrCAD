@@ -148,6 +148,26 @@ def test_report_button(m, monkeypatch):
     assert b.winfo_rootx() + b.winfo_width() <= m.root.winfo_rootx() + m.root.winfo_width()
 
 
+def test_report_news(m):
+    """보고서 알림: 오면 위에 단추, [확인]을 누르면 사라짐"""
+    import sys
+    sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    from safety_report import share
+    me = share.me(m.user)
+    b = type("B", (share.Share,), {"folder": m.store.folder, "uid": "c1", "task": "과업", "building": "본관", "who": "박점검", "parts": None})()
+    b.tell(me, "talk", "", "3.2절을 확인해 주세요")
+    assert not m.news_btn.winfo_ismapped()
+    m._set_news(share.news(m.store.folder, me))
+    pump(m)
+    assert m.news_btn.winfo_ismapped() and m.news_btn["text"] == "보고서 알림 1"
+    w = m.show_news()
+    pump(m)
+    shot(w, "main_news")
+    button(w, "확인").invoke()
+    pump(m)
+    assert not m.news_btn.winfo_ismapped() and not share.news(m.store.folder, me)
+
+
 def test_send_this_task(m):
     button(m.pane, "보내기").invoke()
     d = m._tf_dlg

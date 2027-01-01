@@ -53,3 +53,17 @@ def test_edit(book, tmp_path, fake):
         S.stop()
     p = [own_text(x) for x in Hwpx(book.path("02-2")).secs["Contents/section0.xml"].iter(f"{HP}p")]
     assert [x.split("\t")[0] for x in p if "7." in x] == ["7.1 보수ㆍ보강 방안Ⅱ-135", "7.2 주요 점검관리 사항Ⅱ-137", "7.3 긴급 조치Ⅱ-137"], p
+
+
+def test_team(tmp_path, monkeypatch):
+    """두 사람이 같은 폴더로"""
+    from .test_team import two                                   # noqa: F401
+    a, b = two.__wrapped__(tmp_path)
+    A, B = Session(a, opener=print), Session(b, opener=print)
+    monkeypatch.setattr(Session, "team", lambda self: [])
+    ua, ub = A.start(), B.start()
+    try:
+        run("team.js", ua, ub, *os.environ.get("SHOT", "").split())
+    finally:
+        A.stop()
+        B.stop()

@@ -7,7 +7,7 @@ const { chromium } = require("playwright");
   const idle = async () => { await p.waitForTimeout(250); await p.waitForFunction(() => !document.querySelector("#look").disabled); await p.waitForTimeout(80); };
   const row = k => p.locator(`.r[data-id="${k}"]`), pick = async k => { await row(k).locator(".nm").click(); await idle(); };
   await p.goto(url); await p.waitForSelector(".r");
-  ok("본보고서와 부록", (await p.locator(".ls h2").allTextContents()).join() === "본보고서0 / 16 완료,부록0 / 18 완료", await p.locator(".ls h2").allTextContents());
+  ok("본보고서와 부록", (await p.locator(".ls h2").allTextContents()).join() === "본보고서0 / 16 완료장 넣기,부록0 / 18 완료부록 넣기", await p.locator(".ls h2").allTextContents());
   ok("처음은 작업 전", (await p.locator("#sum").textContent()).endsWith("작업 전 34"));
   await p.setInputFiles("#fi", [a, b, odd]); await p.waitForSelector("dialog[open]");
   await p.selectOption("#w0", "부록 1"); await p.click("dialog button.p"); await idle();

@@ -12,7 +12,7 @@ from . import check, toc
 from .ai import Helper
 from .edit import Edit, EditError
 from .hwpx_tpl import TplError
-from .parts import BY, IDS, label
+from .share import BookError
 
 WAIT = 1.2                                                             # 고친 뒤 저장하기까지(초)
 GEN = itertools.count(int(time.time()))                                # 파일을 새로 읽을 때마다 다른 번호 → 화면이 처음부터 다시 그림
@@ -24,8 +24,19 @@ class Desk:
         self.S, self.k, self.book = S, k, S.book
         self.lock = threading.RLock()
         self.rev, self.here, self.gen, self.err, self.timer, self.found, self.at, self.withs, self.far = 0, 0, 0, "", None, None, -1, [], {}
-        self.open()
+        self.book.hold(k)
+        try:
+            self.open()
+        except Exception:
+            if self.book.mine(k) != "edit":
+                self.book.free(k)
+            raise
         self.ai = Helper(self)
+
+    def hold(self):
+        """고치기 전에: 그 사이 다른 사람이 대신 수정하고 있으면 BookError"""
+        if self.k not in self.book.held:
+            self.book.hold(self.k)
 
     def open(self):
         path = self.book.open(self.k)
@@ -84,16 +95,21 @@ class Desk:
         with self.lock:
             v = self.E.view(self.rev if rev is None else rev)
             self.rev = v["rev"]
+            P = self.book.parts
             d = self.book.info(self.k)
             n = self.book.newer(self.k)
-            return dict(v, gen=self.gen, err=self.err, clash=self.E.outside() and self.E.dirty, id=self.k, name=label(self.k), task=self.book.task, building=self.book.building, state=d["state"],
+            k = None if self.k in self.book.held else self.book.lock(self.k)
+            err = f"{k['who']} 님이 대신 수정하고 있습니다. 여기서 고친 것은 이 PC에만 남습니다." if k and not k["me"] else self.err
+            return dict(v, gen=self.gen, err=err, asks=self.book.asks(self.k), one=P.BY[self.k].part == "Ⅰ", clash=self.E.outside() and self.E.dirty, id=self.k, name=P.label(self.k), task=self.book.task, building=self.book.building, state=d["state"],
                         mine="edit" if self.E.dirty else self.book.mine(self.k), newer=f"{n['who']} 님이 {n['at']} 에 이 장을 보냈습니다" if n else "", toc=self.k == toc.ID,
-                        found=self.found, old=self.at != self.E.rev, withs=self.withs, parts=[[k, label(k)] for k in IDS if k != self.k and (self.book.path(k) or "").lower().endswith((".hwpx", ".pdf"))], **more)
+                        found=self.found, old=self.at != self.E.rev, withs=self.withs, parts=[[k, P.label(k)] for k in P.IDS if k != self.k and (self.book.path(k) or "").lower().endswith((".hwpx", ".pdf"))], **more)
 
     def do(self, q):
         """화면에서 온 일.  rev = 화면이 가진 판"""
         with self.lock:
             op, rev = q.get("op"), int(q.get("rev") or 0)
+            if op not in ("look", "with", "skip"):
+                self.hold()
             if op == "undo" or op == "redo":
                 self.E.step(op == "undo")
                 got = None
@@ -103,8 +119,12 @@ class Desk:
                 got = self.fix(q.get("ns") or [])
             elif op == "toc":
                 got = self.toc()
+            elif op == "take":
+                got = {"say": self.S.take(self.k, q.get("ids") or [])}
+            elif op == "skip":
+                got = self.S.skip(self.k, q.get("ids") or [])
             elif op == "with":
-                self.withs = [k for k in q.get("ks") or [] if k in BY and k != self.k][:8]
+                self.withs = [k for k in q.get("ks") or [] if k in self.book.parts.BY and k != self.k][:8]
                 got = None
             elif op == "mine":                                         # 한글에서 고친 것 대신 여기 것으로
                 self.E.stat = self.E._stat()
@@ -124,6 +144,7 @@ class Desk:
     def picture(self, q, path):
         """그림 파일로 하는 일: v = add 넣기 · file 바꾸기"""
         with self.lock:
+            self.hold()
             if q.get("v") == "add":
                 got = self.E.run(lambda: self.E.op_add({"b": int(q["b"]), "v": "pic", "file": path}))
             else:
@@ -155,7 +176,8 @@ class Desk:
 
     def toc(self, files=None, old=None):
         """이 창이 목차일 때: 각 장에 맞춤 → 알릴 말"""
-        fn, did = toc.lines(files or {k: self.book.path(k) for k in IDS if BY[k][3]}, old), []
+        P = self.book.parts
+        fn, did = toc.lines(files or {k: self.book.path(k) for k in P.IDS if P.BY[k].part}, old, P), []
 
         def go(H, L):
             new, d = fn(L)
@@ -182,16 +204,28 @@ class Desk:
                 except (TplError, OSError, ValueError):
                     s = "(읽지 못함)"
                 self.far[p] = s if len(s) <= FAR else s[:FAR] + "\n(뒤는 길어서 뺌)"
-            out += [f"\n## 함께 보는 장: {label(k)} (고칠 수 없음)", self.far[p]]
+            out += [f"\n## 함께 보는 장: {self.book.parts.label(k)} (고칠 수 없음)", self.far[p]]
         return out
 
 
 def follow(S, k, old):
     """장 k 를 보낸 뒤 목차 파일을 맞춤 → 알릴 말 (바뀐 것이 없으면 "")"""
     B = S.book
+    P, label = B.parts, B.parts.label
     path, new = B.path(toc.ID), B.path(k)
-    if k == toc.ID or not BY[k][3] or not path or not path.lower().endswith(".hwpx") or not (new or "").lower().endswith(".hwpx"):
+    if k == toc.ID or not P.BY[k].part or not path or not path.lower().endswith(".hwpx") or not (new or "").lower().endswith(".hwpx"):
         return ""
+    d = B.lock(toc.ID)
+    if d and not d["me"]:                                              # 다른 사람이 목차를 수정 중: 그 사람에게 남김
+        from .hwpx_tpl import Hwpx
+        did = toc.fix(Hwpx(path), toc.lines({k: new}, {k: old}, P))
+        if not did or not old:
+            return ""
+        L = B.info(k)["files"]
+        v = next((x["v"] for x in L if B.path(k, x["v"]) == old), None)
+        if not any(x["fix"] and x["fix"]["do"] == "toc" and x["fix"]["k"] == k for x in B.asks(toc.ID)):
+            B.ask(toc.ID, [{"now": f"{label(k)}의 제목이나 쪽이 바뀜", "want": "목차를 이 장에 맞추기: " + ", ".join(did[:4]) + (f" 외 {len(did) - 4}곳" if len(did) > 4 else ""), "why": "목차를 수정하는 동안 이 장이 바뀌었습니다", "fix": {"do": "toc", "k": k, "v": v}}], k)
+        return f"목차는 {d['who']} 님이 수정 중이라 반영할 것으로 남겼습니다."
     if toc.ID in S.desks or B.mine(toc.ID) == "edit":                  # 이 PC 에서 목차를 고치는 중이면 거기에
         D = S.desk(toc.ID)
         did = D.toc({k: new}, {k: old})["did"]
@@ -199,7 +233,7 @@ def follow(S, k, old):
         return f"고치고 있는 목차에도 {len(did)}군데 맞췄습니다. 목차도 보내 주세요." if did else ""
     from .hwpx_tpl import Hwpx
     doc = Hwpx(path)
-    did = toc.fix(doc, toc.lines({k: new}, {k: old}))
+    did = toc.fix(doc, toc.lines({k: new}, {k: old}, P))
     if not did:
         return ""
     tmp = f"{B.work}.toc.hwpx"

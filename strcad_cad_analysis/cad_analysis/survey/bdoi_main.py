@@ -102,6 +102,7 @@ class BdoiMain(TaskFileMixin):
         self.cur = None                        # 고른 과업 id
         self.ended = False                     # 끝난 과업도 보기
         self.wins = {}
+        self.news = []                         # 보고서에서 나에게 온 알림 (safety_report/share.py)
         self.reports = {}                      # 보고서 창 (건물 id → Door)
         self._sh_run = self._sh_again = False
         self._sh_done = None                   # 뒤 스레드가 남긴 결과 (안내 글, 바뀐 줄 수)
@@ -119,6 +120,7 @@ class BdoiMain(TaskFileMixin):
         self.refresh()
         root.bind("<Destroy>", lambda e: setattr(self, "_alive", self._alive and e.widget is not self.root), add="+")
         self._share_loop()
+        self._news_loop()
         root.bind("<FocusIn>", lambda e: self.tf_scan() if e.widget is self.root else None, add="+")
         if isinstance(root, (tk.Tk, tk.Toplevel)):
             root.protocol("WM_DELETE_WINDOW", self.close)
@@ -132,6 +134,7 @@ class BdoiMain(TaskFileMixin):
         tk.Button(hd, text="⚙", bg=TH.NAVY_2, fg="white", activebackground=TH.NAVY_3, activeforeground="white", relief="flat", cursor="hand2", font=(TH.FAM, 10),
                   command=self.settings).pack(side="right", padx=(4, 14))
         tk.Label(hd, text=f" {self.user} 님", image=TH.image("icons/user_16.png"), compound="left", bg=TH.NAVY, fg="white", font=TH.FONT_B).pack(side="right", padx=14)
+        self.news_btn = tk.Button(hd, text="", bg="#FFD66B", fg=TH.INK, activebackground="#FFE08F", relief="flat", bd=0, padx=10, cursor="hand2", font=TH.FONT_B, command=self.show_news)
 
         body = tk.Frame(r, bg=CARD)
         body.pack(fill="both", expand=True)
@@ -502,6 +505,75 @@ class BdoiMain(TaskFileMixin):
             self.reports[p["id"]] = open_report(self.root, self.store.folder, t["name"], p, self.user)
         except Exception as e:  # noqa: BLE001 — 패키지가 없거나 창을 못 띄워도 과업 화면은 그대로
             messagebox.showerror("보고서", f"보고서 창을 열지 못했습니다.\n({e})", parent=self.root)
+
+    # ------------------------------------------------------------------ 보고서 알림 (참여 요청 · 메모 알림)
+    def _news_loop(self):
+        """1분마다 공유 폴더에서 나에게 온 알림을 봄 (폴더가 느려도 화면이 멈추지 않게 뒤에서)"""
+        if not self._alive:
+            return
+        box, folder = [], self.store.folder
+
+        def work():
+            try:
+                from safety_report import share
+                box.append(share.news(folder, share.me(self.user)))
+            except Exception:  # noqa: BLE001 — 폴더가 끊겼거나 패키지가 없으면 다음에
+                box.append(None)
+
+        def done():
+            if not self._alive:
+                return
+            if not box:
+                self.root.after(300, done)
+                return
+            if box[0] is not None:
+                self._set_news(box[0])
+            self.root.after(SHARE_MS, self._news_loop)
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(300, done)
+
+    def _set_news(self, news):
+        self.news = news
+        if news:
+            self.news_btn.config(text=f"보고서 알림 {len(news)}")
+            self.news_btn.pack(side="right", padx=4, pady=10)
+        else:
+            self.news_btn.pack_forget()
+
+    def show_news(self):
+        """알림 목록: [보고서 열기] · [확인]"""
+        from safety_report import share
+        w = tk.Toplevel(self.root, bg=CARD)
+        w.title("보고서 알림")
+        w.transient(self.root)
+        w.geometry(f"560x420+{self.root.winfo_rootx() + 380}+{self.root.winfo_rooty() + 70}")
+        cv, box = _scrolled(w, CARD)
+        for n in self.news:
+            f = tk.Frame(box, bg=CARD, highlightthickness=1, highlightbackground=TH.LINE)
+            f.pack(fill="x", padx=12, pady=(10, 0))
+            tk.Label(f, text=f"{n['who']} 님 · {n['at'][5:]} · {n['building']}" + (f" · {n['part']}" if n.get("part") else ""), bg=CARD, fg=TH.MUTED, font=TH.FONT, anchor="w", justify="left", wraplength=500).pack(fill="x", padx=12, pady=(8, 2))
+            tk.Label(f, text=n["text"], bg=CARD, fg=TH.INK, font=TH.FONT_M, anchor="w", justify="left", wraplength=500).pack(fill="x", padx=12)
+            b = tk.Frame(f, bg=CARD)
+            b.pack(anchor="e", padx=8, pady=8)
+
+            def ok(n=n, f=f):
+                share.seen(self.store.folder, share.me(self.user), n["id"])
+                self._set_news([x for x in self.news if x["id"] != n["id"]])
+                f.destroy()
+                if not self.news:
+                    w.destroy()
+
+            def go(n=n):
+                p = next((p for p in self.projs if p["uid"] == n["uid"]), None)
+                t = p and next((t for t in self.tasks if t["id"] == p["task_id"]), None)
+                if t:
+                    self.open_report(t, p)
+                else:
+                    messagebox.showinfo("보고서 알림", f"내 과업 목록에 '{n['task']}' 과업이 없습니다. 과업의 담당자에 나를 넣어 달라고 하거나 [새로고침]을 눌러 주세요.", parent=w)
+            _btn(b, "보고서 열기", go, main=True).pack(side="left", padx=4)
+            _btn(b, "확인", ok).pack(side="left", padx=4)
+        _wheel(cv, box)
+        return w
 
     def _closed(self, pid):
         self.wins.pop(pid, None)
