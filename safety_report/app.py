@@ -22,7 +22,7 @@ from inspection_report.server import WEB as INSP
 from pc_web.host import Handler as Base
 from pc_web.host import AWAY, HostError, Web
 
-from . import check, pdf, plan, ripple, toc
+from . import check, pdf, pics, plan, ripple, toc
 from .book import Book, BookError, Clash
 from .desk import Desk, follow
 from .hwpx_tpl import TplError
@@ -201,6 +201,12 @@ class Session(Web):
             B.uninvite(str(j.get("pid") or ""))
         elif op == "talk":
             B.talk(k, str(j.get("to") or ""), j.get("v"))
+        elif op == "pics":
+            d, n, bad = pics.gather(B)
+            if not n:
+                raise BookError("꺼낼 그림이 없습니다. 한글(.hwpx) 파일을 먼저 넣어 주세요")
+            self.opener(d)
+            out = {"say": f"그림 {n}개를 모았습니다: {d}" + (f". 꺼내지 못한 그림: {', '.join(bad)}" if bad else "")}
         elif op == "ack":
             B.done(str(j.get("n") or ""))
         else:

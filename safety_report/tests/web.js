@@ -12,6 +12,7 @@ const { chromium } = require("playwright");
   await p.setInputFiles("#fi", [a, b, odd]); await p.waitForSelector("dialog[open]");
   await p.selectOption("#w0", "부록 1"); await p.click("dialog button.p"); await idle();
   ok("파일을 제자리에 넣음", (await p.locator("#sum").textContent()).includes("작성 중 3"), await p.locator("#sum").textContent());
+  await p.click('[data-a="pics"]'); await idle(); ok("그림 모으기", (await p.locator("body").textContent()).includes("꺼낼 그림이 없습니다"));
   await pick("11"); ok("쪽이 밀린 것을 제안", (await p.locator("#sd").textContent()).includes("Ⅱ-141쪽에서 시작"), await p.locator("#sd").textContent());
   await p.locator('.f [data-a="fix"]').first().click(); await idle(); ok("고치기", !(await p.locator("#sd").textContent()).includes("Ⅱ-141쪽에서 시작") && await p.locator(".v").count() === 2, await p.locator("#sd").textContent());
   await p.locator('.v [data-a="back"]').click(); await idle(); ok("되돌리기", (await p.locator("#sd").textContent()).includes("Ⅱ-141쪽에서 시작"));

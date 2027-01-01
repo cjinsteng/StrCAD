@@ -22,6 +22,7 @@ from lxml import etree
 from PIL import Image
 
 from . import table as TB
+from . import metafile
 from .hwpx_tpl import HC, HH, HP, Hwpx, TplError, _addr, _int, _parse, mend
 from .outline import CH, H1, LINE, heads, join, renum, retext
 from .paper import Look, atoms, build, name, text
@@ -344,6 +345,9 @@ class Edit:
             raise EditError("없는 그림")
         if k not in self.thumbs:
             try:
+                if metafile.is_wmf(b) or metafile.is_emf(b) or metafile.OLE2 in b[:64]:         # 윈도우 메타파일 · 캐드 같은 개체
+                    self.thumbs[k] = metafile.png(b), "image/png"
+                    return self.thumbs[k]
                 with Image.open(io.BytesIO(b)) as im:
                     kind = Image.MIME.get(im.format, "")
                     if kind not in SHOW:
@@ -1018,7 +1022,7 @@ class Edit:
 
     def _obj(self, q):
         """z = 그림의 id, b = 그 그림이 든 문단"""
-        for x in self.el(int(q.get("b") or 0)).iter(f"{HP}pic", f"{HP}container"):
+        for x in self.el(int(q.get("b") or 0)).iter(f"{HP}pic", f"{HP}container", f"{HP}ole"):
             if x.get("id") == str(q.get("z")) and x.find(f"{HP}pos") is not None:
                 return x
         raise EditError("먼저 그림을 눌러 주세요.")
@@ -1042,7 +1046,7 @@ class Edit:
                 if _int(e, "width"):
                     e.set("width", str(int(_int(e, "width") * k)))
                     e.set("height", str(int(_int(e, "height") * k)))
-            if x.tag == f"{HP}pic":
+            if x.tag in (f"{HP}pic", f"{HP}ole"):
                 m = x.find(f"{HP}renderingInfo/{HC}scaMatrix")
                 for a in ("e1", "e5"):
                     m.set(a, f"{float(m.get(a)) * k:.6f}")
@@ -1052,6 +1056,32 @@ class Edit:
                 for s in p.findall(f"{HP}linesegarray"):
                     p.remove(s)
                 break
+        elif v == "file" and x.tag == f"{HP}ole":                      # 캐드 같은 개체 → 보통 그림으로
+            b = self.blocks[self.at(int(q["b"]))]
+            p = self._pic(q["file"], b).find(f".//{HP}pic")
+            W, Hh = (_int(p.find(f"{HP}imgDim"), a) for a in ("dimwidth", "dimheight"))
+            cw, ch = (W, int(W * h / w)) if W * h < Hh * w else (int(Hh * w / h), Hh)
+            a, c = (W - cw) // 2, (Hh - ch) // 2
+            for s, n in zip(("left", "right", "top", "bottom"), (a, a + cw, c, c + ch)):
+                p.find(f"{HP}imgClip").set(s, str(n))
+            for s, (i, j) in (("orgSz", (cw, ch)), ("curSz", (w, h)), ("sz", (w, h))):
+                p.find(HP + s).set("width", str(i))
+                p.find(HP + s).set("height", str(j))
+            for s, i, j in (("pt1", cw, 0), ("pt2", cw, ch), ("pt3", 0, ch)):
+                p.find(f"{HP}imgRect/{HC}{s}").set("x", str(i))
+                p.find(f"{HP}imgRect/{HC}{s}").set("y", str(j))
+            m, r = p.find(f"{HP}renderingInfo/{HC}scaMatrix"), p.find(f"{HP}rotationInfo")
+            m.set("e1", f"{w / cw:.6f}")
+            m.set("e5", f"{h / ch:.6f}")
+            r.set("centerX", str(w // 2))
+            r.set("centerY", str(h // 2))
+            for s in ("id", "zOrder", "numberingType", "textWrap", "textFlow", "instid"):
+                if x.get(s):
+                    p.set(s, x.get(s))
+            for s in ("pos", "outMargin"):
+                p.replace(p.find(HP + s), copy.deepcopy(x.find(HP + s)))
+            p.extend(copy.deepcopy(y) for y in x if y.tag in (f"{HP}caption", f"{HP}shapeComment"))
+            x.getparent().replace(x, p)
         elif v == "file":
             if x.tag != f"{HP}pic":
                 raise EditError("도형과 묶인 그림입니다. 표시한 선이 사진과 어긋날 수 있어 한글에서 바꿔 주세요.")

@@ -168,6 +168,7 @@ document.addEventListener("click", async ev => {
   if (a === "send") return send(id);
   if (a === "addpart") return addPart(b.dataset.k);
   if (a === "invite") return invite();
+  if (a === "pics") { const r = await run({ op: a }, "그림을 모으는 중…"); if (r) say(r.say, 9000); return; }
   if (a === "join" && await run({ op: "join" })) say("보고서 작업에 참여했습니다.");
   if (a === "quit" || a === "free") await run({ op: a, id });
   if (a === "uninvite") await run({ op: a, pid: b.dataset.p });
