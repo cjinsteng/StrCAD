@@ -333,7 +333,8 @@ const FX = (() => {
     const crack = rows.filter((r) => (S.purposes[r.purpose] || {}).crack && !isPrev(r) && /^\d+$/.test(String(r.label || "")));
     const cb = new Map();
     for (const r of crack) { const k = `${r._g}|${+r.label}`; if (!cb.has(k)) cb.set(k, new Map()); const m = cb.get(k), a = authorKey(r); if (!m.has(a)) m.set(a, []); m.get(a).push(r); }
-    const cmax = new Map(); for (const r of crack) cmax.set(r._g, Math.max(cmax.get(r._g) || 0, +r.label));
+    const cmax = new Map(); for (const r of rows.filter((r) => (S.purposes[r.purpose] || {}).crack && /^\d+$/.test(String(r.label || ""))))      // (v2.131) 전차번호 그대로인 기록의 번호도 피함
+       cmax.set(r._g, Math.max(cmax.get(r._g) || 0, +r.label));
     resolve(cb, (key, L) => { const sid = L[0]._g, old = key.split("|")[1], nw = cmax.get(sid) + 1; cmax.set(sid, nw);
       for (const r of L) { r.label = String(nw); if (!r.no || +r.no === +old) r.no = nw; note(r, { kind: "label", old: String(old), nw: String(nw) }); }
       out.push({ t: `균열 ${old} → ${nw}${shName(sid)}`, who: authorName(L[0]) }); });

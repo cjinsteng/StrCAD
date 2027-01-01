@@ -1097,9 +1097,10 @@ function sheetTag(sh) {
   return k > 0 ? `${nm}(${k + 1})` : nm;
 }
 function sheetPart() { const sh = numSheet(); return sh ? sheetTag(sh) + "_" : ""; }
+const stemOf = (r) => (prevKey(r) && /^\d/.test(String(r.label || "")) ? "전차" : "") + crackStem(r.label);      // (v2.131) 전차번호 그대로인 기록 = 전차No.12 (새 균열 No.12 와 안 섞이게)
 function crackPhotoName(rec, moving) {                 // moving = 지금 이름을 바꾸는 중인 사진 (세지 않음)
-  const stem = sheetPart() + crackStem(rec.label), sufs = new Set(), skip = new Set(moving || []); let single = null, old = 0;
-  const mine = new Set([rec.uid, ...(rec.label ? crackSiblings(rec.label, rec.owner).map((r) => r.uid) : [])]);
+  const stem = sheetPart() + stemOf(rec), sufs = new Set(), skip = new Set(moving || []); let single = null, old = 0;
+  const mine = new Set([rec.uid, ...(rec.label ? crackSiblings(rec.label, rec.owner, prevKey(rec)).map((r) => r.uid) : [])]);
   for (const r of q("SELECT uid, survey_uid, name FROM photos")) {
     if (skip.has(r.uid)) continue;
     const nm = String(r.name).replace(/\.[A-Za-z0-9]+$/, "");
@@ -1503,7 +1504,7 @@ function drawLeadDraft() {
 }
 function drawRec(_r, rec, hl) {
   const sel = S.edit || S.sel;
-  if (!hl && sel && rec.label && sel.label === rec.label && String(sel.owner || "") === String(rec.owner || "")) hl = "sib";
+  if (!hl && sel && sameCrack(rec, sel)) hl = "sib";
   const col = window.PV && PV.isPrev(rec) ? PV.recColor(rec) : purposeColor(rec.purpose), g = geom(rec);     // 전차검토: 초록(검측) · 빨강(범위확대)
   let px, py;
   if (window.TLS && TLS.isLine(rec)) TLS.drawLine(rec, col, hl);      // (v2.125) 기울기 화살표 · 부동침하 측정선
@@ -1988,7 +1989,8 @@ function placeRec0(x, y, lead, quiet) {
   S.placingAdd = false;
   if (rec.label && (S.purposes[rec.purpose] || {}).crack && !numRecs().some((r) => r.uid === src.uid)) {      // (v2.113) 다른 도면의 균열 → 이 도면의 새 번호
     const old = JSON.parse(JSON.stringify(rec)), m = /^([A-Z]+)\d+$/.exec(rec.label);
-    rec.label = m ? m[1] + crackNextNo(m[1]) : crackNew(); if (!m) rec.no = +rec.label;
+    if (prevKey(rec) && !m) { if (crackDups(rec.label, rec).length) setTimeout(() => toast(`이 도면에 ${rec.label}번이 이미 있습니다 — 기록 창의 균열번호에서 바꿀 수 있습니다`, 4000), 1500); }      // 전차번호는 도면이 달라도 그대로
+    else { rec.label = m ? m[1] + crackNextNo(m[1]) : crackNew(); if (!m) rec.no = +rec.label; }
     renameCrackLabel(old, rec);
   }
   const L = locate(x, y), [ax, ay] = A(...L.p);
@@ -2000,24 +2002,27 @@ function placeRec0(x, y, lead, quiet) {
   const added = rec !== src;
   if (quiet) return rec;
   renderList(); draw();
-  if (added) { selectRec(rec.uid); toast(`${rec.label} 위치 추가 — 지금 ${crackCount(rec.label, rec.owner)}곳 · 이 위치 사진을 찍으세요`, 3000); return; }
-  toast(rec.label ? `${rec.label} 배치 — 지금 ${crackCount(rec.label, rec.owner)}곳` : `#${rec.no} 배치 완료`);
+  if (added) { selectRec(rec.uid); toast(`${rec.label} 위치 추가 — 지금 ${crackCount(rec.label, rec.owner, prevKey(rec))}곳 · 이 위치 사진을 찍으세요`, 3000); return; }
+  toast(rec.label ? `${rec.label} 배치 — 지금 ${crackCount(rec.label, rec.owner, prevKey(rec))}곳` : `#${rec.no} 배치 완료`);
 }
 // 같은 균열번호(같은 검토자)의 모든 위치 — (v2.113) 이 도면과 딸린 전개도 안에서만 (다른 도면의 같은 번호는 다른 균열)
-function crackSiblings(label, owner) {
+const prevKey = (r) => String(((r && r.fields) || {}).prev_key || "");      // (v2.131) 전차 손상을 다시 조사한 기록이면 그 전차 손상
+// 같은 번호라도 전차 손상과 새 손상, 서로 다른 전차 손상은 묶지 않음 (번호만 같고 다른 손상 — 묶으면 내용이 덮어써짐)
+const sameCrack = (a, b) => !!a.label && a.label === b.label && String(a.owner || "") === String(b.owner || "") && prevKey(a) === prevKey(b);
+function crackSiblings(label, owner, pk = "") {
   const out = [];
   const ids = numIds();
   for (const r of q(`SELECT sheet_id, rec FROM surveys WHERE deleted=0 AND sheet_id IN (${ids.map(() => "?").join(",")})`, ids)) {
     let o; try { o = JSON.parse(r.rec); } catch (e) { continue; }
-    if (o.label === label && String(o.owner || "") === String(owner || "")) { o._sheet = r.sheet_id; out.push(o); }
+    if (sameCrack(o, { label, owner, fields: { prev_key: pk } })) { o._sheet = r.sheet_id; out.push(o); }
   }
   return out;
 }
-function crackCount(label, owner) { return crackSiblings(label, owner).filter(isPlaced).length; }
+function crackCount(label, owner, pk) { return crackSiblings(label, owner, pk).filter(isPlaced).length; }
 // 크기·형태·메모를 고치면 같은 번호의 다른 위치에도 똑같이 (사진은 위치마다 따로)
 function syncCrackSiblings(rec) {
   if (!rec.label || !(S.purposes[rec.purpose] || {}).crack) return;
-  for (const o of crackSiblings(rec.label, rec.owner)) {
+  for (const o of crackSiblings(rec.label, rec.owner, prevKey(rec))) {
     if (o.uid === rec.uid) continue;
     const sh = o._sheet; delete o._sheet;
     const ownEa = (o.fields || {}).ea;                  // 개소(EA)는 위치마다 따로 (한 곳에 같은 균열 여러 개)
@@ -2034,7 +2039,7 @@ function startPlacing(rec, add) {
   if (S.mode === "sketch") $("#modeSeg").querySelector('[data-mode="point"]').click();
   if (window.PO) PO.clearOp();
   S.placing = rec.uid; S.placingRec = rec; S.placingAdd = !!add; closePanel(); draw();
-  if (add && rec.label) { hint(`${rec.label} 위치 추가: 점을 누른 채 끌어서 번호 위치에 놓으세요 (지금 ${crackCount(rec.label, rec.owner)}곳)`); return; }
+  if (add && rec.label) { hint(`${rec.label} 위치 추가: 점을 누른 채 끌어서 번호 위치에 놓으세요 (지금 ${crackCount(rec.label, rec.owner, prevKey(rec))}곳)`); return; }
   hint(`${rec.label || "#" + rec.no} 위치: 점을 누른 채 끌어서 번호 위치에 놓으세요 (그냥 누르면 점만)`);
 }
 function crackNextNo(code) {                          // 전차 손상 번호 (OCR1 …) — 이 도면에서 다음
@@ -2042,17 +2047,43 @@ function crackNextNo(code) {                          // 전차 손상 번호 (O
   for (const r of numRecs()) { const m = re.exec(r.label || ""); if (m) mx = Math.max(mx, +m[1]); }
   return mx + 1;
 }
+// (v2.131) 이 도면에서 그 번호를 이미 쓰는 균열 기록 (자기 자신 빼고)
+function crackDups(no, rec) { return numRecs().filter((r) => r.uid !== (rec || {}).uid && (S.purposes[r.purpose] || {}).crack && String(r.label || "") === String(no)); }
+// 번호가 겹칠 때 고르는 창 — onPick(번호)
+function crackDupAsk(no, rec, onPick) {
+  sheet((b) => { const close = () => $("#modal").classList.remove("show"); crackDupPage(b, no, rec, { onPick: (n) => { close(); onPick(n); }, onCancel: close }); });
+}
+function crackDupPage(b, no, rec, o) {
+  const dups = crackDups(no, rec), pk = prevKey(rec), same = pk ? dups.filter((r) => prevKey(r) === pk) : [], nw = crackNew();
+  const what = (r) => { const it = prevKey(r) && window.PV ? PV.itemOf(prevKey(r)) : null, f = r.fields || {};
+    return prevKey(r) ? ["전차", it ? `${it.story} ${it.no}번` : "", f.cmem, (it && it.content) || f.prev_txt].filter(Boolean).join(" · ") : ["새로 조사한 손상", f.ctype, f.cmem, /\?/.test(crackSize(f) || "") ? "" : crackSize(f)].filter(Boolean).join(" · "); };
+  const inp = el("input", { type: "text", class: "sk-num ck-dupin", inputmode: "decimal", placeholder: "번호" });
+  const own = () => { const v = inp.value.trim(); if (!/^\d+(\.\d+)*$/.test(v)) { toast("번호를 숫자로 넣으세요"); return; }
+    if (crackDups(v, rec).length) { b.innerHTML = ""; crackDupPage(b, v, rec, o); return; } o.onPick(v); };
+  b.append(el("h3", { class: "ck-dup" }, `⚠ ${no}번이 이미 있습니다`),
+    el("p", { class: "small" }, same.length ? "이 전차 손상은 이 도면에서 이미 조사했습니다. 어떻게 할까요?" : "이 도면에 번호가 같은 다른 손상이 있습니다. 어떤 번호로 조사할까요?"),
+    el("div", { class: "ck-duplist" }, dups.slice(0, 5).map((r) => el("div", {}, el("b", {}, r.label), el("span", {}, what(r)))), dups.length > 5 ? el("small", {}, `외 ${dups.length - 5}개`) : ""),
+    same.length && o.onOpen ? el("button", { class: "bigbtn navy", onclick: () => o.onOpen(same[0]) }, "조사한 기록 열기") : "",
+    el("button", { class: "bigbtn" + (same.length && o.onOpen ? "" : " navy"), onclick: () => o.onPick(String(no)) }, `${no}번 그대로 쓰기`,
+      el("small", {}, same.length ? " 같은 손상의 다른 위치" : " 번호만 같고 기록은 따로")),
+    el("button", { class: "bigbtn", onclick: () => o.onPick(nw) }, `새 번호 ${nw}번으로`, el("small", {}, " 겹치지 않는 다음 번호")),
+    el("div", { class: "sk-numrow" }, el("span", { class: "sk-lab" }, "직접 입력"), inp, el("button", { class: "val", onclick: own }, "이 번호로")),
+    el("div", { class: "btns" }, el("span", { class: "sp" }), el("button", { class: "b gray", onclick: o.onCancel }, "취소")));
+}
 // (v2.78) 균열검토 번호 = 숫자만 (도면마다 1, 2, 3 … 종류와 상관없이 한 줄) · 지워서 빠진 번호는 다음 조사에서 골라 채울 수 있게
 function crackNoRow(rec, can) {
-  const miss = crackMissing(), cur = String(rec.label || "");
-  const set = (v) => { v = String(v).replace(/[^0-9]/g, ""); if (!v || !beginEdit()) return;
-    const e = S.edit, dup = numRecs().some((r) => r.uid !== e.uid && (S.purposes[r.purpose] || {}).crack && String(r.label) === v);
-    e.label = v; e.no = +v; e._splitOk = true; renderForm(); draw();
+  const pk = prevKey(rec), miss = pk ? [] : crackMissing(), cur = String(rec.label || ""), pno = pk && window.PV ? PV.noOf(PV.itemOf(pk)) : "";      // 전차 손상은 전차번호로 되돌리기
+  const set = (v) => { v = pk ? (String(v).match(/\d+(\.\d+)*/) || [""])[0] : String(v).replace(/[^0-9]/g, ""); if (!v || !beginEdit()) return;
+    const e = S.edit, dups = crackDups(v, e), dup = dups.length > 0;
+    if (dups.some((r) => prevKey(r) !== prevKey(e)) && e.label !== v) { crackDupAsk(v, e, (n) => put(n)); renderForm(); return; }      // (v2.131) 전차번호와 겹침 → 고르기
+    put(v, dup); };
+  const put = (v, dup) => { const e = S.edit; e.label = v; e.no = parseInt(v); e._splitOk = true; renderForm(); draw();
     toast(dup ? `${v}번은 이미 있습니다 — 같은 번호(같은 균열의 다른 위치)로 묶입니다` : `균열번호 ${v}번 — 저장을 누르세요`, 2600); };
-  const inp = el("input", { type: "number", class: "nu-num ck-noin", inputmode: "numeric", value: cur, ...(can ? {} : { disabled: "" }) });
+  const inp = el("input", { type: pk ? "text" : "number", class: "nu-num ck-noin", inputmode: pk ? "decimal" : "numeric", value: cur, ...(can ? {} : { disabled: "" }) });
   inp.onchange = () => set(inp.value);
   return el("div", { class: "row nu-numrow ck-norow" }, el("div", { class: "lab" }, "균열번호"),
     el("div", { class: "nu-numwrap" }, inp, el("span", { class: "nu-unit" }, "번"),
+      can && pno && pno !== cur ? el("div", { class: "nu-chips" }, el("button", { class: "miss", onclick: () => set(pno) }, `전차번호 ${pno}`)) : "",
       can && miss.length ? el("div", { class: "nu-chips" }, el("small", { class: "miss-lab" }, "빠진 번호"), miss.slice(0, 12).map((n) =>
         el("button", { class: "miss", onclick: () => set(n) }, `${n}`))) : ""));
 }
@@ -2061,8 +2092,14 @@ function crackNums() {                              // (v2.113) 이 도면에서
   for (const o of numRecs()) if ((S.purposes[o.purpose] || {}).crack && /^\d+$/.test(String(o.label || ""))) nums.add(+o.label);
   return nums;
 }
-function crackNextNum() { let mx = 0; for (const n of crackNums()) mx = Math.max(mx, n); return mx + 1; }
-function crackMissing() { const u = crackNums(); let mx = 0; for (const n of u) mx = Math.max(mx, n); const out = []; for (let n = 1; n < mx; n++) if (!u.has(n)) out.push(n); return out; }
+function prevNos() { const sh = numSheet(); return sh && window.PV && PV.sheetNos ? PV.sheetNos(sh.id) : new Set(); }      // (v2.131) 이 도면에 그려진 전차번호 — 새 손상은 이 번호를 피함
+function crackNextNum() { let mx = 0; for (const n of [...crackNums(), ...prevNos()]) mx = Math.max(mx, n); return mx + 1; }
+function crackMissing() {                           // 빠진 번호 = 새 손상 번호 사이의 빈 곳 (전차번호는 빼고)
+  const u = crackNums(), pv = prevNos(), out = []; let mx = 0;
+  for (const o of numRecs()) if ((S.purposes[o.purpose] || {}).crack && !prevKey(o) && /^\d+$/.test(String(o.label || ""))) mx = Math.max(mx, +o.label);
+  for (let n = 1; n < mx; n++) if (!u.has(n) && !pv.has(n)) out.push(n);
+  return out;
+}
 function crackNew() { return String(crackNextNum()); }
 // 균열·누수·파손·철근노출 추가: 종류 → 크기 → 사진(여러 장, crack_번호_00) → 저장 / 도면에 배치
 function crackAdd(at, opt) {
@@ -2073,8 +2110,8 @@ function crackAdd(at, opt) {
     purpose, member: null, t0: null, t1: null, x: null, y: null, bx: 26 / S.view.s, by: 30 / S.view.s,
     name: "", size_b: "", size_h: "", length: "", rebar: {}, exist: "", fields: {}, photos: [], memo: "", date: today(), mobile: true, inspector: inspector() };
   if (window.CO) CO.stamp(rec);
-  let type = null, typePick = null, page2 = false, prevPick = false, prevItem = null;
-  if (opt && opt.prev && window.PV) { prevItem = opt.prev; type = CRACK_BY[PV.initRec(rec, prevItem)] || CRACK_BY["기타"]; }
+  let type = null, typePick = null, page2 = false, prevPick = false, prevItem = null, noAsk = false;      // noAsk = 번호 고르기 창을 보일 차례
+  if (opt && opt.prev && window.PV) { prevItem = opt.prev; type = CRACK_BY[PV.initRec(rec, prevItem)] || CRACK_BY["기타"]; noAsk = crackDups(rec.label, rec).length > 0; }
   const close = () => $("#modal").classList.remove("show");
   const drop = () => { for (const id of rec.photos) { run("DELETE FROM photos WHERE uid=?", [id]); run("DELETE FROM orig WHERE uid=?", [id]); } };
   const save = (place) => {
@@ -2100,18 +2137,21 @@ function crackAdd(at, opt) {
           el("button", { class: "chip miss", onclick: () => { type = t; rec.fields.ctype = t.k; rec.label = String(n); rec.no = n; render(); } }, `${n}번`))));
         if (at && ex.length) b.append(el("div", { class: "grp" }, `기존 ${t.k} — 여기에 같은 번호 하나 더`), el("div", { class: "crack-exist-list" }, ex.map((r) => el("button", { class: "opt", onclick: () => {
           close(); S.placing = r.uid; S.placingRec = r; S.placingAdd = isPlaced(r); placeRec(at.p[0], at.p[1], at.lead); } },
-          el("b", {}, r.label), el("span", {}, `${[r.fields.cmem, crackSize(r.fields)].filter(Boolean).join(" ")}`), el("small", {}, `${crackCount(r.label, r.owner)}곳`)))));
+          el("b", {}, r.label), el("span", {}, `${[r.fields.cmem, crackSize(r.fields)].filter(Boolean).join(" ")}`), el("small", {}, `${crackCount(r.label, r.owner, prevKey(r))}곳`)))));
         else if (at) b.append(el("p", { class: "small" }, `아직 ${t.k} 기록이 없습니다.`));
         b.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: () => { page2 = !!t.custom; typePick = null; render(); } }, "‹ 종류"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: close }, "취소")));
         return;
       }
       if (prevItem && window.PV) {                 // 전차보고서 손상 다시 조사 (ORB1 · (OLD)철근노출 …)
-        PV.oldForm(b, rec, prevItem, { at: !!at, render, onSave: (place) => save(place), onCancel: () => { drop(); close(); },
-          onBack: () => { prevItem = null; type = null; delete rec.label; rec.fields = {}; prevPick = !(opt && opt.prev); render(); } });
+        const back = () => { noAsk = false; prevItem = null; type = null; delete rec.label; rec.fields = {}; prevPick = !(opt && opt.prev); render(); };
+        if (noAsk) { crackDupPage(b, rec.label, rec, { onPick: (n) => { const was = JSON.parse(JSON.stringify(rec)); rec.label = n; rec.no = parseInt(n) || rec.no; renameCrackLabel(was, rec); noAsk = false; render(); },
+          onOpen: (r) => { drop(); close(); PV.openRec(r); }, onCancel: () => { drop(); close(); } }); return; }
+        PV.oldForm(b, rec, prevItem, { at: !!at, render, onNo: () => { noAsk = true; render(); }, onSave: (place) => save(place), onCancel: () => { drop(); close(); },
+          onBack: back });
         return;
       }
       if (!type && prevPick && window.PV) {
-        PV.pickPage(b, { onPick: (it) => { prevItem = it; type = CRACK_BY[PV.initRec(rec, it)] || CRACK_BY["기타"]; render(); },
+        PV.pickPage(b, { onPick: (it) => { prevItem = it; type = CRACK_BY[PV.initRec(rec, it)] || CRACK_BY["기타"]; noAsk = crackDups(rec.label, rec).length > 0; render(); },
           onBack: () => { prevPick = false; render(); }, onClose: close });
         return;
       }
@@ -2384,7 +2424,7 @@ function saveEdit() {
 function crackSplitAsk() {
   const e = S.edit; if (!e || !(S.purposes[e.purpose] || {}).crack || !e.label || e._splitOk) { if (e) delete e._splitOk; return false; }
   const orig = S.recs.find((r) => r.uid === e.uid); if (!orig) return false;
-  const sibs = numRecs().filter((r) => r.uid !== e.uid && r.label === e.label && (r.owner || "") === (e.owner || "") && (S.purposes[r.purpose] || {}).crack);
+  const sibs = numRecs().filter((r) => r.uid !== e.uid && sameCrack(r, e) && (S.purposes[r.purpose] || {}).crack);
   const pick = (f) => JSON.stringify(Object.fromEntries(Object.entries(f || {}).filter(([k, v]) => k !== "trace" && v !== "" && v != null).sort()));
   if (!sibs.length || pick(orig.fields) === pick(e.fields)) return false;
   const t = CRACK_BY[(e.fields || {}).ctype] || CRACK_BY[(orig.fields || {}).ctype], code = t ? t.code : (e.label.match(/^[A-Z]+/) || ["CR"])[0];
@@ -2493,7 +2533,7 @@ function saveEdit0() { if (!S.edit) return; delete S.edit._splitOk; if (!S.edit.
   saveRec(S.edit); syncCrackSiblings(S.edit); dropRemovedPhotos(old, S.edit); S.sel = S.edit; S.edit = null; toast(`#${S.sel.no} 저장`); renderForm(); renderList(); draw(); }
 function renameCrackLabel(old, r) {      // (v2.105) 균열번호를 고치면 그 위치 사진 이름도 새 번호로
   if (!old || !old.label || !r.label || old.label === r.label || !(S.purposes[r.purpose] || {}).crack) return;
-  const re = new RegExp("(^|_)" + crackStem(old.label).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(-\\d+)?$");
+  const re = new RegExp("(^|_)" + stemOf(old).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(-\\d+)?$");
   const ids = (r.photos || []).filter((id) => re.test(photoName(id).replace(/\.[^.]+$/, "")));
   ids.forEach((id, i) => renameCrackPhoto(id, crackPhotoName(r, ids.slice(i)), r));
 }
@@ -2572,9 +2612,9 @@ function renderForm() {
   const isLn = !!(window.TLS && TLS.isLine(rec));             // (v2.125) 기울기 · 부동침하
   if (isLn) TLS.form(f, rec, editing, ro);
   else row("용도", vbtn("purpose", { choices: Object.keys(S.purposes).filter((p) => !S.purposes[p].line) }));
-  if (P.crack && rec.label && !(window.PV && PV.isPrev(rec))) {   // (v2.78) 균열번호 = 숫자 (고치기 · 빠진 번호 채우기)
+  if (P.crack && rec.label) {                        // (v2.78) 균열번호 = 숫자 (고치기 · 빠진 번호 채우기)
     f.append(crackNoRow(rec, editing && !ro));
-  } else if (P.crack && rec.label) row("균열번호", el("div", { class: "val dim" }, rec.label));
+  }
   else row("번호", vbtn("no"));
   const isPrev = P.crack && window.PV && PV.isPrev(rec);     // 전차보고서 손상 다시 조사 → 부재 · B/D · 개소 · 전차비교 · 전차/현재사진
   if (isPrev) PV.panel(f, rec, editing, ro);
@@ -2669,9 +2709,9 @@ function renderForm() {
     f.append(kindRow(fl.ckind, can, setF("ckind")));
   }
   if (P.crack && rec.label && !isPrev && newUI() && isPlaced(rec)) {
-    const sib = S.recs.filter((x) => x.label === rec.label && (x.owner || "") === (rec.owner || "") && isPlaced(x)).sort((a, b) => (a.id || 0) - (b.id || 0));
+    const sib = S.recs.filter((x) => sameCrack(x, rec) && isPlaced(x)).sort((a, b) => (a.id || 0) - (b.id || 0));
     const eaOf = (x) => Math.max(1, parseInt(((S.edit && S.edit.uid === x.uid ? S.edit : x).fields || {}).ea) || 1);
-    const tot = sib.reduce((a, x) => a + eaOf(x), 0), nAll = crackCount(rec.label, rec.owner);
+    const tot = sib.reduce((a, x) => a + eaOf(x), 0), nAll = crackCount(rec.label, rec.owner, prevKey(rec));
     const box = el("div", { class: "nu-same" }, el("b", {}, `${rec.label} — 같은 번호 ${nAll}곳 · 이 도면 합계 ${tot}개소`));
     sib.forEach((x, i) => {
       const me = x.uid === rec.uid, n = eaOf(x);
@@ -2685,7 +2725,7 @@ function renderForm() {
     });
     box.append(el("small", {}, "크기 · 형태는 같은 번호 모두 공통 · 개소와 사진은 위치마다"));
     f.append(box);
-  } else if (P.crack && rec.label && !isPrev) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner)}곳`),
+  } else if (P.crack && rec.label && !isPrev) f.append(el("div", { class: "load-box" }, el("b", {}, `${rec.label} — 지금 ${crackCount(rec.label, rec.owner, prevKey(rec))}곳`),
     el("small", {}, "같은 번호를 여러 곳에 표시하면 개수가 집계됩니다 (크기·형태는 모든 위치 공통, 사진은 위치마다 따로 — 이 위치 사진만 여기에)")));
   if (P.crack && !ro && !isPrev) {
     if (isPlaced(rec)) f.append(el("div", { class: "btn-pair" }, el("button", { class: "val", onclick: () => startPlacing(rec, true) }, "📍＋ 같은 번호 위치 추가"),
@@ -3418,7 +3458,7 @@ function rebarText(r) { const rb = r.rebar || {}; const cols = ["I단", "단부"
   return cols.map((c) => `[${c}] ` + Object.entries(rb).filter(([k, v]) => k.endsWith("|" + c) && v).map(([k, v]) => (k.startsWith("주근배치") ? "배치" : /^[단장]변/.test(k) ? k.slice(0, 1) + k.slice(2, 3) : k.split("|")[0].endsWith("2") ? k[0] + "2" : k[0]) + ":" + v).join(" ")).join(" "); }
 function listValue(r, k) {
   if (k === "no") return r.label && !r.copyOf ? r.label : listNo(r);
-  if (k === "count") return r.label ? `${crackCount(r.label, r.owner)}곳` : "";
+  if (k === "count") return r.label ? `${crackCount(r.label, r.owner, prevKey(r))}곳` : "";
   if (k === "ctm") { const fl = r.fields || {}; return [fl.cmem, fl.ctype].filter(Boolean).join(" "); }
   if (k === "memc") return r.sketchOnly ? "" : `치수 ${r.size_b || r.size_h ? "유" : "무"} · 철근 ${Object.values(r.rebar || {}).some(Boolean) ? "유" : "무"}`;
   if (k === "chk") return r.sketchOnly ? "검측 안됨" : "검측";
@@ -3635,7 +3675,7 @@ function renderMemList() {
 function renderCrackList() {
   const groups = new Map();
   for (const r of S.recs.filter((x) => x.purpose === S.filter && ownerVisible(x)).sort((a, b) => a.no - b.no)) {
-    const key = r.label ? `${r.owner || ""}|${r.label}` : r.uid;
+    const key = r.label ? `${r.owner || ""}|${r.label}|${prevKey(r)}` : r.uid;
     if (!groups.has(key)) groups.set(key, []); groups.get(key).push(r);
   }
   const cols = listColumns();
@@ -3647,11 +3687,11 @@ function renderCrackList() {
   S.crackOpen = S.crackOpen || new Set();
   for (const lst of sorted) {
     const r = lst.find(isPlaced) || lst[0], placed = lst.some(isPlaced), mine = isMine(r);
-    const pl = lst.filter(isPlaced), key = `${r.owner || ""}|${r.label || r.uid}`, multi = pl.length > 1, open = multi && S.crackOpen.has(key);
+    const pl = lst.filter(isPlaced), key = `${r.owner || ""}|${r.label || r.uid}|${prevKey(r)}`, multi = pl.length > 1, open = multi && S.crackOpen.has(key);
     const curIn = cur && lst.find((x) => x.uid === cur.uid);
     const tr = el("tr", { class: (curIn && !open ? "sel" : "") + (placed ? "" : " unplaced") + (mine ? "" : " others") + (multi ? " grp" : "") + (open ? " open" : "") },
       cols.map(([k]) => el("td", {}, k === "add" ? (mine && placed ? el("button", { class: "mini-add", onclick: (ev) => { ev.stopPropagation(); startPlacing(r, true); } }, "📍＋") : "")
-        : k === "count" ? (placed ? `${crackCount(r.label, r.owner)}곳` : "📍미배치")
+        : k === "count" ? (placed ? `${crackCount(r.label, r.owner, prevKey(r))}곳` : "📍미배치")
         : k === "ph" ? String(lst.reduce((a, x) => a + (x.photos || []).length, 0) || "")
         : (k === "label" || (k === "no" && !cols.some((c) => c[0] === "label"))) && multi ? `${open ? "▾" : "▸"} ${listValue(r, k)}` : String(listValue(r, k)))));
     rowGestures(tr, () => {

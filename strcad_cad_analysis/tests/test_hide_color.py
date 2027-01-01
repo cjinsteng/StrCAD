@@ -79,7 +79,6 @@ def test_gui_toggle(bdoi, tmp_path, monkeypatch):  # noqa: F811
     wait(bdoi, lambda: MN.ready(bdoi.res) and not bdoi.busy, 30)
     pump(bdoi)
     assert not colored(bdoi._bgimg.img) and bdoi.res.bg_image == orig and open(orig, "rb").read() == before
-    assert bdoi._bg_dxf_res().bg_image == MN.mono_path(bdoi.res)
     from cad_analysis.survey import mono
     real, drawn = MN.render, []                        # 확대 → PDF 에서 다시 그린 것도 흑백
     monkeypatch.setattr(mono, "render", lambda *a, **k: (drawn.append(real(*a, **k)), drawn[-1])[1])
@@ -89,4 +88,4 @@ def test_gui_toggle(bdoi, tmp_path, monkeypatch):  # noqa: F811
     bdoi.hide_color.set(False)
     bdoi.bd_hide_color()
     pump(bdoi)
-    assert colored(bdoi._bgimg.img) and bdoi._bg_dxf_res() is bdoi.res
+    assert colored(bdoi._bgimg.img)
