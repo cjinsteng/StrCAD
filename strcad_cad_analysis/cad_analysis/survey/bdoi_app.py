@@ -1066,9 +1066,6 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self.redraw()
         self._run_bg(work, done, "색 표시를 빼는 중…")
 
-    def _bg_dxf_res(self):
-        return self._mono_res() or self.res
-
     def _draw_result(self):
         super()._draw_result()
         if not getattr(self, "show_prev_ov", None) or not self.show_prev_ov.get() or self.db_id is None:
@@ -1093,14 +1090,58 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             bi.draw(cv, _ty.SimpleNamespace(bg_image=o["file"], bg_rect=tuple(o["rect"])), self.w2s, (x0, y0, x1, y1),
                     cv.winfo_width(), cv.winfo_height())
 
-    def _dxf_extra_images(self):
-        if self.db_id is None:
-            return []
-        try:
-            return [(o["file"], o["rect"], "BASE-전차도면", f"전차도면{k + 1}") for k, o in enumerate(self._prev_ovs(self.db_id))
-                    if os.path.exists(o.get("file", ""))]
-        except Exception:       # noqa: BLE001
-            return []
+    # ------------------------------------------------------------------ 검측·스케치 DXF 의 바탕 고르기 → survey/dxf_base_ui.py
+    def _dxf_links(self):
+        """이 도면과 '평면도에 겹치기' 로 맞춰 둔 것 → [(겹친 자료, 짝 도면 aid, 짝 도면 좌표 → 이 도면 좌표)]"""
+        from cad_analysis.survey import prev_overlay as PO
+        prev, out = self._is_prev_sheet(), []
+        live = {r[0] for r in db.list_analyses()}
+        for o in self._prev_ovs() if self.db_id is not None else []:
+            s, d = o.get("ref_src") or [], o.get("ref_dst") or []      # 기준점은 돌리기 · 축척 맞추기 때 늘 같이 옮겨짐
+            if o.get("src" if prev else "dst") != self.db_id or o.get("dst" if prev else "src") not in live or len(s) < 2 or len(d) < 2:
+                continue
+            out.append((o, o["dst"], PO.similarity(d[0], d[1], s[0], s[1])) if prev else
+                       (o, o["src"], PO.similarity(s[0], s[1], d[0], d[1])))
+        return out
+
+    def _dxf_why(self):
+        links = self._dxf_links()
+        marks = any(os.path.exists(o.get("file", "")) for o, _a, _T in links)
+        if self._is_prev_sheet():
+            return ({} if links else {"orig": "이 전차도면과 맞춰 둔 평면도가 없습니다. 리본의 [평면도에 겹치기]로 "
+                                              "기준점 2개를 맞추면 고를 수 있습니다."}), \
+                "mono" if self.hide_color.get() else "prev", marks
+        no = "이 도면에 맞춰 둔 전차도면이 없습니다. 리본의 [평면도에 겹치기]로 기준점 2개를 맞추면 고를 수 있습니다."
+        return ({} if links else {"prev": no, "mono": no}), "orig", marks
+
+    def _dxf_parts(self, kind, over):
+        import copy
+        from cad_analysis.survey import mono as MN
+        if kind == "none":
+            return [], [], []
+        prev, links = self._is_prev_sheet(), self._dxf_links()
+        if (kind == "orig") != prev:                     # 지금 연 도면이 바탕
+            rs = [(self.res, None)]
+        else:                                            # 맞춰 둔 짝 도면이 바탕 → 이 도면 좌표로
+            rs = [(db.load(a)[1], T) for _o, a, T in (links[:1] if prev else links)]
+        extra = []
+        if kind == "orig":
+            if over:
+                use = links[:1] if prev else links
+                extra = [(o["file"], o["rect"], "BASE-전차도면", f"전차표시{k + 1}", T if prev else None)
+                         for k, (o, _a, T) in enumerate(use) if os.path.exists(o.get("file", ""))]
+            return [(r, T, "바탕") for r, T in rs], extra, []
+        todo = []
+        if kind == "mono":
+            todo = [r for r, _T in rs if not MN.ready(r)]
+            new = []
+            for r, T in rs:
+                c = copy.copy(r)
+                c.bg_image = MN.mono_path(r)
+                new.append((c, T))
+            rs = new
+        tag = "전차도면_흑백" if kind == "mono" else "전차도면"
+        return [(r, T, tag + (str(k + 1) if len(rs) > 1 else "")) for k, (r, T) in enumerate(rs)], extra, todo
 
     def _prev_targets(self):
         """겹칠 수 있는 평면도 (구조평면도 · 건축평면도 · 그 밖의 평면도) → [(이름, aid)]"""
