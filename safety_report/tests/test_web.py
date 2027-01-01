@@ -67,3 +67,20 @@ def test_team(tmp_path, monkeypatch):
     finally:
         A.stop()
         B.stop()
+
+
+def test_first(tmp_path):
+    """새로 넣은 장 · 처음 여는 장에서 먼저 고칠 것을 알림"""
+    from .test_meet import INFO, OTHER
+    from .test_team import chap, sent, user
+    a = user(tmp_path, "u1", "김진단")
+    a.put("04", chap(tmp_path / "1", 1, "시설물 개요", 1, body=INFO), "1.hwpx")
+    a.put("05", chap(tmp_path / "2", 2, "기초자료 조사", 5, body=OTHER[:2]), "2.hwpx")
+    S = Session(a, opener=print)
+    url = S.start()
+    sent(S, "04", {"op": "replace", "a": "12,345㎡", "b": "12,999㎡"})
+    a.asked("05", lambda _: [])
+    try:
+        run("first.js", url, chap(tmp_path / "06. 3jang.hwpx", 3, "외관조사", 9, body=OTHER), *os.environ.get("SHOT", "").split())
+    finally:
+        S.stop()

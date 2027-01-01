@@ -95,7 +95,9 @@ def pairs(a, b):
                 continue
             out.append((s, t, True))
             u, v = s.split(), t.split()
-            for op2, p, q, c, d in difflib.SequenceMatcher(None, u, v, autojunk=False).get_opcodes():
+            ops = difflib.SequenceMatcher(None, u, v, autojunk=False).get_opcodes()
+            ops += [(op2, p + n, p + n + 1, c + n, c + n + 1) for op2, p, q, c, d in ops if op2 == "replace" and q - p == d - c > 1 for n in range(q - p) if u[p + n] != v[c + n] and _good(_cut(u[p + n]))]      # 나란한 두 낱말을 고쳤어도 하나씩
+            for op2, p, q, c, d in ops:
                 if op2 != "replace" or q - p > 6 or d - c > 8:
                     continue
                 for w in range(4):                                      # 뚜렷해질 때까지 앞(그다음 뒤) 낱말을 더함
@@ -180,6 +182,30 @@ def _from_toc(B, a, b):
     return out
 
 
+def found(P, T, j, done, fixable=True):
+    """바뀐 말 P = pairs() 가운데 장 j 의 글 T 에 예전 말이 있는 것 → (제안 + "new", 예전 말).   done = 이미 제안한 글"""
+    done, got = list(done), []
+    for o, z, whole in P:
+        if whole:
+            hit = [s for s in T if _whole(s, o) is not None] if len(flat(o)) >= 8 else []
+        else:
+            pat = _pat(o)
+            if any(pat.search(x) for x in done):                      # 줄째로 이미 제안한 것
+                continue
+            hit = [s for s in T if pat.search(s) and not any(o in w and s in h for w, h in got)]
+            got.append((o, hit))
+        if j == toc.ID and whole and hit:                              # 목차의 제목 · 쪽은 toc.py 가 맞춤
+            hit = [s for s in hit if not LINE.match(s)]
+        if not hit or whole and any(_whole(s, z) is not None for s in hit):
+            continue
+        if whole:
+            done += hit
+        m = re.search(r"\S", hit[0])
+        w = hit[0][:_whole(hit[0], o)] + z if whole else _pat(o).sub(lambda _, z=z: z, hit[0]).strip()
+        yield {"now": _short(hit[0][m.start():], o) + (f"  (모두 {len(hit)}곳)" if len(hit) > 1 else ""), "want": _short(w, z), "why": f"'{_s(o)}' 을(를) '{_s(z)}'(으)로 고쳤습니다", "new": z,
+               "fix": {"do": "swap", "old": o, "new": z, "whole": whole} if fixable else None}, o
+
+
 def spread(B, k, was):
     """장 k 의 예전 파일 was 와 지금 파일을 견줌 → 반영할 것을 남긴 장들"""
     path = B.path(k)
@@ -199,29 +225,14 @@ def spread(B, k, was):
         f = B.path(j)
         if j == k or not f or not f.lower().endswith((".hwpx", ".pdf")):
             continue
-        L, done = list(new.get(j, [])), []
+        L = list(new.get(j, []))
         T = [] if f.lower().endswith(".pdf") and B.parts.BY[j].kind == "부록" else paras(f)
         fixable = f.lower().endswith(".hwpx")
-        for o, z, whole in P:
+        for x, _ in found(P, T, j, [], fixable):
             if len(L) >= MOST:
                 break
-            if whole:
-                hit = [s for s in T if _whole(s, o) is not None] if len(flat(o)) >= 8 else []
-            else:
-                pat = _pat(o)
-                if any(pat.search(x) for x in done):                  # 줄째로 이미 제안한 것
-                    continue
-                hit = [s for s in T if pat.search(s)]
-            if j == toc.ID and whole and hit:                          # 목차의 제목 · 쪽은 toc.py 가 맞춤
-                hit = [s for s in hit if not LINE.match(s)]
-            if not hit or whole and any(_whole(s, z) is not None for s in hit):
-                continue
-            if whole:
-                done += hit
-            m = re.search(r"\S", hit[0])
-            w = hit[0][:_whole(hit[0], o)] + z if whole else _pat(o).sub(lambda _, z=z: z, hit[0]).strip()
-            L.append({"now": _short(hit[0][m.start():], o) + (f"  (모두 {len(hit)}곳)" if len(hit) > 1 else ""), "want": _short(w, z), "why": f"'{_s(o)}' 을(를) '{_s(z)}'(으)로 고쳤습니다",
-                      "fix": {"do": "swap", "old": o, "new": z, "whole": whole} if fixable else None})
+            x.pop("new")
+            L.append(x)
         if num and (num["sec"] or num["cap"]) and fixable and j != toc.ID and B.parts.BY[k].part == "Ⅱ" and B.parts.BY[j].part != "Ⅰ":
             R = refs(T, num)
             if R:
@@ -253,6 +264,9 @@ def _clean(B, k, now):
             return True
         if f["do"] == "swap":
             return any(_whole(s, f["old"]) is not None for s in now) if f.get("whole") else any(_pat(f["old"]).search(s) for s in now)
+        if f["do"] == "fact":
+            from .meet import left
+            return left(load(B.path(k)).doc, f)
         if f["do"] == "sec":
             return not any((m := H1.match(s)) and flat(m[3]) == flat(f["title"]) for s in now)
         return bool(refs(now, f["map"])) if f["do"] == "renum" else True
@@ -286,6 +300,10 @@ def take(E, fix):
     def go(_H, L):
         if fix["do"] == "renum":
             n[0] = renum(L, fix["map"], own=False)
+            return
+        if fix["do"] == "fact":
+            from .meet import put_fact
+            n[0] = put_fact(L, fix)
             return
         pat = _pat(fix["old"])
         for p in (p for t in L for p in t.iter(f"{HP}p")):

@@ -75,7 +75,7 @@ function side() {
   if (p.mine === "edit") h += `<div class="nt">고친 내용이 이 PC에만 있습니다. 다 고쳤으면 [보내기]를 누르세요. 한글에서 열어 두었으면 저장하고 닫은 뒤에 누르세요.<div class="act"><button data-a="drop">고친 것 버리기</button></div></div>`;
   if (p.asks.length) {
     const X = p.asks.filter(x => x.fix);
-    h += `<h3>다른 장에서 바뀌어 반영할 것</h3>` + (X.length > 1 && !busyNow ? `<div class="act" style="margin:0 0 8px"><button data-a="take" data-n="${X.map(x => x.id).join()}">${X.length}건 모두 반영</button></div>` : "")
+    h += `<h3>다른 장과 견줘 고칠 것</h3>` + (X.length > 1 && !busyNow ? `<div class="act" style="margin:0 0 8px"><button data-a="take" data-n="${X.map(x => x.id).join()}">${X.length}건 모두 반영</button></div>` : "")
       + p.asks.map(x => `<div class="f ak"><div class="h"><span class="k">${esc(x.src && part(x.src) ? part(x.src).name : "장 목록")}</span><small>${esc(x.who)} · ${esc(x.at.slice(5))}</small></div><dl><dt>지금</dt><dd>${esc(x.now)}</dd><dt>제안</dt><dd class="w">${esc(x.want)}</dd></dl><p class="n">${esc(x.why)}</p><div class="act">${x.fix && !busyNow ? `<button class="p" data-a="take" data-n="${x.id}">반영</button>` : ""}<button data-a="skip" data-n="${x.id}">${x.fix ? "안 함" : "확인"}</button></div></div>`).join("");
   }
   if (can(p)) {
@@ -123,6 +123,17 @@ async function both(r, id) {
   if (await ask(`<h2>본문에도 넣을까요?</h2><p style="margin-top:8px">목차에 넣은 것이 본문에는 없습니다.</p><ul>${L.map(([, x]) => `<li>${esc(x.want)}</li>`).join("")}</ul>`, [["", "나중에"], ["y", "본문에도 넣기", "p"]]) !== "y") return;
   for (const p of new Set(L.map(x => x[0]))) { const t = await run({ op: "take", id: p.id, ids: L.filter(x => x[0] === p).map(x => x[1].id) }, "본문에 넣는 중…"); if (t) say(t.say, 5000); }
 }
+/* 새로 넣거나 처음 여는 장: 이미 고친 장들과 견줘 먼저 고칠 것을 알림.   ids = 장들 */
+async function first(ids) {
+  const r = ids.length && await run({ op: "meet", ids }, "이미 고친 장들과 견주는 중…"); if (!r) return;
+  const L = ids.map(part).filter(p => p && !held(p) && p.asks.length), n = L.reduce((a, p) => a + p.asks.length, 0); if (!n) return;
+  $("#dlg").classList.add("wd");
+  const a = await ask(`<h2>먼저 고칠 것 ${n}건</h2><p style="margin-top:8px">다른 장과 견줘 보니 아래가 다릅니다. 맞는 것만 골라 반영하세요.</p><div class="fs">${L.map(p => `<h3>${esc(p.name)}</h3>` + p.asks.map(x => `<label class="c fk">${x.fix ? `<input type="checkbox" checked data-k="${esc(p.id)}" value="${x.id}">` : "<i>직접</i>"}<span><s>${esc(x.now)}</s><b>${esc(x.want)}</b><small>${esc(x.why)}</small></span></label>`).join("")).join("")}</div>`, [["", "나중에"], ["y", "고른 것 반영", "p"]]);
+  const C = [...document.querySelectorAll("#dlg .fs input:checked")]; $("#dlg").classList.remove("wd");
+  if (a !== "y" || !C.length) return;
+  const T = []; for (const k of new Set(C.map(x => x.dataset.k))) { const t = await run({ op: "take", id: k, ids: C.filter(x => x.dataset.k === k).map(x => x.value) }, "반영하는 중…"); if (t) T.push(t.say); }
+  if (T.length) { say(T.join(". ") + ".", 5000); await look(); }
+}
 async function addPart(kind) {
   const L = S.parts.filter(p => p.kind === kind), app = kind === "부록", sel = part(cur);
   const o = L.filter(p => app || p.chap || !/^제1편/.test(p.name)), last = (app ? o : o.filter(p => p.chap)).at(-1), on = sel && o.includes(sel) ? sel : last;
@@ -144,18 +155,18 @@ async function invite() {
   if (await run({ op: "invite", who })) say(`${who.map(x => x.name).join(", ")} 님에게 요청했습니다.`);
 }
 async function put(files, id) {
-  const left = []; let n = 0;
+  const left = [], ids = []; let n = 0;
   if (busy || !files.length) return;
   for (const f of files) {
     busy = `넣는 중 ${++n} / ${files.length}: ${f.name}`; draw();
-    try { const r = await call(`/api/upload?name=${encodeURIComponent(f.name)}&id=${encodeURIComponent(id || "")}`, f, true); if (r.unknown) left.push(f); else if (told(r)) say(told(r)); } catch (e) { say(e.message); }
+    try { const r = await call(`/api/upload?name=${encodeURIComponent(f.name)}&id=${encodeURIComponent(id || "")}`, f, true); if (r.unknown) left.push(f); else { ids.push(r.id); if (told(r)) say(told(r)); } } catch (e) { say(e.message); }
   }
   busy = ""; S = await call("/api/state"); draw();
   if (left.length) {
     const a = await ask(`<h2>어느 장의 파일인가요?</h2>` + left.map((f, i) => `<label>${esc(f.name)}<select id="w${i}"><option value="">넣지 않음</option>${S.parts.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select></label>`).join(""), [["", "취소"], ["y", "넣기", "p"]]);
-    if (a === "y") for (const [f, k] of left.map((f, i) => [f, $("#w" + i).value])) if (k) { try { await call(`/api/upload?name=${encodeURIComponent(f.name)}&id=${encodeURIComponent(k)}`, f, true); } catch (e) { say(e.message); } }
+    if (a === "y") for (const [f, k] of left.map((f, i) => [f, $("#w" + i).value])) if (k) { try { await call(`/api/upload?name=${encodeURIComponent(f.name)}&id=${encodeURIComponent(k)}`, f, true); ids.push(k); } catch (e) { say(e.message); } }
   }
-  await look();
+  await look(); await first(ids);
 }
 document.addEventListener("click", async ev => {
   const b = ev.target.closest("[data-a]"); if (!b || ev.target.closest("select")) return;
@@ -164,7 +175,7 @@ document.addEventListener("click", async ev => {
   if (a === "look") return look();
   if (a === "add") { addTo = b.dataset.id || ""; $("#fi").multiple = !addTo; return $("#fi").click(); }
   if (a === "edit") { cur = id; draw(); const w = window.open("/edit?id=" + encodeURIComponent(id), "ed_" + id.replace(/\W/g, "_"), `popup,width=${Math.min(1600, screen.availWidth - 60)},height=${screen.availHeight - 80}`); if (w) w.focus(); else location.href = "/edit?id=" + encodeURIComponent(id); return; }
-  if (a === "open") { cur = id; if (await run({ op: "open", id }, "여는 중…")) say("한글에서 고치고 저장한 뒤, 이 창에서 [보내기]를 누르세요."); }
+  if (a === "open") { cur = id; if (!pdf(part(id))) await first([id]); if (await run({ op: "open", id }, "여는 중…")) say("한글에서 고치고 저장한 뒤, 이 창에서 [보내기]를 누르세요."); }
   if (a === "send") return send(id);
   if (a === "addpart") return addPart(b.dataset.k);
   if (a === "invite") return invite();

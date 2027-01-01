@@ -22,7 +22,7 @@ from inspection_report.server import WEB as INSP
 from pc_web.host import Handler as Base
 from pc_web.host import AWAY, HostError, Web
 
-from . import check, pdf, pics, plan, ripple, toc
+from . import check, meet, pdf, pics, plan, ripple, toc
 from .book import Book, BookError, Clash
 from .desk import Desk, follow
 from .hwpx_tpl import TplError
@@ -83,6 +83,7 @@ class Session(Web):
             raise BookError("목록에 없는 장입니다")
         with self.dlock:
             if k not in self.desks:
+                self.meet([k])
                 self.desks[k] = Desk(self, k)
             return self.desks[k]
 
@@ -182,6 +183,8 @@ class Session(Web):
             self.look()
         elif op == "fix":
             self.fix(k, j.get("ns") or [])
+        elif op == "meet":
+            out = {"first": self.meet(j.get("ids") or [])}
         elif op == "take":
             out = {"say": self.take(k, j.get("ids") or [])}
         elif op == "skip":
@@ -242,7 +245,21 @@ class Session(Web):
                 out["toc"] = (out["toc"] + f" 다른 장에 반영할 것은 찾지 못했습니다. ({e})").strip()
         return out
 
+    def meet(self, ks):
+        """새로 넣거나 처음 여는 장에서 먼저 고칠 것을 찾아 남김 → 그 장들"""
+        try:
+            return meet.meet(self.book, [k for k in ks if k in self.book.parts.BY])
+        except (BookError, TplError, OSError, ValueError):             # 못 견줘도 여는 것은 그대로
+            return []
+
     def skip(self, k, ids):
+        no = [x["fix"] or x["now"] for x in self.book.asks(k) if x["id"] in ids]
+        if no:                                                     # 다시 견줄 때 또 묻지 않게
+            d, v = self.book.met(k), (self.book.info(k)["files"] or [{"v": 0}])[-1]["v"]
+            self.book.met(k, dict(d, v=v, no=(d.get("no", []) if d.get("v") == v else []) + no))
+        self.gone(k, ids)
+
+    def gone(self, k, ids):
         self.book.asked(k, lambda L: [x for x in L if x["id"] not in ids])
 
     def take(self, k, ids):
@@ -259,7 +276,7 @@ class Session(Web):
             ends = [p for p in B.parts.L if p.part == "Ⅱ"]
             a = next((p for p in ends if f["after"] and re.sub(r"\W", "", p.name).endswith(re.sub(r"\W", "", f["after"]))), ends[-1] if ends else None)
             say.append(plan.add(B, MAIN, a.id if a else "", f["title"], True, f["secs"], f["title"])[1])
-            self.skip(k, [x["id"]])
+            self.gone(k, [x["id"]])
         xs = [x for x in xs if x not in ps]
         if not xs:
             return ". ".join(say)
@@ -296,7 +313,7 @@ class Session(Web):
                 if not mine:
                     B.put(k, tmp, B.info(k)["files"][-1]["name"], "다른 장에 맞춰 고침: " + ", ".join(x["want"][:30] for x in xs[:3]) + (f" 외 {len(xs) - 3}곳" if len(xs) > 3 else ""))
                     self._follow(k, old)
-            self.skip(k, [x["id"] for x in xs])
+            self.gone(k, [x["id"] for x in xs])
         finally:
             if tmp:
                 os.remove(tmp)

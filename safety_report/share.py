@@ -244,6 +244,13 @@ class Share:
                 if a != b:
                     write(self._p(k, "asks.json"), b)
 
+    def met(self, k, d=None):
+        """처음 열 때 견준 기록 {"sig": {장: 판}, "v": k 의 판, "no": [그 판에서 안 하기로 한 것]} (meet.py)"""
+        p = self._p(k, "met.json")
+        if d is None:
+            return read(p, {})
+        write(p, d)
+
     # ---------------------------------------------- 작업자
     def _who(self, pid):
         return os.path.join(self.dir, "people", _key(pid) + ".json")

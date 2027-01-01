@@ -279,7 +279,7 @@ function left() {
     const L = S.found || [], X = L.map((x, n) => x.fix ? n : -1).filter(n => n >= 0);
     h = !S.found ? '<p class="note" style="padding:12px">검사하는 중…</p>' : !L.length ? '<p class="note" style="padding:12px">찾은 것이 없습니다. 문장의 뜻이나 공학적 판단은 검사하지 않습니다.</p>' : L.map((x, n) => `<div class="fd"><div><span class="tag">${E(x.kind)}</span> <small>${E(x.at)}</small></div><div class="o">${E(x.now)}</div><div class="w">${E(x.want)}</div><small>${E(x.why)}</small>${x.fix && !S.old ? `<button data-a="fix:${n}">고치기</button>` : ""}</div>`).join("");
     const Y = S.asks || [], Z = Y.filter(x => x.fix);
-    h = (Y.length ? `<h3 style="margin:10px 12px 4px">다른 장에서 바뀌어 반영할 것</h3>` + (Z.length > 1 ? `<button style="margin:0 12px 6px" data-a="tk:${Z.map(x => x.id).join()}">${Z.length}건 모두 반영</button>` : "") + Y.map(x => `<div class="fd"><small>${E(x.who)} · ${E(x.at.slice(5))}</small><div class="o">${E(x.now)}</div><div class="w">${E(x.want)}</div><small>${E(x.why)}</small>${x.fix ? `<button data-a="tk:${x.id}">반영</button>` : ""}<button data-a="sk:${x.id}">${x.fix ? "안 함" : "확인"}</button></div>`).join("") + `<h3 style="margin:14px 12px 4px">검사</h3>` : "") + h;
+    h = (Y.length ? `<h3 style="margin:10px 12px 4px">다른 장과 견줘 고칠 것</h3>` + (Z.length > 1 ? `<button style="margin:0 12px 6px" data-a="tk:${Z.map(x => x.id).join()}">${Z.length}건 모두 반영</button>` : "") + Y.map(x => `<div class="fd"><small>${E(x.who)} · ${E(x.at.slice(5))}</small><div class="o">${E(x.now)}</div><div class="w">${E(x.want)}</div><small>${E(x.why)}</small>${x.fix ? `<button data-a="tk:${x.id}">반영</button>` : ""}<button data-a="sk:${x.id}">${x.fix ? "안 함" : "확인"}</button></div>`).join("") + `<h3 style="margin:14px 12px 4px">검사</h3>` : "") + h;
     f = `<button data-a="look">다시 검사</button>${X.length > 1 && !S.old ? `<button class="p" data-a="fix:${X.join()}">바로 고칠 수 있는 ${X.length}건 모두 고치기</button>` : ""}${S.found && S.old ? "<small>검사한 뒤에 내용이 바뀌었습니다.</small>" : ""}`;
   } else { if (!$("ra")) h = `<div class="pd"><label>찾을 글<input id="ra" value="${E(V.a)}"></label><label>바꿀 글<input id="rb" value="${E(V.b)}"></label><button data-a="find">다음 찾기</button><button class="p" data-a="rep">이 장에서 모두 바꾸기</button></div>`; else h = null; }
   if (h != null) inner($("lf"), h); inner($("lb"), f); $("lb").hidden = !f;
@@ -302,7 +302,17 @@ const ask0 = A.aiask; A.aiask = async t => { const x = t || $("aq").value.trim()
 $("al").addEventListener("change", e => { if (e.target.dataset.w) act({ op: "with", ks: [...$("al").querySelectorAll("[data-w]:checked")].map(x => x.dataset.w) }); });
 
 /* ------------------------------------------------ 시작 */
-load();
+/* 창을 열면 먼저 고칠 것부터 */
+async function first() {
+  const L = S?.asks || []; if (!L.length || S.err) return;
+  const d = document.createElement("dialog"); d.className = "fst";
+  d.innerHTML = `<h2>먼저 고칠 것 ${L.length}건</h2><p>다른 장과 견줘 보니 아래가 다릅니다. 맞는 것만 골라 반영하세요.</p><div class="fs">${L.map(x => `<label class="fk">${x.fix ? `<input type="checkbox" checked value="${x.id}">` : "<i>직접</i>"}<span><s>${E(x.now)}</s><b>${E(x.want)}</b><small>${E(x.why)}</small></span></label>`).join("")}</div><div class="act"><button value="">나중에</button><button class="p" value="y">고른 것 반영</button></div>`;
+  document.body.append(d); d.showModal();
+  const v = await new Promise(r => { d.querySelectorAll(".act button").forEach(b => { b.onclick = () => d.close(b.value); }); d.onclose = () => r(d.returnValue); }), C = [...d.querySelectorAll("input:checked")].map(x => x.value); d.remove();
+  if (v == "y" && C.length) return A.tk(C.join());
+  V.lt = "chk"; ui();
+}
+load().then(first);
 let lost = 0; setInterval(async () => { try { if (!(await fetch(`/ed/here?${Q}`)).ok) throw 0; lost = 0; } catch { if (++lost == 2) document.body.innerHTML = '<p style="margin:auto;text-align:center;font-size:16px">편집을 마쳤습니다. 고친 것은 이 PC에 저장되어 있습니다.<br>이 창을 닫아 주세요.</p>'; } }, 4000);
 const fresh = () => { if (!busy && !dirty && !comp && S && !document.hidden) queue(async () => take(await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)), true)); };
 setInterval(fresh, 8000); addEventListener("focus", fresh);
