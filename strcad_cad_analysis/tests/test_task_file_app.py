@@ -157,6 +157,25 @@ def test_round_trip(pc, home, app):
     assert "바뀐 것 없음" in take(pg, send(pc, home, "o3.strtask"), go=False)
 
 
+def test_sheet_turned_on_pc(pc, home, app):
+    """PC 에서 돌린 도면을 다시 받으면 어플에 있던 검측점 · 스케치도 돌린 자리에 (고친 때는 그대로라 '같은 것' 이어도)"""
+    from cad_analysis.survey import sheet_turn as TN
+    aid = db.project_sheets(pc.projects()[0]["cad_project"])[0][0]
+    name, res, _cs = db.load(aid)
+    res.surveys[0].update(bx=300, by=100)
+    res.sketches.append({"uid": "s1", "kind": "free", "pts": [1000, 2000, 3000, 2500], "updated": T1})
+    db.save(res, None, name, aid, project=pc.projects()[0]["cad_project"])
+    take(app, send(pc, home))
+    TN.turn_sheet(aid, 90)
+    take(app, send(pc, home, "o2.strtask"))
+    a = app_recs(app)
+    assert {u: (r["x"], r["y"]) for u, r in a.items()} == {"r1": (1000, 39000), "r2": (1000, 38000), "r3": (1000, 37000)}
+    assert (a["r1"]["bx"], a["r1"]["by"]) == (100, -300)
+    app.evaluate(OPEN)
+    assert app.evaluate("""() => [JSON.parse(q("SELECT data FROM sketches WHERE uid='s1'")[0].data).pts, JSON.parse(q("SELECT extents FROM sheets")[0].extents)]""") == [
+        [2000, 39000, 2500, 37000], {"w": 30000, "h": 40000}]
+
+
 def test_overwrite_and_undo_on_app(pc, home, app):
     pg = app
     take(pg, send(pc, home))

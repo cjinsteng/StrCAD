@@ -338,7 +338,7 @@ const TF = (() => {
       }
       for (const s of pkg.sheets) s.t = "";                  // 모양은 위에서 정함 (FX.merge 가 다시 정하지 않게)
       // 2) 기록 · 스케치마다: FX.merge 에 넘길 것 고르기
-      const loc = items(S.db), PATCH = ["member", "skm", "x", "y", "pts", "t0", "t1", "face"];
+      const loc = items(S.db), PATCH = ["member", "skm", "x", "y", "pts", "t0", "t1", "face"], GEO = ["bx", "by", "dx", "dy", "area", "poly", "line"];      // GEO = 도면 모양을 받은 도면만 (PC 에서 돌림 · 축척)
       for (const r of [...pkg.recs, ...pkg.sketches]) {
         const x = D0.get(r.uid), i = inc[r.uid], m = loc[r.uid], skip = i.k === "sk" ? skipSk : skipRec;
         if (i.k === "sk" && isPc(r.uid)) {                   // PC 부재 · 축
@@ -350,7 +350,8 @@ const TF = (() => {
           else if (x[1] === "del" || !x[3]) { skip.add(r.uid); if (i.k === "rec") skipPh.add(r.uid); }
         } else if (!x && m && i.u === m.u && !i.link) {      // 같은 것
           skip.add(r.uid);
-          if (i.k === "rec" && !m.del && (took.has(r.skey) || (m.d.skm && !i.d.skm))) { const d = m.d; for (const k of PATCH) { if (i.d[k] === undefined) delete d[k]; else d[k] = i.d[k]; } run("UPDATE surveys SET rec=? WHERE uid=?", [JSON.stringify(d), r.uid]); }
+          if (i.k === "rec" && !m.del && (took.has(r.skey) || (m.d.skm && !i.d.skm))) { const d = m.d; for (const k of took.has(r.skey) ? PATCH.concat(GEO) : PATCH) { if (i.d[k] === undefined) delete d[k]; else d[k] = i.d[k]; } run("UPDATE surveys SET rec=? WHERE uid=?", [JSON.stringify(d), r.uid]); }
+          if (i.k === "sk" && !m.del && took.has(r.skey) && i.d.pts) run("UPDATE sketches SET data=? WHERE uid=?", [JSON.stringify(Object.assign({}, m.d, ...["pts", "b", "h", "rot"].map((k) => (i.d[k] === undefined ? {} : { [k]: i.d[k] })))), r.uid]);
         }
         // 보낸 쪽에서 뺀 사진: 이 기기가 그 기록을 안 고쳤거나 덮어쓰기면 여기서도 뺌 (양쪽 다 고쳤으면 사진은 모두 남김)
         if (i.k === "rec" && m && !i.del && x && x[1] === "mod" && (over || (x[0] === "them" && !x[3] && pb.known.k[r.uid] != null))) { const keep = photosOf(i.d); for (const p of locPh.get(r.uid) || []) if (!keep.has(p)) phDel.set(p, { uid: p, t: FX.nowT() }); }
