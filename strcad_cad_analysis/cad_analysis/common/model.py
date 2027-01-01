@@ -205,7 +205,8 @@ class AnalysisResult:
     orig: dict = field(default_factory=dict)             # 원본 DXF (영역 안 모든 선·글자) — orig_dwg.capture
     dev: dict = field(default_factory=dict)              # (v2.75) 어플 전개도 도면이면 {label, X, Y, names, line, base, parent_aid, pname}
 
-    turn: int = 0                                         # (v2.111) 어플에서 도면을 돌린 각도 (시계 방향 0 · 90 · 180 · 270)
+    turn: int = 0                                         # (v2.111) 도면을 돌린 각도 (시계 방향 0 · 90 · 180 · 270) — 어플 · PC 모두
+    turn_old: list = field(default_factory=list)          # PC 에서 돌리기 전 각도들 — 그때 내보낸 어플 자료를 받아도 PC 방향을 지키려고
 
     def by_id(self) -> dict:
         return {m.id: m for m in self.members}

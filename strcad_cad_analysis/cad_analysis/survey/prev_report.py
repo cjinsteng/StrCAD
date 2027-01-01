@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from collections import Counter
 
 PT_MM = 25.4 / 72.0
 HEAD = ("구분", "부재", "손상내용", "손상규모", "개소", "손상물량", "전차비교", "보수방안", "발생요인", "표본단위", "사진번호")
@@ -222,6 +223,15 @@ class Book:
         """짝에 안 들어간 위치도 쪽"""
         used = {p for dw, _tb in pairs for p in dw}
         return [i for i, (k, _t) in enumerate(self.kinds) if k == "dwg" and i not in used]
+
+
+def pair_by_numbers(tables, drawings):
+    """이름으로 짝을 못 찾은 현황표 ↔ 위치도를 번호로 맞춤 (v2.130)
+    tables = {표: {번호}}, drawings = {쪽: {번호}} → {표: 쪽}. 번호가 90% 이상 서로 같고, 그런 짝이 하나뿐일 때만"""
+    def same(t, d):
+        return len(t) >= 5 and len(t & d) >= .9 * max(len(t), len(d))
+    hits = [(t, p) for t, a in tables.items() for p, b in drawings.items() if same(a, b)]
+    return {t: p for t, p in hits if sum(h[0] == t for h in hits) == 1 and sum(h[1] == p for h in hits) == 1}
 
 
 def name_kinds(path, texts, kinds):
@@ -496,7 +506,7 @@ def _axis(c):
 
 def _rings(shapes):
     """색 있는 번호 동그라미 → [(cx, cy, r, 색)] — 짧은 선 여러 개로 된 것도, 곡선 하나로 된 것도"""
-    out, segs = [], {}
+    out, segs, left = [], {}, []
 
     def ring(pts, col):
         x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
@@ -534,14 +544,47 @@ def _rings(shapes):
                             if m not in seen:
                                 seen.add(m)
                                 todo.append(m)
+            n = len(out)
             if len(grp) >= 8:
                 ring([p for j in grp for p in lst[j]], col)
+                if len(out) == n:
+                    left.append((col, [lst[j] for j in grp]))
+    if out:                                            # 다른 선과 끝이 닿아 한 덩어리가 된 동그라미 — 흔한 반지름으로 가운데를 찾음
+        r = Counter(round(g[2], 1) for g in out).most_common(1)[0][0]
+        for col, grp in left:
+            at = {}
+            for (ax, ay), (bx, by) in grp:
+                d = _dist((ax, ay), (bx, by))
+                if not .1 * r < d < 1.2 * r:
+                    continue
+                h = (r * r - d * d / 4) ** .5 / d
+                for s in (-1, 1):
+                    x, y = (ax + bx) / 2 - s * h * (by - ay), (ay + by) / 2 + s * h * (bx - ax)
+                    at.setdefault((round(x), round(y)), []).append((x, y, d))
+            done = []
+            for k in sorted(at, key=lambda k: -len(at[k])):
+                v = [q for i in (-1, 0, 1) for j in (-1, 0, 1) for q in at.get((k[0] + i, k[1] + j), ())]
+                x, y = sum(q[0] for q in v) / len(v), sum(q[1] for q in v) / len(v)
+                v = [q for q in v if _dist(q, (x, y)) < .06 * r]
+                if sum(q[2] for q in v) > 5 * r and all(_dist((x, y), q) > r / 2 for q in done):     # 둘레(6.3r)의 80% 이상
+                    done.append((x, y))
+                    out.append((x, y, r, col))
     return out
 
 
-def ring_bubbles(pl):
+def ring_bubbles(pl, nums=None):
     """번호와 같은 색 동그라미 안의 번호 (초록 · 갈색 · 회색 … · 돌려 놓은 글자 · '3.12' 도) → parse_bubbles 와 같은 모양.
     검은 동그라미(축 번호)는 뺌. 화살표가 여러 개면 끝마다 하나씩, 없으면 번호 자리"""
+    out = []
+    for n in ring_numbers(pl) if nums is None else nums:
+        cx, cy = n["c"]
+        for x, y in n["tips"] or [(cx, cy)]:
+            out.append({"no": n["t"], "x": x, "y": y, "bx": cx, "by": cy, "dot": False, "arrow": bool(n["tips"]), "col": n["col"]})
+    return out
+
+
+def ring_numbers(pl):
+    """→ [{'t': 번호, 'c': 동그라미 가운데, 'r': 반지름, 'col': 색, 'tips': [화살표 끝], 'bars': [화살표 막대 범위], 'glyphs': [모양으로 그린 숫자 범위]}]"""
     from pdfminer.layout import LTChar, LTCurve, LTLine, LTRect
 
     def color(v):
@@ -560,10 +603,12 @@ def ring_bubbles(pl):
             col = color(getattr(c, "non_stroking_color" if fill else "stroking_color", None))
             if col:
                 shapes.append((col, c))
-    if not chars:
-        return []
     nums = []
     rings = _rings(shapes)
+
+    def put(t, cx, cy, r, col, boxes=()):
+        if re.fullmatch(r"\d+(\.\d+)*", t) and not any(_dist((cx, cy), n["c"]) < 2 and n["t"] == t for n in nums):
+            nums.append({"t": t, "c": (cx, cy), "r": r, "col": col, "tips": [], "bars": [], "glyphs": list(boxes)})
     inside = {}                                        # 글자 → 가장 가까운 같은 색 동그라미 (겹친 동그라미가 많음)
     for col, c, x, y in chars:
         i = min((i for i, g in enumerate(rings) if g[3] == col), key=lambda i: _dist((x, y), rings[i][:2]), default=None)
@@ -575,24 +620,23 @@ def ring_bubbles(pl):
             continue
         a, b = inn[0][0].matrix[0], inn[0][0].matrix[1]        # 글자가 놓인 방향으로 늘어놓기
         t = "".join(c.get_text() for c, x, y in sorted(inn, key=lambda v: v[1] * a + v[2] * b))
-        if re.fullmatch(r"\d+(\.\d+)*", t) and not any(_dist((cx, cy), n["c"]) < 2 and n["t"] == t for n in nums):
-            nums.append({"t": t, "c": (cx, cy), "r": r, "col": col, "tips": []})
+        put(t, cx, cy, r, col)
+    empty = [g for i, g in enumerate(rings) if i not in inside]       # (v2.130) 글자가 없는 동그라미 = 번호를 모양으로 그린 도면
+    if empty:
+        from . import ring_read
+        for i, (t, boxes) in ring_read.read(empty, shapes).items():
+            put(t, *empty[i], boxes)
     bars = {}
     for col, c in shapes:
         ax = _axis(c) if getattr(c, "fill", False) else None
         if ax and ax[2] < 90:
-            bars.setdefault(col, []).append(ax)
+            bars.setdefault(col, []).append((*ax, c.bbox))
     cols = {}
     for n in nums:
         cols.setdefault(n["col"], []).append(n)
     for col, ns in cols.items():
         _arrow_tips(ns, bars.get(col, []))
-    out = []
-    for n in nums:
-        cx, cy = n["c"]
-        for x, y in n["tips"] or [(cx, cy)]:
-            out.append({"no": n["t"], "x": x, "y": y, "bx": cx, "by": cy, "dot": False, "arrow": bool(n["tips"]), "col": n["col"]})
-    return out
+    return nums
 
 
 def _arrow_tips(nums, bars):
@@ -627,6 +671,8 @@ def _arrow_tips(nums, bars):
                         seen.add(q)
                         nxt.append(q)
             todo = nxt
+        if hit is not None:
+            hit["bars"] += [bars[k][3] for k in {i, j} | seen]
         if hit is not None and not any(_dist(p, q) < 1.5 for q in hit["tips"]):
             hit["tips"].append(p)
 
@@ -654,15 +700,18 @@ def _seg_dist(p, b):
     return _dist(p, (x0 + t * (x1 - x0), y0 + t * (y1 - y0)))
 
 
-def parse_bubbles(path, page):
+def parse_bubbles(path, page, marks=None):
     """빨간 번호 → [{'no': '12', 'x': pt, 'y': pt, 'bx': 번호 x, 'by': 번호 y, 'dot': True/False}] (쪽 pt, 아래가 0)
     위치 = ① 지시선 끝 빨간 점  ② 화살표 끝  ③ 바로 옆 빨간 점  ④ 번호 자리"""
     from pdfminer.layout import LTChar, LTCurve, LTLine, LTRect
     pl = _layout(path, page, laparams=False)
     if pl is None:
         return []
-    many = ring_bubbles(pl)
-    if any(not _red(b["col"]) for b in many):          # 빨강 말고 다른 색 번호가 있는 도면
+    nums = ring_numbers(pl)
+    if marks is not None:
+        marks += nums                                  # 색 표시 숨기기(mono.py)가 같이 씀 — 두 번 읽지 않게
+    many = ring_bubbles(pl, nums)
+    if any(not _red(b["col"]) for b in many) or any(n["glyphs"] for n in nums):      # 빨강 말고 다른 색 번호가 있거나, 번호를 모양으로 그린 도면
         return many
     chars, dots, segs = [], [], []
     for c in _walk(pl):

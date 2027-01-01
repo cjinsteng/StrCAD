@@ -50,7 +50,8 @@ def format_pages(pages):
 
 class PageGrid(ttk.Frame):
     """PDF 쪽 그림 목록 (3열) — 클릭 = 고르기, multi() 가 참이면 Ctrl = 더하기·빼기, Shift = 범위.
-    tags = {쪽: '위치도'} 처럼 번호 옆에 작은 글 · locate = 쪽 → (PDF 경로, 그 PDF 안의 쪽) — PDF 여러 개를 이어 볼 때"""
+    tags = {쪽: '위치도'} 처럼 번호 옆에 작은 글 · locate = 쪽 → (PDF 경로, 그 PDF 안의 쪽) — PDF 여러 개를 이어 볼 때
+    rot = {쪽: 시계 방향 각도} — 아래 [⟲ ⟳ 180°] 로 고른 쪽을 돌린 것 (넣을 때 그 방향으로)"""
     TW, TH_, GAP, COLS = 104, 78, 10, 3
 
     def __init__(self, master, path, n, on_change=None, multi=lambda: False, height=470, title="페이지", tags=None, locate=None):
@@ -58,6 +59,7 @@ class PageGrid(ttk.Frame):
         self.path, self.n, self.on_change, self.multi, self.tags = path, n, on_change, multi, dict(tags or {})
         self.sel, self.anchor, self.thumbs = [0], 0, {}
         self.locate = locate or (lambda i: (self.path, i))
+        self.rot = {}
         self._docs, self._job, self.on = {}, None, False
         hd = ttk.Frame(self)
         hd.pack(fill="x")
@@ -65,6 +67,11 @@ class PageGrid(ttk.Frame):
         self.hint = ttk.Label(hd, text="", foreground=TH.MUTED, font=TH.FONT_S)
         self.hint.pack(side="left", padx=8)
         cw = self.COLS * (self.TW + self.GAP) + self.GAP
+        rb = ttk.Frame(self)
+        rb.pack(side="bottom", fill="x", pady=(6, 0))
+        ttk.Label(rb, text="고른 쪽 돌리기", foreground=TH.MUTED).pack(side="left", padx=(0, 6))
+        for t, d in (("⟲ 90°", 270), ("⟳ 90°", 90), ("180°", 180)):
+            ttk.Button(rb, text=t, width=7, command=lambda d=d: self.turn(d)).pack(side="left", padx=(0, 4))
         box = tk.Frame(self, bg="white", highlightthickness=1, highlightbackground=TH.LINE)
         box.pack(fill="both", expand=True, pady=(4, 0))
         self.cv = tk.Canvas(box, width=cw, height=height, bg="white", highlightthickness=0)
@@ -126,6 +133,16 @@ class PageGrid(ttk.Frame):
         self.n, self.tags = n, dict(tags or {})
         self.start()
 
+    def turn(self, deg):
+        """고른 쪽을 시계 방향으로 deg 돌림 (그림만 다시 그림 — 실제로 돌리는 것은 넣을 때)"""
+        for i in self.sel:
+            r = (self.rot.get(i, 0) + deg) % 360
+            self.rot.pop(i, None)
+            if r:
+                self.rot[i] = r
+            self.thumbs.pop(i, None)
+        self.start()
+
     def _render_next(self):
         self._job = None
         try:
@@ -146,8 +163,11 @@ class PageGrid(ttk.Frame):
                 self._docs[path] = PD._doc(path)
             pg = self._docs[path][p]
             w, h = pg.get_size()
+            rot = self.rot.get(i, 0)
+            if rot % 180:
+                w, h = h, w
             k = min((self.TW - 6) / w, (self.TH_ - 6) / h)
-            img = pg.render(scale=k * 4, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")      # 크게 그려 줄이기 (가는 선이 까맣게 뭉치지 않게)
+            img = pg.render(scale=k * 4, rotation=rot, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")      # 크게 그려 줄이기 (가는 선이 까맣게 뭉치지 않게)
             from PIL import Image
             img = img.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
             self.thumbs[i] = ImageTk.PhotoImage(img, master=self)
@@ -256,7 +276,7 @@ class PdfOpenDialog(tk.Toplevel):
         self.scale = tk.StringVar(value=str(scale))
         ttk.Combobox(f, textvariable=self.scale, values=SCALES, width=7).grid(row=3, column=1, sticky="w")
         ttk.Label(f, text="(도면에 적힌 축척)", foreground=TH.MUTED).grid(row=3, column=2, columnspan=2, sticky="w", padx=6)
-        self.pv_btn = ttk.Button(f, text="선택 장 미리보기 ▸", command=self.toggle_preview)
+        self.pv_btn = ttk.Button(f, text="선택 장 미리보기 · 돌리기 ▸", command=self.toggle_preview)
         self.pv_btn.grid(row=4, column=1, columnspan=3, sticky="ew", pady=(6, 2))
         ttk.Label(f, text="글자·선 분석 없이 원본 그대로 넣습니다 (축·부재 분석은 나중에)",
                   foreground=TH.MUTED, font=TH.FONT_S).grid(row=5, column=0, columnspan=4, sticky="w", pady=(2, 8))
@@ -380,7 +400,7 @@ class PdfOpenDialog(tk.Toplevel):
         else:
             self.pv.grid_remove()
             self.pv.on = False
-            self.pv_btn.config(text="선택 장 미리보기 ▸")
+            self.pv_btn.config(text="선택 장 미리보기 · 돌리기 ▸")
 
     def _draw_sel(self, scroll=False):
         if self.pv_on:
@@ -421,7 +441,7 @@ class PdfOpenDialog(tk.Toplevel):
             messagebox.showinfo("PDF 도면 열기", "도면 종류를 고르세요.", parent=self)
             return
         o = {"path": self.path, "pages": list(self.sel), "scale": sc, "type": self.tv.get(),
-             "story": "" if multi else self.sv.get(), "multi": multi}
+             "story": "" if multi else self.sv.get(), "multi": multi, "rot": dict(self.pv.rot)}
         self.close()
         self.on_ok(o)
 

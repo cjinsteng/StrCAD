@@ -1235,11 +1235,15 @@ class DrawingApp(SourceMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
         self.cv.create_text(W / 2, H / 2, width=max(W - 80, 200), justify="center", fill="#b91c1c", font=TH.FONT_M, tags="bgerr",
                             text=f"{self._bgimg.error}\n{getattr(self.res, 'bg_image', '')}\n\n{self.BG_HELP}")
 
+    def _bg_res(self):
+        """바탕 그림을 그릴 도면 (BDOI: '색 표시 숨기기' 면 흑백 그림)"""
+        return self.res
+
     def _draw_result(self):
         cv = self.cv
         x0, y0, x1, y1 = self._view_box()
         if getattr(self.res, "bg_image", "") and self.show_photo.get():
-            self._bgimg.draw(cv, self.res, self.w2s, (x0, y0, x1, y1), cv.winfo_width(), cv.winfo_height())
+            self._bgimg.draw(cv, self._bg_res(), self.w2s, (x0, y0, x1, y1), cv.winfo_width(), cv.winfo_height())
             if self._bgimg.error:
                 self._draw_bg_error()
 

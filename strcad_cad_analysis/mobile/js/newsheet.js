@@ -799,6 +799,7 @@ CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, k
         run("INSERT INTO sheet_ext (sheet_id, suid, kind, image, mime, iw, ih, rect) SELECT ?, ?, kind, image, mime, iw, ih, rect FROM sheet_ext WHERE sheet_id=?", [nid, "sh_" + uid().slice(0, 16), id]);
       else run("INSERT OR REPLACE INTO sheet_uid (sheet_id, suid) VALUES (?,?)", [nid, "sh_" + uid().slice(0, 16)]);
       run("INSERT INTO sheet_pdf (sheet_id, page, data, fid) SELECT ?, page, data, fid FROM sheet_pdf WHERE sheet_id=?", [nid, id]);
+      try { run("INSERT INTO sheet_marks (sheet_id, data) SELECT ?, data FROM sheet_marks WHERE sheet_id=?", [nid, id]); } catch (e) { /* 표 없음 */ }
       for (const r of q("SELECT data FROM sketches WHERE sheet_id=? AND deleted=0", [id])) {
         const d = JSON.parse(r.data), ax = d.kind === "axis"; if (d.dev || d.gen || (!ax && (!withSk || d.src === "pc"))) continue;      // PC 부재는 도면(members)에 같이 들어 있음
         for (const k of ["src", "ax", "mid", "pck", "pc_ax", "pc_mid", "owner"]) delete d[k];
