@@ -733,6 +733,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
     def _bd_prev_go(self, o):
         from cad_analysis.recog import pdf_plan as PD
         from cad_analysis.survey import prev_report as PR
+        from cad_analysis.survey import mono as MN
         from cad_analysis.survey import sheets as SH
         book, pairs, scale = o["book"], o["pairs"], float(o["scale"])
         self.cfg["prev_scale"] = scale
@@ -746,10 +747,22 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         def work():
             out, pages = [], {}                         # pages = 이미 그린 위치도 쪽 (계단실 1~2 처럼 여러 짝이 같이 쓰는 쪽은 한 번만)
             os.makedirs(SH.SHEET_DIR, exist_ok=True)
-            for dw, tb in pairs:
+            bubs, marks = {}, {}
+
+            def bubbles(p):
+                if p not in bubs:
+                    bubs[p] = PR.parse_bubbles(*book.locate(p), marks.setdefault(p, []))
+                return bubs[p]
+            tabs = [[PR.parse_table(*book.locate(p)) for p in tb] for _dw, tb in pairs]
+            use = [list(dw) for dw, _tb in pairs]
+            spare = [p for p in book.left(pairs) if not book.kinds[p][1]] if o.get("auto") else []
+            lone = {i: {it["no"] for _t, its in tabs[i] for it in its} for i, dw in enumerate(use) if not dw}
+            if spare and lone:                          # 이름이 안 읽히는 위치도 → 번호가 같은 현황표에
+                for i, p in PR.pair_by_numbers(lone, {p: {b["no"] for b in bubbles(p)} for p in spare}).items():
+                    use[i] = [p]
+            for dw, (_dw, tb), tab in zip(use, pairs, tabs):
                 items, st = [], ""
-                for p in tb:
-                    t, its = PR.parse_table(*book.locate(p))
+                for t, its in tab:
                     st = st or t
                     items += its
                 dws = []
@@ -764,7 +777,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     pil.save(fp)
                     SH.keep_pdf_page(path, k, uid)
                     rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
-                    pages[p] = {"page": p, "src": path, "src_page": k, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, k)}
+                    pages[p] = {"page": p, "src": path, "src_page": k, "uid": uid, "fp": fp, "rect": rect, "bub": bubbles(p), "gray": MN.gray_of(marks[p])}
                     dws.append(pages[p])
                 if not st and dw:
                     try:
@@ -813,6 +826,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     res.region, res.axes, res.layer_roles = tuple(dd["rect"]), [], {}
                     res.bg_image, res.bg_rect, res.sheet_uid = dd["fp"], tuple(dd["rect"]), dd["uid"]
                     res.pdf_page, res.pdf_scale = dd["src_page"], scale
+                    MN.save_gray(res, dd["gray"])
                     aid = self._bd_save_new(res, f"{nm} {t}", t, nm)
                     if aid is not None:
                         page_aid[dd["page"]] = aids[dd["page"]] = aid

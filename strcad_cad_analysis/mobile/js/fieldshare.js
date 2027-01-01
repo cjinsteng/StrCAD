@@ -117,6 +117,7 @@ const FX = (() => {
           if (ex.has_img) { const im = q("SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; if (im && im.image) { blob("sx:" + sid, im.image); d.ext.img = "sx:" + sid; } } }
         try { const pr = q("SELECT page, fid, data FROM sheet_pdf WHERE sheet_id=?", [sid])[0];        // PDF 도면 원본 (확대하면 선명하게)
           if (pr) { d.pdf = { page: pr.page, fid: pr.fid || "" };
+            try { d.pdf.marks = (q("SELECT data FROM sheet_marks WHERE sheet_id=?", [sid])[0] || {}).data || null; } catch (e) { /* 표 없음 */ }      // (v2.130) 회색 손상 번호 자리
             if (pr.data) { blob("pd:" + sid, pr.data); d.pdf.blob = "pd:" + sid; }
             else if (pr.fid) { const src = q("SELECT name, data FROM pdf_src WHERE fid=?", [pr.fid])[0]; if (src && src.data) { blob("pf:" + pr.fid, src.data); d.pdf.src = "pf:" + pr.fid; d.pdf.name = src.name || ""; } } } } catch (e) { /* 표 없음 */ }
       }
@@ -203,7 +204,7 @@ const FX = (() => {
         if (ex) { const sid = s.id; d.ext = { suid: ex.suid, kind: ex.kind, mime: ex.mime, iw: ex.iw, ih: ex.ih, rect: ex.rect, image: () => { const r = qOn(db, "SELECT image FROM sheet_ext WHERE sheet_id=?", [sid])[0]; return r ? r.image : null; } }; }
         if (has(db, "sheet_pdf")) { try { const sid = s.id, pr = qOn(db, "SELECT * FROM sheet_pdf WHERE sheet_id=?", [sid])[0], fid = (pr && pr.fid) || "";      // (v2.108) PDF 도면 원본도 같이
           if (pr) { const src = fid && has(db, "pdf_src") ? qOn(db, "SELECT name FROM pdf_src WHERE fid=?", [fid])[0] : null;
-            d.pdf = { page: pr.page, fid, name: (src && src.name) || "", data: pr.data ? () => (qOn(db, "SELECT data FROM sheet_pdf WHERE sheet_id=?", [sid])[0] || {}).data : null,
+            d.pdf = { page: pr.page, fid, name: (src && src.name) || "", marks: has(db, "sheet_marks") ? (qOn(db, "SELECT data FROM sheet_marks WHERE sheet_id=?", [sid])[0] || {}).data || null : null, data: pr.data ? () => (qOn(db, "SELECT data FROM sheet_pdf WHERE sheet_id=?", [sid])[0] || {}).data : null,
               srcData: src ? () => (qOn(db, "SELECT data FROM pdf_src WHERE fid=?", [fid])[0] || {}).data : null }; } } catch (e) { console.warn("PDF 원본 읽기", e); } }
         pkg.sheets.push(d);
       }
@@ -402,6 +403,7 @@ const FX = (() => {
           run("CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB, fid TEXT)"); run("CREATE TABLE IF NOT EXISTS pdf_src (fid TEXT PRIMARY KEY, name TEXT, data BLOB)");
           if (s.pdf.fid && s.pdf.srcData && !q("SELECT 1 FROM pdf_src WHERE fid=?", [s.pdf.fid]).length) { const d = s.pdf.srcData(); if (d) run("INSERT INTO pdf_src (fid, name, data) VALUES (?,?,?)", [s.pdf.fid, s.pdf.name || "", d]); }
           run("INSERT OR REPLACE INTO sheet_pdf (sheet_id, page, data, fid) VALUES (?,?,?,?)", [sid, s.pdf.page || 0, s.pdf.data ? s.pdf.data() : null, s.pdf.fid || null]);
+          if (s.pdf.marks) run("INSERT OR REPLACE INTO sheet_marks (sheet_id, data) VALUES (?,?)", [sid, s.pdf.marks]);
         } catch (e) { console.warn("PDF 원본 받기 실패", e); } }
         rep.sheetsNew++; sheetsChanged = true; mine.set(s.key, sid);
       } else if (sid != null) {

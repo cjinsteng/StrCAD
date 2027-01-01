@@ -869,6 +869,7 @@ async function openBytes(bytes, name, bind) {
   run("CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT, iw INTEGER, ih INTEGER, rect TEXT)");
   run("CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB, fid TEXT)");      // PDF 도면 원본 (확대할 때 선명하게)
   run("CREATE TABLE IF NOT EXISTS pdf_src (fid TEXT PRIMARY KEY, name TEXT, data BLOB)");
+  run("CREATE TABLE IF NOT EXISTS sheet_marks (sheet_id INTEGER PRIMARY KEY, data TEXT)");      // (v2.130) 전차도면의 회색 손상 번호 자리 (PC 가 보냄)
   try { run("ALTER TABLE sheet_pdf ADD COLUMN fid TEXT"); } catch (e) { /* 이미 있음 */ }
   S.photoURL.forEach((u) => URL.revokeObjectURL(u)); S.photoURL.clear();
   $("#proj").textContent = meta.project || "(프로젝트)";
@@ -899,22 +900,22 @@ function loadSheetImage(sh) {
   if (!r.image) return;
   const rect = r.rect ? JSON.parse(r.rect) : [sh.origin.ox, sh.origin.oy, sh.origin.ox + sh.ext.w, sh.origin.oy + sh.ext.h];
   sh.imgRect = [rect[0] - sh.origin.ox, rect[1] - sh.origin.oy, rect[2] - sh.origin.ox, rect[3] - sh.origin.oy];
-  sh.pdf = null; sh.pdfTile = null;
+  sh.pdf = null; sh.pdfTile = null; if (window.MONO) { MONO.reset(sh); MONO.paint(); }
   sh.pdf = sheetPdf(sh.id);
   const url = URL.createObjectURL(new Blob([r.image], { type: r.mime || "image/jpeg" }));
   const im = new Image();
-  im.onload = () => { if (S.sheet === sh) { sh.img = im; draw(); } };
+  im.onload = () => { if (S.sheet === sh) { sh.img = im; draw(); if (window.MONO) MONO.ready(sh); } };
   im.src = url;
 }
 function drawSheetImage(sh) {
-  const im = sh.img; if (!im) return;
-  const [x0, y0, x1, y1] = sh.imgRect, iw = im.naturalWidth, ih = im.naturalHeight;
+  const mono = !!window.MONO && MONO.active(sh), im = mono ? sh.mono : sh.img; if (!im) return;      // (v2.130) 전차도면 색 표시 숨김
+  const [x0, y0, x1, y1] = sh.imgRect, iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
   const a = w2s(x0, y1), b = w2s(x1, y0);             // 화면에서 이미지 왼쪽위 · 오른쪽아래
   const kx = iw / (b[0] - a[0]), ky = ih / (b[1] - a[1]);
   const vx0 = Math.max(0, a[0]), vy0 = Math.max(0, a[1]), vx1 = Math.min(VW, b[0]), vy1 = Math.min(VH, b[1]);
   if (vx1 <= vx0 || vy1 <= vy0) return;
   ctx.save(); ctx.globalAlpha = 0.9;
-  const t = sh.pdfTile, key = [Math.round(a[0]), Math.round(a[1]), Math.round(b[0]), Math.round(b[1]), VW, VH].join(",");
+  const t = sh.pdfTile, key = [Math.round(a[0]), Math.round(a[1]), Math.round(b[0]), Math.round(b[1]), VW, VH, mono ? "m" : ""].join(",");
   if (t && t.key === key) ctx.drawImage(t.c, t.vx0, t.vy0, t.w, t.h);          // PDF 에서 바로 그린 선명한 그림
   else ctx.drawImage(im, (vx0 - a[0]) * kx, (vy0 - a[1]) * ky, (vx1 - vx0) * kx, (vy1 - vy0) * ky, vx0, vy0, vx1 - vx0, vy1 - vy0);
   ctx.restore();
@@ -941,7 +942,7 @@ async function pdfDocOf(pdfo) {
   return pdfo.doc;
 }
 // 그림 전체가 화면의 a(왼쪽 위)~b(오른쪽 아래)에 놓일 때, 화면 vis=[x0,y0,x1,y1] 부분만 PDF 에서 그림 → canvas (dpr 배)
-async function pdfRegion(pdfo, a, b, vis, dpr) {
+async function pdfRegion(pdfo, a, b, vis, dpr, prep) {      // prep(그리기 도구, 보기) = 그리기 전에 할 일 (색 표시 빼기)
   const doc = await pdfDocOf(pdfo), pg = await doc.getPage(pdfo.page || 1), rotation = pdfRotOf(pg, pdfo), v1 = pg.getViewport({ scale: 1, rotation });
   const [vx0, vy0, vx1, vy1] = vis, k = (b[0] - a[0]) / v1.width * dpr;
   const W = Math.round((vx1 - vx0) * dpr), H = Math.round((vy1 - vy0) * dpr);
@@ -949,6 +950,7 @@ async function pdfRegion(pdfo, a, b, vis, dpr) {
   const vp = pg.getViewport({ scale: k, rotation, offsetX: -(vx0 - a[0]) * dpr, offsetY: -(vy0 - a[1]) * dpr });
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+  if (prep) prep(g, vp);
   await pg.render({ canvasContext: g, viewport: vp }).promise;
   return c;
 }
@@ -981,7 +983,7 @@ function pdfTileSoon(sh, key, a, b, vis) {
   pdfTileT = setTimeout(async () => {
     if (S.sheet !== sh || !sh.pdf) return;
     try {
-      const dpr = Math.min(window.devicePixelRatio || 1, 3), c = await pdfRegion(sh.pdf, a, b, vis, dpr);
+      const dpr = Math.min(window.devicePixelRatio || 1, 3), c = await (key.endsWith("m") ? MONO.region(sh, a, b, vis, dpr) : pdfRegion(sh.pdf, a, b, vis, dpr));
       if (!c || S.sheet !== sh) return;
       sh.pdfTile = { key, c, vx0: vis[0], vy0: vis[1], w: vis[2] - vis[0], h: vis[3] - vis[1] }; draw();
     } catch (e) { console.warn("PDF 선명하게 실패", e); sh.pdf = null; }
@@ -4051,6 +4053,7 @@ $("#btnOrig").onclick = () => { S.noOrig = !S.noOrig; try { localStorage.setItem
   paintOrig(); draw(); toast(S.noOrig ? "원본 도면 끔 — 부재·검측·스케치만" : "원본 도면 켬", 1300); };
 paintOrig();
 $("#btnPrevOv").onclick = () => { if (window.PV) PV.toggleOverlay(); };
+$("#btnNoCol").onclick = () => { if (window.MONO) MONO.toggle(); };
 $("#miSketch").onclick = () => { $("#menu").classList.remove("show"); if (window.SK) SK.toggleHidden(); };
 for (const id of ["#fileOpen", "#fileOpen2"]) $(id).onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = ""; $("#menu").classList.remove("show"); if (!f) return;

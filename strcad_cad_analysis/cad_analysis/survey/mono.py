@@ -44,11 +44,20 @@ def gray_marks(src):
     도면선도 회색이라 색으로는 못 가르므로, 동그라미 안의 번호와 거기 닿은 화살표만"""
     from cad_analysis.survey import prev_report as PR
     pl = PR._layout(src[0], src[1], laparams=False)
-    out = {"rings": [], "bars": []}
-    for n in PR.ring_numbers(pl) if pl is not None else []:
+    return gray_of(PR.ring_numbers(pl) if pl is not None else [])
+
+
+def gray_of(nums):
+    """ring_numbers 결과 → 회색 번호만"""
+    out = {"rings": [], "bars": [], "areas": []}        # areas = 화살표 하나가 차지하는 범위 (머리 · 자루가 한 도형인 것)
+    for n in nums:
         if max(n["col"]) - min(n["col"]) <= SAT / 255:
             out["rings"].append([*n["c"], n["r"]])
-            out["bars"] += [list(b) for b in n["bars"]]
+            out["bars"] += [list(b) for b in n["bars"] + n["glyphs"]]
+            bs = n["bars"]
+            a = [f(b[i] for b in bs) for i, f in enumerate((min, min, max, max))] if bs else None
+            if a and max(a[2] - a[0], a[3] - a[1]) < 90:
+                out["areas"].append(a)
     return out
 
 
@@ -67,6 +76,13 @@ def _colors(o, R):
         if on and f(o, *v):
             out.append(tuple(x.value for x in v[:3]))
     return out
+
+
+def _filled(o, R):
+    import ctypes
+    m, s = ctypes.c_int(), ctypes.c_int()
+    R.FPDFPath_GetDrawMode(o, m, s)
+    return bool(m.value)
 
 
 def _strip(pg, gray):
@@ -115,8 +131,12 @@ def _strip(pg, gray):
                 break
         if not hit and bars and o.type == R.FPDF_PAGEOBJ_PATH:
             kx, ky = round(cx), round(cy)
-            hit = any(all(abs(u - v) < 1.2 for u, v in zip(q, w)) for i in (-1, 0, 1) for j in (-1, 0, 1)
-                      for w in bars.get((kx + i, ky + j), ()))
+            edge = 3 if 4 <= R.FPDFPath_CountSegments(o) <= 6 and not _filled(o, R) else 1.2       # 막대 테두리는 선 굵기 · 모서리만큼 범위가 큼
+            hit = any(all(abs(u - v) < edge for u, v in zip(q, w)) and abs(cx - (w[0] + w[2]) / 2) < 1.2 and abs(cy - (w[1] + w[3]) / 2) < 1.2
+                      for i in (-1, 0, 1) for j in (-1, 0, 1) for w in bars.get((kx + i, ky + j), ()))
+        if not hit and o.type == R.FPDF_PAGEOBJ_PATH and _filled(o, R):        # 숫자 여러 개 · 화살표 전체가 한 도형인 것
+            hit = (any(((cx - rx) ** 2 + (cy - ry) ** 2) ** 0.5 < 0.5 * r and half < r for rx, ry, r in rings)
+                   or any(q[0] > v[0] - 3 and q[1] > v[1] - 3 and q[2] < v[2] + 3 and q[3] < v[3] + 3 for v in gray.get("areas", ())))
         if hit:
             gone.append(o)
     grid = {}
@@ -154,9 +174,18 @@ def render(src, gray, size=None, long_px=6000, frac=(0, 0, 1, 1)):
     return im.resize(tuple(size)) if size and im.size != tuple(size) else im
 
 
+def _gray_path(res):
+    return os.path.splitext(mono_path(res))[0] + ".json"
+
+
+def save_gray(res, gray):
+    with open(_gray_path(res), "w", encoding="utf-8") as f:
+        json.dump(gray, f)
+
+
 def load_gray(res):
     try:
-        with open(os.path.splitext(mono_path(res))[0] + ".json", encoding="utf-8") as f:
+        with open(_gray_path(res), encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -173,9 +202,10 @@ def make(res):
         if src is None:
             img = wipe(im)
     if src is not None:
-        gray = gray_marks(src)
-        with open(os.path.splitext(out)[0] + ".json", "w", encoding="utf-8") as f:
-            json.dump(gray, f)
+        gray = load_gray(res)                           # 분석할 때 이미 찾아 둔 것
+        if not gray:
+            gray = gray_marks(src)
+            save_gray(res, gray)
         img = render(src, gray, size=size)
     tmp = out + ".tmp"
     img.save(tmp, "PNG")

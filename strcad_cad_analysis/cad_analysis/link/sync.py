@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, upd
 CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT,
     iw INTEGER, ih INTEGER, rect TEXT);
 CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB);
+CREATE TABLE IF NOT EXISTS sheet_marks (sheet_id INTEGER PRIMARY KEY, data TEXT);
 """
 KIND_CODE = {"column": "c", "girder": "g", "beam": "b", "wall": "w", "masonry": "w"}   # 조적벽은 휴대폰에선 벽으로
 
@@ -145,6 +146,10 @@ def _write_sheet_ext(con, k, res):
             if os.path.getsize(src[0]) <= 25 * 1024 * 1024:
                 with open(src[0], "rb") as f:
                     con.execute("INSERT OR REPLACE INTO sheet_pdf VALUES (?,?,?)", (k, 0, f.read()))
+                from cad_analysis.survey import mono
+                gray = mono.load_gray(res)                  # 전차도면의 회색 손상 번호 자리 → 어플의 '색 표시 숨기기' 가 씀
+                if gray.get("rings"):
+                    con.execute("INSERT OR REPLACE INTO sheet_marks VALUES (?,?)", (k, json.dumps(gray)))
     except Exception:  # noqa: BLE001
         pass
 

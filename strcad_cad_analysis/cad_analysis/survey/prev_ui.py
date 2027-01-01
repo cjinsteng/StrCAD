@@ -152,7 +152,8 @@ class PrevOpenDialog(tk.Toplevel):
             ttk.Button(r, text="-삭제", width=6, command=lambda i=i: self._del(i)).pack(side="right")
         left = self.book.left(self.pairs)
         if left:
-            tk.Label(self.lst, text=f"짝이 없는 위치도: {format_pages(left)}쪽 — 오른쪽에서 골라 등록하세요", bg="white", fg="#E0452B",
+            tk.Label(self.lst, text=f"짝이 없는 위치도: {format_pages(left)}쪽 — " + ("오른쪽에서 골라 등록하세요" if self.touched else
+                     "분석할 때 번호로 맞춰 봅니다 (오른쪽에서 골라 등록해도 됨)"), bg="white", fg="#E0452B",
                      font=TH.FONT_S).pack(anchor="w", pady=(4, 0))
 
     def _ok(self):
@@ -166,7 +167,7 @@ class PrevOpenDialog(tk.Toplevel):
             return
         pairs = list(self.pairs)
         self.close()
-        self.on_ok({"book": self.book, "pairs": pairs, "scale": sc})
+        self.on_ok({"book": self.book, "pairs": pairs, "scale": sc, "auto": not self.touched})
 
     def close(self):
         self.grid_.stop()
