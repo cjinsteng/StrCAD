@@ -166,7 +166,7 @@ class PrevOpenDialog(tk.Toplevel):
             return
         pairs = list(self.pairs)
         self.close()
-        self.on_ok({"book": self.book, "pairs": pairs, "scale": sc})
+        self.on_ok({"book": self.book, "pairs": pairs, "scale": sc, "rot": dict(self.grid_.rot)})
 
     def close(self):
         self.grid_.stop()

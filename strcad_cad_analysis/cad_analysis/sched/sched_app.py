@@ -296,7 +296,8 @@ class ScheduleMixin:
         cur_dd = self.dd
 
         def load(res):
-            path, rect = getattr(res, "source_file", None), getattr(res, "region", None)
+            from cad_analysis.survey import sheets as SH
+            path, rect = getattr(res, "source_file", None), SH.orig_rect(res)          # 돌린 도면: 원본 좌표로 오려서 같이 돌림
             if not path or not rect or not os.path.exists(path):
                 return None
             try:
@@ -306,7 +307,7 @@ class ScheduleMixin:
                     if key not in cache:
                         cache[key] = PV.load_pdf_vector(path, key[1], float(getattr(res, "pdf_scale", None) or self.cfg.get("pdf_scale", 100.0)),
                                                         log=lambda *a: None)[0]
-                    return crop(cache[key], tuple(rect)) if cache[key] is not None else None
+                    return SH.turn_drawing(crop(cache[key], tuple(rect)), res) if cache[key] is not None else None
                 if not path.lower().endswith(".dxf"):
                     return None
                 if path == cur_path and cur_dd is not None:
@@ -315,7 +316,7 @@ class ScheduleMixin:
                     if path not in cache:
                         cache[path] = load_drawing(path, progress=lambda *a: None)
                     dd = cache[path]
-                return crop(dd, tuple(rect))
+                return SH.turn_drawing(crop(dd, tuple(rect)), res)
             except Exception:       # noqa: BLE001
                 return None
         return load
