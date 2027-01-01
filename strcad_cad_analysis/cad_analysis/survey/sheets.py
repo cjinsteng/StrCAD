@@ -262,7 +262,11 @@ def turn(res, deg, image=True):
         new = _turn_png(res.bg_image, deg)
         if pdf:                                              # 확대할 때 쓰는 PDF 한 쪽도 같은 방향으로
             _turn_pdf(pdf, os.path.splitext(new)[0] + ".pdf", deg)
+        gray = _turn_gray(res, pdf, deg)
         res.bg_image = new
+        if gray:
+            from cad_analysis.survey import mono
+            mono.save_gray(res, gray)
     if res.bg_rect:
         res.bg_rect = box(res.bg_rect)
     if res.region and len(res.region) == 4:
@@ -325,6 +329,27 @@ def turn(res, deg, image=True):
     if side:
         res.extents = (x0, y0, x0 + (y1 - y0), y0 + (x1 - x0))
     res.turn = (int(getattr(res, "turn", 0) or 0) + deg) % 360
+
+
+def _turn_gray(res, pdf, deg):
+    """회색 손상 번호 자리(mono.gray_of — PDF 쪽 좌표)도 같은 방향으로 → 돌린 것 · 없으면 None"""
+    from cad_analysis.survey import mono
+    g = mono.load_gray(res)
+    if not pdf or not g.get("rings"):
+        return None
+    try:
+        import pypdfium2 as pdfium
+        d = pdfium.PdfDocument(pdf[0])
+        try:
+            w, h = d[pdf[1]].get_size()
+        finally:
+            d.close()
+    except Exception:       # noqa: BLE001 — PDF 를 못 열면 색 숨기기를 켤 때 다시 찾음
+        return None
+    P = turn_fn((0, 0, w, h), deg)[0]
+    bars = [(*P(b[0], b[1]), *P(b[2], b[3])) for b in g.get("bars", [])]
+    return {**g, "rings": [[*P(x, y), r] for x, y, r in g["rings"]],
+            "bars": [[min(b[0], b[2]), min(b[1], b[3]), max(b[0], b[2]), max(b[1], b[3])] for b in bars]}
 
 
 def _turn_pdf(src, dst, deg):

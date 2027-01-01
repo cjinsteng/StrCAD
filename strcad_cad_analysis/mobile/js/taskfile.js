@@ -334,6 +334,12 @@ const TF = (() => {
         const s = pkg.sheets.find((x) => x.key === g.k); if (!s) continue; const lo = js((q("SELECT origin FROM sheets WHERE id=?", [g.id])[0] || {}).origin);
         run("UPDATE sheets SET origin=?, extents=?, members=?, background=?, grid=? WHERE id=?", [JSON.stringify(Object.assign(noTurn(lo), js(s.row.origin))), s.row.extents, s.row.members, s.row.background, s.row.grid, g.id]);
         if (s.ext) { const im = s.ext.image && s.ext.image(); run("UPDATE sheet_ext SET rect=?, iw=?, ih=? WHERE sheet_id=?", [s.ext.rect, s.ext.iw, s.ext.ih, g.id]); if (im) run("UPDATE sheet_ext SET image=?, mime=? WHERE sheet_id=?", [im, s.ext.mime, g.id]); }
+        // (v2.130) 확대할 때 쓰는 PDF 도 그림과 같은 방향으로 — PC 에서 돌린 도면. 받은 것에 PDF 가 없고 방향이 다르면 내 PDF 는 뺌
+        if (s.pdf && (s.pdf.data || s.pdf.srcData)) {
+          if (s.pdf.fid && s.pdf.srcData && !q("SELECT 1 FROM pdf_src WHERE fid=?", [s.pdf.fid]).length) { const d = s.pdf.srcData(); if (d) run("INSERT INTO pdf_src (fid, name, data) VALUES (?,?,?)", [s.pdf.fid, s.pdf.name || "", d]); }
+          run("INSERT OR REPLACE INTO sheet_pdf (sheet_id, page, data, fid) VALUES (?,?,?,?)", [g.id, s.pdf.page || 0, s.pdf.data ? s.pdf.data() : null, s.pdf.fid || null]);
+          run("DELETE FROM sheet_marks WHERE sheet_id=?", [g.id]); if (s.pdf.marks) run("INSERT INTO sheet_marks (sheet_id, data) VALUES (?,?)", [g.id, s.pdf.marks]);
+        } else if ((+js(s.row.origin).turn || 0) !== (+lo.turn || 0)) { run("DELETE FROM sheet_pdf WHERE sheet_id=?", [g.id]); run("DELETE FROM sheet_marks WHERE sheet_id=?", [g.id]); }
         took.add(g.k);
       }
       for (const s of pkg.sheets) s.t = "";                  // 모양은 위에서 정함 (FX.merge 가 다시 정하지 않게)

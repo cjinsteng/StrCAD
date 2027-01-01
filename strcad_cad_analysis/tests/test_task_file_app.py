@@ -165,7 +165,13 @@ def test_sheet_turned_on_pc(pc, home, app):
     res.surveys[0].update(bx=300, by=100)
     res.sketches.append({"uid": "s1", "kind": "free", "pts": [1000, 2000, 3000, 2500], "updated": T1})
     db.save(res, None, name, aid, project=pc.projects()[0]["cad_project"])
+    from PIL import Image
+    from cad_analysis.survey import mono
+    pdf = os.path.splitext(res.bg_image)[0] + ".pdf"
+    Image.new("RGB", (400, 300), "white").save(pdf)
+    mono.save_gray(res, {"rings": [[100, 50, 8]], "bars": [[10, 20, 40, 25]]})
     take(app, send(pc, home))
+    w = __import__("pypdfium2").PdfDocument(pdf)[0].get_size()[0]
     TN.turn_sheet(aid, 90)
     take(app, send(pc, home, "o2.strtask"))
     a = app_recs(app)
@@ -174,6 +180,9 @@ def test_sheet_turned_on_pc(pc, home, app):
     app.evaluate(OPEN)
     assert app.evaluate("""() => [JSON.parse(q("SELECT data FROM sketches WHERE uid='s1'")[0].data).pts, JSON.parse(q("SELECT extents FROM sheets")[0].extents)]""") == [
         [2000, 39000, 2500, 37000], {"w": 30000, "h": 40000}]
+    got = app.evaluate("""async () => { const o = sheetPdf(S.sheet.id), pg = await (await pdfDocOf(o)).getPage(o.page), v = pg.getViewport({scale: 1, rotation: pdfRotOf(pg, o)});
+      return [v.width < v.height, JSON.parse(q("SELECT data FROM sheet_marks")[0].data)]; }""")
+    assert got == [True, {"rings": [[50, w - 100, 8]], "bars": [[20, w - 40, 25, w - 10]]}]                  # 확대용 PDF · 회색 번호 자리도 돌린 방향
 
 
 def test_overwrite_and_undo_on_app(pc, home, app):
