@@ -542,6 +542,16 @@ def _rings(shapes):
 def ring_bubbles(pl):
     """번호와 같은 색 동그라미 안의 번호 (초록 · 갈색 · 회색 … · 돌려 놓은 글자 · '3.12' 도) → parse_bubbles 와 같은 모양.
     검은 동그라미(축 번호)는 뺌. 화살표가 여러 개면 끝마다 하나씩, 없으면 번호 자리"""
+    out = []
+    for n in ring_numbers(pl):
+        cx, cy = n["c"]
+        for x, y in n["tips"] or [(cx, cy)]:
+            out.append({"no": n["t"], "x": x, "y": y, "bx": cx, "by": cy, "dot": False, "arrow": bool(n["tips"]), "col": n["col"]})
+    return out
+
+
+def ring_numbers(pl):
+    """→ [{'t': 번호, 'c': 동그라미 가운데, 'r': 반지름, 'col': 색, 'tips': [화살표 끝], 'bars': [화살표 막대 범위]}]"""
     from pdfminer.layout import LTChar, LTCurve, LTLine, LTRect
 
     def color(v):
@@ -576,23 +586,18 @@ def ring_bubbles(pl):
         a, b = inn[0][0].matrix[0], inn[0][0].matrix[1]        # 글자가 놓인 방향으로 늘어놓기
         t = "".join(c.get_text() for c, x, y in sorted(inn, key=lambda v: v[1] * a + v[2] * b))
         if re.fullmatch(r"\d+(\.\d+)*", t) and not any(_dist((cx, cy), n["c"]) < 2 and n["t"] == t for n in nums):
-            nums.append({"t": t, "c": (cx, cy), "r": r, "col": col, "tips": []})
+            nums.append({"t": t, "c": (cx, cy), "r": r, "col": col, "tips": [], "bars": []})
     bars = {}
     for col, c in shapes:
         ax = _axis(c) if getattr(c, "fill", False) else None
         if ax and ax[2] < 90:
-            bars.setdefault(col, []).append(ax)
+            bars.setdefault(col, []).append((*ax, c.bbox))
     cols = {}
     for n in nums:
         cols.setdefault(n["col"], []).append(n)
     for col, ns in cols.items():
         _arrow_tips(ns, bars.get(col, []))
-    out = []
-    for n in nums:
-        cx, cy = n["c"]
-        for x, y in n["tips"] or [(cx, cy)]:
-            out.append({"no": n["t"], "x": x, "y": y, "bx": cx, "by": cy, "dot": False, "arrow": bool(n["tips"]), "col": n["col"]})
-    return out
+    return nums
 
 
 def _arrow_tips(nums, bars):
@@ -627,6 +632,8 @@ def _arrow_tips(nums, bars):
                         seen.add(q)
                         nxt.append(q)
             todo = nxt
+        if hit is not None:
+            hit["bars"] += [bars[k][3] for k in {i, j} | seen]
         if hit is not None and not any(_dist(p, q) < 1.5 for q in hit["tips"]):
             hit["tips"].append(p)
 

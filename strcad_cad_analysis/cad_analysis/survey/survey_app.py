@@ -1210,6 +1210,10 @@ class SurveyMixin:
             n = SV.export_csv(path, self.res.surveys, self.res.by_id(), self.P, floor=self.db_name)
             self.log(f"조사표 저장: 검측위치 {n}개 → {path}")
 
+    def _bg_dxf_res(self):
+        """DXF 로 내보낼 도면 (BDOI: '색 표시 숨기기' 면 바탕 그림만 흑백으로)"""
+        return self.res
+
     def _dxf_extra_images(self):
         """검측·스케치 DXF 에 같이 넣을 그림 (BDOI: 겹친 전차도면)"""
         return []
@@ -1266,7 +1270,7 @@ class SurveyMixin:
         try:
             from cad_analysis.survey import survey_dxf
             extra = self._dxf_extra_images() if base_too else []
-            n = survey_dxf.export(path, self.res, self.P, include_base=base_too, extra_images=extra, devs=devs)
+            n = survey_dxf.export(path, self._bg_dxf_res(), self.P, include_base=base_too, extra_images=extra, devs=devs)
         except Exception as e:      # noqa: BLE001
             messagebox.showerror("DXF", str(e), parent=self.root)
             return

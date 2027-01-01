@@ -209,6 +209,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self._big(g, "🧩\n평면도에\n겹치기", self.bd_prev_overlay, 8)
         self.show_prev_ov = tk.BooleanVar(value=True)
         ttk.Checkbutton(g, text="전차도면\n겹쳐 보기", variable=self.show_prev_ov, command=self.redraw).pack(side="left", padx=(4, 0))
+        self.hide_color = tk.BooleanVar(value=False)
+        ttk.Checkbutton(g, text="색 표시\n숨기기", variable=self.hide_color, command=self.bd_hide_color).pack(side="left", padx=(4, 0))
         # ── 현장조사 시 : 현장조사 현황 · 검토자 협업
         p = T["on"]
         # ④ 현장조사 현황 (작업자별)
@@ -929,6 +931,61 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self._pv_xform(pr, self.db_id, pend)
         ovs = pr.get("overlays") or []
         return [o for o in ovs if aid is None or o.get("dst") == aid]
+
+    # ------------------------------------------------------------------ 전차도면의 색 표시(손상 번호 · 균열 …) 숨기기 → survey/mono.py
+    def _is_prev_sheet(self):
+        return bool(self.res and self.db_id is not None and getattr(self.res, "bg_image", "") and
+                    (self._pinfo().get("bdoi_sheets", {}).get(str(self.db_id)) or {}).get("type") == self.PREV_TYPE)
+
+    def bd_hide_color(self):
+        if self.hide_color.get() and not self._is_prev_sheet():
+            self.log("색 표시 숨기기: 전차도면을 열면 손상 번호 · 균열 같은 색 표시를 빼고 흑백 도면만 보입니다")
+        self.redraw()
+
+    def _mono_res(self):
+        """'색 표시 숨기기' 가 켜진 전차도면 → 흑백 그림을 쓰는 사본 · 아니면(아직 안 만들었으면) None"""
+        from cad_analysis.survey import mono as MN
+        if not getattr(self, "hide_color", None) or not self.hide_color.get() or not self._is_prev_sheet():
+            return None
+        if not MN.ready(self.res):
+            return None
+        import copy
+        r = copy.copy(self.res)
+        r.bg_image, r.mono_of = MN.mono_path(self.res), self.res
+        return r
+
+    def _bg_res(self):
+        r = self._mono_res()
+        if r is None and getattr(self, "hide_color", None) and self.hide_color.get() and self._is_prev_sheet():
+            if not self.busy and os.path.exists(self.res.bg_image) and not getattr(self, "_mono_wait", False):
+                self._mono_wait = True                   # 처음 한 번만 만들고 (몇 초), 그동안은 원래 그림
+                self.root.after_idle(self._mono_make)
+        return r or self.res
+
+    def _mono_make(self):
+        from cad_analysis.survey import mono as MN
+        self._mono_wait = False
+        if self.busy or not self.hide_color.get() or not self._is_prev_sheet() or MN.ready(self.res):
+            return
+        res = self.res
+
+        def work():
+            try:
+                return MN.make(res)
+            except Exception as e:      # noqa: BLE001
+                return e
+
+        def done(r):
+            if isinstance(r, Exception):
+                self.hide_color.set(False)               # 다시 그릴 때마다 되풀이하지 않게 끔
+                messagebox.showerror("색 표시 숨기기", f"이 도면에서 색 표시를 뺄 수 없습니다.\n{r}", parent=self.root)
+            else:
+                self.status.config(text="색 표시를 숨겼습니다 — 리본의 '색 표시 숨기기' 를 끄면 다시 보입니다")
+            self.redraw()
+        self._run_bg(work, done, "색 표시를 빼는 중…")
+
+    def _bg_dxf_res(self):
+        return self._mono_res() or self.res
 
     def _draw_result(self):
         super()._draw_result()

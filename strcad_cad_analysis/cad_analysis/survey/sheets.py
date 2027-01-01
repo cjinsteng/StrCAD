@@ -445,7 +445,8 @@ class BgImage:
         """보이는 부분을 PDF 에서 화면 크기로 다시 그리기 (작업 스레드 · 잠깐 멈춘 뒤 — 끌기/휠 도중엔 안 함)"""
         if self._hi_want == key:
             return
-        src = pdf_source(res)
+        mono = getattr(res, "mono_of", None)            # '색 표시 숨기기' 로 보는 전차도면 → survey/mono.py
+        src = pdf_source(mono or res)
         if not src:
             return
         self._hi_want = key
@@ -458,7 +459,12 @@ class BgImage:
 
             def run():
                 try:
-                    box_["im"] = pdf_region(src, (box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih), (sw, sh))
+                    fr = (box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih)
+                    if mono is not None:
+                        from cad_analysis.survey import mono as MN
+                        box_["im"] = MN.render(src, MN.load_gray(mono), (sw, sh), frac=fr)
+                    else:
+                        box_["im"] = pdf_region(src, fr, (sw, sh))
                 except Exception:       # noqa: BLE001
                     box_["im"] = None
             th = threading.Thread(target=run, daemon=True)
