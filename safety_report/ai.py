@@ -14,7 +14,7 @@ from inspection_report.ai_edit import Late, merge
 from inspection_report.draft import DraftError
 from inspection_report.veil import SHAPES, SUR, add, firm, parts
 
-from . import check
+from . import check, trial
 from . import table as TB
 from .hwpx_tpl import HC, HP, TplError, _addr
 from .outline import H1, H2, retext
@@ -436,7 +436,8 @@ class Hands:
             return
         if e["ids"]:
             now = self._snap(e["ids"])
-            if now != e["old"] and not force:
+            bare = (lambda s: re.sub(r"(?m)^\s*\d+(\.\d+)+\.?\s*", "", s)) if k in ("delete", "delete_section") else bool      # 앞의 제안으로 절 번호만 밀린 것은 바뀐 것이 아님.  옮기기 · 쪽 나누기는 내용을 잃지 않으므로 있기만 하면 됨
+            if bare(now) != bare(e["old"]) and not force:
                 raise Late("제안한 뒤에 이 내용이 바뀌었습니다.", now, bool(now)) if now else DraftError("이미 빠진 내용입니다.")
         if k in ("delete", "delete_section"):
             E.drop({i for i in e["ids"]})
@@ -545,6 +546,12 @@ def staff(tbl):
 
 class Helper(base.Helper):
     system, tools, kinds, hands = SYSTEM, TOOLS, KINDS, Hands
+
+    def call(self, name, q):
+        if name == "show":                                             # 적용하기 전에 보고서 모습으로
+            with self.S.lock:
+                return {"show": trial.show(self, q.get("n"))}
+        return super().call(name, q)
 
     def _names(self):
         """가릴 이름: 건물 · 과업 이름 · 쓰는 사람, 그리고 이 보고서의 표지 · 제출문 · 참여기술자 명단 · 진단 결과표에 적힌 것 (PDF 의 표는 읽지 못함)"""

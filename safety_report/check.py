@@ -16,7 +16,7 @@ from . import ch7
 from .hwpx_tpl import HP, MARK, Hwpx, TplError, _int, _parse, own_text, swap_text
 from .layout import Layout
 from .outline import titles
-from .parts import APP, BY, IDS, label
+from .parts import APP, FIRST
 
 HEAD = re.compile(r"^\s*(\d{1,2}\.\d{1,2})\.?\s+(\S.*)")              # 7.1 보수ㆍ보강 방안
 TOC = re.compile(r"^\s*(.*?)\s*([ⅠⅡ])\s*-\s*(\d+)\s*$")
@@ -51,6 +51,10 @@ class Page:
     def sure(self, p):
         """그 문단의 쪽을 믿을 수 있는가"""
         return p not in self.unsure
+
+    def doc_paras(self):
+        """모든 문단 (표 · 머리말 안까지)"""
+        return [q for s in self.doc.secs.values() for q in s.iter(f"{HP}p")]
 
     def rows(self):
         """(쪽, 글) — 본문 문단과 표의 줄. 표의 줄은 칸을 | 로 이음"""
@@ -97,9 +101,10 @@ class Pdf:
 
 # ------------------------------------------------------------------ 검사
 class Look:
-    """files = {번호: Page | Pdf}, task = 용역명"""
+    """files = {번호: Page | Pdf}, task = 용역명, parts = 이 건물의 목록"""
 
-    def __init__(self, files, task):
+    def __init__(self, files, task, parts=FIRST):
+        self.P = parts
         self.F, self.task = files, task
         self.H = {k: f for k, f in files.items() if isinstance(f, Page)}
         self.out, self.first = {k: [] for k in files}, {}
@@ -109,7 +114,7 @@ class Look:
 
     def page(self, k, n):
         """파일 안의 n 번째 쪽 → 종이에 찍히는 쪽 번호"""
-        f, part = self.F[k], BY[k][3]
+        f, part = self.F[k], self.P.BY[k].part
         s = getattr(f, "start", None)
         return f"{part}-{s + n - f.at}쪽" if part and s is not None else f"{n}쪽"
 
@@ -123,7 +128,7 @@ class Look:
         """앞 장이 길어지거나 짧아져서 다음 장의 시작 쪽 번호가 밀림 (장은 홀수 쪽에서 시작)"""
         for part in "ⅠⅡ":
             want, sure = None, True
-            for k in (k for k in IDS if BY[k][3] == part):
+            for k in (k for k in self.P.IDS if self.P.BY[k].part == part):
                 f = self.H.get(k)
                 if not f or f.start is None:
                     want = None
@@ -143,7 +148,7 @@ class Look:
             return
         body, chap = {}, {}
         for k, f in self.H.items():
-            part = BY[k][3]
+            part = self.P.BY[k].part
             if not part or k not in self.first:
                 continue
             seen = {}
@@ -154,7 +159,7 @@ class Look:
             for n, L in seen.items():
                 if len(L) > 1 or L[0][0] > f.at + 1:                      # 앞쪽 것은 장 표지의 차례
                     body[part, n] = (self.first[k] + L[-1][0] - f.at, L[-1][1], f.guess)
-            m = re.search(r"(\d+)장", BY[k][2])
+            m = re.search(r"(\d+)장", self.P.BY[k].name)
             if m and part == "Ⅱ":                                      # 장 표지의 쪽 = 본문의 '제 1 장' 바로 앞 것 (1장 파일 앞에는 편 표지가 있음)
                 at = sorted({a for a, s in f.rows() if re.match(rf"\s*제\s*{m[1]}\s*장", s)})
                 chap[m[1]] = self.first[k] + (at[-2] if len(at) > 1 else f.at) - f.at
@@ -249,8 +254,8 @@ class Look:
                 s = own_text(p).strip()
                 if re.match(r"20\d\d년.+용역$", s) and self.task and re.match(r"20\d\d년.+용역$", self.task) and _flat(s) != _flat(self.task):
                     self.add(k, "글", "머리말", s, self.task, "용역명이 다릅니다. 다른 용역에서 가져온 파일일 수 있습니다", {"do": "head", "old": s, "new": self.task})
-                if re.match(r"<.*편.*>$", s) and BY[k][3]:
-                    part.setdefault(BY[k][3], {})[k] = s
+                if re.match(r"<.*편.*>$", s) and self.P.BY[k].part:
+                    part.setdefault(self.P.BY[k].part, {})[k] = s
         for d in part.values():
             best = _most({k: [_flat(v)] for k, v in d.items()})
             if best is None:
@@ -273,7 +278,7 @@ class Look:
                 if v == best or v in done:
                     continue
                 done.add(v)
-                other = [f"{show(x)} ({', '.join(label(j) for j, M in V.items() if any(y == x for _, y in M))})" for x in every if x != v]
+                other = [f"{show(x)} ({', '.join(self.P.label(j) for j, M in V.items() if any(y == x for _, y in M))})" for x in every if x != v]
                 self.add(k, "값", a, f"{what} {show(v)}", "맞는 값을 정해 모두 같게 하기" + (f" (가장 많은 장에서 쓴 값: {show(best)})" if best is not None else ""), f"다른 장에는 {' / '.join(other)}")
 
     def _c_cost(self):
@@ -334,7 +339,7 @@ class Look:
     # ---------------------------------------------- 계산
     def _c_ch7(self):
         f = self.H.get("10")
-        if not f:
+        if not f or self.P.chap("10") not in (0, 7):                 # 표 7.1 · 7.2 를 찾으므로 장 번호가 바뀌면 안 봄
             return
         try:
             d = ch7.read(f.doc)
@@ -374,8 +379,8 @@ def load(path):
 
 def look(book, only=None, swap=None):
     """→ ({번호: [제안]}, [검사하지 못한 파일의 글]).  only = 그 장의 제안만 (다른 장과 맞춰 보는 것은 그대로)   swap = {번호: 보낸 파일 대신 볼 파일}"""
-    files, bad = {}, []
-    for k in IDS:
+    files, bad, label = {}, [], book.parts.label
+    for k in book.parts.IDS:
         p = (swap or {}).get(k) or book.path(k)
         if not p or not p.lower().endswith((".hwpx", ".pdf")):
             if p and p.lower().endswith(".hwp"):
@@ -385,7 +390,7 @@ def look(book, only=None, swap=None):
             files[k] = load(p)
         except Exception as e:  # noqa: BLE001 — 한 파일이 잘못되어도 나머지는 검사
             bad.append(f"{label(k)}: 파일을 읽지 못했습니다 ({e})")
-    out = Look(files, book.task).run()
+    out = Look(files, book.task, book.parts).run()
     return ({only: out.get(only, [])} if only else out), bad
 
 

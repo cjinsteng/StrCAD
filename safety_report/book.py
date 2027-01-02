@@ -3,61 +3,26 @@
 
 <과업 데이터 폴더>/report/<건물 uid>/<번호>/info.json      {"state", "note", "files": [{"v", "name", "who", "at", "why", "size"}]}
                                           /v003.hwpx      보낸 파일.  지우지 않고 판(v)을 더하므로 되돌릴 수 있음
+                                          /list.json    더하고 뺀 목록 {"parts", "gone"} (없으면 parts.py 의 처음 목록.  바꾸는 것은 plan.py)
+누가 수정 중인지 · 반영할 것 · 작업자 · 알림 = share.py
 ~/.strcad/report_work/<건물 uid>/<번호>/                   이 PC 에서 고치는 파일과 base.json (어느 판에서 시작했나)
 
 여러 사람이 같은 장을 고쳐도 덮어쓰지 않게: [보내기] 할 때 그 사이 다른 사람이 보낸 판이 있으면 Clash
 """
 import hashlib
-import json
 import os
 import re
 import shutil
 import threading
-import time
 from datetime import datetime
 
 from .hwpx_tpl import mend
-from .parts import IDS, PARTS, label
+from .parts import FIRST, Parts
+from .share import BookError, Busy, Clash, Share, me, mutex, pc_id, read as _read, write as _write      # noqa: F401
 
 STATES = ("작업 전", "작성 중", "완료")
 WORK = os.path.join(os.path.expanduser("~"), ".strcad", "report_work")
 EXTS = (".hwpx", ".hwp", ".pdf", ".xlsx", ".xls", ".docx", ".dwg", ".dxf", ".zip")
-
-
-class BookError(Exception):
-    """화면에 그대로 보여 줄 글"""
-
-
-class Clash(BookError):
-    """내가 고치는 동안 다른 사람이 먼저 보냄"""
-
-
-def _read(path, d):
-    for i in range(3):                                             # 공유 폴더에서 다른 PC 가 바꾸는 순간을 넘김
-        try:
-            with open(path, encoding="utf-8") as f:
-                return json.load(f)
-        except FileNotFoundError:
-            return d
-        except (OSError, ValueError) as e:
-            if i == 2:
-                raise BookError(f"자료를 읽지 못했습니다. 잠시 뒤 다시 해 주세요. ({os.path.basename(os.path.dirname(path))}: {e})") from e
-            time.sleep(.15)
-
-
-def _write(path, v):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(v, f, ensure_ascii=False, indent=1)
-    for i in range(5):
-        try:
-            return os.replace(tmp, path)
-        except PermissionError:                                    # 윈도우: 다른 PC 가 읽는 중
-            if i == 4:
-                os.remove(tmp)
-                raise
-            time.sleep(.2)
 
 
 def _sum(path):
@@ -72,17 +37,47 @@ def _safe(s):
     return re.sub(r'[\\/:*?"<>|\r\n\t]', " ", s).strip(" .") or "이름 없음"
 
 
-class Book:
-    def __init__(self, folder, uid, task, building, who, work=None):
+class Book(Share):
+    def __init__(self, folder, uid, task, building, who, work=None, ident=None, pc=None):
         if not re.fullmatch(r"[0-9A-Za-z_-]{1,60}", uid or ""):
             raise BookError("건물 번호가 없습니다. 과업 화면을 새로고침해 주세요")
         self.dir, self.work = os.path.join(folder, "report", uid), os.path.join(work or WORK, uid)
-        self.task, self.building, self.who, self.lock = task, building, who, threading.RLock()
+        self.folder, self.uid, self.me, self.pc, self.held = folder, uid, ident or me(who), pc or pc_id(), set()
+        self.task, self.building, self.who, self.lk, self._list = task, building, who, threading.RLock(), (None, FIRST, [])
+
+    # ---------------------------------------------- 장 목록
+    def _load(self):
+        p = os.path.join(self.dir, "list.json")
+        try:
+            st = os.stat(p)
+            key = st.st_size, st.st_mtime_ns
+        except OSError:
+            key = None
+        if key != self._list[0]:
+            d = _read(p, {}) if key else {}
+            self._list = key, Parts(d["parts"]) if d.get("parts") else FIRST, d.get("gone") or []
+        return self._list
+
+    @property
+    def parts(self):
+        return self._load()[1]
+
+    @property
+    def gone(self):
+        """목록에서 지운 장 [[id, 묶음, 이름, 편, 번호]].  파일은 그대로 있음"""
+        return self._load()[2]
+
+    def relist(self, fn):
+        """fn([Part], 지운 것) → (새 목록, 지운 것)"""
+        p = os.path.join(self.dir, "list.json")
+        with self.lk, mutex(p):
+            L, gone = fn(list(self.parts.L), list(self.gone))
+            _write(p, {"parts": [list(x) for x in L], "gone": [list(x) for x in gone]})
 
     # ---------------------------------------------- 자료
     def _p(self, k, *a):
-        if k not in IDS:
-            raise BookError("모르는 장입니다")
+        if k not in self.parts.BY and not any(x[0] == k for x in self.gone):
+            raise BookError("목록에 없는 장입니다")
         return os.path.join(self.dir, k, *a)
 
     def info(self, k):
@@ -98,22 +93,23 @@ class Book:
     def file_name(self, k):
         """내보낼 때의 이름: 번호. 이름(용역명).확장자"""
         L = self.info(k)["files"]
-        return _safe(f"{k}. {next(p[2] for p in PARTS if p[0] == k)}({self.task})") + (os.path.splitext(L[-1]["name"])[1].lower() if L else "")
+        return _safe(f"{self.parts.BY[k].no}. {self.parts.BY[k].name}({self.task})") + (os.path.splitext(L[-1]["name"])[1].lower() if L else "")
 
     def view(self):
         """화면에 보낼 목록"""
         out = []
-        for k, kind, _, _ in PARTS:
+        talk = self.talks()
+        for k, kind, *_ in self.parts.L:
             d = self.info(k)
             last = d["files"][-1] if d["files"] else None
-            out.append({"id": k, "kind": kind, "name": label(k), "state": d["state"], "note": d["note"], "files": d["files"][::-1], "last": last, "mine": self.mine(k, last)})
+            out.append({"id": k, "kind": kind, "name": self.parts.label(k), "no": self.parts.BY[k].no, "chap": self.parts.chap(k), "lock": self.lock(k), "asks": self.asks(k), "talk": [x for x in talk if x["k"] == k][::-1], "state": d["state"], "note": d["note"], "files": d["files"][::-1], "last": last, "mine": self.mine(k, last)})
         return out
 
     # ---------------------------------------------- 상태 · 메모
     def _change(self, k, **kw):
-        with self.lock:
-            d = dict(self.info(k), **kw)
-            _write(self._p(k, "info.json"), d)
+        with self.lk:
+            with mutex(self._p(k, "info.json")):
+                _write(self._p(k, "info.json"), dict(self.info(k), **kw))
 
     def set_state(self, k, s):
         if s not in STATES:
@@ -124,12 +120,13 @@ class Book:
         self._change(k, note=str(s)[:2000])
 
     # ---------------------------------------------- 파일
-    def put(self, k, path, name, why="파일 넣기"):
-        """파일을 새 판으로 저장"""
+    def put(self, k, path, name, why="파일 넣기", keep=False):
+        """파일을 새 판으로 저장.   keep = 상태를 그대로 (번호만 바뀐 때)"""
         ext = os.path.splitext(name)[1].lower()
         if ext not in EXTS:
             raise BookError(f"넣을 수 없는 파일입니다: {name}")
-        with self.lock:
+        self.guard(k)
+        with self.lk:
             os.makedirs(self._p(k), exist_ok=True)
             d = self.info(k)
             v = d["files"][-1]["v"] + 1 if d["files"] else 1
@@ -141,10 +138,11 @@ class Book:
                     shutil.copyfileobj(i, o, 1 << 20)
             except FileExistsError:
                 raise Clash("같은 때에 다른 사람이 이 장을 보냈습니다. 새로고침한 뒤 다시 해 주세요") from None
-            d = self.info(k)
-            d["files"].append({"v": v, "name": name, "who": self.who, "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "why": why, "size": os.path.getsize(dst)})
-            d["state"] = STATES[1]                                 # 새로 보냈으면 다시 볼 것이 있으므로 완료도 '작성 중'으로
-            _write(self._p(k, "info.json"), d)
+            with mutex(self._p(k, "info.json")):
+                d = self.info(k)
+                d["files"].append({"v": v, "name": name, "who": self.who, "at": datetime.now().strftime("%Y-%m-%d %H:%M"), "why": why, "size": os.path.getsize(dst)})
+                d["state"] = d["state"] if keep and d["state"] != STATES[0] else STATES[1]      # 새로 보냈으면 다시 볼 것이 있으므로 완료도 '작성 중'으로
+                _write(self._p(k, "info.json"), d)
             return v
 
     def back(self, k, v):
@@ -178,7 +176,7 @@ class Book:
 
     def open(self, k):
         """고칠 파일을 이 PC 에 준비 → 경로.  보내지 않은 것이 있으면 그 파일 그대로"""
-        with self.lock:
+        with self.lk:
             src, L = self.path(k), self.info(k)["files"]
             d, b, p = self._w(k)
             if p and (self.mine(k) == "edit" or (L and b["v"] == L[-1]["v"])):
@@ -208,10 +206,11 @@ class Book:
 
     def send(self, k, force=False):
         """이 PC 에서 고친 파일을 보냄 → 판 번호"""
-        with self.lock:
+        with self.lk:
             d, b, p = self._w(k)
             if not p:
                 raise BookError("먼저 [열기]로 파일을 열어 고쳐 주세요")
+            self.guard(k)
             if self.mine(k) != "edit":
                 raise BookError("고친 것이 없습니다. 한글에서 저장했는지 확인해 주세요")
             L = self.info(k)["files"]
@@ -226,7 +225,7 @@ class Book:
 
     def drop(self, k):
         """이 PC 에서 고치던 것을 버리고 보낸 파일을 다시 받음"""
-        with self.lock:
+        with self.lk:
             d, _, p = self._w(k)
             if p:
                 try:

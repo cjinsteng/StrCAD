@@ -22,6 +22,7 @@ from lxml import etree
 from PIL import Image
 
 from . import table as TB
+from . import metafile
 from .hwpx_tpl import HC, HH, HP, Hwpx, TplError, _addr, _int, _parse, mend
 from .outline import CH, H1, LINE, heads, join, renum, retext
 from .paper import Look, atoms, build, name, text
@@ -185,12 +186,13 @@ class Edit:
     def run(self, fn, key=None, typed=False):
         """fn 을 하고 바뀐 것을 되돌리기에 쌓음.  key 가 앞의 것과 같으면 되돌리기 한 번으로 묶음"""
         with self.lock:
-            old, self.tx = self.blocks, {}
+            old, self.tx, self._plain = self.blocks, {}, False
             self.blocks = list(old)
             try:
                 got = fn()
                 self._close()
-                self._titles(old, typed)
+                if not self._plain:
+                    self._titles(old, typed)
                 self._close()
                 self._dots(old)
                 self._close()
@@ -248,7 +250,7 @@ class Edit:
     def pages(self):
         """→ [(문단, 첫 쪽, 끝 쪽)].  자리는 self.spots, 한글이 저장한 자리와 달라진 문단은 self.stale"""
         if self._pages[0] is not self.blocks:
-            L = [(b.el, b.sec, b.el.get("pageBreak") == "1" or b.el.get("columnBreak") == "1", b.el is b.orig) for b in self.blocks]
+            L = [(b.el, b.sec, b.el.get("pageBreak") == "1" or b.el.get("columnBreak") == "1", b.el is b.orig and (1 if a is None and b.seq == 1 or a and a.seq == b.seq - 1 else 2)) for a, b in zip([None] + self.blocks, self.blocks)]
             self.spots = self.look.lay.flow(L, self.body)
             self.stale = {b.id for b, s in zip(self.blocks, self.spots) if s.loose}
             self._pages = self.blocks, [(b, s.at[0][0], s.at[-1][0]) for b, s in zip(self.blocks, self.spots)]
@@ -343,6 +345,9 @@ class Edit:
             raise EditError("없는 그림")
         if k not in self.thumbs:
             try:
+                if metafile.is_wmf(b) or metafile.is_emf(b) or metafile.OLE2 in b[:64]:         # 윈도우 메타파일 · 캐드 같은 개체
+                    self.thumbs[k] = metafile.png(b), "image/png"
+                    return self.thumbs[k]
                 with Image.open(io.BytesIO(b)) as im:
                     kind = Image.MIME.get(im.format, "")
                     if kind not in SHOW:
@@ -766,6 +771,26 @@ class Edit:
         first = next((k for k, p in enumerate(el.iter(f"{HP}p")) if k or v != "table"), 0)
         return {"focus": f"{new.id}/{first}", "b": new.id, "all": v in ("h1", "h2")}
 
+    def op_chap(self, q):
+        """제1편처럼 장이 여럿인 파일: v = add 누른 장 뒤에 새 장 (text = 이름) · del 누른 장 지우기.  뒤의 장 번호와 편 표지의 목록도 함께"""
+        from .plan import chap_add, chap_drop
+        from .share import BookError
+        i, got = self.at(int(q.get("b") or 0)), []
+
+        def fn(_H, L):
+            try:
+                if q.get("v") == "del":
+                    return chap_drop(L, i)
+                new, head = chap_add(L, i, str(q.get("text") or "").strip()[:60] or "새 장")
+            except BookError as e:
+                raise EditError(f"{e}.") from None
+            got.append(head)
+            return new
+        self.op_whole({"fn": fn})
+        self._plain = True
+        b = next((b for b in self.blocks if got and b.el is got[0]), None)
+        return {"focus": f"{b.id}/0", "b": b.id, "all": True} if b else None
+
     def _table(self, rows, b):
         """새 표: 본문 너비, 가는 선"""
         rows = [[str(x) for x in r] for r in rows]
@@ -997,7 +1022,7 @@ class Edit:
 
     def _obj(self, q):
         """z = 그림의 id, b = 그 그림이 든 문단"""
-        for x in self.el(int(q.get("b") or 0)).iter(f"{HP}pic", f"{HP}container"):
+        for x in self.el(int(q.get("b") or 0)).iter(f"{HP}pic", f"{HP}container", f"{HP}ole"):
             if x.get("id") == str(q.get("z")) and x.find(f"{HP}pos") is not None:
                 return x
         raise EditError("먼저 그림을 눌러 주세요.")
@@ -1021,7 +1046,7 @@ class Edit:
                 if _int(e, "width"):
                     e.set("width", str(int(_int(e, "width") * k)))
                     e.set("height", str(int(_int(e, "height") * k)))
-            if x.tag == f"{HP}pic":
+            if x.tag in (f"{HP}pic", f"{HP}ole"):
                 m = x.find(f"{HP}renderingInfo/{HC}scaMatrix")
                 for a in ("e1", "e5"):
                     m.set(a, f"{float(m.get(a)) * k:.6f}")
@@ -1031,6 +1056,32 @@ class Edit:
                 for s in p.findall(f"{HP}linesegarray"):
                     p.remove(s)
                 break
+        elif v == "file" and x.tag == f"{HP}ole":                      # 캐드 같은 개체 → 보통 그림으로
+            b = self.blocks[self.at(int(q["b"]))]
+            p = self._pic(q["file"], b).find(f".//{HP}pic")
+            W, Hh = (_int(p.find(f"{HP}imgDim"), a) for a in ("dimwidth", "dimheight"))
+            cw, ch = (W, int(W * h / w)) if W * h < Hh * w else (int(Hh * w / h), Hh)
+            a, c = (W - cw) // 2, (Hh - ch) // 2
+            for s, n in zip(("left", "right", "top", "bottom"), (a, a + cw, c, c + ch)):
+                p.find(f"{HP}imgClip").set(s, str(n))
+            for s, (i, j) in (("orgSz", (cw, ch)), ("curSz", (w, h)), ("sz", (w, h))):
+                p.find(HP + s).set("width", str(i))
+                p.find(HP + s).set("height", str(j))
+            for s, i, j in (("pt1", cw, 0), ("pt2", cw, ch), ("pt3", 0, ch)):
+                p.find(f"{HP}imgRect/{HC}{s}").set("x", str(i))
+                p.find(f"{HP}imgRect/{HC}{s}").set("y", str(j))
+            m, r = p.find(f"{HP}renderingInfo/{HC}scaMatrix"), p.find(f"{HP}rotationInfo")
+            m.set("e1", f"{w / cw:.6f}")
+            m.set("e5", f"{h / ch:.6f}")
+            r.set("centerX", str(w // 2))
+            r.set("centerY", str(h // 2))
+            for s in ("id", "zOrder", "numberingType", "textWrap", "textFlow", "instid"):
+                if x.get(s):
+                    p.set(s, x.get(s))
+            for s in ("pos", "outMargin"):
+                p.replace(p.find(HP + s), copy.deepcopy(x.find(HP + s)))
+            p.extend(copy.deepcopy(y) for y in x if y.tag in (f"{HP}caption", f"{HP}shapeComment"))
+            x.getparent().replace(x, p)
         elif v == "file":
             if x.tag != f"{HP}pic":
                 raise EditError("도형과 묶인 그림입니다. 표시한 선이 사진과 어긋날 수 있어 한글에서 바꿔 주세요.")

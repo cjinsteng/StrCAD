@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from inspection_report import ai, ai_cli
+from inspection_report import ai, ai_cli, ai_login
 from inspection_report.draft import DraftError, read_zip
 from inspection_report.server import Session
 
@@ -174,13 +174,94 @@ def test_buttons(S, e, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setenv("PATH", S.f.d + os.pathsep + os.environ["PATH"])
     monkeypatch.setattr(ai, "SETTINGS", S.f.d + "/set.json")
+    S.f.patch()
     S.f.set(slow=True)
     S.ai.call("login", {})
-    wait(S, lambda v: S.ai.link.get("p"))
-    p = S.ai.link["p"]
+    wait(S, lambda v: len(getattr(S.ai.link.get("p"), "L", ())) == 2)
+    L = S.ai.link["p"].L
     S.ai.call("quit", {})
-    assert p.wait(5) and wait(S)["link"]["need"] == "login"
+    assert all(p.wait(5) for p in L) and wait(S)["link"]["need"] == "login"      # 프로그램도 창도 꺼짐
     S.f.set(slow=False)
     S.ai.call("login", {})
     v = wait(S)
     assert v["ready"] and not v["agreed"]
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_logout(S, e):
+    """[로그아웃] → 로그인 화면 → 다시 로그인하면 안내부터 새로"""
+    on(S, e)
+    S.f.set(answers=[ans("하나"), ans("둘")])
+    S.ai.call("ask", {"text": "안녕"})
+    wait(S)
+    S.ai.call("logout", {})
+    assert S.ai.view()["link"]["doing"] == "logout" and not S.ai.view()["ready"]
+    v = wait(S)
+    assert v["link"]["need"] == "login" and not v["link"].get("why") and v["msgs"] == [] and S.ai.hist == [] and v["eng"] == e
+    with pytest.raises(DraftError):
+        S.ai.call("ask", {"text": "안녕"})
+    S.ai.call("login", {})
+    v = wait(S)
+    assert v["ready"] and not v["agreed"]                     # 다른 계정일 수 있어 안내를 다시 확인
+    S.ai.call("agree", {})
+    S.ai.call("ask", {"text": "다시"})
+    assert wait(S)["msgs"][-1]["t"] == "둘" and "안녕" not in S.f.asked()[-1]["q"]
+
+
+@pytest.mark.parametrize("stuck, word", [("key", "환경 변수"), ("error", "network down")])
+def test_logout_stuck(S, stuck, word):
+    """풀리지 않았으면 풀렸다고 하지 않음"""
+    on(S, "claude")
+    S.f.set(stuck=stuck)
+    S.ai.call("logout", {})
+    v = wait(S)
+    assert v["ready"] and v["msgs"][-1]["r"] == "err" and word in v["msgs"][-1]["t"]
+
+
+def test_logout_offline(S):
+    on(S, "claude")
+    S.f.set(bye="Logged out on this computer, but Anthropic didn't confirm the login was revoked.")
+    S.ai.call("logout", {})
+    v = wait(S)
+    assert v["link"]["need"] == "login" and "알리지 못했습니다" in v["link"]["why"] and v["msgs"] == []
+
+
+@pytest.mark.parametrize("e", ["claude", "codex"])
+def test_login_window(S, e):
+    """로그인 화면은 늘 기록이 없는 새 창에: 브라우저에 남은 로그인으로 저절로 들어가지 않음"""
+    S.f.set(claude={"loggedIn": False}, codex="Not logged in")
+    S.ai.call("use", {"e": e})
+    wait(S)
+    seen = set()
+    for _ in range(2):
+        S.ai.call("login", {})
+        assert wait(S)["ready"]
+        S.ai.call("logout", {})
+        assert wait(S)["link"]["need"] == "login"
+    with open(S.f.d + "/opened", encoding="utf-8") as f:
+        W = [x.split("\n") for x in f.read().split("\n\n") if x]
+    for w in W:
+        d = next(x for x in w if x.startswith("--user-data-dir="))[16:]
+        seen.add(d)
+        assert "--incognito" in w and w[-1] == "https://login.test/" + e and not os.path.exists(os.path.dirname(d))
+    assert len(W) == len(seen) == 2
+
+
+def test_login_closed(S):
+    """창을 닫거나 회사 쪽에서 거절하면 알려 줌"""
+    S.f.set(codex="Not logged in", deny=True)
+    S.ai.call("use", {"e": "codex"})
+    wait(S)
+    S.ai.call("login", {})
+    v = wait(S)
+    assert v["link"]["need"] == "login" and "denied" in v["link"]["why"]
+    open(S.f.d + "/closed", "w").close()
+    S.ai.call("login", {})
+    assert "창이 닫혔습니다" in wait(S)["link"]["why"]
+
+
+def test_launcher_catches():
+    """설치한 StrCAD 는 launcher.py 맨 위에서 주소를 받아 적음"""
+    with open(os.path.join(os.path.dirname(ai.__file__), "..", "launcher.py"), encoding="utf-8") as f:
+        s = f.read()
+    assert ai_login.NOTE in s and s.index(ai_login.NOTE) < s.index("import tkinter")

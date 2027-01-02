@@ -332,8 +332,12 @@ class Look:
             z = f'<svg class="sh"{pid} data-z="{x.get("id")}" width="{w / 75:.2f}" height="{h / 75:.2f}" viewBox="0 0 {max(w, 1)} {max(h, 1)}" preserveAspectRatio="none">{self.shape(x)}</svg>'
             z += "".join(self._draw(x, w, h))
         else:
-            src = self.bins.get(x.get("binaryItemIDRef"), "")
-            z = f'<span class="ole" style="width:{w / 75:.0f}px;height:{h / 75:.0f}px">{"그림 개체" if src else "개체"} (한글에서 고침)</span>'
+            r = x.get("binaryItemIDRef") or ""
+            if k == "ole" and self.bins.get(r):
+                z = (f'<svg class="sh" data-pic="{esc(r)}" data-z="{x.get("id")}" width="{w / 75:.2f}" height="{h / 75:.2f}" viewBox="0 0 {max(w, 1)} {max(h, 1)}" preserveAspectRatio="none">'
+                     f'<image href="{esc(self.src)}{esc(r)}" width="{w}" height="{h}" preserveAspectRatio="none"/></svg>')
+            else:
+                z = f'<span class="ole" style="width:{w / 75:.0f}px;height:{h / 75:.0f}px">개체 (한글에서 고침)</span>'
         top, left, cap, c = _int(m, "top"), _int(m, "left"), x.find(f"{HP}caption"), ""
         if cap is not None:
             ps, side, gap = cap.findall(f"{HP}subList/{HP}p"), cap.get("side"), _int(cap, "gap")
@@ -366,7 +370,7 @@ class Look:
     def shape(self, x):
         """그림 · 도형 → SVG.  묶은 것은 안의 것을 저마다 제 자리로 옮겨 그림"""
         if name(x) == "container":
-            return "".join(self.shape(y) for y in x if name(y) in SHAPES)
+            return "".join(self.shape(y) for y in x if name(y) in SHAPES + ("ole",))
         r = x.find(f"{HP}renderingInfo")
         M = [] if r is None else [(name(m), "matrix({})".format(" ".join(m.get(k, "0") for k in ("e1", "e4", "e2", "e5", "e3", "e6")))) for m in r]
         t = " ".join(m for k, m in M if k == "transMatrix")
@@ -405,6 +409,8 @@ class Look:
             g = f'<line x1="{a}" y1="{b}" x2="{c}" y2="{d}" {line}/>'
         elif k == "ellipse":
             g = f'<ellipse cx="{w / 2}" cy="{h / 2}" rx="{w / 2}" ry="{h / 2}" {line}/>'
+        elif k == "ole":
+            g = f'<image href="{esc(self.src)}{esc(x.get("binaryItemIDRef", ""))}" width="{w}" height="{h}" preserveAspectRatio="none"/>'
         elif k == "rect":
             g = f'<rect width="{w}" height="{h}" {line}/>'
         else:

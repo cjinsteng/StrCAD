@@ -5,6 +5,7 @@ heads(글 목록) → {장 번호: Chap}       글 목록 = 맨 바깥 문단의
 본문의 제목 = 본문의 '제 n 장' 아래의 'n.1 제목' · 'n.1.1 제목'.   그 앞쪽의 'n.1 제목' 은 장 표지의 차례
 """
 import copy
+import difflib
 import re
 
 from .hwpx_tpl import HP, own_text
@@ -119,11 +120,87 @@ def renum(s, new):
 
 
 # ------------------------------------------------------------------ 목차 파일
+def row(s, part=None):
+    """목차의 한 줄 → (제목, 쪽) 또는 None"""
+    m = LINE.match(s)
+    return (m[1], int(m[3])) if m and part in (None, m[2]) else None
+
+
+def span(T, part, n):
+    """목차에서 n 장의 줄들 → (장 제목 줄, 마지막 절의 다음) 또는 None"""
+    def sec(i):
+        r = row(T[i], part)
+        m = H1.match(r[0]) if r else None
+        return m and int(m[1]) == n
+    at = next((i for i, s in enumerate(T) if (r := row(s, part)) and (m := CH.match(r[0])) and int(m[1]) == n), None)
+    if at is None:
+        return None
+    end = at + 1
+    while end < len(T) and sec(end):
+        end += 1
+    return at, end
+
+
+def put_chap(L, part, n, title, secs, pg):
+    """목차에 장 하나를 넣음 (앞 장의 뒤, 없으면 뒷장의 앞.  옆의 줄과 같은 모양)  secs = [(번호, 제목, 쪽)]   → 새 문단 목록 또는 None"""
+    T = [text(p) for p in L]
+    have = {int(m[1]): span(T, part, int(m[1])) for s in T if (r := row(s, part)) and (m := CH.match(r[0]))}
+    low, up = max([k for k in have if k < n], default=None), min([k for k in have if k > n], default=None)
+    if low is None and up is None:
+        return None
+    a, b = have[up if low is None else low]
+    line = next((L[i] for i in range(len(L)) if (r := row(T[i], part)) and H1.match(r[0])), L[a])
+
+    def like(p, s, pg):
+        q, r = copy.deepcopy(p), row(text(p))
+        q.set("pageBreak", "0")
+        retext(q, re.sub(r"\d+(\s*)$", lambda x: str(pg or r[1]) + x[1], text(q).replace(r[0], s, 1)))
+        return q
+    sep = re.match(r"제\s*\d+\s*장(\s*)", row(T[a])[0].strip())[1] or " "
+    new = [like(L[a], f"제 {n} 장{sep}{title}", pg)] + [like(line, f"{num} {t}", q) for num, t, q in secs]
+    gap = next((copy.deepcopy(L[i]) for i in (b, a - 1) if 0 <= i < len(L) and not T[i].strip()), None)
+    gap = [] if gap is None else [gap]
+    return L[:a] + new + gap + L[a:] if low is None else L[:b] + gap + new + L[b:]
+
+
+def cut_chap(L, part, n):
+    """목차에서 장 하나를 뺌 (뒤의 빈 줄도)"""
+    T = [text(p) for p in L]
+    s = span(T, part, n)
+    if not s:
+        return None
+    a, b = s
+    return L[:a] + L[b + (b < len(T) and not T[b].strip()):]
+
+
+def renumber(L, part, m, n=99, delta=0):
+    """목차의 그 편 줄: 번호를 바꾸고 n 장부터(지금 번호) 쪽을 delta 만큼 밀기"""
+    L = list(L)
+    for i, p in enumerate(L):
+        s = text(p)
+        r = row(s, part)
+        h = r and (CH.match(r[0]) or H1.match(r[0]))
+        if not h:
+            continue
+        k = h[1]
+        new = s
+        if k in m:
+            new = re.sub(r"^(\s*제\s*)\d+(?=\s*장)|^(\s*)\d+(?=\.)", lambda x, k=k: (x[1] or x[2] or "") + str(m[k]), s, count=1)
+        if delta and int(k) >= n:
+            new = re.sub(r"\d+(\s*)$", lambda x, r=r: str(r[1] + delta) + x[1], new)
+        if new != s:
+            q = copy.deepcopy(p)
+            retext(q, new)
+            L[i] = q
+    return L
+
+
 def sync(tops, part, chaps, page, old=None):
     """목차의 문단들(tops)을 본문에 맞춤 → 새 문단 목록 (바뀐 것이 없으면 None), [무엇을 바꿨나]
 
     chaps = {장: Chap}   page(장, 번호 또는 None = 장 표지, 지금 적힌 쪽 또는 None) → 쪽 또는 None(모름: 있던 줄의 쪽은 그대로 둠)      part = "Ⅰ" | "Ⅱ"
-    같은 제목의 줄은 번호와 쪽만, 번호만 같은 줄은 제목을 바꿈. 없는 절은 줄을 넣고, 본문에 없는 절은 줄을 뺌"""
+    같은 제목의 줄은 번호와 쪽만, 번호만 같은 줄은 제목을 바꿈. 없는 장 · 절은 줄을 넣고, 본문에 없는 절은 줄을 뺌
+    old = {장: 고치기 전의 Chap}: 있으면 본문에서 이번에 없어진 것만 뺌 (목차에 먼저 넣은 절이 지워지지 않게)"""
     L, did = list(tops), []
     T = [text(p) for p in L]
 
@@ -132,9 +209,14 @@ def sync(tops, part, chaps, page, old=None):
         return m if m and m[2] == part else None
     for n, c in chaps.items():
         at = next((i for i in range(len(L)) if line(i) and CH.match(line(i)[1]) and int(CH.match(line(i)[1])[1]) == n), None)
-        if at is None:
-            continue
         want = [(num, t) for _, lv, num, t in c.body if lv == 1]
+        if at is None:
+            if c.title and want and not (old and n in old):
+                new = put_chap(L, part, n, c.title, [(num, t, page(n, num, None)) for num, t in want], page(n, None, None))
+                if new:
+                    L, T = new, [text(p) for p in new]
+                    did.append(f"제{n}장 넣음")
+            continue
         end = at + 1
         while end < len(L) and line(end) and H1.match(line(end)[1]) and int(H1.match(line(end)[1])[1]) == n:
             end += 1
@@ -151,17 +233,22 @@ def sync(tops, part, chaps, page, old=None):
             if h:
                 pair[w[0]] = h
                 left.remove(h)
-        for w in want:
-            h = next((x for x in left if w[0] not in pair and f"{int(x[1][1])}.{int(x[1][2])}" == w[0]), None)
+        was_no = {flat(t): num for _, lv, num, t in old[n].body if lv == 1} if old and n in old else {}
+        for w in want:                                                 # 목차의 제목이 본문과 조금 다르던 줄: 고치기 전의 번호로
+            same = [x for x in left if w[0] not in pair and f"{int(x[1][1])}.{int(x[1][2])}" == was_no.get(flat(w[1]), w[0])]
+            h = max(same, key=lambda x: difflib.SequenceMatcher(None, flat(x[1][3]), flat(w[1])).ratio(), default=None)
             if h:
                 pair[w[0]] = h
                 left.remove(h)
-        new = []
+        keep = [] if old is None or n not in old else [x for x in left if not any(like(x[1][3], t) for _, lv, _, t in old[n].body if lv == 1)]      # 목차에만 먼저 넣은 절
+        left = [x for x in left if x not in keep]
+        new, spot = [], {}
         for num, t in want:
             if num in pair:
                 i, m = pair[num]
                 was = LINE.match(T[i])
                 pg = page(n, num, int(was[3]))
+                num = f"{int(m[1])}.{int(m[2])}" if keep else num
                 s = renum(T[i], num)
                 if not like(m[3], t):
                     s = s.replace(m[3].strip(), t, 1)
@@ -175,6 +262,7 @@ def sync(tops, part, chaps, page, old=None):
                 if s != T[i]:
                     p = copy.deepcopy(p)
                     retext(p, s)
+                spot[i] = len(new)
                 new.append(p)
             else:
                 src = L[have[min(len(new), len(have) - 1)][0]] if have else next((L[i] for i in range(len(L)) if line(i) and H1.match(line(i)[1])), None)
@@ -188,7 +276,17 @@ def sync(tops, part, chaps, page, old=None):
                 retext(p, s)
                 new.append(p)
                 did.append(f"{num} 줄 넣음")
+        for i, _ in keep:
+            k = max([v + 1 for j, v in spot.items() if j < i], default=0)
+            new.insert(k, L[i])
+            spot = {j: v + (v >= k) for j, v in spot.items()} | {i: k}
         did += [f"{x[1][1]}.{x[1][2]} {x[1][3].strip()} 줄 뺌" for x in left]
+        was = CH.match(line(at)[1])
+        if old and n in old and c.title and flat(c.title) != flat(old[n].title) and flat(was[2]) == flat(old[n].title):
+            p = copy.deepcopy(L[at])
+            retext(p, T[at].replace(was[2].strip(), c.title, 1))
+            L[at], T[at] = p, text(p)
+            did.append(f"제{n}장 제목")
         m = line(at)
         pg = page(n, None, int(m[3]))
         if pg is not None and pg != int(m[3]):

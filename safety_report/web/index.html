@@ -1,10 +1,11 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><title>StrCAD 보고서</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/web/book.css"></head><body>
+<link rel="stylesheet" href="/web/book.css"><link rel="stylesheet" href="/web/news.css"></head><body>
 <header><div class="ti"><b id="task"></b><small id="bld"></small></div><span class="g"></span>
-<button data-a="add">파일 넣기</button><a class="b" href="/api/zip" id="zip">전체 받기</a><button class="p" data-a="look" id="look">전체 검사</button></header>
+<button data-a="add">파일 넣기</button><button data-a="pics" title="보고서에 든 그림을 장마다 폴더에 모아 엽니다">그림 모으기</button><a class="b" href="/api/zip" id="zip">전체 받기</a><button class="p" data-a="look" id="look">전체 검사</button></header>
 <div class="st"><span id="sum"></span><span class="g"></span><small id="sv" role="status"></small></div>
+<div class="st pp" id="pp"></div>
 <main><div class="ls" id="ls"></div><aside id="sd"></aside></main>
 <dialog id="dlg"></dialog><div id="say" role="status"></div><input type="file" id="fi" multiple hidden>
-<script src="/web/book.js"></script></body></html>
+<script src="/web/news.js"></script><script src="/web/book.js"></script></body></html>

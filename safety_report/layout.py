@@ -436,6 +436,7 @@ class Layout:
     def flow(self, L, body):
         """L = [(문단, 구역, 새 쪽에서 시작하는가, 그대로인가)], body = {구역: (너비, 높이)} → [Spot]
 
+        그대로인가 = 0 고쳤음 · 1 그대로 · 2 글은 그대로인데 바로 앞 문단이 빠지거나 옮겨졌음
         그대로인 문단은 한글이 저장한 자리에.  앞에서 무엇이 바뀌어 자리가 밀리면 loose 이고, 밀리다가 저장한 자리와 다시 같아지면 거기부터는 도로 그대로"""
         out, pg, y, last, sec, loose, hung = [], 1, 0, -1, None, False, False
         for p, s, cut, same in L:
@@ -445,6 +446,7 @@ class Layout:
                 y, last, loose, sec = 0, -1, False, s
             elif cut:
                 pg, y, last, loose = pg + 1, 0, -1, False
+            loose = loose or same == 2
             o, lines = self.par(p.get("paraPrIDRef")), self.para(p, W)
             saved = same and lines[0].y is not None
             at = self._place(lines, o, pg, y, H, self._empty(p))
