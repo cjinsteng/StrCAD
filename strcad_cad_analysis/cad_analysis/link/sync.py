@@ -574,6 +574,17 @@ def _small_photo(path, side):
         return f.read(), mimetypes.guess_type(path)[0] or "image/jpeg"
 
 
+def _photo_refs(rec, uid_of):
+    """PC 에서 넣은 장비조사 시험 사진 · 촬영본 스케치가 가리키는 파일 자리 → 어플 고유값 (rec 는 얕은 사본이라 바꿀 곳만 새로)"""
+    at = lambda p: uid_of.get(p) or (None if os.path.isabs(str(p)) else p)      # noqa: E731 — 어플에서 온 고유값은 그대로, 없어진 파일은 뺌
+    eq = (rec.get("fields") or {}).get("eq")
+    if isinstance(eq, dict):
+        rec["fields"] = {**rec["fields"], "eq": {c: {**e, "ph": [u for u in map(at, e["ph"]) if u]} if isinstance(e, dict) and isinstance(e.get("ph"), list) else e
+                                                for c, e in eq.items()}}
+    if isinstance(rec.get("notes"), list):
+        rec["notes"] = [{**n, **{k: at(n[k]) for k in ("ph", "sk") if n.get(k)}} if isinstance(n, dict) and n.get("t") == "photo" else n for n in rec["notes"]]
+
+
 def export_package(path, project, cfg, sheet_ids=None, log=print, photo_side=0):
     """Write all saved floors of `project` (or the given analysis ids) to a .strsv file.
     photo_side: 0 = 사진 원본 그대로, 숫자 = 긴 변을 그만큼으로 줄여서 (과업 보내기)"""
@@ -588,6 +599,7 @@ def export_package(path, project, cfg, sheet_ids=None, log=print, photo_side=0):
             "exported": datetime.now().isoformat(timespec="seconds"), "app": "StrCAD CAD Analysis",
             "purposes": json.dumps(P, ensure_ascii=False),
             "picklists": json.dumps(cfg.get("picklists", {}), ensure_ascii=False),
+            **{k: json.dumps(cfg[k], ensure_ascii=False) for k in ("crack_types", "crack_kinds") if isinstance(cfg.get(k), list)},      # 직접 추가한 손상 종류 · 종류 칩
             "pc_sketch": "1"}
     sdw = {}
     meta["schedule"] = json.dumps(_schedule_rows(project, sheet_ids, sdw), ensure_ascii=False, separators=(",", ":"))
@@ -666,6 +678,7 @@ def export_package(path, project, cfg, sheet_ids=None, log=print, photo_side=0):
                                 (u, r["uid"], os.path.basename(p), mime, data, r.get("updated", "")))
                     n_ph += 1
             rec["photos"] = uids
+            _photo_refs(rec, dict(zip(phs, uids)))
             con.execute("INSERT INTO surveys VALUES (?,?,?,?,?)",
                         (r["uid"], k, r.get("updated", ""), 0, json.dumps(rec, ensure_ascii=False)))
             n_rec += 1
@@ -1266,6 +1279,13 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
         for name, p in json.loads(meta.get("purposes", "{}")).items():
             if name not in SV.DEFAULT_PURPOSES:
                 cfg.setdefault("survey_purposes", {}).setdefault(name, p)
+        ct = [t for t in json.loads(meta.get("crack_types") or "[]") if isinstance(t, dict) and t.get("k")]      # 직접 추가한 손상 종류 · 종류 칩 (양쪽 것 모두)
+        if ct:
+            have = {t.get("k") for t in cfg.get("crack_types") or []}
+            cfg["crack_types"] = list(cfg.get("crack_types") or []) + [t for t in ct if t["k"] not in have]
+        ck = json.loads(meta.get("crack_kinds") or "[]")
+        if isinstance(ck, list) and ck:
+            cfg["crack_kinds"] = list(dict.fromkeys([*ck, *(cfg.get("crack_kinds") or [])]))
         for k, vals in json.loads(meta.get("picklists", "{}")).items():
             for v in vals:
                 SV.add_pick(cfg, k, v)

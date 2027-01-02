@@ -18,6 +18,7 @@ from cad_analysis.common.model import KIND_KO
 KINDS = ("slab", "girder", "beam", "column", "wall", "other")
 KIND_TAB = {"slab": "슬래브", "girder": "거더", "beam": "보", "column": "기둥", "wall": "벽체", "other": "기타"}
 KO2KIND = {"슬래브": "slab", "거더": "girder", "보": "beam", "기둥": "column", "벽체": "wall", "벽": "wall",
+           "큰보": "girder", "작은보": "beam", "내력벽": "wall", "조적벽": "wall", "바닥": "slab",
            "기타": "other", "계단": "other", "기초": "other"}
 LETTER = {"C": "column", "G": "girder", "B": "beam", "W": "wall", "S": "slab"}
 
@@ -174,7 +175,11 @@ def rename(sch, surveys, e, new):
     for r in surveys:
         k, nm = split_name(r.get("name", ""))
         if nm == old_short and (k is None or k == e["kind"]):
-            r["name"] = full_name(e)
+            w = str(r.get("name") or "").split(None, 1)[0]              # 기록에 적힌 종류(큰보 · 작은보 …)는 그대로, 이름만 바꿈
+            r["name"] = f"{w} {new}".strip() if w in KO2KIND else full_name(e)
+            for x in ("mname", "mcode", "mnum"):                         # 나눠 적은 칸은 새 이름에서 다시 읽게
+                r.pop(x, None)
+            r.pop("mkind", None)
             n += 1
     return old, n
 

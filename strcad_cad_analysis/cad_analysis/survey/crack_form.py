@@ -10,6 +10,8 @@ import tkinter as tk
 from tkinter import simpledialog
 
 from cad_analysis import theme as TH
+from cad_analysis.common import settings as S
+from cad_analysis.survey import point_rules as PR
 from cad_analysis.survey import survey as SV
 
 CRACK_TYPES = [("균열", "CR", ["crack_w", "crack_l"]), ("누수", "LK", ["leak_w", "leak_l"]), ("백화", "EF", ["ar_b", "ar_l"]),
@@ -74,40 +76,223 @@ def _grid(f, r, items, cur, cmd, editing, cols=4):
     return r + 1
 
 
-def _num_row(f, r, lab, val, chips, editing, setv, hi=None):
+def _num_row(f, r, lab, val, chips, editing, setv, hi=None, app=None, uid=None):
+    """숫자 칸 + 버튼 — setv(값, 다시 그리기). 칠 때마다 바로 들어감(다시 그리지 않고), 버튼은 한 번에
+    hi = (값, 바꾸기): 균열폭 '~ 최대'(선택). 아래 버튼은 파란 테두리 칸에 들어가고, 최대 칸은 같은 값을 다시 누르면 비움 (어플 v2.122)"""
+    from cad_analysis.survey.sheet_dlg import entry
+    txt = lambda v: _fmt(v) if v not in (None, "") else ""      # noqa: E731
     row = tk.Frame(f, bg=SV_BG)
     row.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(4, 0))
     tk.Label(row, text=lab, bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 10, "bold"), width=11, anchor="w").pack(side="left")
-    v = tk.StringVar(value=_fmt(val) if val not in (None, "") else "")
-    e = tk.Entry(row, textvariable=v, width=8, font=(TH.FAM, 11), justify="center", relief="flat", bg=TH.PANEL,
-                 fg=TH.INK, highlightthickness=1, highlightbackground=TH.LINE, highlightcolor=TH.ACCENT)
+    e = entry(row, txt(val), lambda t: setv(t, False), width=8)
     e.pack(side="left", padx=4)
-    e.bind("<Return>", lambda ev: setv(v.get().strip(), True))
-    e.bind("<FocusOut>", lambda ev: setv(v.get().strip(), False) if v.get().strip() != (_fmt(val) if val not in (None, "") else "") else None)
-    if hi is not None:                                    # (v2.122) 균열폭 '~ 최대' (선택) — hi = (값, 바꾸기)
-        hval, hset = (_fmt(hi[0]) if hi[0] not in (None, "") else ""), hi[1]
-        hv = tk.StringVar(value=hval)
+    e.bind("<Return>", lambda ev: setv(e.var.get().strip(), True))
+    he = None
+    if hi is not None:
         tk.Label(row, text="~", bg=SV_BG, fg=TH.INK, font=(TH.FAM, 11, "bold")).pack(side="left")
-        he = tk.Entry(row, textvariable=hv, width=8, font=(TH.FAM, 11), justify="center", relief="flat", bg=TH.PANEL,
-                      fg=TH.INK, highlightthickness=1, highlightbackground=TH.LINE, highlightcolor=TH.ACCENT)
+        he = entry(row, txt(hi[0]), lambda t: hi[1](t, False), width=8)
         he.pack(side="left", padx=4)
-        he.bind("<Return>", lambda ev: hset(hv.get().strip(), True))
-        he.bind("<FocusOut>", lambda ev: hset(hv.get().strip(), False) if hv.get().strip() != hval else None)
-        tk.Label(row, text="최대 (선택)", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 8)).pack(side="left")
+        he.bind("<Return>", lambda ev: hi[1](he.var.get().strip(), True))
+        tk.Label(row, text="최대", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 8)).pack(side="left")
     cr = tk.Frame(f, bg=SV_BG)
     cr.grid(row=r + 1, column=0, columnspan=4, sticky="w")
+    is_hi = lambda: bool(he is not None and uid and getattr(app, "_cw_max", None) == uid)      # noqa: E731
+
+    def press(c):
+        cur = (he if is_hi() else e).var.get().strip()
+        if is_hi():
+            hi[1]("" if _fmt(cur) == _fmt(c) else _fmt(c), True)
+        else:
+            setv(_fmt(c), True)
+    bs = []
     for c in chips:
-        on = val not in (None, "") and _fmt(c) == _fmt(val)
-        b = tk.Label(cr, text=_fmt(c), bg=TH.SEL_BG if on else TH.PANEL, fg=TH.SEL_INK if on else TH.INK,
-                     highlightthickness=1, highlightbackground=TH.SEL_LINE if on else TH.LINE,
-                     font=(TH.FAM, 9, "bold" if on else "normal"), padx=6, pady=2, cursor="hand2")
+        b = tk.Label(cr, text=_fmt(c), highlightthickness=1, padx=6, pady=2, cursor="hand2")
         b.pack(side="left", padx=1, pady=1)
-        b.bind("<Button-1>", lambda ev, c=c: setv(_fmt(c), True))
+        b.bind("<Button-1>", lambda ev, c=c: press(c))
+        bs.append((c, b))
+
+    def paint(*_a):
+        if not e.winfo_exists():
+            return
+        cur = (he if is_hi() else e).var.get().strip()
+        for c, b in bs:
+            on = cur != "" and _fmt(c) == _fmt(cur)
+            b.configure(bg=TH.SEL_BG if on else TH.PANEL, fg=TH.SEL_INK if on else TH.INK, highlightbackground=TH.SEL_LINE if on else TH.LINE,
+                        font=(TH.FAM, 9, "bold" if on else "normal"))
+        if he is not None:                                # 버튼이 들어갈 칸 = 파란 테두리
+            e.configure(highlightbackground=TH.LINE2 if is_hi() else TH.ACCENT)
+            he.configure(highlightbackground=TH.ACCENT if is_hi() else TH.LINE2)
+    e.var.trace_add("write", paint)
+    if he is not None:
+        he.var.trace_add("write", paint)
+        e.bind("<FocusIn>", lambda ev: (setattr(app, "_cw_max", None), paint()))
+        he.bind("<FocusIn>", lambda ev: (setattr(app, "_cw_max", uid), paint()))
+    paint()
     return r + 2
 
 
+def type_names(cfg):
+    """손상종류 전부 (기본 7 + 직접 추가한 것 + 예전 것)"""
+    return [k for k, _c, _f in CRACK_TYPES] + [t["k"] for t in PR.custom_types(cfg)] + list(LEGACY)
+
+
+def size_keys(fl):
+    """종류마다 크기 칸 (직접 추가한 종류: v2.105 부터 B · D = m, 예전에 mm 로 적은 기록은 mm 그대로)"""
+    if fl.get("prev_key"):
+        return ["cx_b", "cx_d"]
+    ct = fl.get("ctype") or ""
+    if ct in FIELDS_OF:
+        return FIELDS_OF[ct]
+    has = lambda *k: any(fl.get(x) not in (None, "") for x in k)      # noqa: E731
+    if has("cx_b", "cx_d") and not has("cm_b", "cm_d"):
+        return ["cx_b", "cx_d"]
+    return ["cm_b", "cm_d"] if ct or has("cm_b", "cm_d") else []
+
+
+def mem_grid(app, f, r, cm, setf, editing):
+    """부재 8칸 — '직접입력' 은 이름을 적음 (적은 이름이 그 칸에 보임)"""
+    from cad_analysis.survey.sheet_dlg import ask_text
+    cm = cm or ""
+    own = cm and cm not in MEMBERS
+
+    def pick_mem(t):
+        if t == "직접입력" or (own and t == cm):
+            ask_text(app, "부재 — 직접입력", lambda v: setf("cmem", v), value=cm if own else "", hint="부재 명칭 (예: 캔틸레버보, 옹벽)")
+            return
+        setf("cmem", "" if cm == t else t)
+    return _grid(f, _sec(f, r, "부재"), MEMBERS[:-1] + [cm] if own else MEMBERS, cm, pick_mem, editing)
+
+
+def size_rows(app, f, r, fl, setf, editing, uid=None):
+    """종류마다 다른 크기 칸"""
+    prev = fl.get("prev_key")
+    cw = prev and fl.get("prev_skind") == "cw"
+    for k in size_keys(fl):
+        lab, unit = LABEL.get(k, (k, ""))
+        if prev:
+            lab = ("B (mm) 폭" if k == "cx_b" else "D (mm) 길이") if cw else f"{lab} (mm)"
+        else:
+            lab = f"{lab} ({unit})" if unit else lab
+        r = _num_row(f, r, lab, fl.get(k), (PREV_CHIPS_CW if cw else CHIPS).get(k, CHIPS.get(k, [])), editing, lambda v, rf, k=k: setf(k, v, rf),
+                     hi=(fl.get("crack_w2"), lambda v, rf: setf("crack_w2", v, rf)) if k == "crack_w" else None, app=app, uid=uid)
+    if not prev and fl.get("ctype") not in FIELDS_OF and size_keys(fl) == ["cx_b", "cx_d"]:      # 예전에 mm 로 적은 직접 추가 종류
+        box = tk.Frame(f, bg="#ecfdf5", padx=8, pady=6)
+        box.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 2))
+        tk.Label(box, text="예전에 mm 로 적은 값입니다. m 로 바꾸려면 맞는 쪽을 누르고 저장하세요.", bg="#ecfdf5", fg="#0f766e", font=TH.FONT, wraplength=330,
+                 justify="left").pack(anchor="w")
+
+        def m(d):
+            out = {}
+            for a, b in (("cx_b", "cm_b"), ("cx_d", "cm_d")):
+                try:
+                    out[b] = _fmt(round(float(fl.get(a)) / d, 4))
+                except (TypeError, ValueError):
+                    out[b] = ""
+            return out
+        for t, d in (("숫자 그대로", 1), ("1000 으로 나누기", 1000)):
+            v = m(d)
+            tk.Button(box, text=f"{t} → {v['cm_b'] or '?'} × {v['cm_d'] or '?'} m", font=TH.FONT, relief="flat", bg="white", cursor="hand2",
+                      command=lambda v=v: [setf(k, x, False) for k, x in {**v, "cx_b": "", "cx_d": ""}.items()] and setf("cx_b", "")).pack(side="left", padx=2, pady=(4, 0))
+        r += 1
+    return r
+
+
+def ea_row(f, r, cur, on):
+    """개소 － 숫자 ＋ (빈칸 = 1) — on(글자, 다시 그리기)"""
+    from cad_analysis.survey.sheet_dlg import entry
+    row = tk.Frame(f, bg=SV_BG)
+    row.grid(row=r, column=0, columnspan=4, sticky="w", pady=(6, 0))
+    tk.Label(row, text="개소 (EA)", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 10, "bold"), width=11, anchor="w").pack(side="left")
+
+    def num(t):
+        d = "".join(c for c in str(t or "") if c.isdigit())
+        return max(1, int(d)) if d else 1
+    typed = lambda t: on("" if num(t) == 1 else str(num(t)), False)      # noqa: E731
+    e = entry(row, cur if str(cur or "1") != "1" else "", typed, width=5)
+
+    def step(d):
+        n = max(1, num(e.var.get()) + d)
+        on("" if n == 1 else str(n), True)
+    tk.Button(row, text="－", width=3, command=lambda: step(-1)).pack(side="left")
+    e.pack(side="left", padx=2, ipady=2)
+    tk.Button(row, text="＋", width=3, command=lambda: step(1)).pack(side="left")
+    tk.Label(row, text="  빈칸 = 1", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 8)).pack(side="left")
+    return r + 1
+
+
+def shape_row(f, r, cur, setf, editing):
+    return _grid(f, _sec(f, r, "형태 (여러 개)"), SHAPES, set(PR.list_of(cur)), lambda t: setf("shape", PR.toggle_in(cur, t)), editing, cols=5)
+
+
+def trace_row(f, r, cur, setf, editing):
+    return _grid(f, _sec(f, r, "흔적"), ["있음", "없음"], cur, lambda t: setf("trace", "" if cur == t else t), editing, cols=2)
+
+
+def kind_row(app, f, r, cur, setf, editing):
+    """종류 칩 (미장 · 개구부 주변 …) — 여러 개, ＋ 추가, 오른쪽 클릭 = 순서 바꾸기 · 목록에서 삭제"""
+    from cad_analysis.survey.sheet_dlg import ask_text
+    sel, lst = PR.list_of(cur), PR.crack_kinds(app.cfg)
+
+    def keep(a):
+        app.cfg["crack_kinds"] = list(dict.fromkeys(x for x in a if x))
+        S.save(app.cfg)
+
+    def add(v):
+        v = v.replace(",", " ").strip()
+        if v:
+            keep(lst + [v])
+            setf("ckind", cur if v in sel else ",".join(sel + [v]))
+
+    def menu(e, t):
+        mn = tk.Menu(f, tearoff=0)
+        i = lst.index(t) if t in lst else -1
+
+        def move(d):
+            a = list(lst)
+            a.insert(i + d, a.pop(i))
+            keep(a)
+            app_redraw()
+        mn.add_command(label="◀ 앞으로", state="normal" if i > 0 else "disabled", command=lambda: move(-1))
+        mn.add_command(label="뒤로 ▶", state="normal" if 0 <= i < len(lst) - 1 else "disabled", command=lambda: move(1))
+        mn.add_command(label="목록에서 삭제", state="normal" if i >= 0 else "disabled",
+                       command=lambda: (keep([x for x in lst if x != t]), setf("ckind", ",".join(x for x in sel if x != t))))
+        mn.tk_popup(e.x_root, e.y_root)
+
+    def app_redraw():
+        setf("ckind", cur)
+    r = _sec(f, r, "종류 (여러 개 · 오른쪽 클릭 = 순서 · 삭제)")
+    g = tk.Frame(f, bg=SV_BG)
+    g.grid(row=r, column=0, columnspan=4, sticky="ew")
+    for c in range(4):
+        g.columnconfigure(c, weight=1, uniform="kg")
+    names = lst + [x for x in sel if x not in lst]
+    for i, t in enumerate(names + ["＋ 추가"]):
+        cmd = (lambda: ask_text(app, "종류 추가", add, hint="종류 이름 (예: 조인트부, 단부)")) if i == len(names) else \
+            (lambda t=t: setf("ckind", PR.toggle_in(cur, t)))
+        b = _btn(g, t, t in sel and i < len(names), cmd, editing)
+        b.grid(row=i // 4, column=i % 4, sticky="nsew", padx=1, pady=1)
+        if i < len(names):
+            b.bind("<Button-3>", lambda e, t=t: menu(e, t))
+    return r + 1
+
+
+def type_grid(app, f, r, cur, on_type, editing):
+    """손상종류 7칸 + '다음 ›' (직접 추가한 종류)"""
+    names = [k for k, _c, _f in CRACK_TYPES]
+    own = cur and cur not in names
+    last = cur if own else "다음 ›"
+
+    def go(t):
+        if t == last:
+            from cad_analysis.survey.crack_add import pick_custom
+            pick_custom(app, on_type)
+        else:
+            on_type(t)
+    return _grid(f, _sec(f, r, "손상종류"), names + [last], cur, go, editing)
+
+
 def build(app, f, rec, editing, r):
-    """균열검토 입력 (어플과 같게) → 다음 줄 번호"""
+    """균열검토 입력 (어플과 같은 순서) → 다음 줄 번호"""
     fl = rec.get("fields") or {}
     prev = fl.get("prev_key")
     if not prev and SV.rebar_old(fl) is not None:      # (v2.114) 예전 철근노출(노출길이 mm) → D(m)
@@ -118,8 +303,7 @@ def build(app, f, rec, editing, r):
         app._sv_set_field(k, v)
         if refill:
             app._sv_fill_form()
-
-    it = None
+    uid = rec.get("uid")
     if prev:                                      # 전차보고서 손상 다시 조사
         try:
             it = next((x for x in (app._pinfo().get("prev_report") or {}).get("items", []) if x.get("key") == prev), None)
@@ -134,58 +318,9 @@ def build(app, f, rec, editing, r):
                      bg=TH.SOFT, fg=TH.MUTED, font=(TH.FAM, 9), anchor="w", wraplength=340, justify="left").grid(
                 row=r, column=0, columnspan=4, sticky="ew")
             r += 1
-    else:
-        r = _sec(f, r, "손상종류")
-        types = [k for k, _c, _f in CRACK_TYPES]
-        if fl.get("ctype") and fl["ctype"] not in types:
-            types.append(fl["ctype"])                  # 어플에서 직접 추가한 종류 / 예전 종류
-        r = _grid(f, r, types, fl.get("ctype"), lambda t: setf("ctype", t), editing)
-    # 부재
-    r = _sec(f, r, "부재")
-    cm = fl.get("cmem") or ""
-    mem = MEMBERS if cm in MEMBERS or not cm else MEMBERS[:-1] + [cm]
-
-    def pick_mem(t):
-        if t == "직접입력":
-            v = simpledialog.askstring("부재", "부재 이름", initialvalue=cm, parent=app.root)
-            if v:
-                setf("cmem", v.strip())
-            return
-        setf("cmem", t)
-    r = _grid(f, r, mem, cm, pick_mem, editing)
-    # 크기
-    ct = fl.get("ctype") or ""
-    old_mm = (fl.get("cx_b") or fl.get("cx_d")) and not (fl.get("cm_b") or fl.get("cm_d"))      # 직접 추가한 종류: v2.105 부터 m, 예전 기록은 mm 그대로
-    keys = ["cx_b", "cx_d"] if prev else FIELDS_OF.get(ct, ["cx_b", "cx_d"] if old_mm else ["cm_b", "cm_d"] if (ct or fl.get("cm_b") or fl.get("cm_d")) else [])
-    cw = prev and fl.get("prev_skind") == "cw"
-    for k in keys:
-        lab, unit = LABEL.get(k, (k, ""))
-        if prev:
-            lab = ("B (mm) 폭" if k == "cx_b" else "D (mm) 길이") if cw else f"{lab} (mm)"
-        else:
-            lab = f"{lab} ({unit})" if unit else lab
-        chips = (PREV_CHIPS_CW if cw else CHIPS).get(k, CHIPS.get(k, []))
-        r = _num_row(f, r, lab, fl.get(k), chips, editing, lambda v, rf, k=k: setf(k, v, rf),
-                     hi=(fl.get("crack_w2"), lambda v, rf: setf("crack_w2", v, rf)) if k == "crack_w" else None)
-    # 개소 (EA)
-    row = tk.Frame(f, bg=SV_BG)
-    row.grid(row=r, column=0, columnspan=4, sticky="w", pady=(6, 0))
-    tk.Label(row, text="개소 (EA)", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 10, "bold"), width=11, anchor="w").pack(side="left")
-    try:
-        ea = int(float(fl.get("ea") or 1))
-    except (TypeError, ValueError):
-        ea = 1
-
-    def step(d):
-        n = max(1, ea + d)
-        setf("ea", "" if n == 1 else str(n))
-    tk.Button(row, text="－", width=3, command=lambda: step(-1)).pack(side="left")
-    tk.Label(row, text=str(ea), width=4, bg="white", font=(TH.FAM, 11, "bold")).pack(side="left", padx=2)
-    tk.Button(row, text="＋", width=3, command=lambda: step(1)).pack(side="left")
-    tk.Label(row, text="  빈칸 = 1", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 8)).pack(side="left")
-    r += 1
-    if prev:                                      # 전차비교
-        r = _sec(f, r, "전차비교")
+        r = mem_grid(app, f, r, fl.get("cmem"), setf, editing)
+        r = size_rows(app, f, r, fl, setf, editing, uid)
+        r = ea_row(f, r, fl.get("ea"), lambda v, rf: setf("ea", v, rf))
         opts = list(CMP0)
         if fl.get("prev_cmp") and fl["prev_cmp"] not in opts:
             opts.append(fl["prev_cmp"])
@@ -197,32 +332,73 @@ def build(app, f, rec, editing, r):
                     setf("prev_cmp", v.strip())
                 return
             setf("prev_cmp", "" if fl.get("prev_cmp") == t else t)
-        r = _grid(f, r, opts + ["+추가"], fl.get("prev_cmp"), pick_cmp, editing)
-        r = prev_photos(app, f, r, it, rec)
-    else:
-        if ct == "균열" or ct.endswith("미장균열"):
-            r = _sec(f, r, "균열 형태 (여러 개)")
-            cur = [x for x in str(fl.get("shape") or "").split(",") if x]
-
-            def flip(t):
-                s = [x for x in SHAPES if (x in cur) != (x == t)]
-                setf("shape", ",".join(s))
-            r = _grid(f, r, SHAPES, set(cur), flip, editing, cols=5)
-        r = _sec(f, r, "진행성")
-        r = _grid(f, r, PROGRESS, fl.get("progress"), lambda t: setf("progress", "" if fl.get("progress") == t else t), editing, cols=3)
-        if ct in TRACE_TYPES:
-            r = _sec(f, r, "흔적")
-            r = _grid(f, r, ["있음", "없음"], fl.get("trace"), lambda t: setf("trace", "" if fl.get("trace") == t else t), editing, cols=2)
-        row = tk.Frame(f, bg=SV_BG)
-        row.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 0))
-        tk.Label(row, text="종류 (미장·개구부…)", bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 9, "bold")).pack(side="left")
-        kv = tk.StringVar(value=fl.get("ckind") or "")
-        ke = tk.Entry(row, textvariable=kv, font=(TH.FAM, 10))
-        ke.pack(side="left", fill="x", expand=True, padx=4)
-        ke.bind("<Return>", lambda e: setf("ckind", kv.get().strip()))
-        ke.bind("<FocusOut>", lambda e: setf("ckind", kv.get().strip(), False) if kv.get().strip() != (fl.get("ckind") or "") else None)
+        r = _grid(f, _sec(f, r, "전차비교"), opts + ["+추가"], fl.get("prev_cmp"), pick_cmp, editing)
+        return prev_photos(app, f, r, it, rec)
+    ct = fl.get("ctype") or ""
+    if app._sv_type_open != uid and ct:              # 종류는 놓을 때 정함 → 머리에만 (바꿀 때만 8칸)
+        hd = tk.Frame(f, bg=TH.SEL_BG, padx=8, pady=6)
+        hd.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 2))
+        tk.Label(hd, text=rec.get("label") or "?", bg=TH.ACCENT, fg="white", font=(TH.FAM, 12, "bold"), padx=9, pady=3).pack(side="left")
+        tk.Label(hd, text=ct, bg=TH.SEL_BG, fg=TH.INK, font=(TH.FAM, 12, "bold")).pack(side="left", padx=8)
+        tk.Button(hd, text="종류 바꾸기", font=TH.FONT, relief="flat", bg="white", fg=TH.SEL_INK, cursor="hand2",
+                  command=lambda: (setattr(app, "_sv_type_open", uid), app._sv_fill_form())).pack(side="right")
         r += 1
+    else:
+        def on_type(t):
+            app._sv_type_open = None
+            app._sv_set_field("ctype", t)
+            if not app._sv_edit.get("label"):
+                app._sv_new_label(app._sv_edit)
+            app._sv_fill_form()
+            app.redraw()
+        r = type_grid(app, f, r, ct, on_type, editing)
+    r = mem_grid(app, f, r, fl.get("cmem"), setf, editing)
+    r = size_rows(app, f, r, fl, setf, editing, uid)
+    if size_keys(fl)[:1] == ["crack_w"] or fl.get("progress"):
+        r = _grid(f, _sec(f, r, "진행성"), PROGRESS, fl.get("progress"), lambda t: setf("progress", "" if fl.get("progress") == t else t), editing, cols=3)
+    r = ea_row(f, r, fl.get("ea"), lambda v, rf: setf("ea", v, rf))
+    if size_keys(fl)[:1] == ["crack_w"]:
+        r = shape_row(f, r, fl.get("shape"), setf, editing)
+    r = kind_row(app, f, r, fl.get("ckind"), setf, editing)
+    r = same_box(app, f, r, rec)
+    if ct in TRACE_TYPES:
+        r = trace_row(f, r, fl.get("trace"), setf, editing)
     return r
+
+
+def same_box(app, f, r, rec):
+    """같은 번호의 위치들 — 위치마다 개소 ＋/－ · [보기], 아래에 위치 추가 · 다시 지정"""
+    if rec.get("label") and SV.is_placed(rec):
+        here = sorted((x for x in app.res.surveys if PR.same_crack(x, rec) and SV.is_placed(x)), key=lambda x: x.get("id") or 0)
+        now = lambda x: rec if x["id"] == rec["id"] else x      # noqa: E731
+        more = sum(1 for x in app._sv_group_recs(False) if PR.same_crack(x, rec) and SV.is_placed(x))
+        box = tk.Frame(f, bg=TH.SOFT, padx=8, pady=6, highlightthickness=1, highlightbackground=TH.LINE)
+        box.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(10, 2))
+        box.columnconfigure(1, weight=1)
+        tk.Label(box, text=f"{rec['label']}번 — 같은 번호 {len(here) + more}곳 · 이 도면 합계 {sum(PR.ea_of(now(x)) for x in here)}개소", bg=TH.SOFT,
+                 fg=TH.INK, font=(TH.FAM, 10, "bold")).grid(row=0, column=0, columnspan=6, sticky="w", pady=(0, 3))
+        for i, x in enumerate(here, 1):
+            me = x["id"] == rec["id"]
+            tk.Label(box, text=f"{rec['label']}-{i}", bg=TH.SOFT, fg=TH.SEL_INK if me else TH.INK, font=(TH.FAM, 10, "bold")).grid(row=i, column=0, sticky="w")
+            tk.Label(box, text="이 위치" if me else x.get("name") or (x.get("fields") or {}).get("cmem") or "", bg=TH.SOFT, fg=TH.MUTED, font=TH.FONT).grid(
+                row=i, column=1, sticky="w", padx=6)
+            tk.Button(box, text="－", width=2, command=lambda x=x: app._sv_ea_step(x["id"], -1)).grid(row=i, column=2)
+            tk.Label(box, text=str(PR.ea_of(now(x))), bg="white", width=3, font=(TH.FAM, 10, "bold")).grid(row=i, column=3, padx=2)
+            tk.Button(box, text="＋", width=2, command=lambda x=x: app._sv_ea_step(x["id"], 1)).grid(row=i, column=4)
+            if not me:
+                tk.Button(box, text="보기", font=TH.FONT, relief="flat", bg="white", cursor="hand2",
+                          command=lambda x=x: app._sv_select(x["id"], center=True)).grid(row=i, column=5, padx=(6, 0))
+        tk.Label(box, text="크기 · 형태는 같은 번호 모두 공통, 개소와 사진은 위치마다", bg=TH.SOFT, fg=TH.MUTED, font=(TH.FAM, 8)).grid(
+            row=len(here) + 1, column=0, columnspan=6, sticky="w", pady=(3, 0))
+        r += 1
+    row = tk.Frame(f, bg=SV_BG)
+    row.grid(row=r, column=0, columnspan=4, sticky="ew", pady=3)
+    row.columnconfigure((0, 1), weight=1, uniform="pl")
+    acts = [("📍＋ 같은 번호 위치 추가", "add"), ("↻ 이 위치 다시 지정", "place")] if SV.is_placed(rec) else [("📍 도면에 배치", "place")]
+    for i, (t, k) in enumerate(acts):
+        tk.Button(row, text=t, font=(TH.FAM, 10), relief="flat", bg=TH.CHIP, fg=TH.INK, highlightthickness=1, highlightbackground=TH.LINE2, cursor="hand2",
+                  pady=6, command=lambda k=k: app._pt_start(k)).grid(row=0, column=i, columnspan=3 - len(acts), sticky="ew", padx=1)
+    return r + 1
 
 
 _IMGS = {}
@@ -292,28 +468,6 @@ def prev_photos(app, f, r, it, rec):
             cur = None
     if not cur:
         tk.Label(row, text="아직 없음", bg=TH.PRESS, fg=TH.FAINT, width=12, height=4).pack(side="left", padx=4, pady=4)
-    return r + 1
-
-
-def photos_view(app, f, rec, r, size=(104, 78), cols=3):
-    """이 기록의 사진 — 작게 여러 장 (누르면 크게). 부재검측 · 전경사진 · 하중조사 … (전차검측은 prev_photos)"""
-    import os
-    paths = [p for p in rec.get("photos", []) if os.path.exists(str(p))]
-    if not paths:
-        return r
-    box = tk.Frame(f, bg=SV_BG)
-    box.grid(row=r, column=0, columnspan=4, sticky="w", pady=(2, 4))
-    for i, p in enumerate(paths[:12]):
-        try:
-            im = _thumb(p, size)
-        except Exception:       # noqa: BLE001
-            continue
-        _IMGS[("ph", id(f), i)] = im
-        lb = tk.Label(box, image=im, bg=TH.PANEL, highlightthickness=1, highlightbackground=TH.LINE, cursor="hand2")
-        lb.grid(row=i // cols, column=i % cols, padx=2, pady=2)
-        lb.bind("<Button-1>", lambda e, p=p: _big(app, p, os.path.basename(p)))
-    if len(paths) > 12:
-        tk.Label(box, text=f"+{len(paths) - 12}장", bg=SV_BG, fg=TH.MUTED, font=TH.FONT).grid(row=4, column=0, sticky="w")
     return r + 1
 
 

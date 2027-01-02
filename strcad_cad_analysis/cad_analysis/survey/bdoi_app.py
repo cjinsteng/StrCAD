@@ -3,10 +3,10 @@
 어플(휴대폰)로 하는 현장조사의 도면 준비 · 자료 주고받기 · 검측 정리 · 내보내기만 다룸. 도면에서 부재를 찾는 분석은 CAD Analysis (ui/app.py) 에만 있음.
 리본: 도면 종류(구조평면도·건축평면도·일람표 + 층) · 도면(새 조사 도면 DXF·PDF·JPG/PNG, 불러오기, 축척, 부재리스트)
       · 축(축 읽기 · 축 편집) · 전차보고서 · 현장조사 현황(작업자별 분야 상태·진행률)
-      · 수정(검측별 부재검측·균열검토·하중조사 / 스케치 부재·자유선·메모 / 직교·되돌리기·스냅·삭제 — 휴대폰 앱과 같은 방식)
+      · 수정(검측점·균열검토·장비조사·하중조사 / 스케치 부재·자유선·메모 / 직교·되돌리기·스냅·삭제 — 휴대폰 앱과 같은 방식)
       · 내보내기(조사표 CSV · 검측·스케치 DXF · 손상물량표·사진첩) · 도움말
 왼쪽 Works 탭: 도면보기(어플 도면 LIST 와 같은 분류 · 검측/스케치 개수) | 단면보기(부재 · 단면 · 일람표 인식) | 현장조사(지금 도면의 검측 · 스케치)
-코드: 이 파일 = 리본 · 층/종류 · 도면 넣기 · 축 · 스케치 · Works / survey_app.py = 검측위치 · 입력창 / mobile_ui.py = 휴대폰 파일
+코드: 이 파일 = 리본 · 층/종류 · 도면 넣기 · 축 · 스케치 · Works / point_ui.py = 검측점 놓기 · 이동 · 복사 / record_form.py = 입력창 / mobile_ui.py = 휴대폰 파일
       damage_ui.py = 손상물량표 / ui/drawing.py = 도면 화면 공통(CAD Analysis 와 같이 씀)
 """
 from __future__ import annotations
@@ -25,6 +25,8 @@ from cad_analysis.survey import survey as SV
 from cad_analysis.survey import bdoi_store as BS
 from cad_analysis.survey.damage_ui import DamageMixin
 from cad_analysis.survey.mobile_ui import MobileMixin
+from cad_analysis.survey.point_ui import PointMixin
+from cad_analysis.survey.record_form import RecordMixin
 from cad_analysis.survey.survey_app import SurveyMixin
 from cad_analysis.ui.drawing import DrawingApp
 from cad_analysis.common.model import KIND_KO
@@ -40,7 +42,7 @@ def _now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
+class BdoiApp(PointMixin, RecordMixin, SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
     WIN_TITLE = "StrCAD BDOI Manager"
     BG_HELP = "리본 '불러오기 ▾ › 어플 작성자료 불러오기'로 휴대폰 조사 파일(.strsv)을 다시 불러오면 그림이 채워집니다."
 
@@ -251,8 +253,9 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         def _trk(*_a):                       # 바로 전 값 기억 (같은 버튼을 한 번 더 누르면 취소하려고)
             self._bd_prev, self._bd_cur = self._bd_cur, self.bd_tool.get()
         self.bd_tool.trace_add("write", _trk)
-        ttk.Label(g, text="검측별 :").grid(row=0, column=0, sticky="w")
-        for k, (v, t) in enumerate((("sv:부재검측", "부재검측"), ("sv:균열검토", "균열검토"), ("sv:하중조사", "하중조사"))):
+        ttk.Label(g, text="검측 :").grid(row=0, column=0, sticky="w")
+        # 검측점 = 놓은 다음 조사를 고름 (어플과 같게), 나머지 = 그 조사로 바로. 부재검측은 장비조사 › 부재검측(DS) 에서
+        for k, (v, t) in enumerate((("sv:", "검측점"), ("sv:균열검토", "균열검토"), ("sv:장비조사", "장비조사"), ("sv:하중조사", "하중조사"))):
             ttk.Radiobutton(g, text=t, value=v, variable=self.bd_tool, style="Toolbutton",
                             command=self._bd_tool_click).grid(row=0, column=1 + k, sticky="ew", padx=1, pady=1)
         ttk.Label(g, text="스케치 :").grid(row=1, column=0, sticky="w")
@@ -267,16 +270,16 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         cbm.bind("<<ComboboxSelected>>", lambda e: self.sk_size.set({"보": "400", "기둥": "500×500", "벽체": "200"}[self.sk_mem.get()]))
         ttk.Entry(g, textvariable=self.sk_size, width=9).grid(row=2, column=2, padx=1)
         ttk.Label(g, text="mm", foreground=TH.MUTED).grid(row=2, column=3, sticky="w")
-        ttk.Separator(g, orient="vertical").grid(row=0, column=4, rowspan=3, sticky="ns", padx=6)
+        ttk.Separator(g, orient="vertical").grid(row=0, column=5, rowspan=3, sticky="ns", padx=6)
+        for r, c, v, t in ((0, 6, "select", "선택"), (1, 6, "area", "영역선택"), (2, 6, "erase", "지우기")):
+            ttk.Radiobutton(g, text=t, value=v, variable=self.bd_tool, style="Toolbutton", command=self._bd_tool_click).grid(row=r, column=c, sticky="ew", padx=1, pady=1)
+        ttk.Button(g, text="되돌리기", width=8, command=self.undo).grid(row=0, column=7, sticky="ew", padx=1)
+        ttk.Button(g, text="앞으로", width=8, command=self.redo).grid(row=1, column=7, sticky="ew", padx=1)
         self.bd_ortho = tk.BooleanVar(value=False)
-        ttk.Checkbutton(g, text="직교켜기", variable=self.bd_ortho, style="Toolbutton").grid(row=0, column=5, sticky="ew", padx=1)
-        ttk.Button(g, text="되돌리기", command=self.undo).grid(row=0, column=6, sticky="ew", padx=1)
-        ttk.Checkbutton(g, text="스냅켜기", variable=self.os_on, style="Toolbutton",
-                        command=self._os_status).grid(row=1, column=5, sticky="ew", padx=1)
-        ttk.Radiobutton(g, text="삭제", value="erase", variable=self.bd_tool, style="Toolbutton",
-                        command=self._bd_tool_click).grid(row=1, column=6, sticky="ew", padx=1)
-        ttk.Radiobutton(g, text="선택", value="select", variable=self.bd_tool, style="Toolbutton",
-                        command=self._bd_tool_click).grid(row=2, column=5, columnspan=2, sticky="ew", padx=1)
+        f = ttk.Frame(g)
+        f.grid(row=2, column=7, sticky="ew")
+        ttk.Checkbutton(f, text="직교", variable=self.bd_ortho, style="Toolbutton").pack(side="left", padx=1)
+        ttk.Checkbutton(f, text="스냅", variable=self.os_on, style="Toolbutton", command=self._os_status).pack(side="left", padx=1)
         # ⑤-2 검측 더보기 — 용도 추가 · 구간 검측 · 용도별로 보이기
         g = self._grp(p, "검측 더보기")
         self.sv_purpose_cb = ttk.Combobox(g, textvariable=self.sv_purpose, values=[k for k, v in self.P.items() if not v.get("line")], state="readonly", width=12)
@@ -1463,6 +1466,9 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             return False
         self.db_name = name
         self._bd_tag(self.db_id, name, self.bd_type.get(), self.bd_story.get())
+        if self._pt_sync and aid == self.db_id:
+            self._sv_sync_sheets()                         # 전개도와 같은 균열번호 내용 맞추기
+        self._pt_groups.clear()
         self._pv_apply_rescale(aid, self.db_id)            # 축척 맞추기 → 전차 인식 위치도 같이
         self._set_dirty(False)
         self.log(f"저장: {self.bd_task['name']} / {self.bd_proj['name']} — '{name}' ({self.bd_story.get() or '-'} · {self.bd_type.get()})")
@@ -1852,8 +1858,13 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self._bd_r3 = None
         if not p or abs(e.x - p[0]) + abs(e.y - p[1]) > 4 or getattr(self, "_axpick", None):
             return
-        mn = tk.Menu(self.root, tearoff=0)
         res_ok = self.mode == "result" and self.res is not None
+        if res_ok and self._survey_tab() and not self._pt_poly:          # 번호 위에서 = 이동 · 복사 · 수정 · 삭제
+            rec = self._sv_bubble_hit(*self.s2w(e.x, e.y))
+            if rec is not None:
+                self.rec_actions(rec, (e.x_root, e.y_root))
+                return
+        mn = tk.Menu(self.root, tearoff=0)
         mn.add_command(label="⧉ 축 가져오기 — 다른 층 축 복사 (기준점 찍기)…", state="normal" if res_ok else "disabled",
                        command=self.bd_axes_import)
         mn.add_command(label="# 축 읽기", command=self.bd_axes_only)
@@ -2105,19 +2116,27 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             self._sv_tool_changed()
         elif v.startswith("sv:"):
             self.sk_tool = None
-            self.sv_purpose.set(v[3:])
+            self.sv_ask.set(v == "sv:")
+            if v != "sv:":
+                self.sv_purpose.set(v[3:])
+            elif (self.P.get(self.sv_purpose.get()) or {}).get("area"):        # 하중조사는 리본 [하중조사] 로만
+                self.sv_purpose.set("균열검토")
             self.sv_tool.set("point")
             self._sv_tool_changed()
-            self.status.config(text=f"{v[3:]}: 도면에서 위치를 찍으세요 (부재 위 = 그 부재 검측)")
+        elif v in ("area", "erase"):
+            self.sk_tool = None
+            self.sv_tool.set("area" if v == "area" else "delete")
+            self._sv_tool_changed()
+            if v == "erase":
+                self.status.config(text="지우기: 지울 번호 · 검측점 · 스케치를 누르세요 ([되돌리기] 로 되살림)")
         else:
-            self.sk_tool = "erase" if v == "erase" else v[3:]
+            self.sk_tool = v[3:]
             self.sv_tool.set("select")
             self._sv_tool_changed()
             self.status.config(text={
                 "member": "스케치 부재: 보·벽체 = 두 점, 기둥 = 한 점 (크기는 리본 '부재' 칸) · 스냅·직교 적용",
                 "free": "자유선: 누른 채 끌어서 그리기",
-                "text": "메모: 글자를 놓을 곳을 누르세요",
-                "erase": "삭제: 지울 스케치나 검측위치를 누르세요"}[self.sk_tool])
+                "text": "메모: 글자를 놓을 곳을 누르세요"}[self.sk_tool])
 
     def _sk_active(self):
         return bool(self.sk_tool) and self.mode == "result" and self.res is not None and self._survey_tab()
@@ -2166,9 +2185,6 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             return super()._b1_down(e)
         self._press = None
         t = self.sk_tool
-        if t == "erase":
-            self._sk_erase(e)
-            return
         if t == "text":
             p = self._sk_point(e)
             v = simpledialog.askstring("메모", "글자", parent=self.root)
@@ -2267,23 +2283,20 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                 best = (d, sk)
         return best[1] if best else None
 
-    def _sk_erase(self, e):
-        x, y = self.s2w(e.x, e.y)
+    def _sk_erase(self, x, y):
+        """그 자리의 스케치 지우기 → 지웠나 (검측점은 point_ui.py _pt_erase)"""
         sk = self._sk_hit(x, y)
-        if sk is not None:
-            self._push_undo(light=True)
-            sk["deleted"], sk["updated"] = 1, _now_iso()
-            self._set_dirty(True)
-            self.log(f"스케치 삭제: {SK_KO.get(sk.get('kind'), sk.get('kind'))} {sk.get('name') or sk.get('text') or ''}")
-            self._works_fill()
-            self.redraw()
-            return
-        rec = self._sv_hit(x, y)
-        if rec is not None:
-            if messagebox.askyesno("삭제", f"검측위치 #{rec.get('no')} 를 지울까요?", parent=self.root):
-                self._sv_delete(rec)
-        else:
-            self.status.config(text="그 자리에 지울 스케치·검측위치가 없습니다")
+        if sk is None:
+            return False
+        self._push_undo(light=True)
+        sk["deleted"], sk["updated"] = 1, _now_iso()
+        self._set_dirty(True)
+        t = f"스케치 삭제: {SK_KO.get(sk.get('kind'), sk.get('kind'))} {sk.get('name') or sk.get('text') or ''}"
+        self.log(t)
+        self.status.config(text=t + " — [되돌리기] 가능")
+        self._works_fill()
+        self.redraw()
+        return True
 
     # ------------------------------------------------------------------ 왼쪽 Works — 도면보기 | 단면보기 | 현장조사
     WTABS = (("sheet", "도면보기"), ("sec", "단면보기"), ("sv", "현장조사"))
@@ -2548,6 +2561,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             sks += d.get("sks", [])
         if svs or sks:
             self._sk_hl = set(sks)
+            if svs and self.res and svs[0] != self.sel_sv and not self._sv_guard():      # 편집하던 것을 먼저 저장할지
+                return
             if svs and self.res:
                 self.sel_sv = svs[0]
                 if self._tab_key() != "survey":

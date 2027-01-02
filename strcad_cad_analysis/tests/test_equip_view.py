@@ -115,14 +115,14 @@ def test_window_panel_and_tree(bdoi, home):  # noqa: F811
     pump(bdoi)
     assert bdoi.db_name.startswith("2F") and bdoi._sv_current()["uid"] == "e3"
     got = texts(bdoi.sv_form)
-    assert "DFT-01" in got and "119.3" in got
+    assert "01" in got and "평균 122.3, 119.3㎛" in got          # 오른쪽 입력창은 어플처럼 시험 줄마다 번호 · 값 · 사진
     w.kind.set(w.ALL)
     w.fill()
     w.tv.selection_set(next(i for i, x in w.shown.items() if x["rec"]["uid"] == "e1"))
     w.goto()
     pump(bdoi)
-    for got in (texts(bdoi.sv_form), texts(w.body)):
-        for x in ("SH-01", "42 R", "메모  마감 제거 후\n타격", "3.75", "4-HD22", "H형강 H-400×200×8×13", "✍ 추가로 적은 글", "어플 사진 중 1장이 PC 에 없습니다"):
+    for got, want in ((texts(bdoi.sv_form), ("42/-90°/35.1MPa", "피복 40mm / 철근 입력", "SRC / 보 G1 / 400×700 / H-400×200×8×13", "사진 2", "✍ 추가로 적은 글", "어플 사진 중 1장이 PC 에 없습니다")), (texts(w.body), ("SH-01", "42 R", "메모  마감 제거 후\n타격", "3.75", "4-HD22", "H형강 H-400×200×8×13", "✍ 추가로 적은 글", "어플 사진 중 1장이 PC 에 없습니다"))):
+        for x in want:
             assert x in got, x
     bdoi.bd_works_tab("sv")
     rows = {r[2]: r[4][1] for r in bdoi._bd_rows()}

@@ -54,7 +54,7 @@ class WorksMixin:
         tv.pack(fill="both", expand=True)
         self._wfilter[str(tv)] = fv
         fv.trace_add("write", lambda *_: self._works_fill_tv(tv, self._wrows))
-        tv.bind("<<TreeviewSelect>>", lambda e: self._works_select(tv))
+        tv.bind("<<TreeviewSelect>>", lambda e=None: self._works_select(tv))
         tv.bind("<Double-Button-1>", lambda e: self._works_dbl(tv, e))
         tv.bind("<Button-3>", lambda e: self._works_menu(tv, e))
         bind_list_drag(self, tv, self._works_payload, self._works_drop)

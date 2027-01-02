@@ -1,10 +1,10 @@
-"""현장조사 화면 — 검측위치 찍기 · 입력창 · 사진 · 조사표/DXF 내보내기. BDOI Manager 만 씀 (survey/bdoi_app.py)
+"""현장조사 화면 — 검측점 그리기 · 구간 · 조사표/DXF 내보내기. BDOI Manager 만 씀 (survey/bdoi_app.py)
 
+검측점 놓기 · 옮기기는 survey/point_ui.py, 오른쪽 입력창은 survey/record_form.py.
 도면 그리기·확대·저장 같은 바탕은 ui/drawing.py, 휴대폰 파일(.strsv)은 survey/mobile_ui.py, 손상물량표는 survey/damage_ui.py
 """
 from __future__ import annotations
 
-import copy
 import math
 import os
 import tkinter as tk
@@ -18,7 +18,6 @@ from cad_analysis.recog.geometry import dist_point_seg, point_in_poly
 from cad_analysis.sched import schedule as SC
 from cad_analysis.sched.schedule_ui import SchedulePanel
 from cad_analysis.survey import survey as SV
-from cad_analysis.survey import survey_ui as SU
 
 FONT = TH.FONT
 SEL = TH.DRAW_SEL
@@ -27,10 +26,9 @@ SV_BLUE = TH.ACCENT       # 주요 버튼 (편집 · 저장)
 SV_BLUE_D = TH.ACCENT_D
 
 SV_HELP = {
+    "area": "끌어서 네모로 검측점을 고르면 한꺼번에 옮기거나 복사 · 지울 수 있습니다",
     "select": "번호 원을 클릭 = 선택(오른쪽에 조사 내용) · 번호 원을 끌면 표시 위치 이동 · 다른 곳 클릭 = 부재 선택",
-    "point": "검측위치를 클릭하면 번호가 붙고 오른쪽 입력란에 조사 내용을 적습니다.\n"
-             "보·벽은 축선 위로, 기둥은 단면 안 위치로 붙습니다. 번호 원은 끌어서 옮길 수 있습니다.\n"
-             "용도가 '하중조사'면 두 모서리를 클릭해 영역(사각형)을 그립니다.",
+    "point": "점을 누른 채 끌어서 번호 자리에 놓으면 지시선 모양과 조사를 고릅니다 (point_ui.py)",
     "span": "보·거더·벽 위에서 구간 시작점 클릭 → 끝점 클릭 (같은 부재 위로 고정, Esc 취소)",
     "delete": "삭제할 검측위치(번호 원)를 클릭 (Ctrl+Z로 되돌리기)",
 }
@@ -52,8 +50,7 @@ class SurveyMixin:
         self._sv_edit = None      # 편집 중인 기록(사본)
         self._sv_drag = None
         self._sv_start = None     # (member, t0, (x, y)) while placing a section
-        self._sv_area0 = None     # (x, y) — 하중조사 영역 첫 모서리
-
+        
     def _build_side(self, right, left):
         super()._build_side(right, left)
         self._build_sv_panel(right)
@@ -69,7 +66,6 @@ class SurveyMixin:
             return
         super()._tab_changed(_e)
         self._sv_start = None
-        self._sv_area0 = None
         if self._survey_tab():
             self.status.config(text=SV_HELP[self.sv_tool.get()].split("\n")[0])
             self.info_box.pack_forget()
@@ -87,7 +83,7 @@ class SurveyMixin:
             SV.migrate(r)
         self.sel_sv = None
         self._sv_edit = None
-        self._sv_start = self._sv_area0 = self._sv_drag = None
+        self._sv_start = self._sv_drag = None
         self._sv_fill_form()
 
     def _data_changed(self):
@@ -110,7 +106,8 @@ class SurveyMixin:
         """입력 중인 검측 항목을 먼저 확정하고 저장"""
         if not self.busy and self._sv_edit is not None:
             try:
-                self._sv_save_edit()
+                if self._sv_save_edit() is False:         # 묻는 창에서 취소 → 저장하지 않음
+                    return "break"
             except Exception as e:      # noqa: BLE001
                 self.log(f"현장조사 입력 저장 실패: {e}")
         return super()._ctrl_s(event, as_new)
@@ -161,8 +158,10 @@ class SurveyMixin:
         rec = next((r for r in self.res.surveys if r["id"] == rec["id"]), rec)
         self._sv_drag["rec"] = rec
         ax, ay = SV.anchor(rec, self.res.by_id())
-        x, y = self.s2w(e.x, e.y)
+        x, y = self._pt_ortho((ax, ay), self.s2w(e.x, e.y))
         rec["bx"], rec["by"] = x - ax, y - ay
+        if self._sv_edit is not None and self._sv_edit["id"] == rec["id"]:      # 편집 중이면 저장해도 옮긴 자리 그대로
+            self._sv_edit["bx"], self._sv_edit["by"] = rec["bx"], rec["by"]
         self.redraw_soon()                   # 끄는 동안 움직임이 쌓이면 한 번만 다시 그림
 
     def _b1_up(self, e):
@@ -186,18 +185,6 @@ class SurveyMixin:
             return True
         if not self._survey_tab():
             return False
-        if self.sv_tool.get() in ("point", "span") and \
-                self.P.get(self.sv_purpose.get(), {}).get("area"):
-            self._snap = None
-            self._draw_snap()
-            if self._sv_area0:
-                a, b = self.w2s(*self._sv_area0), self.w2s(x, y)
-                col = self.P[self.sv_purpose.get()].get("color", "#0f766e")
-                self.cv.create_rectangle(*a, *b, outline=col, width=2, dash=(6, 4), tags="snap")
-                w, h = abs(x - self._sv_area0[0]) / 1000, abs(y - self._sv_area0[1]) / 1000
-                self.cv.create_text(min(a[0], b[0]) + 4, min(a[1], b[1]) - 8, anchor="w", fill=col,
-                                    font=(TH.FAM, 9, "bold"), text=f"{w:.2f} × {h:.2f} m · {w * h:.1f} m²", tags="snap")
-            return True
         if self.sv_tool.get() in ("point", "span"):
             p = self._sv_locate(x, y, self._sv_start[0] if self._sv_start else None)
             self._snap = ("member", None, p[3]) if p[0] is not None else None
@@ -211,9 +198,8 @@ class SurveyMixin:
         return False
 
     def _esc(self, _e=None):
-        if self._sv_start or self._sv_area0:
+        if self._sv_start:
             self._sv_start = None
-            self._sv_area0 = None
             self._snap = None
             self._draw_snap()
             self.status.config(text="취소")
@@ -443,7 +429,6 @@ class SurveyMixin:
     # ------------------------------------------------------------------ 검측위치
     def _sv_tool_changed(self):
         self._sv_start = None
-        self._sv_area0 = None
         self._snap = None
         self.status.config(text=SV_HELP[self.sv_tool.get()].split("\n")[0])
         self._draw_snap()
@@ -540,21 +525,6 @@ class SurveyMixin:
         self._sv_select(rec["id"])
         self._sv_begin_edit()             # new location → straight into editing
 
-    def _sv_new_area(self, r):
-        if not self._sv_guard():
-            return
-        purpose = self.sv_purpose.get()
-        rec = SV.new_record(self.res.surveys, purpose, None, None, None, (r[0] + r[2]) / 2, (r[1] + r[3]) / 2,
-                            bubble=(-14 / self.s, 14 / self.s))
-        rec["area"] = [round(v, 1) for v in r]
-        rec["inspector"] = self.cfg.get("inspector", "")
-        self._push_undo(light=True)
-        self.res.surveys.append(rec)
-        self.log(f"하중조사 영역 #{rec['no']} 추가 — {SV.position_text(rec, {})}")
-        self._set_dirty(True)
-        self._sv_select(rec["id"])
-        self._sv_begin_edit()
-
     def _sv_vis_build(self):
         """현장조사 후 › 👁 표시할 조사 — 용도별로 도면에 보이기/숨기기 (따로 또는 같이)."""
         mn = self.sv_vis_menu
@@ -589,36 +559,20 @@ class SurveyMixin:
         self._sv_set_visible(name, True)
 
     def _survey_click(self, x, y):
+        """누르기 = 고르기 · 구간 검측 두 점 (새 검측점은 끌어서 — point_ui.py)"""
         tool = self.sv_tool.get()
         hit = self._sv_hit(x, y)
-        if tool == "delete":
-            if hit:
-                self._sv_delete(hit)
-            return
-        if hit and not self._sv_start and not self._sv_area0:
+        if hit and not self._sv_start:
             self._sv_select(hit["id"])
             return
         if tool == "select":
+            if not self._sv_guard():
+                return
             self.sel_sv = None
             self.select(self._hit(x, y))
             self._sv_fill_form()
             return
-        if tool in ("point", "span") and self.P.get(self.sv_purpose.get(), {}).get("area"):
-            if self._sv_area0 is None:
-                self._sv_area0 = (x, y)
-                self.status.config(text="영역의 반대쪽 모서리를 클릭하세요 (Esc 취소)")
-                return
-            (x0, y0), self._sv_area0 = self._sv_area0, None
-            self._snap = None
-            self._draw_snap()
-            if abs(x - x0) * self.s < 8 or abs(y - y0) * self.s < 8:
-                self.status.config(text="영역이 너무 작습니다.")
-                return
-            self._sv_new_area((min(x0, x), min(y0, y), max(x0, x), max(y0, y)))
-            return
-        if tool == "point":
-            m, t, dxy, p = self._sv_locate(x, y)
-            self._sv_new(m, t, None, p, dxy)
+        if tool != "span" or (self.P.get(self.sv_purpose.get()) or {}).get("area"):
             return
         # section: two clicks on one linear member
         if self._sv_start is None:
@@ -667,25 +621,7 @@ class SurveyMixin:
             self.sv_scroll.yview_moveto(0)
 
     def _sv_delete(self, rec):
-        if rec is None:
-            return
-        if self._sv_edit is not None and self._sv_edit.get("id") == rec["id"]:
-            self._sv_edit = None
-        phs = [p for p in rec.get("photos", []) if isinstance(p, str) and os.path.isfile(p)]
-        trash = False
-        if phs:                                           # (v2.76) 찍은 사진도 같이 삭제 ('_삭제사진' 폴더로)
-            a = messagebox.askyesnocancel("검측위치 삭제", f"#{rec.get('no')} 검측위치를 삭제합니다.\n\n사진 {len(phs)}장도 같이 삭제할까요?\n"
-                                          "(예 = 사진도 삭제 → 사진 폴더의 '_삭제사진' 으로 옮김 · 아니오 = 기록만)", parent=self.root)
-            if a is None:
-                return
-            trash = bool(a)
-        self._push_undo(light=True)
-        self.res.surveys = [s for s in self.res.surveys if s["id"] != rec["id"]]
-        if self.sel_sv == rec["id"]:
-            self.sel_sv = None
-        nt = SV.trash_photos(self.cfg, self.project, phs, [p for s in self.res.surveys for p in s.get("photos", [])]) if trash else 0
-        self.log(f"검측위치 #{rec['no']} 삭제" + (f" · 사진 {nt}장 → _삭제사진" if nt else ""))
-        self._after_edit(select=self.sel)
+        return self._pt_erase([rec])
 
     # ------------------------------------------------------------------ 오른쪽 입력창
     def _build_sv_panel(self, parent):
@@ -781,255 +717,6 @@ class SurveyMixin:
             self._sv_fill_form()
         DetailDialog(self.root, e, m, self._sched_entry(e), save)
 
-    def _pill(self, parent, text, r, cmd=None):
-        lb = tk.Label(parent, text=text, bg=SV_BG, fg=TH.MUTED, font=(TH.FAM, 9, "bold"), width=6, anchor="w",
-                      height=2, wraplength=48, cursor="hand2" if cmd else "")
-        lb.grid(row=r, column=0, sticky="nsew", padx=(0, 4), pady=3)
-        if cmd:
-            lb.bind("<Button-1>", lambda e: cmd())
-        return lb
-
-    def _sv_button(self, parent, text, cmd, dim=False):
-        if dim:   # 보기 모드: 연한 칸 + 글자 (누르면 편집 시작)
-            return tk.Button(parent, text=text, command=cmd, bg=TH.SOFT, fg=TH.INK, relief="flat",
-                             activebackground=TH.SEL_BG, activeforeground=TH.SEL_INK, highlightthickness=1,
-                             highlightbackground=TH.LINE, bd=0, font=(TH.FAM, 12), cursor="hand2")
-        # 편집 중: 흰 칸 + 파랑 테두리 (값을 누르면 고르기 창)
-        return tk.Button(parent, text=text, command=cmd, bg=TH.PANEL, fg=TH.SEL_INK, relief="flat",
-                         activebackground=TH.SEL_BG, activeforeground=TH.SEL_INK, highlightthickness=1,
-                         highlightbackground=TH.SEL_LINE, bd=0, font=(TH.FAM, 12), cursor="hand2")
-
-    def _sv_rec(self):
-        """Record shown in the form: the edit buffer while editing, else the stored record."""
-        return self._sv_edit if self._sv_edit is not None else self._sv_current()
-
-    def _sv_equip_view(self, f, rec, r):
-        """장비조사 기록 보기 (PC): 시험별 번호 · 측정값 전부 · 메모 · 철근 · 사진 (v2.119, equip_ui.py) — 입력 · 촬영은 어플에서"""
-        from cad_analysis.survey import equip_ui as EU
-        hd = tk.Frame(f, bg=SV_BG)
-        hd.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 2))
-        tk.Label(hd, text="장비조사 (입력 · 촬영은 어플에서)", bg=SV_BG, fg=EU.RED, font=(TH.FAM, 9, "bold")).pack(side="left")
-        ttk.Button(hd, text="건물 전체 보기", command=lambda: EU.open_window(self)).pack(side="right")
-        box = tk.Frame(f, bg=SV_BG)
-        box.grid(row=r + 1, column=0, columnspan=4, sticky="ew")
-        EU.detail(self, box, rec)
-        return r + 2
-
-    def _sv_fill_form(self):
-        f = getattr(self, "sv_form", None)
-        if f is None:
-            return
-        for w in f.winfo_children():
-            w.destroy()
-        act = getattr(self, "sv_act", None)
-        if act is not None:
-            for w in act.winfo_children():
-                w.destroy()
-        rec = self._sv_rec()
-        f.columnconfigure(1, weight=1)
-        f.columnconfigure(3, weight=1)
-        editing = self._sv_edit is not None
-        self.sv_mode_lbl.config(text="✎ 편집 중 — 저장을 누르세요" if editing else "")
-        if rec is None:
-            self.sv_pos_lbl.config(text="")
-            tk.Label(f, bg=SV_BG, fg="#555", font=(TH.FAM, 10), justify="left",
-                     text="도면에서 검측위치를 클릭하면\n여기에 조사 내용을 입력합니다.\n\n"
-                          "· 검측점: 부재 위 한 번 클릭\n· 검측구간: 같은 부재 위 두 번 클릭\n"
-                          "· 번호 원을 클릭하면 선택, 끌면 위치 이동\n"
-                          "· 항목(번호·부재명·치수…)을 누르면 선택 목록이 열립니다").grid(row=0, column=0, sticky="w",
-                                                                         pady=20)
-            return
-        byid = self.res.by_id()
-        m = byid.get(rec.get("member"))
-        P = self.P.get(rec["purpose"], SV.DEFAULT_PURPOSES["부재검측"])
-        ent = self._sched_entry(rec)
-        self.sv_pos_lbl.config(text=SV.position_text(rec, byid) + ("\n" + SV.drawing_text(rec, byid)
-                                                                   if SV.drawing_text(rec, byid) else "")
-                               + (f"\n부재일람 {SC.full_name(ent)}: {SC.design_text(ent)}" if ent else ""))
-        r = 0
-
-        def val_btn(key, row, col=1, span=3, field=False, choices=None):
-            v = (rec.get("fields", {}) if field else rec).get(key, "")
-            unit = SV.FIELD_UNIT.get(key, "")
-            txt = f"{v}{unit if v and unit else ''}" if str(v) else "선택"
-            b = self._sv_button(f, txt, lambda: self._sv_pick(key, field, choices), dim=not editing)
-            b.grid(row=row, column=col, columnspan=span, sticky="nsew", pady=3)
-            return b
-
-        self._pill(f, "번호", r, lambda: self._sv_pick("no"))
-        val_btn("no", r)
-        r += 1
-        area = bool(P.get("area"))
-        nch = SV.AREA_NAMES if area else None
-        if P.get("exist") and not area and not P.get("crack"):          # 부재유무는 부재명 위 (어플과 같게)
-            self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
-            val_btn("exist", r)
-            r += 1
-        ln = bool(P.get("line"))                              # (v2.125) 기울기 · 부동침하 = 어플에서 계산한 값 보기만
-        if not P.get("photo_only") and not P.get("equip") and not ln:      # 전경사진 · 장비조사는 부재명 없음
-            self._pill(f, "구역명" if area else "부재명", r, lambda: self._sv_pick("name", choices=nch))
-            val_btn("name", r, choices=nch)
-            r += 1
-        if ln:
-            self._pill(f, "용도", r)
-            tk.Label(f, text=rec["purpose"], bg=SV_BG, font=(TH.FAM, 12, "bold")).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
-        else:
-            pus = [k for k, v in self.P.items() if not v.get("line")]
-            self._pill(f, "용도", r, lambda: self._sv_pick("purpose", choices=pus))
-            val_btn("purpose", r, choices=pus)
-        r += 1
-        insp = [self.cfg["inspector"]] if self.cfg.get("inspector") else []
-        self._pill(f, "검토자", r, lambda: self._sv_pick("inspector", choices=insp))
-        val_btn("inspector", r, choices=insp)
-        r += 1
-        calc = (rec.get("calc") or {}).get("result")
-        it = "INPUT" + (f"\n{'✔' if calc.get('ok') else '✘'} {calc.get('summary', '')}" if calc else
-                        "\n상세 입력 · 휨/전단 검토")
-        ib = tk.Button(f, text=it, bg="white", fg=("#16a34a" if calc and calc.get("ok") else
-                                                  "#dc2626" if calc else "#111"),
-                       font=(TH.FAM, 13 if not calc else 11, "bold"), relief="flat", height=2,
-                       cursor="hand2", command=self._sv_detail)
-        if not area and not P.get("crack") and not P.get("photo_only") and not P.get("equip") and not ln:
-            ib.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=4)
-            r += 1
-        if P.get("size"):
-            self._pill(f, "치수", r, lambda: self._sv_pick("size_b"))
-            val_btn("size_b", r, 1, 1)
-            tk.Label(f, text="X", bg=SV_BG, font=(TH.FAM, 12)).grid(row=r, column=2, padx=4)
-            val_btn("size_h", r, 3, 1)
-            r += 1
-        if P.get("length"):
-            self._pill(f, "길이", r, lambda: self._sv_pick("length"))
-            val_btn("length", r)
-            r += 1
-        if P.get("rebar"):
-            self._pill(f, "철근", r, self._sv_rebar)
-            self._sv_button(f, "입력됨." if SV.rebar_filled(rec) else "선택", self._sv_rebar, dim=not editing).grid(
-                row=r, column=1, columnspan=3, sticky="nsew", pady=3)
-            r += 1
-        if P.get("exist") and (area or P.get("crack")):
-            self._pill(f, "부재\n유무", r, lambda: self._sv_pick("exist"))
-            val_btn("exist", r)
-            r += 1
-        if P.get("crack"):                                   # 균열·손상 = 어플과 같은 입력 (crack_form.py)
-            from cad_analysis.survey import crack_form as CF
-            r = CF.build(self, f, rec, editing, r)
-        if P.get("equip"):                                   # (v2.75) 장비조사 — 어플에서 입력한 시험 · 번호 · 값 · 사진 수
-            r = self._sv_equip_view(f, rec, r)
-        fields = [] if P.get("crack") else P.get("fields", [])
-        if P.get("photo_only"):                              # (v2.114) 전경사진 — 구분(외부 / 내부) → 위치 (어플과 같게)
-            side = SV.view_side(rec)
-            self._pill(f, "구분", r)
-            for col, t in ((1, "외부"), (3, "내부")):
-                on = t == side
-                tk.Button(f, text=t, relief="flat", cursor="hand2", font=(TH.FAM, 11, "bold" if on else "normal"),
-                          bg=SV_BLUE if on else "white", fg="white" if on else "#374151",
-                          command=lambda v=t: self._sv_side(v)).grid(row=r, column=col, sticky="nsew", pady=3)
-            r += 1
-            fields = [("room", "위치", "", SV.room_choices(self.cfg)) if side == "내부" else next(x for x in SV.DEFAULT_PURPOSES["전경사진"]["fields"] if x[0] == "loc")]
-        if ln:
-            way = SV.tilt_way(rec)
-            other = [k for w, ks in SV.TILT_ONLY.items() if w != way for k in ks]       # 다른 검측법의 값은 안 보임
-            for key, lab, unit, _c in fields:
-                if key in other:
-                    continue
-                v = way if key == "way" else (rec.get("fields") or {}).get(key) or ""
-                self._pill(f, lab, r)
-                tk.Label(f, text=f"{v}{unit}" if v else "-", bg=SV_BG, font=(TH.FAM, 12)).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
-                r += 1
-            hs, seg, _t = SV.line_labels(rec)
-            for i, h in enumerate(hs):                       # 점마다 높이 · 앞 점과의 거리 · 기울기
-                t = f"높이 {h or '-'} mm" + (f"   (앞 점과 {seg[i - 1][0]} mm{', 기울기 ' + seg[i - 1][1] if seg[i - 1][1] else ''})" if i else "")
-                self._pill(f, f"점 {i + 1}", r)
-                tk.Label(f, text=t, bg=SV_BG, font=(TH.FAM, 10), justify="left", wraplength=300).grid(row=r, column=1, columnspan=3, sticky="w", pady=3)
-                r += 1
-            fields = []
-        for key, lab, unit, choices in fields:
-            self._pill(f, lab, r, lambda k=key, c=choices: self._sv_pick(k, True, c))
-            v = rec.get("fields", {}).get(key, "")
-            b = self._sv_button(f, f"{v}{unit if v and unit else ''}" if v else "선택",
-                                lambda k=key, c=choices: self._sv_pick(k, True, c), dim=not editing)
-            b.grid(row=r, column=1, columnspan=3, sticky="nsew", pady=3)
-            r += 1
-        if area:
-            lt = SV.load_text(rec.get("fields")) or "용도·마감·천장을 고르면 하중 참고값이 나옵니다"
-            tk.Label(f, text=f"하중 참고  ·  면적 {SV.area_m2(rec):.1f} m²\n{lt}\n"
-                             "활하중 = KDS 41 12 00 표 3.2-1 · 마감·천장 = 일반 단위중량 참고값",
-                     bg="#ecfdf5", fg="#0f766e", font=(TH.FAM, 9, "bold"), justify="left", anchor="w",
-                     padx=8, pady=6, wraplength=360).grid(row=r, column=0, columnspan=4, sticky="ew", pady=(6, 2))
-            r += 1
-        n_ph = len(rec.get("photos", []))
-        pb = self._sv_button(f, (f"사진등록 ({n_ph})" if n_ph else "사진등록") + "   ⇩ 끌어다 놓기", self._sv_photos)
-        pb.grid(row=r, column=0, columnspan=4, sticky="nsew", pady=(8, 3))
-        SU.add_drop(pb, self._sv_drop_photos)
-        r += 1
-        from cad_analysis.survey import crack_form as CF
-        if not P.get("equip") and not (P.get("crack") and (rec.get("fields") or {}).get("prev_key")):      # (장비조사는 위에서 시험별로)
-            r = CF.photos_view(self, f, rec, r)               # 사진 작게 (누르면 크게) — 전차검측처럼 입력창에서 바로 보기
-        memo = rec.get("memo", "")
-        nn = len(rec["notes"]) if isinstance(rec.get("notes"), list) else (1 if memo else 0)
-        self._sv_button(f, "추가사항" + (f" ({nn})" if nn else ""), self._sv_memo).grid(
-            row=r, column=0, columnspan=4, sticky="nsew", pady=3)
-        r += 1
-        from cad_analysis.survey import crack_form as CF
-        r = CF.notes_view(self, f, rec, r)                  # 어플에서 타이핑 · 스케치한 것
-        dr = tk.Frame(f, bg=SV_BG)
-        dr.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(8, 0))
-        tk.Label(dr, text="조사일", bg=SV_BG, font=FONT).pack(side="left")
-        tk.Button(dr, text=rec.get("date", "") or "-", relief="flat", bg="white",
-                  command=lambda: self._sv_pick("date", choices=[SV.date.today().isoformat()])).pack(side="left", padx=4)
-        r += 1
-        if act is not None:
-            bf = act
-        else:
-            bf = tk.Frame(f, bg=SV_BG)
-            bf.grid(row=r, column=0, columnspan=4, sticky="ew", pady=(10, 0))
-        ttk.Button(bf, text="위치 삭제", style="Danger.TButton", command=lambda: self._sv_delete(self._sv_current())).pack(side="left")
-        ttk.Button(bf, text="닫기", command=self._sv_close).pack(side="right", padx=(6, 0))
-        if editing:
-            tk.Button(bf, text="💾 저장", bg=TH.ACCENT, fg="white", activebackground=TH.ACCENT_D, activeforeground="white", relief="flat", font=(TH.FAM, 11, "bold"),
-                      padx=14, command=self._sv_save_edit).pack(side="right")
-            ttk.Button(bf, text="취소", command=self._sv_cancel_edit).pack(side="right", padx=6)
-        else:
-            tk.Button(bf, text="✎ 편집", bg=SV_BLUE, fg="white", activebackground=SV_BLUE_D, activeforeground="white", relief="flat", font=(TH.FAM, 11, "bold"),
-                      padx=14, command=self._sv_begin_edit).pack(side="right")
-
-    # ------------------------------------------------------------------ 입력 · 편집
-    # ---- edit buffer
-    def _sv_begin_edit(self):
-        rec = self._sv_current()
-        if rec is None:
-            return False
-        if self._sv_edit is None or self._sv_edit.get("id") != rec["id"]:
-            self._sv_edit = copy.deepcopy(rec)
-        self._sv_fill_form()
-        return True
-
-    def _sv_save_edit(self):
-        e = self._sv_edit
-        if e is None:
-            return
-        self._push_undo(light=True)
-        e["updated"] = SV.now_iso()
-        if not e.get("inspector"):
-            e["inspector"] = self.cfg.get("inspector", "")
-        for i, s in enumerate(self.res.surveys):
-            if s["id"] == e["id"]:
-                self.res.surveys[i] = e
-        self._sv_edit = None
-        self._set_dirty(True)
-        self.log(f"검측위치 #{e['no']} 저장 — {SV.summary(e, self.P) or '-'}")
-        if not hasattr(self.res, "schedule") or self.res.schedule is None:
-            self.res.schedule = []
-        ne = SC.ensure_from_record(self.res.schedule, e)
-        if ne:
-            self.log(f"부재리스트에 {SC.full_name(ne)} 추가 (검측 부재명)")
-        if self.sched_box.winfo_ismapped():
-            self.sched_box.refresh()
-        self.redraw()
-        self._sv_fill_form()
-        self._show_info(self.sel)
-
     def _sv_close(self):
         """입력 창 닫기 — 선택 풀기 (편집 중이면 저장할지 물어봄)"""
         if not self._sv_guard():
@@ -1038,150 +725,13 @@ class SurveyMixin:
         self._sv_fill_form()
         self.redraw()
 
-    def _sv_cancel_edit(self):
-        self._sv_edit = None
-        self._sv_fill_form()
-
-    def _sv_guard(self):
-        """Unsaved edit buffer → ask before leaving it. Returns False if the user cancels."""
-        if self._sv_edit is None:
-            return True
-        cur = self._sv_current()
-        if cur is not None and cur == self._sv_edit:
-            self._sv_edit = None
-            return True
-        r = messagebox.askyesnocancel("현장조사", f"#{self._sv_edit['no']} 편집 내용을 저장할까요?", parent=self.root)
-        if r is None:
-            return False
-        if r:
-            self._sv_save_edit()
-        else:
-            self._sv_edit = None
-        return True
-
-    def _sv_side(self, side):
-        """전경사진 구분 바꾸기 — 외부 · 내부에 적은 위치는 따로 기억"""
-        if not self._sv_begin_edit():
-            return
-        self._sv_edit.setdefault("fields", {})["side"] = side
-        self._sv_fill_form()
-
-    def _sv_pick(self, key, field=False, choices=None):
-        if not self._sv_begin_edit():
-            return
-        e = self._sv_edit
-        m = self.res.by_id().get(e.get("member"))
-        P = self.P.get(e["purpose"], {})
-        unit = SV.FIELD_UNIT.get(key, "")
-        title = SV.FIELD_LABEL.get(key, key)
-        if field:
-            for k, lab, u, ch in P.get("fields", []):
-                if k == key:
-                    title, unit, choices = lab, u, choices or ch
-        others = [s for s in self.res.surveys if s["id"] != e["id"]]
-        groups = SV.pick_groups(key, m, others, self.cfg, choices, field)
-        if key == "name" and getattr(self.res, "schedule", None):
-            names = SC.names_for_pick(self.res.schedule, m.kind if m is not None else None)
-            groups.insert(1 if groups and groups[0][0] == "도면값" else 0, ("부재리스트", names[:60], False))
-        cur = str((e.get("fields", {}) if field else e).get(key, ""))
-        pkey = f"{e['purpose']}.{key}" if field else key
-
-        def done(v):
-            if key == "no":
-                if not v.strip().isdigit():
-                    return
-                v = int(v)
-            if field:
-                e.setdefault("fields", {})[key] = v
-            else:
-                e[key] = v
-            self._sv_fill_form()
-            if key == "size_b" and P.get("size") and not e.get("size_h"):
-                self.root.after(50, lambda: self._sv_pick("size_h"))
-
-        def add(v):
-            SV.add_pick(self.cfg, pkey, v)
-            S.save(self.cfg)
-
-        def rem(v):
-            SV.remove_pick(self.cfg, pkey, v)
-            S.save(self.cfg)
-        if key in ("purpose",):
-            add = rem = None
-        groups = SV.pick_groups(pkey if field else key, m, others, self.cfg, choices, field) if field else groups
-        if field:     # recent values for custom fields are stored under the plain key
-            rec_vals = SV.recent_values([s for s in others if s["purpose"] == e["purpose"]], key, True)
-            groups = [g for g in groups if g[0] != "최근 입력"]
-            if rec_vals:
-                groups.insert(0, ("최근 입력", rec_vals, False))
-        SU.PickDialog(self.root, title, groups, cur, done, add, rem, unit=unit)
-
-    def _sv_rebar(self):
-        if not self._sv_begin_edit():
-            return
-        e = self._sv_edit
-        m = self.res.by_id().get(e.get("member"))
-        rows, cols = SV.rebar_layout("slab" if SV.is_slab(e) else m.kind if m else "beam")
-
-        def save(d):
-            e["rebar"] = d
-            self._sv_fill_form()
-        SU.RebarDialog(self.root, f"#{e['no']} {e.get('name', '')}", rows, cols, e.get("rebar", {}), save)
-
-    def _sv_photo_add(self, files):
-        e = self._sv_rec()
-        folder = SV.photo_folder(self.cfg, self.project, self.db_name or "미저장")
-        if not e:
-            return SU.copy_photos(files, folder)
-        folder = SV.purpose_folder(folder, e.get("purpose"))          # 검측 용도별 폴더
-        code = SV.purpose_code(e.get("purpose"), self.P)
-        if e.get("label") and self.P.get(e.get("purpose"), {}).get("crack"):       # crack_CR1_01
-            return SU.copy_photos(files, folder, namer=lambda f: "crack_" + SV.safe_part(e["label"]))
-        return SU.copy_photos(files, folder, namer=lambda f: SV.photo_base(
-            self.project or "프로젝트", self.db_name or "도면", SV.photo_date(f), e.get("no"), code))
-
-    def _sv_drop_photos(self, files):
-        if not self._sv_begin_edit():
-            return
-        new = self._sv_photo_add(files)
-        added = 0
-        for p in new:
-            if p not in self._sv_edit["photos"]:
-                self._sv_edit["photos"].append(p)
-                added += 1
-        self.status.config(text=f"사진 {added}장 추가 — 저장을 누르세요" if added else "추가할 사진(이미지 파일)이 없습니다")
-        self._sv_fill_form()
-
-    def _sv_photos(self):
-        if not self._sv_begin_edit():
-            return
-        e = self._sv_edit
-
-        def save(ps):
-            e["photos"] = ps
-            self._sv_fill_form()
-        SU.PhotoDialog(self.root, f"사진 — #{e['no']} {e.get('name', '')}", e.get("photos", []), save,
-                       self._sv_photo_add)
-
-    def _sv_memo(self):
-        if not self._sv_begin_edit():
-            return
-        e = self._sv_edit
-
-        def save(t):
-            e["memo"] = t
-            if isinstance(e.get("notes"), list):            # 어플 추가사항(글·스케치·촬영본) — 글만 바꾸고 그림은 그대로
-                e["notes"] = [n for n in e["notes"] if n.get("t") in ("sketch", "photo")] + ([{"t": "text", "text": t}] if t.strip() else [])
-            self._sv_fill_form()
-        SV.MemoDialog(self.root, e, save)
-
-    # kept for compatibility with older calls
     def _sv_set(self, key, val):
-        if self._sv_begin_edit():
+        if self._sv_begin_edit(fill=False):
             self._sv_edit[key] = val
 
     def _sv_set_field(self, key, val):
-        if self._sv_begin_edit():
+        """칸 값 넣기 — 입력창은 다시 그리지 않음 (부르는 쪽에서 _sv_fill_form)"""
+        if self._sv_begin_edit(fill=False):
             self._sv_edit.setdefault("fields", {})[key] = val
 
     def _sv_add_purpose(self):
@@ -1190,13 +740,16 @@ class SurveyMixin:
                 messagebox.showinfo("용도 추가", "이미 있는 용도입니다.", parent=self.root)
                 return
             SV.add_purpose(self.cfg, name, fields, **flags)
-            S.save(self.cfg)
-            self.P = SV.purposes(self.cfg)
-            self.sv_purpose_cb["values"] = [k for k, v in self.P.items() if not v.get("line")]
+            self._sv_purposes_changed()
             self.sv_purpose.set(name)
             self._sv_fill_form()
             self.log(f"용도 추가: {name}")
         SV.PurposeDialog(self.root, save)
+
+    def _sv_purposes_changed(self):
+        S.save(self.cfg)
+        self.P = SV.purposes(self.cfg)
+        self.sv_purpose_cb["values"] = [k for k, v in self.P.items() if not v.get("line")]
 
     # ------------------------------------------------------------------ 내보내기
     def survey_export(self):

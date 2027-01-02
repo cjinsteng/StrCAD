@@ -46,11 +46,15 @@ def add_drop(widget, on_files) -> bool:
             files = [f for f in widget.tk.splitlist(ev.data) if f]
             on_files(files)
             return ev.action
+        old = widget["bg"]
+
+        def paint(on, ev):                       # 파일을 끌고 온 동안만 칸 색을 바꿈
+            if widget.winfo_exists():
+                widget.configure(bg=TH.SEL_BG if on else old)
+            return getattr(ev, "action", "copy")
         widget.dnd_bind("<<Drop>>", _drop)
-        widget.dnd_bind("<<DropEnter>>", lambda ev: (widget.configure(bg=BLUE_D) if isinstance(widget, tk.Button)
-                                                     else None, ev.action)[1])
-        widget.dnd_bind("<<DropLeave>>", lambda ev: (widget.configure(bg=BLUE) if isinstance(widget, tk.Button)
-                                                     else None, ev.action)[1])
+        widget.dnd_bind("<<DropEnter>>", lambda ev=None: paint(True, ev))
+        widget.dnd_bind("<<DropLeave>>", lambda ev=None: paint(False, ev))
         return True
     except Exception:            # noqa: BLE001
         return False
@@ -369,88 +373,6 @@ class RebarDialog(tk.Toplevel):
                 self.btn[f"{r}|{z}"].config(text=v)
         if self.val.get(f"주근배치|{a}"):
             self.val[f"주근배치|{z}"] = self.val[f"주근배치|{a}"]
-
-
-# ---------------------------------------------------------------- photos
-class PhotoDialog(tk.Toplevel):
-    """사진 — 썸네일, 추가(파일/드래그), 열기, 제거."""
-
-    def __init__(self, master, title, photos, on_save, add_files):
-        super().__init__(master)
-        self.title(title)
-        self.transient(master)
-        self.configure(bg=BG)
-        self.photos = list(photos)
-        self.add_files = add_files            # callable(list[str]) -> list[str] (copies into project folder)
-        self._imgs = []
-        f = tk.Frame(self, bg=BG, padx=10, pady=10)
-        f.pack(fill="both", expand=True)
-        self.drop = tk.Label(f, text="", bg=TH.SEL_BG, fg=TH.SEL_INK, font=(TH.FAM, 11), height=2,
-                             relief="ridge")
-        self.drop.pack(fill="x")
-        self.grid = tk.Frame(f, bg=BG)
-        self.grid.pack(fill="both", expand=True, pady=6)
-        b = tk.Frame(f, bg=BG)
-        b.pack(fill="x")
-        ttk.Button(b, text="사진 추가…", command=self._browse).pack(side="left")
-        ttk.Button(b, text="확인", command=lambda: (on_save(self.photos), self.destroy())).pack(side="right")
-        ok = add_drop(self.drop, self._dropped) and add_drop(self.grid, self._dropped)
-        self.drop.config(text="여기로 사진 파일을 끌어다 놓으세요" if ok else
-                         "사진 추가… 버튼으로 넣으세요  (끌어다 놓기: pip install tkinterdnd2)")
-        self._fill()
-        self.grab_set()
-
-    def _dropped(self, files):
-        new = self.add_files(files)
-        for p in new:
-            if p not in self.photos:
-                self.photos.append(p)
-        self._fill()
-
-    def _browse(self):
-        fs = filedialog.askopenfilenames(parent=self, title="사진 선택",
-                                         filetypes=[("이미지", " ".join("*" + e for e in IMG_EXT)), ("모든 파일", "*.*")])
-        if fs:
-            self._dropped(list(fs))
-
-    def _fill(self):
-        for w in self.grid.winfo_children():
-            w.destroy()
-        self._imgs = []
-        try:
-            from PIL import Image, ImageTk
-        except ImportError:
-            Image = None
-        if not self.photos:
-            tk.Label(self.grid, text="(사진 없음)", bg=BG, fg="#777").grid(row=0, column=0, pady=20)
-        for i, p in enumerate(self.photos):
-            cell = tk.Frame(self.grid, bg="white", bd=1, relief="solid")
-            cell.grid(row=i // 4, column=i % 4, padx=4, pady=4)
-            img = None
-            if Image is not None and os.path.exists(p):
-                try:
-                    im = Image.open(p)
-                    im.thumbnail((150, 110))
-                    img = ImageTk.PhotoImage(im)
-                    self._imgs.append(img)
-                except Exception:         # noqa: BLE001
-                    img = None
-            if img:
-                tk.Label(cell, image=img, bg="white").pack()
-            else:
-                tk.Label(cell, text="🖼" if os.path.exists(p) else "⚠ 파일 없음", width=18, height=6,
-                         bg="white").pack()
-            row = tk.Frame(cell, bg="white")
-            row.pack(fill="x")
-            tk.Label(row, text=os.path.basename(p)[:20], bg="white", font=(TH.FAM, 8)).pack(side="left")
-            tk.Button(row, text="✕", relief="flat", bg="white", fg="#dc2626",
-                      command=lambda p=p: self._remove(p)).pack(side="right")
-            tk.Button(row, text="열기", relief="flat", bg="white", font=(TH.FAM, 8),
-                      command=lambda p=p: _open(p)).pack(side="right")
-
-    def _remove(self, p):
-        self.photos.remove(p)
-        self._fill()
 
 
 def _open(p):

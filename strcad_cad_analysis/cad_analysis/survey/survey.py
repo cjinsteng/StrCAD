@@ -303,7 +303,7 @@ def rebar_layout(kind):
         return ["배근"], ["수직근", "수평근"]
     if kind == "slab":                                    # (v2.105) 어플 rebarLayout("s") 와 같게
         return ["단변상부근", "단변하부근", "장변상부근", "장변하부근"], ["단부", "중앙"]
-    return ["상부근", "상부근2", "하부근", "하부근2", "스터럽"], ["I단", "중앙", "J단"]
+    return ["상부근", "상부근2", "하부근2", "하부근", "스터럽"], ["I단", "중앙", "J단"]      # 하부 1단이 맨 아래 (단면 모양대로, 어플과 같게)
 
 
 # --------------------------------------------------------------------------- records
@@ -625,25 +625,6 @@ class PhotoDialog(tk.Toplevel):
             self._fill()
 
 
-class MemoDialog(tk.Toplevel):
-    def __init__(self, master, rec, on_save):
-        super().__init__(master)
-        self.title(f"추가사항 — #{rec['no']}")
-        self.transient(master)
-        f = ttk.Frame(self, padding=10)
-        f.pack()
-        self.t = tk.Text(f, width=56, height=10, font=(TH.FAM, 10))
-        self.t.pack()
-        self.t.insert("1.0", rec.get("memo", ""))
-        b = ttk.Frame(f)
-        b.pack(fill="x", pady=(6, 0))
-        ttk.Button(b, text="확인", command=lambda: (on_save(self.t.get("1.0", "end").strip()), self.destroy())).pack(
-            side="right")
-        ttk.Button(b, text="취소", command=self.destroy).pack(side="right", padx=4)
-        self.t.focus_set()
-        self.grab_set()
-
-
 class PurposeDialog(tk.Toplevel):
     """용도 추가 — 이름, 입력 항목, 공통 항목 포함 여부."""
 
@@ -866,7 +847,7 @@ def photo_folder(cfg, project, floor):
     return os.path.join(base, safe(project), safe(floor))
 
 
-def trash_photos(cfg, project, paths, keep=()):
+def trash_photos(cfg, project, paths, keep=(), moved=None):
     """(v2.76) 검측 삭제 → 그 사진 파일을 프로젝트 사진 폴더의 '_삭제사진' 으로 옮김 (사진 폴더 밖 파일 · 다른 기록이 쓰는 사진은 그대로)
     돌려줌: 옮긴 개수"""
     import shutil
@@ -887,6 +868,8 @@ def trash_photos(cfg, project, paths, keep=()):
                 dst = os.path.join(trash, f"{stem}~{k}{ext}")
                 k += 1
             shutil.move(p, dst)
+            if moved is not None:                          # 되돌리기 때 제자리로 (point_ui.py _restore)
+                moved[p] = dst
             n += 1
         except OSError:
             pass

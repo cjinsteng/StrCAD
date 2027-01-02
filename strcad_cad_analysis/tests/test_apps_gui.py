@@ -8,6 +8,7 @@ import pytest
 from cad_analysis.common import db
 from cad_analysis.survey import bdoi_store as BS
 import strsv_util as U
+from point_util import crack_new, drag, press
 
 SAMPLE = os.path.join(os.path.dirname(__file__), "..", "samples", "건축평면_예제.dxf")
 
@@ -113,11 +114,11 @@ def test_bdoi_import_open_edit_save(bdoi, home, root):
     bdoi.bd_tool.set("sv:균열검토")
     bdoi.bd_tool_changed()
     assert bdoi._survey_tab() and bdoi.sv_box.winfo_manager()
-    x, y = bdoi.w2s(25000, 15000)
-    for ev in ("<ButtonPress-1>", "<ButtonRelease-1>"):
-        bdoi.cv.event_generate(ev, x=int(x), y=int(y))
-    pump(bdoi, sec=0.2)
-    assert len(bdoi.res.surveys) == 2 and bdoi._sv_edit is not None
+    drag(bdoi, (25000, 15000), (28000, 18000))                       # 점을 누른 채 끌어서 번호 자리에 (어플과 같게)
+    press(bdoi._pt_sheet, "● ")
+    press(crack_new(bdoi).sheet, "저장")
+    assert len(bdoi.res.surveys) == 2 and bdoi.res.surveys[-1]["label"] == "1"
+    bdoi._sv_begin_edit()
     bdoi._ctrl_s()
     assert not bdoi.dirty
     bdoi.undo()
@@ -342,10 +343,9 @@ def test_works_counts_follow_edits_and_tabs(bdoi, home):
     tv, iid = bdoi.trees[1], f"B2:SH:{bdoi.db_id}"
     bdoi.bd_tool.set("sv:균열검토")
     bdoi.bd_tool_changed()
-    x, y = bdoi.w2s(25000, 15000)
-    for ev in ("<ButtonPress-1>", "<ButtonRelease-1>"):
-        bdoi.cv.event_generate(ev, x=int(x), y=int(y))
-    pump(bdoi, sec=0.2)
+    drag(bdoi, (25000, 15000), (28000, 18000))
+    press(bdoi._pt_sheet, "● ")
+    press(crack_new(bdoi).sheet, "저장")
     bdoi.res.sketches.append({"uid": "k1", "kind": "free", "pts": [0, 0, 100, 100]})
     bdoi._set_dirty(True)
     pump(bdoi, sec=0.2)

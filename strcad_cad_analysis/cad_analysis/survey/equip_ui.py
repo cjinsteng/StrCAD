@@ -1,9 +1,9 @@
 """장비조사 보기 — 어플에서 적은 시험별 번호 · 측정값 · 메모 · 철근 · 사진을 PC 에서 빠짐없이 (v2.119). BDOI Manager 만 씀
 
 tests()   : 기록 하나 → 시험별 내용 (화면 없음, 조사표 CSV 도 씀)
-detail()  : 그 내용을 그리기 — 오른쪽 입력창(survey_app._sv_equip_view)과 아래 창이 같이 씀
+detail()  : 그 내용을 그리기 — 아래 창이 씀
 EquipWindow : 건물의 장비조사 전체 목록 (도면 · 시험으로 거르기, 줄을 고르면 오른쪽에 내용)
-값 이름 · 단위는 survey.py EQUIP_TYPES. 읽기만 함 — 입력 · 촬영은 어플에서
+값 이름 · 단위는 survey.py EQUIP_TYPES. 읽기만 함 — 입력은 어플 또는 오른쪽 입력창(equip_in.py)
 """
 from __future__ import annotations
 
