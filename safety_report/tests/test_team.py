@@ -266,3 +266,42 @@ def test_people(two):
         a.talk("06", "u9", "없는 사람")
     b.leave()
     assert [x["name"] for x in a.people()] == ["김진단"]
+
+
+def test_changed(two, tmp_path):
+    """고쳐 보내면 참여한 다른 사람에게만 알림.  같은 장은 마지막 것 하나만"""
+    a, b = two
+    c = user(tmp_path, "u3", "이보강")
+    a.join()
+    b.join()
+    a.invite("u3", "이보강")
+    share.seen(c.folder, c.me, share.news(c.folder, c.me)[0]["id"])
+    S, N = Session(a, opener=print), Session(b, opener=print)
+    sent(S, "05", {"op": "replace", "a": "검토하였다", "b": "살펴보았다"})
+    sent(S, "05", {"op": "replace", "a": "살펴보았다", "b": "확인하였다"})
+    x, = [x for x in N.news() if x["kind"] == "edit"]
+    assert x["part"] == "제2편 2장. 기초자료 조사" and x["who"] == "김진단" and x["text"].startswith("1군데를 고쳤습니다: 연면적은") and x["id"] in share.SHOWN
+    assert not S.news() and not share.news(c.folder, c.me)                  # 나와, 아직 참여하지 않은 사람은 아님
+    assert not N.do({"op": "seen", "ids": [x["id"]]})["news"]
+    S.tell("", "표지", "put")
+    S.tell("", "제출문", "put")
+    assert [x["text"] for x in N.news()] == ["표지, 제출문"]
+    a.talk("06", "u2", "확인 바람")
+    N.do({"op": "seen", "ids": [x["id"] for x in N.news() if x["kind"] == "talk"]})
+    assert a.talks()[0]["done"]
+
+
+def test_view(two):
+    """보기만: 잠그지도, 보낸 파일을 건드리지도 않음"""
+    a, b = two
+    S = Session(a, opener=print)
+    b.hold("06")
+    was = open(a.path("06"), "rb").read()
+    k, e, note = S.view("06")
+    assert e.view(0)["html"] and "박점검 님이 수정 중입니다" in note and S.view("06")[1] is e and a.lock("06")["who"] == "박점검" and open(a.path("06"), "rb").read() == was
+    S.desk("05").do({"op": "replace", "a": "검토하였다", "b": "살펴보았다"})
+    _, e, note = S.view("05")                                            # 이 PC 에서 고치는 중인 것까지
+    assert "살펴보았다" in str(e.view(0)["html"]) and "이 PC" in note
+    S.leave("05")
+    with pytest.raises(BookError):
+        S.view("없음")

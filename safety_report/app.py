@@ -2,13 +2,14 @@
 """보고서 창 (안전진단 › 용역 › 건물 줄의 [보고서])
 
 open_report(부모 창, 과업 데이터 폴더, 과업 이름, 건물, 사용자)      건물 = {"uid", "name"}
-서버와 창의 바탕은 pc_web/host.py · door.py.   길: / · /web/… 화면   /file?id=&v= 파일 받기   /api/state · /api/do · /api/upload · /api/zip
+서버와 창의 바탕은 pc_web/host.py · door.py.   길: / · /web/… 화면   /file?id=&v= 파일 받기   /view?id= 보기 전용(/view/state · /view/img)   /api/state · /api/do · /api/upload · /api/zip
 장 편집 창(desk.py): /edit?id=   /insp/… 정기점검과 같이 쓰는 화면 파일   /ed/state · /ed/do · /ed/pic · /ed/img · /ed/here · /ed/gone · /ed/ai/…   (모두 id = 장 번호)
 """
 import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,9 +23,10 @@ from inspection_report.server import WEB as INSP
 from pc_web.host import Handler as Base
 from pc_web.host import AWAY, HostError, Web
 
-from . import check, meet, pdf, pics, plan, ripple, toc
+from . import check, meet, pdf, pics, plan, ripple, share, toc
 from .book import Book, BookError, Clash
 from .desk import Desk, follow
+from .edit import EditError
 from .hwpx_tpl import TplError
 from .layout import font_file
 from .edit import Edit
@@ -49,6 +51,7 @@ class Session(Web):
         super().__init__()
         self.handler, self.book, self.opener = Handler, book, opener
         self.lock, self.found, self.bad = threading.Lock(), {}, []
+        self.views, self.vlock = {}, threading.RLock()                                     # 보기 전용으로 연 장 {번호: (표, Edit)}
         self.desks, self.seats, self.dlock = {}, {}, threading.RLock()                     # 열려 있는 장 편집 창, 마지막 소식
         self.asks = queue.Queue()                                  # Door 가 봄 (다른 창 열기. 여기서는 안 씀)
         self.over = threading.Event()
@@ -128,7 +131,47 @@ class Session(Web):
                 B.hold(p["id"])
                 p["lock"] = B.lock(p["id"])
         return {"task": B.task, "building": B.building, "who": B.who, "me": [B.me["id"], "n:" + B.me["name"]], "parts": L, "found": self.found, "bad": self.bad, "people": B.people(),
+                "news": self.news(),
                 "gone": [[g[0], g[1], f"{g[4]}. {g[2]}" if g[1] != MAIN else g[2]] for g in B.gone][::-1]}
+
+    def news(self):
+        """이 보고서에서 나에게 온 안 본 알림 (새것부터)"""
+        try:
+            L = [x for x in share.news(self.book.folder, self.book.me) if x.get("uid") == self.book.uid]
+        except OSError:
+            return []
+        share.SHOWN.update(x["id"] for x in L)
+        return L[:30]
+
+    def tell(self, k, text, ref=""):
+        """참여한 사람들에게 알림.  못 남겨도 보낸 것은 그대로"""
+        try:
+            self.book.changed(k, text, ref)
+        except (BookError, OSError, KeyError):
+            pass
+
+    # ---------------------------------------------- 보기 전용
+    def view(self, k):
+        """장 k 를 보기만 → (표, Edit, 알릴 말).   이 PC 에서 고치는 중이면 그것까지, 아니면 마지막으로 보낸 파일.  누가 수정 중이어도 됨"""
+        B = self.book
+        if k not in B.parts.BY or not (B.path(k) or "").lower().endswith(".hwpx"):
+            raise BookError("볼 수 있는 파일이 없습니다")
+        self._flush(k)
+        mine, last, d = B.mine(k) == "edit", B.info(k)["files"][-1], B.lock(k)
+        src = B.open(k) if mine else B.path(k)
+        st = os.stat(src)
+        key = f"{'m' if mine else last['v']}-{st.st_size}-{st.st_mtime_ns}"
+        note = "이 PC에서 고친 내용까지 보입니다" if mine else (f"{d['who']} 님이 수정 중입니다. " if d and not d["me"] else "") + f"{last['who']} 님이 {last['at'][5:]} 에 보낸 파일"
+        with self.vlock:
+            if self.views.get(k, ("",))[0] != key:
+                p = os.path.join(B.work, "_view", f"{k}.hwpx")           # 읽다가 고쳐 쓰는 일이 있으므로(mend) 베껴서 엶
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                shutil.copyfile(src, p)
+                self.views.pop(k, None)
+                while len(self.views) > 2:
+                    self.views.pop(next(iter(self.views)))
+                self.views[k] = key, Edit(p, f"/view/img?id={quote(k)}&v={key}&f=")
+            return key, self.views[k][1], note
 
     def look(self):
         with self.lock:                                            # 두 번 눌러도 한 번씩
@@ -166,6 +209,7 @@ class Session(Web):
             old = B.path(k)
             try:
                 B.send(k, bool(j.get("force")))
+                self.tell(k, ripple.gist(old, B.path(k)))
                 out = self.after(k, old)
                 if k not in self.desks:
                     B.free(k)
@@ -178,6 +222,7 @@ class Session(Web):
         elif op == "back":
             old = B.path(k)
             B.back(k, int(j.get("v") or 0))
+            self.tell(k, "예전 파일로 되돌렸습니다")
             out = self.after(k, old)
         elif op == "look":
             self.look()
@@ -191,6 +236,7 @@ class Session(Web):
             self.skip(k, j.get("ids") or [])
         elif op in ("add", "remove", "restore", "rename"):
             out = {"say": self.plan(op, j)}
+            self.tell("", {"add": "장 목록에 새로 넣었습니다", "remove": "장 목록에서 지웠습니다", "restore": "지운 장을 되살렸습니다", "rename": "장의 이름을 바꿨습니다"}[op] + (f". {out['say']}" if out["say"] else ""), "list")
         elif op == "join":
             B.join()
         elif op == "quit":
@@ -210,6 +256,9 @@ class Session(Web):
                 raise BookError("꺼낼 그림이 없습니다. 한글(.hwpx) 파일을 먼저 넣어 주세요")
             self.opener(d)
             out = {"say": f"그림 {n}개를 모았습니다: {d}" + (f". 꺼내지 못한 그림: {', '.join(bad)}" if bad else "")}
+        elif op == "seen":
+            for i in (j.get("ids") or [])[:60]:
+                B.saw(str(i))
         elif op == "ack":
             B.done(str(j.get("n") or ""))
         else:
@@ -313,6 +362,7 @@ class Session(Web):
                 if not mine:
                     B.put(k, tmp, B.info(k)["files"][-1]["name"], "다른 장에 맞춰 고침: " + ", ".join(x["want"][:30] for x in xs[:3]) + (f" 외 {len(xs) - 3}곳" if len(xs) > 3 else ""))
                     self._follow(k, old)
+                    self.tell(k, ripple.gist(old, B.path(k)))
             self.gone(k, [x["id"] for x in xs])
         finally:
             if tmp:
@@ -358,6 +408,7 @@ class Session(Web):
         finally:
             os.remove(tmp)
         self._follow(k, old)
+        self.tell(k, ripple.gist(old, self.book.path(k)))
         self.look()
 
     def zip(self, path):
@@ -383,6 +434,20 @@ class Handler(Base):
             if path == "/edit":
                 k = q.get("id", "")
                 return self._file(WEB, "pdf.html" if k in BY and (S.book.path(k) or "").lower().endswith(".pdf") else "edit.html")
+            if path == "/view":                                          # 보기 전용 (편집 창의 오른쪽 칸 · 따로 연 창)
+                k = q.get("id", "")
+                return self._file(WEB, "pdf.html" if k in BY and (S.book.path(k) or "").lower().endswith(".pdf") else "view.html")
+            if path == "/view/state":
+                key, e, note = S.view(q.get("id", ""))
+                v = {"key": key, "note": note, "name": S.book.parts.label(q["id"])}
+                return self._json(v if q.get("key") == key else dict(e.view(0), **v))
+            if path == "/view/img":
+                try:
+                    k = q.get("id", "")
+                    b, kind = (S.views.get(k) or S.view(k))[1].img(q.get("f"))       # 그림마다 공유 폴더를 다시 보지 않게
+                except EditError:
+                    b, kind = NOPIC, "image/svg+xml"
+                return self._send(200, b, kind, cache="private, max-age=600")
             if path in ("/pdf/info", "/pdf/page"):
                 k = q.get("id", "")
                 return self._pdf(path, k, q) if k in BY and S.book.path(k) else self._json({"error": "파일이 없습니다"}, 400)
@@ -411,7 +476,7 @@ class Handler(Base):
 
     def _pdf(self, path, k, q):
         B = self.session.book
-        p = B.open(k)
+        p = B.path(k) if q.get("view") else B.open(k)
         if path == "/pdf/page":
             return self._send(200, pdf.page(p, int(q.get("n") or 0), float(q.get("z") or 1)), "image/jpeg")
         try:
@@ -430,7 +495,7 @@ class Handler(Base):
             S.seats[k] = time.monotonic()
             with D.lock:
                 D.fresh()
-                return self._json(D.state(int(q.get("rev") or 0)))
+                return self._json(D.state(int(q.get("rev") or 0), news=S.news()))
         if path == "img":
             try:
                 b, kind = D.E.img(q.get("f"))
@@ -491,6 +556,7 @@ class Handler(Base):
                     old = S.book.path(k)
                     S.book.put(k, p, name)
                     out = S.after(k, old)
+                    S.tell(*((k, ripple.gist(old, S.book.path(k))) if old else ("", S.book.parts.label(k), "put")))
                 return self._json({"id": k, "name": S.book.parts.label(k), **out})
             if path == "/api/do":
                 return self._json(S.do(json.loads(self.rfile.read(n) or b"{}")))

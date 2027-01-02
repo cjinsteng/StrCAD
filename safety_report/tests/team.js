@@ -21,6 +21,9 @@ const { chromium } = require("playwright");
   await e.click("#sd"); await e.waitForFunction(() => document.querySelector("#say").textContent.includes("다른 장에도")); await e.close({ runBeforeUnload: false }); await a.waitForTimeout(400);
   await fresh(b); ok("잠금이 풀림", !(await row(b, "06").locator('[data-a="edit"]').isDisabled()), await row(b, "06").textContent());
   ok("반영할 것 표시", (await row(b, "05").textContent()).includes("반영할 것 1"), await row(b, "05").textContent());
+  ok("위에 알림", (await b.locator("#nw").textContent()).includes("제2편 3장. 외관조사 · 김진단 님이 수정했습니다") && !(await a.locator("#nw .nw").count()), await b.locator("#nw").textContent());
+  if (shot) await b.screenshot({ path: shot.replace(".png", "_news.png") });
+  await b.click('#nw [data-n="go"]'); await idle(b); await fresh(b); ok("알림에서 보기", !(await b.locator("#nw .nw").count()) && (await b.locator("#sd h2").textContent()).includes("외관조사"), await b.locator("#nw").textContent());
   await pick(b, "05"); await b.fill("#note", "메모"); await b.locator("#sum").click(); await idle(b);
   // 알림
   await b.selectOption("#to", { label: "김진단" }); await b.fill("#tk", "연면적을 <b>확인</b>해 주세요"); await b.click('[data-a="talk"]'); await idle(b);

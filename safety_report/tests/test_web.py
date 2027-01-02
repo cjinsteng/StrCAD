@@ -2,6 +2,7 @@
 import os
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -84,3 +85,31 @@ def test_first(tmp_path):
         run("first.js", url, chap(tmp_path / "06. 3jang.hwpx", 3, "외관조사", 9, body=OTHER), *os.environ.get("SHOT", "").split())
     finally:
         S.stop()
+
+
+def test_two(tmp_path):
+    """고치면서 다른 장을 나란히: 다른 사람이 수정 중인 장 · 새로 보낸 파일 · PDF"""
+    from PIL import Image
+
+    from .test_team import sent, two, user                       # noqa: F401
+    a, b = two.__wrapped__(tmp_path)
+    Image.new("RGB", (300, 400), "#fff").save(tmp_path / "s.pdf")
+    a.put("부록 1", str(tmp_path / "s.pdf"), "부록 1.pdf")
+    a.join()
+    b.join()
+    A, B = Session(a, opener=print), Session(b, opener=print)
+    url = A.start()
+    b.hold("06")
+    go = tmp_path / "go"
+
+    def other():
+        while not go.exists():
+            time.sleep(.1)
+        sent(B, "06", {"op": "replace", "a": "손상", "b": "새 손상표"})
+    threading.Thread(target=other, daemon=True).start()
+    try:
+        run("two.js", url, str(go), *os.environ.get("SHOT", "").split())
+    finally:
+        go.touch()
+        A.stop()
+        B.stop()

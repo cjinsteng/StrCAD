@@ -5,7 +5,7 @@
              /<장>/asks.json     다른 장에서 바뀌어 이 장에도 반영할 것 [{"id", "src", "who", "at", "now", "want", "why", "fix"}]
              /people/….json      작업자 {"id", "name", "state": "in" | "asked", "by", "at"}
              /talk/….json        메모로 남긴 알림 {"id", "k", "from", "to", "text", "at", "done"}
-<report>/_news/<사람>/….json      그 사람이 아직 안 본 알림 {"id", "kind", "uid", "task", "building", "k", "who", "text", "at", "ref"}
+<report>/_news/<사람>/….json      그 사람이 아직 안 본 알림 {"id", "kind": "ask" 요청 | "talk" 메모 | "lock" 대신 수정 | "edit" 누가 고쳐 보냄, "uid", "task", "building", "k", "who", "text", "at", "ref"}
 사람 = 로그인한 계정의 번호.  번호를 모르고 이름만 적어 부른 사람은 "n:이름"
 한 파일을 두 PC 가 같은 때에 고치지 않게 mutex() 안에서 읽고 씀
 """
@@ -160,6 +160,9 @@ def seen(folder, who, i):
         for d in _boxes(folder, who):
             with contextlib.suppress(OSError):
                 os.remove(os.path.join(d, f"{i}.json"))
+
+
+SHOWN = set()                                                      # 보고서 창이 이미 띄운 알림 (같은 프로그램의 BDOI 메인이 또 띄우지 않게)
 
 
 class Share:
@@ -317,6 +320,26 @@ class Share:
 
     def _to_me(self, p):
         return p["id"] in (self.me["id"], "n:" + self.me["name"])
+
+    def changed(self, k, text, ref=""):
+        """참여한 다른 사람들에게: 누가 무엇을 고쳐 보냈는가.   아직 안 본 같은 장의 알림은 새것으로 바꿈 (ref = "put" 은 넣은 파일의 이름을 이어 적음)"""
+        for p in self.people():
+            if p.get("state") != "in" or self._to_me(p):
+                continue
+            s = text
+            for x in news(self.folder, p):
+                if x.get("kind") == "edit" and x.get("uid") == self.uid and x.get("who") == self.who and x.get("k") == k and x.get("ref") == ref:
+                    if ref == "put" and text not in x["text"]:
+                        s = f"{x['text']}, {text}"[:300]
+                    seen(self.folder, p, x["id"])
+            self.tell(p, "edit", k, s, ref)
+
+    def saw(self, i):
+        """알림을 봤음 (메모로 온 것은 확인함으로)"""
+        x = next((x for x in news(self.folder, self.me) if x["id"] == i), None)
+        if x and x["kind"] == "talk":
+            self.done(x["ref"])
+        seen(self.folder, self.me, i)
 
     def tell(self, to, kind, k, text, ref=""):
         """그 사람의 알림함에 넣음"""

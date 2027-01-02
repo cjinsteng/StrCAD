@@ -160,6 +160,14 @@ def test_report_news(m):
     m._set_news(share.news(m.store.folder, me))
     pump(m)
     assert m.news_btn.winfo_ismapped() and m.news_btn["text"] == "보고서 알림 1"
+    assert m._pop is not None and m._pop.winfo_ismapped()                # 화면 위에 뜨는 알림
+    shot(m._pop, "main_pop")
+    p = m._pop
+    m._set_news(share.news(m.store.folder, me))                          # 같은 것은 다시 띄우지 않음
+    pump(m)
+    assert m._pop is p
+    button(p, "닫기").invoke()
+    assert m._pop is None
     w = m.show_news()
     pump(m)
     shot(w, "main_news")

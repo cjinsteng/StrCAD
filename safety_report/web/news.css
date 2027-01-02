@@ -1,0 +1,4 @@
+/* 위에 뜨는 알림 (news.js) */
+#nw{position:fixed;top:12px;left:50%;transform:translateX(-50%);width:min(560px,92vw);display:grid;gap:8px;z-index:40;pointer-events:none}
+.nw{pointer-events:auto;display:flex;gap:8px;align-items:center;background:#fff;color:#1b2430;border-left:5px solid #2563a8;border-radius:10px;padding:10px 14px;box-shadow:0 8px 28px #0005;animation:nw .25s}.nw div{flex:1;min-width:0;overflow-wrap:anywhere}.nw b,.nw div span,.nw small{display:block}.nw small{color:#5b6675}.nw button{flex:none}
+.nw.al{justify-self:end;padding:5px 10px;border-left:0}@keyframes nw{from{transform:translateY(-16px);opacity:0}}@media(prefers-reduced-motion:reduce){.nw{animation:none}}

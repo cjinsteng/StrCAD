@@ -25,7 +25,8 @@ async function run(j, wait) {
 }
 
 /* ---------------------------------------------- 그리기 */
-function draw() { if (!S) return; top_(); people(); list(); side(); }
+function draw() { if (!S) return; top_(); people(); list(); side(); news(S.news.filter(x => x.kind !== "ask")); }
+const news = newsBar({ hide: 0, can: x => x.k && part(x.k), go: x => { cur = x.k; draw(); $(`.r[data-id="${x.k}"]`)?.scrollIntoView({ block: "nearest" }); }, seen: async ids => { try { const r = await call("/api/do", { op: "seen", ids }); if (!busy) { S = r; draw(); } } catch (e) { say(e.message); } } });
 const held = p => p.lock && !p.lock.me ? p.lock : null, mineTalk = p => p.talk.filter(t => !t.done && S.me.includes(t.to.id));       // 다른 사람이 수정 중 · 내가 아직 안 본 알림
 function people() {
   const L = S.people, i = L.find(x => S.me.includes(x.id)), on = x => S.parts.filter(p => p.lock && p.lock.who === x.name).map(p => p.name);
@@ -65,8 +66,9 @@ function side() {
   const L = found(p.id), fx = L.map((x, n) => x.fix ? n : -1).filter(n => n >= 0);
   const o = held(p), busyNow = o && !pdf(p), K = ($("#tk") || {}).value || "", to = ($("#to") || {}).value || "";
   let h = `<h2>${esc(p.name)}</h2>`;
-  if (o) h += `<div class="nt"><b>${esc(o.who)} 님이 수정 중입니다.</b> ${esc(o.at.slice(5))}부터${o.same ? " (다른 PC)" : ""}. 끝나면 열 수 있습니다. 마지막으로 보낸 파일은 [파일 받기]로 볼 수 있습니다.${o.old ? `<div class="act"><button data-a="instead">대신 수정하기</button><small>오래 소식이 없습니다</small></div>` : ""}</div>`;
+  if (o) h += `<div class="nt"><b>${esc(o.who)} 님이 수정 중입니다.</b> ${esc(o.at.slice(5))}부터${o.same ? " (다른 PC)" : ""}. 끝나면 열 수 있습니다. 마지막으로 보낸 파일은 [보기만 하기]로 볼 수 있습니다.${o.old ? `<div class="act"><button data-a="instead">대신 수정하기</button><small>오래 소식이 없습니다</small></div>` : ""}</div>`;
   h += `<div class="act">`;
+  if (p.last && busyNow && can(p)) h += `<button class="p" data-a="view">보기만 하기</button>`;
   if (p.last && busyNow) h += `<a class="b" href="/file?id=${encodeURIComponent(p.id)}">파일 받기</a>`;
   else if (p.last) h += `${ed(p) ? `<button class="${p.mine === "edit" ? "" : "p"}" data-a="edit">${pdf(p) ? "이 창에서 보기" : "편집 창에서 고치기"}</button><button data-a="open">${pdf(p) ? "PDF 프로그램으로 열기" : "한글에서 열기"}</button>` : `<button class="${p.mine === "edit" ? "" : "p"}" data-a="open">열어서 고치기</button>`}${p.mine === "edit" ? `<button class="p" data-a="send">보내기</button>` : ""}<a class="b" href="/file?id=${encodeURIComponent(p.id)}">파일 받기</a>`;
   if (!busyNow) h += `<button data-a="add" data-id="${p.id}">${p.last ? "다른 파일로 바꾸기" : "파일 넣기"}</button>`;
@@ -175,6 +177,7 @@ document.addEventListener("click", async ev => {
   if (a === "look") return look();
   if (a === "add") { addTo = b.dataset.id || ""; $("#fi").multiple = !addTo; return $("#fi").click(); }
   if (a === "edit") { cur = id; draw(); const w = window.open("/edit?id=" + encodeURIComponent(id), "ed_" + id.replace(/\W/g, "_"), `popup,width=${Math.min(1600, screen.availWidth - 60)},height=${screen.availHeight - 80}`); if (w) w.focus(); else location.href = "/edit?id=" + encodeURIComponent(id); return; }
+  if (a === "view") { window.open("/view?id=" + encodeURIComponent(id), "vw_" + id.replace(/\W/g, "_"), `popup,width=${Math.min(1000, screen.availWidth - 60)},height=${screen.availHeight - 80}`); return; }
   if (a === "open") { cur = id; if (!pdf(part(id))) await first([id]); if (await run({ op: "open", id }, "여는 중…")) say("한글에서 고치고 저장한 뒤, 이 창에서 [보내기]를 누르세요."); }
   if (a === "send") return send(id);
   if (a === "addpart") return addPart(b.dataset.k);

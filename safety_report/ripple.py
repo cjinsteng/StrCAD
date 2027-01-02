@@ -117,6 +117,19 @@ def pairs(a, b):
     return list(dict.fromkeys(x for x in out if x[0] and x[1]))
 
 
+def gist(was, now):
+    """고친 것을 한 줄로 (알림에 씀)"""
+    if not all((p or "").lower().endswith(".hwpx") for p in (was, now)):
+        return "새 파일로 바꿨습니다"
+    a, b = paras(was), paras(now)
+    L = [x for x in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if x[0] != "equal"]
+    if not L:
+        return "그림이나 모양을 고쳤습니다"
+    n = sum(max(j - i, y - x) for _, i, j, x, y in L)
+    s = next((b[x] for _, _, _, x, y in L if y > x), "").strip()
+    return f"{n}군데를 고쳤습니다" + (f": {_s(re.sub(r'[ 	]+', ' ', s))}" if s else "")
+
+
 def numbers(a, b):
     """번호가 바뀐 절 · 표 · 그림 → renum 에 줄 것"""
     def table(L):

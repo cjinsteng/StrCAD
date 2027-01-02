@@ -2,7 +2,7 @@
 /* 장 편집 창.  고치기와 쪽 나누기는 파이썬(edit.py · desk.py)이 하고, 여기서는 그리고 고친 것을 보냄
    고치기: act({op: …}) → /ed/do → 바뀐 문단만 받아 take()      종이: paper()   왼쪽: left()   메뉴: TL · A      AI: 정기점검과 같은 ai.js
    글: <div class="e" data-p="문단"> 안에 줄마다 <span class="ln">, 그 안에 <span data-c="글자 모양">글</span> 과 <span data-o="몇 번째">(탭 · 그림 · 수식)</span>.  read(칸) → [[글, 모양] | {o}]
-   줄: 어디서 끊기고 어디에 놓이는지는 파이썬이 정함. 치고 있는 문단만 .loose 로 두어 브라우저가 흘리고, 멈추면 새 줄로 바꿈.  fit() = 줄마다 글의 너비를 한글과 같게 */
+   줄: 어디서 끊기고 어디에 놓이는지는 파이썬이 정함. 치고 있는 문단만 .loose 로 두어 브라우저가 흘리고, 멈추면 새 줄로 바꿈.  fit() = 줄마다 글의 너비를 한글과 같게 (sheet.js) */
 {
 const $ = i => document.getElementById(i), E = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const K = new URLSearchParams(location.search).get("id"), Q = `id=${encodeURIComponent(K)}`, V = { lt: "toc", mn: "fmt", ai: false, a: "", b: "" };
@@ -100,12 +100,6 @@ function paper(keep) {
 }
 /* 수식을 한글이 잡아 둔 네모에 맞추고, 줄마다 글의 너비를 한글이 잰 너비(data-w)에 맞춤: 글꼴이 조금 다르거나 굵은 글자여도 줄의 시작과 끝이 같게.  화면에 가까운 종이만 */
 const NEAR = new Set(), eye = new IntersectionObserver(L => { for (const x of L) if (x.isIntersecting) { NEAR.add(x.target); fit(x.target); } else NEAR.delete(x.target); }, { root: cv, rootMargin: "900px 0px" });
-function fit(D) {
-  const Q = [...D.querySelectorAll(".eq>math")].filter(x => !x.fit), z = D.getBoundingClientRect().width / D.offsetWidth || 1; Q.map(x => x.getBoundingClientRect()).forEach((b, i) => { const x = Q[i], p = x.parentElement; x.fit = 1; x.style.transform = `scale(${Math.min(1.25, parseFloat(p.style.width) * z / (b.width || 1), parseFloat(p.style.height) * z * 1.5 / (b.height || 1))})`; });
-  const L = [...D.querySelectorAll(".ln[data-w]")].filter(x => !x.fit && !x.closest(".loose")), r = document.createRange(); if (!L.length) return;
-  const k = D.getBoundingClientRect().width / D.offsetWidth || 1, W = L.map(x => { r.selectNodeContents(x); return r.getBoundingClientRect().width / k; });
-  L.forEach((x, i) => { x.fit = 1; const n = x.textContent.length, d = (x.dataset.w - W[i]) / Math.max(1, n); if (n && Math.abs(d) > .005 && Math.abs(d) < 6) x.style.setProperty("--ls", (parseFloat(x.style.getPropertyValue("--ls")) || 0) + d + "px"); });
-}
 document.fonts?.addEventListener?.("loadingdone", () => { cv.querySelectorAll(".ln").forEach(x => x.fit = 0); NEAR.forEach(fit); });
 /* 치기 시작: 이 문단은 멈출 때까지 브라우저가 흘림.  표의 칸이면 넘치는 만큼 칸과 아래 줄들을 늘림 */
 function loosen(el) {
@@ -123,7 +117,7 @@ function take(s, keep) {
   if (comp || keep && busy > 1) wait = s; else render(keep);       // 뒤에 보낼 것이 남았으면 그 답까지 받고 그림 (빨리 칠 때 아직 번호가 없는 문단이 지워지지 않게)
 }
 function render(keep) { wait = null; const n = DOM.length; paper(keep); S.html = {}; if (DOM.length != n) zoom(); ui(); }
-const load = () => queue(async () => { rev = 0; const s = await answer(await fetch(`/ed/state?${Q}&rev=0`)); $("ld")?.remove(); take(s); });
+const load = () => queue(async () => { rev = 0; const s = await answer(await fetch(`/ed/state?${Q}&rev=0`)); $("ld")?.remove(); take(s); news(s.news); });
 
 /* ------------------------------------------------ 종이에서 고치기 */
 const WAIT = 450;                                                 // 치다가 이만큼(ms) 멈추면 보내고 줄과 쪽을 다시 놓음
@@ -301,6 +295,20 @@ Object.assign(A, AIB);
 const ask0 = A.aiask; A.aiask = async t => { const x = t || $("aq").value.trim(); if (!x) return; await commit(); ask0(x); };
 $("al").addEventListener("change", e => { if (e.target.dataset.w) act({ op: "with", ks: [...$("al").querySelectorAll("[data-w]:checked")].map(x => x.dataset.w) }); });
 
+/* ------------------------------------------------ 오른쪽에 다른 장을 나란히 (보기 전용. view.html · pdf.html) */
+function two(k) {
+  const L = S?.parts || []; if (!L.length) return say("볼 수 있는 다른 장이 없습니다.");
+  const now = k || $("vk").value || V.vk, at = L.some(x => x[0] == now) ? now : L[0][0];
+  inner($("vk"), L.map(([i, n]) => `<option value="${E(i)}">${E(n)}</option>`).join("")); $("vk").value = at;
+  if (V.vk != at || $("vw").hidden) { V.vk = at; $("vf").src = `/view?id=${encodeURIComponent(at)}&view=1`; }
+  if ($("vw").hidden) { $("vw").hidden = false; $("mn").classList.add("two"); $("mn").classList.toggle("nl", innerWidth < 1900); side2(); }
+}
+const side2 = () => { const on = !$("vw").hidden; $("twb").ariaPressed = on; $("lfb").ariaPressed = !$("mn").classList.contains("nl"); zoom(); };
+A.two = () => { if ($("vw").hidden) return two(); $("vw").hidden = true; $("vf").src = "about:blank"; $("mn").classList.remove("two", "nl"); side2(); };
+A.lft = () => { $("mn").classList.toggle("nl"); side2(); };
+$("vk").addEventListener("change", e => two(e.target.value));
+const news = newsBar({ hide: 12000, seen: ids => post("/api/do", { op: "seen", ids }), go: x => { if (x.k == K) return; if (S.parts.some(p => p[0] == x.k)) two(x.k); }, can: x => x.k && x.k != K && S.parts.some(p => p[0] == x.k) });
+
 /* ------------------------------------------------ 시작 */
 /* 창을 열면 먼저 고칠 것부터 */
 async function first() {
@@ -314,7 +322,7 @@ async function first() {
 }
 load().then(first);
 let lost = 0; setInterval(async () => { try { if (!(await fetch(`/ed/here?${Q}`)).ok) throw 0; lost = 0; } catch { if (++lost == 2) document.body.innerHTML = '<p style="margin:auto;text-align:center;font-size:16px">편집을 마쳤습니다. 고친 것은 이 PC에 저장되어 있습니다.<br>이 창을 닫아 주세요.</p>'; } }, 4000);
-const fresh = () => { if (!busy && !dirty && !comp && S && !document.hidden) queue(async () => take(await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)), true)); };
+const fresh = () => { if (!busy && !dirty && !comp && S && !document.hidden) queue(async () => { const s = await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)); take(s, true); news(s.news); }); };
 setInterval(fresh, 8000); addEventListener("focus", fresh);
 addEventListener("pagehide", () => { commit(); fetch(`/ed/gone?${Q}`, { method: "POST", headers: { "X-Strcad": "1" }, keepalive: true }); });
 addEventListener("pageshow", e => { if (e.persisted) location.reload(); });
