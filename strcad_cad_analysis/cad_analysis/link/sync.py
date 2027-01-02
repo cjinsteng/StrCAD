@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS sketches (uid TEXT PRIMARY KEY, sheet_id INTEGER, upd
 CREATE TABLE IF NOT EXISTS sheet_ext (sheet_id INTEGER PRIMARY KEY, suid TEXT, kind TEXT, image BLOB, mime TEXT,
     iw INTEGER, ih INTEGER, rect TEXT);
 CREATE TABLE IF NOT EXISTS sheet_pdf (sheet_id INTEGER PRIMARY KEY, page INTEGER, data BLOB);
+CREATE TABLE IF NOT EXISTS sheet_marks (sheet_id INTEGER PRIMARY KEY, data TEXT);
 """
 KIND_CODE = {"column": "c", "girder": "g", "beam": "b", "wall": "w", "masonry": "w"}   # 조적벽은 휴대폰에선 벽으로
 
@@ -145,6 +146,10 @@ def _write_sheet_ext(con, k, res):
             if os.path.getsize(src[0]) <= 25 * 1024 * 1024:
                 with open(src[0], "rb") as f:
                     con.execute("INSERT OR REPLACE INTO sheet_pdf VALUES (?,?,?)", (k, 0, f.read()))
+                from cad_analysis.survey import mono
+                gray = mono.load_gray(res)                  # 전차도면의 회색 손상 번호 자리 → 어플의 '색 표시 숨기기' 가 씀
+                if gray.get("rings"):
+                    con.execute("INSERT OR REPLACE INTO sheet_marks VALUES (?,?)", (k, json.dumps(gray)))
     except Exception:  # noqa: BLE001
         pass
 
@@ -308,29 +313,82 @@ def _sheet_from_package(con, sid, row, project, log):
     return aid
 
 
-def _phone_turn(res, aid, project, origin, log):
+def _phone_turn(res, cs, aid, project, origin, log, over=False):
     """(v2.111) 어플 도면 LIST '현재도면 회전' — 조사 파일의 돌린 각도(origin.turn)와 PC 도면이 다르면 PC 도면 · 전차 위치도 같은 만큼 돌림
-    (그다음 기록 · 스케치를 합쳐야 자리가 맞음). → 돌렸으면 True"""
-    if not (getattr(res, "bg_image", "") or getattr(res, "kind", "") in ("photo", "blank")):
-        return False
-    try:
-        want = int(json.loads(origin or "{}").get("turn") or 0)
-    except (ValueError, TypeError):
-        return False
-    deg = (want - int(getattr(res, "turn", 0) or 0)) % 360
-    if deg not in (90, 180, 270):
-        return False
-    from cad_analysis.survey import prev_report as PR
+    (그다음 기록 · 스케치를 합쳐야 자리가 맞음). → (돌렸나, 되돌릴 각도)
+    PC 에서 돌리기 전에 내보낸 자료면(res.turn_old) PC 방향을 지킴: 좌표만 잠깐 어플 방향으로 → 합친 뒤 '되돌릴 각도' 만큼 다시 돌림"""
+    deg = _turn_gap(res, origin)
+    if not deg:
+        return False, 0
+    from cad_analysis.survey import sheet_turn as TN
     from cad_analysis.survey import sheets as SH
+    if not over and (int(getattr(res, "turn", 0) or 0) + deg) % 360 in (getattr(res, "turn_old", None) or []):
+        SH.turn(res, deg, image=False)
+        log("PC 에서 돌린 도면 — 돌리기 전에 내보낸 어플 자료를 PC 방향에 맞춰 넣음")
+        return False, 360 - deg
     old = tuple(res.extents)
     SH.turn(res, deg)
+    res.turn_old = []
+    TN.turn_cs(cs, deg, old)
     info = db.project_info(project) if project else {}
-    if info.get("prev_report"):
-        n = PR.turn(info["prev_report"], aid, deg, old)
+    n, hit = TN.turn_info(info, aid, deg, old)
+    if hit:
         db.save_project_info(project, info)
         log(f"  전차보고서 위치 {n}곳도 같이 돌림")
     log(f"어플에서 돌린 도면 — PC 도면도 시계 방향 {deg}°")
-    return True
+    return True, 0
+
+
+def _turn_gap(res, origin):
+    """PC 도면을 조사 파일의 방향으로 맞추려면 시계 방향으로 몇 도 (같으면 0)"""
+    if not (getattr(res, "bg_image", "") or getattr(res, "kind", "") in ("photo", "blank")):
+        return 0
+    try:
+        want = int(json.loads(origin or "{}").get("turn") or 0)
+    except (ValueError, TypeError, AttributeError):
+        return 0
+    deg = (want - int(getattr(res, "turn", 0) or 0)) % 360
+    return deg if deg in (90, 180, 270) else 0
+
+
+def _marks_to_pc(con, meta, project, log=print):
+    """어플이 적은 전차 위치 · 일람표 칸(도면 좌표) → PC 도면이 지금 놓인 방향으로 (meta 를 고침). 도면을 맞추기 전에 프로젝트 자료에 넣기 때문"""
+    try:
+        marks, boxes = json.loads(meta.get("prev_marks") or "{}") or {}, json.loads(meta.get("sched_boxes") or "{}") or {}
+    except ValueError:
+        return
+    if not isinstance(marks, dict) or not isinstance(boxes, dict) or not (marks or boxes):
+        return
+    from cad_analysis.survey.sheets import turn_fn
+    fn = {}
+    for aid, origin, extents in con.execute("SELECT analysis_id, origin, extents FROM sheets WHERE analysis_id IS NOT NULL"):
+        try:
+            if (db.meta(aid) or ("", ""))[1] != project:
+                continue
+            deg = _turn_gap(db.load(aid)[1], origin)
+            if deg:
+                o, e = json.loads(origin or "{}"), json.loads(extents)
+                ox, oy = o.get("ox", 0), o.get("oy", 0)
+                fn[aid] = turn_fn((ox, oy, ox + e["w"], oy + e["h"]), 360 - deg)[0]
+        except Exception as ex:     # noqa: BLE001 — 깨진 도면은 아래 도면 가져오기에서 알림
+            log(f"도면 방향 확인 실패: {ex}")
+    if not fn:
+        return
+    for m in marks.values():
+        P = fn.get(m.get("aid")) if isinstance(m, dict) else None
+        if P and m.get("x") is not None:
+            m["x"], m["y"] = (round(v, 1) for v in P(m["x"], m["y"]))
+            if m.get("bx") is not None:
+                m["bx"], m["by"] = (round(v, 1) for v in P(m["bx"], m["by"]))
+    if boxes:
+        aids = {f"{e.get('code') or e.get('name') or ''}|{e.get('story') or ''}": e.get("aid")
+                for es in (db.project_info(project).get("schedule") or {}).values() for e in es}
+        for k, b in boxes.items():
+            P = fn.get(aids.get(k))
+            if P and isinstance(b, dict) and len(b.get("box") or ()) == 4:
+                (ax, ay), (bx, by) = P(*b["box"][:2]), P(*b["box"][2:])
+                b["box"] = [min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)]
+    meta["prev_marks"], meta["sched_boxes"] = json.dumps(marks), json.dumps(boxes)
 
 
 def _phone_rescale(res, aid, project, origin, extents, log):
@@ -1221,6 +1279,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
         report["sched"] = apply_sched_edits(project, json.loads(meta.get("sched_edits") or "[]"), log)
     except Exception as ex:     # noqa: BLE001
         log(f"일람표 수정 반영 실패: {ex}")
+    _marks_to_pc(con, meta, project, log)
     try:                                    # 휴대폰 일람표 '스케치'(현장 배근 스케치) · '캡쳐본 위치' → 프로젝트에
         report["sched_sketch"] = apply_sched_marks(project, meta, log)
     except Exception as ex:     # noqa: BLE001
@@ -1266,7 +1325,7 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
         if isinstance(_dv, dict):
             devs.append((aid, _dv))
         report.setdefault("aids", []).append(aid)
-        turned = _phone_turn(res, aid, project, origin, log)                 # 어플에서 돌린 도면 → PC 도면도 같이 (맨 먼저)
+        turned, back = _phone_turn(res, cs, aid, project, origin, log, over)      # 어플에서 돌린 도면 → PC 도면도 같이 (맨 먼저)
         filled = _fill_background(con, sid, ext, row, res, log)              # PC 에 바탕 그림이 없으면 조사 파일 것으로
         if (res.bg_image or (ext and ext["kind"] == "photo")) and not _has_background(res):
             report["no_image"].append(name)
@@ -1387,6 +1446,9 @@ def _import_open(con, meta, cfg, log, originals, project, on_new_sheet, over=Fal
             changed = True
         if link_sketches(con, sid, aid, res, report, log=log, skip=skip, promote=not isinstance(_dv, dict) and not getattr(res, "dev", None)):
             changed = True
+        if back and (changed or scaled or filled):       # PC 에서 돌린 도면: 합친 뒤 PC 방향으로
+            from cad_analysis.survey import sheets as SH
+            SH.turn(res, back, image=filled)
         if changed or scaled or filled or turned:
             db.save(res, cs if not cs.is_identity() else None, lname, aid,
                     project=mt[1] if mt else project, seq=mt[2] if mt else None)

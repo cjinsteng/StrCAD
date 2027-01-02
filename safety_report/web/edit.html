@@ -1,16 +1,17 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><title>StrCAD 보고서 편집</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/insp/edit.css"><link rel="stylesheet" href="/web/edit.css"><style id="css"></style></head><body>
+<link rel="stylesheet" href="/insp/edit.css"><link rel="stylesheet" href="/web/edit.css"><link rel="stylesheet" href="/web/news.css"><style id="css"></style></head><body>
 <header class="top"><div class="ti"><b id="ti"></b><small id="ts"></small></div><span class="g"></span>
 <button data-a="undo" id="un" title="Ctrl+Z">되돌리기</button><button data-a="redo" id="re" title="Ctrl+Y">다시</button>
-<button data-a="hwp" title="수식, 머리말, 쪽 여백처럼 이 창에서 못 고치는 것은 한글에서 고칩니다">한글에서 열기</button><button data-a="ai" id="aib">AI와 작업</button><button class="ex" data-a="send" id="sd">보내기</button></header>
+<button data-a="hwp" title="수식, 머리말, 쪽 여백처럼 이 창에서 못 고치는 것은 한글에서 고칩니다">한글에서 열기</button><button data-a="two" id="twb" title="이 장을 고치면서 다른 장을 오른쪽에서 봅니다">다른 장 보기</button><button data-a="ai" id="aib">AI와 작업</button><button class="ex" data-a="send" id="sd">보내기</button></header>
 <div class="st"><select id="stt" aria-label="상태"><option>작업 전</option><option>작성 중</option><option>완료</option></select><small id="sv" role="status"></small><span class="g"></span><small id="gs" hidden></small></div>
 <div id="bad" hidden></div>
 <main id="mn" class="fin">
 <section class="pn da"><div class="hd"><span class="sg g"><button data-a="lt:toc">차례</button><button data-a="lt:chk" id="lc">검사</button><button data-a="lt:rep">바꾸기</button></span></div><div class="sc" id="lf"></div><div class="ft" id="lb"></div></section>
 <section class="pn re"><div id="rib"><div class="mn" id="mnu"></div><div class="tl" id="tl"></div></div>
 <div class="hd"><small class="g">종이 위의 글과 표를 눌러 바로 고칩니다</small><select id="zm" aria-label="크기"><option value="0">너비 맞춤</option><option>75</option><option>100</option><option>125</option><option>150</option></select></div><div class="cv" id="cv"><p class="note" id="ld">파일을 여는 중…</p></div></section>
+<section class="pn vw" id="vw" hidden><div class="hd"><select id="vk" class="g" aria-label="볼 장"></select><small>보기 전용</small><button data-a="lft" id="lfb">왼쪽 칸</button><button data-a="two">닫기</button></div><iframe id="vf" title="다른 장 보기"></iframe></section>
 <section class="pn ai" id="ai" hidden><div class="hd"><h2 class="g">AI와 작업</h2><button data-a="aiclear">새 대화</button><button data-a="ai">닫기</button></div><div class="sc" id="al"></div><div id="ab"></div></section>
 </main><div id="say" role="status"></div><input type="file" id="fi" accept="image/*" hidden>
-<script src="/insp/ai.js"></script><script src="/insp/split.js"></script><script src="/web/edit.js"></script></body></html>
+<script src="/insp/ai.js"></script><script src="/insp/split.js"></script><script src="/web/sheet.js"></script><script src="/web/trial.js"></script><script src="/web/news.js"></script><script src="/web/edit.js"></script></body></html>

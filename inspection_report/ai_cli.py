@@ -4,9 +4,10 @@
 Claude = Claude Code 의 claude -p (Pro · Max),  Codex = codex exec (ChatGPT Plus · Pro)
   check()  → {"ok", "need": "install" | "login" | "update" | "", "plan": 무엇으로 연결됐나, "api": API 키라 요금이 나옴, "cmd": 단추가 안 될 때 터미널에 넣을 명령}
   install() · login() → 화면의 [설치하기] · [로그인하기].  그 회사의 공식 설치 파일과 그 프로그램의 로그인 명령을 대신 켜 줄 뿐임
+  logout() → 화면의 [로그아웃].  이것도 그 프로그램의 로그아웃 명령을 켤 뿐이고, 로그인 파일을 직접 지우지 않음
   ask(글, 대화, 시작한 프로세스를 받을 함수) → (답 {say, view_photos, propose_edits}, 요금 어림)
 지킬 것 (두 회사의 규정, 2026-12 확인: code.claude.com/docs/en/legal-and-compliance · learn.chatgpt.com/docs/auth)
-  로그인은 그 프로그램이 여는 그 회사의 화면에서 사용자가 직접 함. 여기서는 로그인 정보를 읽거나 저장하지 않으며, 프로그램이나 로그인 방식을 바꾸지 않음
+  로그인은 그 프로그램이 여는 그 회사의 화면에서 사용자가 직접 함(그 화면을 기록이 없는 새 창에 띄움: ai_login.py). 여기서는 로그인 정보를 읽거나 저장하지 않으며, 프로그램이나 로그인 방식을 바꾸지 않음
 부를 때마다 빈 임시 폴더에서 새로 켜고 대화를 처음부터 다시 줌 → PC 에 대화가 남지 않고, 멈추면 그대로 버리면 됨
 파일 읽기 · 명령 실행 · 웹 검색 · 연결된 앱은 모두 끔: AI 가 볼 수 있는 것은 여기서 건넨 글과 사진뿐
 """
@@ -19,6 +20,7 @@ import subprocess
 import tempfile
 import threading
 
+from . import ai_login
 from .draft import DraftError
 
 WIN = os.name == "nt"
@@ -117,12 +119,25 @@ class Cli:
         raise DraftError(f"설치하지 못했습니다. 인터넷 연결이나 백신, 회사의 보안 설정이 막았을 수 있습니다. ({t or '까닭을 알려 주지 않음'})")
 
     def login(self, started):
-        """그 프로그램의 로그인을 켬.  브라우저가 열리지 않으면 주소나 코드를 옮겨야 해서 검은 창을 보이게 둠"""
+        """그 프로그램의 로그인을 켜고, 로그인 화면은 기록이 없는 새 창에 띄움 (ai_login.py)"""
         exe = self.find()
         if not exe:
             raise Unlinked(f"{self.name}를 찾지 못했습니다.")
-        o = {"creationflags": subprocess.CREATE_NEW_CONSOLE} if WIN else dict(_opt(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self._wait(([exe] if isinstance(exe, str) else exe) + self.enter, 900, started, **o)
+        s = ai_login.Sign(kill)
+        started(s)
+        ai_login.run(self.how, ([exe] if isinstance(exe, str) else exe) + self.enter, s, _opt())
+
+    def logout(self, _started=None):
+        """그 프로그램의 로그아웃을 켜고 정말 풀렸는지 확인.  이 PC 의 터미널이나 다른 편집기에서 쓰던 것도 같이 풀림"""
+        exe = self.find()
+        if not exe:
+            return
+        rc, out, err = _run(([exe] if isinstance(exe, str) else exe) + self.leave)
+        if self.check()["ok"]:                                # 환경 변수로 넣은 키 같은 것은 이 명령으로 풀리지 않음
+            t = " ".join((err or out).split())[-300:] if rc else ""
+            raise DraftError(f"{self.name}의 연결이 풀리지 않았습니다. " + (f"잠시 뒤에 다시 해 주세요. ({t or '까닭을 알려 주지 않음'})" if rc else "로그인 말고 이 PC의 환경 변수나 설정에 따로 넣어 둔 키가 있는지 확인해 주세요."))
+        if "didn't confirm" in out + err:                     # 인터넷이 끊긴 채 로그아웃 (2.1.358)
+            raise DraftError("이 PC에서는 로그아웃했습니다. 다만 인터넷 문제로 Anthropic에 알리지 못했습니다. 여럿이 쓰는 PC라면 claude.ai/settings/claude-code 에서 이 로그인을 끊어 주세요.")
 
     def _wait(self, cmd, sec, started, **o):
         try:
@@ -192,7 +207,7 @@ class Cli:
 
 
 class Claude(Cli):
-    name, effort, url, enter = "Claude Code", "medium", "https://claude.ai/install", ["auth", "login"]
+    how, name, effort, url, enter, leave = staticmethod(ai_login.claude), "Claude Code", "medium", "https://claude.ai/install", ["auth", "login"], ["auth", "logout"]
     env = {"DISABLE_ERROR_REPORTING": "1", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"}      # 오류 보고와 설문은 보내지 않음 (code.claude.com/docs/en/data-usage)
 
     def find(self):
@@ -241,7 +256,7 @@ class Claude(Cli):
 
 
 class Codex(Cli):
-    name, effort, url, enter = "Codex", "medium", "https://chatgpt.com/codex/install", ["login"]
+    how, name, effort, url, enter, leave = staticmethod(ai_login.codex), "Codex", "medium", "https://chatgpt.com/codex/install", ["app-server"], ["logout"]
     OFF = ("shell_tool", "view_image", "apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "hooks", "tool_suggest", "goals", "sleep_tool")
 
     def find(self):

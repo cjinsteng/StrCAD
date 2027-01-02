@@ -23,7 +23,7 @@
 | `basic_design/`, `design_2d/` | PC 부재설계 (Python) — **부재검토 계산 참고용** | 읽기만 |
 | `inspection_report/` | PC 정기점검 최종보고서 (첫 창 `web/home.*` = 보고서 · 용역관리 · 기성관리, 편집 창 `web/index.html`, 모두 엣지 앱 창). 용역 · 기성 창은 어플 `modules/insp/act.js` · `claim.js` 를 그대로 씀 — 어플 `modules/insp` 의 `report.js` · `out.js` 와 같은 모양이어야 함 | 메인 계정 |
 | `local_ai/` | 로컬 AI(이 PC 안에서만 도는 LLM): 모델 목록 `MODELS` · 설치 · 묻기, 런처의 설치 창 `window.py`. 정기점검과 안전진단의 [AI와 작업]이 씀 | 메인 계정 |
-| `safety_report/` | PC 안전진단 보고서 (BDOI 메인 › 건물 줄의 [보고서]). 장마다 한글 파일을 따로 두고 상태 · 보내기 · 검사, [열기]는 편집 창(`web/edit.*`, 글 · 표 · 그림 고치기, 번호 · 차례 · 목차 맞추기). 줄 바꿈과 쪽 넘김은 `layout.py` 가 한글의 규칙으로 계산하므로 화면이 한글과 같음. PDF 장은 `web/pdf.*` 로 보기만. AI 칸은 `inspection_report/ai.py` · `web/ai.js` 를 같이 쓰므로 그쪽을 바꾸면 여기도 확인. 한글 틀과 완성된 보고서는 용역 내용이라 저장소에 올리지 않음 | 메인 계정 |
+| `safety_report/` | PC 안전진단 보고서 (BDOI 메인 › 건물 줄의 [보고서]). 장마다 한글 파일을 따로 두고 상태 · 보내기 · 검사, [열기]는 편집 창(`web/edit.*`, 글 · 표 · 그림 고치기, 번호 · 차례 · 목차 맞추기). 줄 바꿈과 쪽 넘김은 `layout.py` 가 한글의 규칙으로 계산하므로 화면이 한글과 같음. PDF 장은 `web/pdf.*` 로 보기만. 편집 창 오른쪽에 다른 장을 나란히 보는 것은 `web/view.*`(보기 전용), 위에 뜨는 수정 알림은 `web/news.*`. 두 모습을 나란히 견주는 창은 `web/trial.js` 하나로, AI 제안을 적용 전에 보는 것(`trial.py`)과 보낸 기록의 [비교](`diff.py`)가 같이 씀. 장 넣기 · 지우기는 `plan.py`, 수정 중 잠금 · 작업자 · 알림은 `share.py`(공유 폴더의 파일로), 다른 장에 반영할 것은 `ripple.py`, 새로 넣거나 처음 여는 장에서 먼저 고칠 것은 `meet.py`. WMF · EMF · 개체(캐드 등)를 그림으로 그리는 것은 `metafile.py`, [그림 모으기]는 `pics.py`. AI 칸은 `inspection_report/ai.py` · `web/ai.js` 를 같이 쓰므로 그쪽을 바꾸면 여기도 확인. 한글 틀과 완성된 보고서는 용역 내용이라 저장소에 올리지 않음 | 메인 계정 |
 | `pc_web/` | PC 창에서 어플의 팀 자료(`team.js`)를 쓰는 바탕 (정기점검 · 일정관리) — `mobile/` 파일을 읽어 쓰므로 그쪽 이름이 바뀌면 같이 고침 | 메인 계정 |
 | `docs/` | GitHub Pages (개인정보처리방침 등) | 메인 계정 |
 | `.github/workflows/` | CI (설치파일 · APK) | 메인 계정 |

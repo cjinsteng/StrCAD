@@ -55,14 +55,14 @@ def paper_name(w_mm, h_mm) -> str:
     return f"{w_mm:.0f}×{h_mm:.0f}mm"
 
 
-def render(path, page=0, long_px=5000):
-    """→ (PIL 이미지 RGB, 용지 mm/px). long_px: 긴 변 픽셀 수."""
+def render(path, page=0, long_px=5000, turn=0):
+    """→ (PIL 이미지 RGB, 용지 mm/px). long_px: 긴 변 픽셀 수. turn: 시계 방향으로 더 돌릴 각도 (0 · 90 · 180 · 270)"""
     d = _doc(path)
     try:
         pg = d[page]
         w, h = pg.get_size()                       # pt (회전 반영)
         k = long_px / max(w, h)                    # px per pt
-        img = pg.render(scale=k, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
+        img = pg.render(scale=k, rotation=turn % 360, fill_color=(255, 255, 255, 255)).to_pil().convert("RGB")
         return img, PT_MM / k
     finally:
         d.close()

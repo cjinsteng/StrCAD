@@ -139,6 +139,8 @@ class SheetRegWindow(tk.Toplevel):
         ttk.Button(hd2, text="목록 비우기", command=self.clear_pool).pack(side="right")
         ttk.Button(hd2, text="제목으로 자동 넣기", command=self.auto_assign).pack(side="right", padx=4)
         ttk.Button(hd2, text="모두 선택", command=self.select_all).pack(side="right")
+        for t, d in (("180°", 180), ("⟳ 90°", 90), ("⟲ 90°", 270)):                # 고른 쪽 돌리기 (PDF · 사진)
+            ttk.Button(hd2, text=t, width=6, command=lambda d=d: self.turn_sel(d)).pack(side="right", padx=(0, 4))
         pf = ttk.Frame(right)
         pf.pack(fill="both", expand=True)
         self.pc = tk.Canvas(pf, bg=TH.PANEL, highlightthickness=1, highlightbackground=TH.LINE)
@@ -684,6 +686,11 @@ class SheetRegWindow(tk.Toplevel):
         m = tk.Menu(self, tearoff=0)
         m.add_command(label="🔍  크게 보기", command=lambda: self.show_item(i))
         m.add_command(label="✎  제목 고치기", command=lambda: self._edit_title(i))
+        if self.pool[i]["src"] != "dxf":
+            m.add_separator()
+            for t, d in (("⟳  오른쪽으로 90° 돌리기", 90), ("⟲  왼쪽으로 90° 돌리기", 270), ("↕  180° 돌리기", 180)):
+                m.add_command(label=t, command=lambda d=d: self.turn_sel(d))
+            m.add_separator()
         m.add_command(label="✕  목록에서 빼기", command=self.drop_from_pool)
         try:
             m.tk_popup(e.x_root, e.y_root)
@@ -697,6 +704,21 @@ class SheetRegWindow(tk.Toplevel):
             it["title"] = v.strip()
             it["guess"] = R.guess(it["title"], list(self.app.bd_type_cb.cget("values")))
             self.draw_pool()
+
+    def turn_sel(self, deg):
+        """고른 쪽(PDF · 사진)을 시계 방향으로 돌림 → 넣을 때 그 방향으로. 이미 넣은 도면은 Works › 오른쪽 클릭 › 돌리기"""
+        if not self.sel:
+            self.status("돌릴 쪽을 먼저 고르세요")
+            return
+        ok = [it for k, it in enumerate(self.pool) if k in self.sel and it["src"] != "dxf" and not it.get("done") and not any(j[0] is it for j in self._jobs)]
+        for it in ok:
+            it["rot"] = (it.get("rot", 0) + deg) % 360
+            it["img"] = it["img"].rotate(-deg, expand=True)
+            it.pop("_tk", None)
+            self._pv_img.pop(("i", id(it)), None)
+        n = len(self.sel) - len(ok)
+        self.status(f"{len(ok)}장 돌림" + (f" · {n}장은 그대로 (이미 넣은 도면은 본 화면에서, CAD 도곽은 돌릴 수 없음)" if n else ""))
+        self.draw_pool()
 
     def select_all(self):
         self.sel = set(self._visible())
@@ -1017,26 +1039,27 @@ class SheetRegWindow(tk.Toplevel):
         os.makedirs(SH.SHEET_DIR, exist_ok=True)
         if it["src"] == "pdf":
             from cad_analysis.recog import pdf_plan as PD
-            pil, mm_px = PD.render(it["path"], it["page"], 6000)
+            rot = it.get("rot", 0)
+            pil, mm_px = PD.render(it["path"], it["page"], 6000, turn=rot)
             uid = SH.new_uid()
             fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
             pil.save(fp)
-            SH.keep_pdf_page(it["path"], it["page"], uid)          # 확대할 때 선명하게 · 일람표 글자 읽기 (PDF 한 쪽 보관)
+            SH.keep_pdf_page(it["path"], it["page"], uid, rot)          # 확대할 때 선명하게 · 일람표 글자 읽기 (PDF 한 쪽 보관)
             rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
             res = AnalysisResult(extents=rect, source_file=it["path"], kind=kind)
             res.region, res.axes, res.layer_roles = rect, [], {}
             res.bg_image, res.bg_rect, res.sheet_uid = fp, rect, uid
-            res.pdf_page, res.pdf_scale = it["page"], scale
+            res.pdf_page, res.pdf_scale, res.turn = it["page"], scale, rot
             return res
         if it["src"] == "photo":
             from cad_analysis.recog import photo_plan as PP
             uid = SH.new_uid()
-            fp, w, h = SH.store_image(it["path"], uid=uid)
+            fp, w, h = SH.store_image(it["path"], uid=uid, img=self._photo(it))
             k = PP.mm_per_px(w, self.app.cfg.get("photo_paper") or "A3", scale, w >= h)
             rect = (0.0, 0.0, w * k, h * k)
             res = AnalysisResult(extents=rect, source_file=it["path"], kind=kind)
             res.region, res.axes, res.layer_roles = rect, [], {}
-            res.bg_image, res.bg_rect, res.sheet_uid = fp, rect, uid
+            res.bg_image, res.bg_rect, res.sheet_uid, res.turn = fp, rect, uid, it.get("rot", 0)
             return res
         # DXF 도곽
         from cad_analysis.recog.region import crop
@@ -1059,14 +1082,19 @@ class SheetRegWindow(tk.Toplevel):
             res.orig = {"ax": marks}
         return res
 
+    @staticmethod
+    def _photo(it):
+        Image, _ = _pil()
+        from PIL import ImageOps
+        im = ImageOps.exif_transpose(Image.open(it["path"])).convert("RGB")
+        return im.rotate(-it["rot"], expand=True) if it.get("rot") else im
+
     def _render(self, it, px):
         if it["src"] == "pdf":
             from cad_analysis.recog import pdf_plan as PD
-            return PD.render(it["path"], it["page"], px)[0]
+            return PD.render(it["path"], it["page"], px, turn=it.get("rot", 0))[0]
         if it["src"] == "photo":
-            Image, _ = _pil()
-            from PIL import ImageOps
-            im = ImageOps.exif_transpose(Image.open(it["path"])).convert("RGB")
+            im = self._photo(it)
             im.thumbnail((px, px))
             return im
         return R.raster(it["o"], it["rect"], px)[0]

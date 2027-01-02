@@ -2,7 +2,7 @@
 """[AI와 작업] — 열린 보고서를 보고 묻고 답하기 · 글 다듬기 · 사진 보고 의견 쓰기 
 
 연결은 넷 중 하나(ENGINES): 내 Claude 구독 · 내 ChatGPT 구독(ai_cli.py) · Claude API 키(_loop) · 이 PC 의 로컬 AI(ai_local.py)
-Helper(session).call(이름, 값): use(연결 고르기) · check · install · login · quit · key · agree · ask · allow · apply · skip · stop · clear
+Helper(session).call(이름, 값): use(연결 고르기) · check · install · login · logout · quit · key · agree · ask · allow · apply · skip · stop · clear
     veil(이름 가리기 켜고 끄기 · 더 가릴 말) · peek(보낼 글 미리 보기) · pull · pick · drop(로컬 모델 받기 · 고르기 · 지우기) → view() 화면에 보일 것
 이름 가리기(veil.py): 밖으로 나가는 글은 _hide() 를, AI 가 준 글은 veil.show() · deep() 을 거침.  주고받은 것(hist)에는 가린 글만 있음.  로컬 AI 는 밖으로 나가지 않아 가리지 않음
 보내는 것: 요청할 때 보고서의 글 전체(ai_edit.py report)와 사용자가 골라 함께 보내기로 한 사진, AI 가 보겠다고 한 사진은 화면에서 [보내기]를 눌러야 보냄(_photos)
@@ -177,7 +177,7 @@ class Helper:
     def _agreed(self):
         return self._inside() or bool(self.eng) and ENGINES[self.eng][0] in self.agreed
 
-    def _check(self, why=""):
+    def _check(self, why="", loud=False):
         """구독 연결이 되어 있는지 뒤에서 알아봄 (1~2초)"""
         eng, tag = self.eng, object()
         self.link = {"wait": True, "tag": tag}
@@ -190,10 +190,12 @@ class Helper:
             with self.S.lock:
                 if self.link.get("tag") is tag:
                     self.link = x if x["ok"] or not why else dict(x, why=why)
+                    if x["ok"] and why and loud:              # 로그아웃이 안 됨: 연결된 화면에는 link 의 why 가 보이지 않음
+                        self.msgs.append({"r": "err", "t": why})
         threading.Thread(target=go, daemon=True).start()
 
     def _setup(self, name):
-        """[설치하기] · [로그인하기] 를 뒤에서 하고, 끝나면 연결을 다시 확인"""
+        """[설치하기] · [로그인하기] · [로그아웃] 을 뒤에서 하고, 끝나면 연결을 다시 확인"""
         eng, tag = self.eng, object()
         self.link = {"wait": True, "doing": name, "tag": tag}
 
@@ -213,7 +215,7 @@ class Helper:
                 why = str(e) if isinstance(e, DraftError) else f"{type(e).__name__}: {e}"
             with self.S.lock:
                 if self.link.get("tag") is tag:
-                    self._check(why or ("로그인이 끝나지 않았습니다. 다시 해 주세요." if name == "login" else ""))
+                    self._check(why or ("로그인이 끝나지 않았습니다. 다시 해 주세요." if name == "login" else ""), name == "logout")
         threading.Thread(target=go, daemon=True).start()
 
     def _quit(self):
@@ -264,6 +266,11 @@ class Helper:
                 self._learn()
                 out["peek"] = self._hide("\n".join(self.hand.report()))
             elif name in ("install", "login") and self.eng in self.cli and self.eng != "local" and not self.link.get("wait") and not self.busy:
+                self._setup(name)
+            elif name == "logout" and self.eng in self.cli and self.eng != "local" and self.link.get("ok") and not self.busy:
+                self.stop()
+                self._fresh()
+                self.agreed.discard(ENGINES[self.eng][0])     # 다음에 다른 계정으로 들어오면 학습 설정도 다르므로 안내를 다시 봄
                 self._setup(name)
             elif name == "quit" and self.link.get("doing"):
                 self._quit()

@@ -1210,9 +1210,13 @@ class SurveyMixin:
             n = SV.export_csv(path, self.res.surveys, self.res.by_id(), self.P, floor=self.db_name)
             self.log(f"조사표 저장: 검측위치 {n}개 → {path}")
 
-    def _dxf_extra_images(self):
-        """검측·스케치 DXF 에 같이 넣을 그림 (BDOI: 겹친 전차도면)"""
-        return []
+    def _dxf_why(self):
+        """DXF 바탕마다 지금 못 고르는 까닭 {바탕: 글} + 처음에 골라 둘 바탕 + 겹친 전차 표시가 있나 (BDOI: bdoi_app.py)"""
+        return {"prev": "전차도면이 없습니다.", "mono": "전차도면이 없습니다."}, "orig", False
+
+    def _dxf_parts(self, kind, over):
+        """고른 바탕 → (바탕 도면 [(도면, 좌표 변환, 파일 꼬리말)], 더 넣을 그림, 먼저 만들 흑백 도면)"""
+        return ([] if kind == "none" else [(self.res, None, "바탕")]), [], []
 
     def survey_arrange(self):
         """(v2.77) 검측점 정리 — 번호 동그라미끼리 · 다른 점과 겹치지 않게 자리 잡기 (DXF 실제 크기 기준, 되돌리기 가능)"""
@@ -1256,22 +1260,38 @@ class SurveyMixin:
         if not self.res or not (self.res.surveys or getattr(self.res, "sketches", None) or devs):
             messagebox.showinfo("DXF", "검측위치·스케치가 없습니다.", parent=self.root)
             return
+        if self.busy:
+            return
+        from cad_analysis.survey.dxf_base_ui import DxfBaseDlg
+        why, first, marks = self._dxf_why()
+        self._dxf_dlg = DxfBaseDlg(self, why, first, marks, lambda kind, over: self._survey_dxf_go(kind, over, devs))
+
+    def _survey_dxf_go(self, kind, over, devs):
+        """바탕을 고른 뒤: 저장할 곳 → (필요하면 흑백 도면 만들기) → 저장"""
         base = (self.db_name or os.path.splitext(os.path.basename(self.res.source_file or "현장조사"))[0]) + "_검측스케치.dxf"
         path = filedialog.asksaveasfilename(parent=self.root, defaultextension=".dxf", initialfile=base, filetypes=[("DXF", "*.dxf")])
         if not path:
             return
-        base_too = messagebox.askyesno("DXF", "바탕 도면도 함께 넣을까요?\n"
-                                       "· 원본 DXF 선·글자 (BASE-ORIG)\n· PDF·사진 도면 = 그림 (BASE-IMAGE — DXF 옆에 PNG 같이 저장)\n"
-                                       "· 분석한 부재·격자선\n\n(아니요 = 검측점·스케치만 — 원본 DXF에 겹쳐 쓸 때)", parent=self.root)
         try:
-            from cad_analysis.survey import survey_dxf
-            extra = self._dxf_extra_images() if base_too else []
-            n = survey_dxf.export(path, self.res, self.P, include_base=base_too, extra_images=extra, devs=devs)
+            bases, extra, todo = self._dxf_parts(kind, over)
         except Exception as e:      # noqa: BLE001
             messagebox.showerror("DXF", str(e), parent=self.root)
             return
-        self.log(f"검측·스케치 DXF 저장 (레이어 {n}개{f' · 전개도 {len(devs)}장' if devs else ''}) → {path}")
-        messagebox.showinfo("DXF", f"저장했습니다 — 레이어 {n}개\n검측: SV-SEC · SV-CRACK-종류 · SV-LOAD · SV-ETC\n스케치: SK-종류-색", parent=self.root)
+
+        def save(_r=None):
+            from cad_analysis.survey import survey_dxf
+            try:
+                n = survey_dxf.export(path, self.res, self.P, bases=bases, extra_images=extra, devs=devs)
+            except Exception as e:      # noqa: BLE001
+                messagebox.showerror("DXF", str(e), parent=self.root)
+                return
+            self.log(f"검측·스케치 DXF 저장 (레이어 {n}개{f' · 전개도 {len(devs)}장' if devs else ''}) → {path}")
+            messagebox.showinfo("DXF", f"저장했습니다 — 레이어 {n}개\n검측: SV-SEC · SV-CRACK-종류 · SV-LOAD · SV-ETC\n스케치: SK-종류-색", parent=self.root)
+        if not todo:
+            save()
+            return
+        from cad_analysis.survey import mono as MN
+        self._run_bg(lambda: [MN.make(r) for r in todo], save, "색 표시를 빼는 중…")
 
 
 def hatch_segments(spts, kind, gap=9.0):

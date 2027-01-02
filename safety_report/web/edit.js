@@ -2,7 +2,7 @@
 /* 장 편집 창.  고치기와 쪽 나누기는 파이썬(edit.py · desk.py)이 하고, 여기서는 그리고 고친 것을 보냄
    고치기: act({op: …}) → /ed/do → 바뀐 문단만 받아 take()      종이: paper()   왼쪽: left()   메뉴: TL · A      AI: 정기점검과 같은 ai.js
    글: <div class="e" data-p="문단"> 안에 줄마다 <span class="ln">, 그 안에 <span data-c="글자 모양">글</span> 과 <span data-o="몇 번째">(탭 · 그림 · 수식)</span>.  read(칸) → [[글, 모양] | {o}]
-   줄: 어디서 끊기고 어디에 놓이는지는 파이썬이 정함. 치고 있는 문단만 .loose 로 두어 브라우저가 흘리고, 멈추면 새 줄로 바꿈.  fit() = 줄마다 글의 너비를 한글과 같게 */
+   줄: 어디서 끊기고 어디에 놓이는지는 파이썬이 정함. 치고 있는 문단만 .loose 로 두어 브라우저가 흘리고, 멈추면 새 줄로 바꿈.  fit() = 줄마다 글의 너비를 한글과 같게 (sheet.js) */
 {
 const $ = i => document.getElementById(i), E = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const K = new URLSearchParams(location.search).get("id"), Q = `id=${encodeURIComponent(K)}`, V = { lt: "toc", mn: "fmt", ai: false, a: "", b: "" };
@@ -19,7 +19,7 @@ const GONE = "StrCAD 와 연결이 끊어졌습니다. 이 창을 닫고 보고�
 async function answer(r) { let j = {}; try { j = await r.json(); } catch { /* 글이 아닌 답 */ } if (r.ok && !j.error) return j; throw new Error(j.error || GONE); }
 function queue(fn) {
   busy++; saved();
-  const p = chain.then(fn).catch(e => { say(e instanceof TypeError ? GONE : e.message, 6000); return null; }).finally(() => { busy--; if (!busy && wait && !comp) render(true); saved(); });
+  const p = chain.then(fn).catch(e => { const t = e instanceof TypeError ? GONE : e.message; say(t, 6000); if ($("ld") && !S) $("ld").textContent = t; return null; }).finally(() => { busy--; if (!busy && wait && !comp) render(true); saved(); });
   chain = p; return p;
 }
 /* keep = 화면에서 고친 그대로 두고 그 문단은 다시 그리지 않음 */
@@ -100,12 +100,6 @@ function paper(keep) {
 }
 /* 수식을 한글이 잡아 둔 네모에 맞추고, 줄마다 글의 너비를 한글이 잰 너비(data-w)에 맞춤: 글꼴이 조금 다르거나 굵은 글자여도 줄의 시작과 끝이 같게.  화면에 가까운 종이만 */
 const NEAR = new Set(), eye = new IntersectionObserver(L => { for (const x of L) if (x.isIntersecting) { NEAR.add(x.target); fit(x.target); } else NEAR.delete(x.target); }, { root: cv, rootMargin: "900px 0px" });
-function fit(D) {
-  const Q = [...D.querySelectorAll(".eq>math")].filter(x => !x.fit), z = D.getBoundingClientRect().width / D.offsetWidth || 1; Q.map(x => x.getBoundingClientRect()).forEach((b, i) => { const x = Q[i], p = x.parentElement; x.fit = 1; x.style.transform = `scale(${Math.min(1.25, parseFloat(p.style.width) * z / (b.width || 1), parseFloat(p.style.height) * z * 1.5 / (b.height || 1))})`; });
-  const L = [...D.querySelectorAll(".ln[data-w]")].filter(x => !x.fit && !x.closest(".loose")), r = document.createRange(); if (!L.length) return;
-  const k = D.getBoundingClientRect().width / D.offsetWidth || 1, W = L.map(x => { r.selectNodeContents(x); return r.getBoundingClientRect().width / k; });
-  L.forEach((x, i) => { x.fit = 1; const n = x.textContent.length, d = (x.dataset.w - W[i]) / Math.max(1, n); if (n && Math.abs(d) > .005 && Math.abs(d) < 6) x.style.setProperty("--ls", (parseFloat(x.style.getPropertyValue("--ls")) || 0) + d + "px"); });
-}
 document.fonts?.addEventListener?.("loadingdone", () => { cv.querySelectorAll(".ln").forEach(x => x.fit = 0); NEAR.forEach(fit); });
 /* 치기 시작: 이 문단은 멈출 때까지 브라우저가 흘림.  표의 칸이면 넘치는 만큼 칸과 아래 줄들을 늘림 */
 function loosen(el) {
@@ -123,7 +117,7 @@ function take(s, keep) {
   if (comp || keep && busy > 1) wait = s; else render(keep);       // 뒤에 보낼 것이 남았으면 그 답까지 받고 그림 (빨리 칠 때 아직 번호가 없는 문단이 지워지지 않게)
 }
 function render(keep) { wait = null; const n = DOM.length; paper(keep); S.html = {}; if (DOM.length != n) zoom(); ui(); }
-const load = () => queue(async () => { rev = 0; const s = await answer(await fetch(`/ed/state?${Q}&rev=0`)); $("ld")?.remove(); take(s); });
+const load = () => queue(async () => { rev = 0; const s = await answer(await fetch(`/ed/state?${Q}&rev=0`)); $("ld")?.remove(); take(s); news(s.news); });
 
 /* ------------------------------------------------ 종이에서 고치기 */
 const WAIT = 450;                                                 // 치다가 이만큼(ms) 멈추면 보내고 줄과 쪽을 다시 놓음
@@ -220,7 +214,10 @@ const A = {
     await commit(); queue(async () => {
       let r = await answer(await post("/api/do", { op: "send", id: K }));
       if (r.clash) { if (!await ask(`${r.clash}. 그대로 보내면 내 파일이 마지막 파일이 됩니다. 먼저 보낸 파일도 보낸 기록에 남습니다. 보낼까요?`)) return; r = await answer(await post("/api/do", { op: "send", id: K, force: true })); }
-      say("보냈습니다. " + (r.toc || ""), 5000); take(await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)), true);
+      say("보냈습니다. " + (r.toc || "") + (r.asks?.length ? ` 다른 장에도 반영할 것이 있습니다: ${r.asks.map(x => x[1]).join(", ")}` : ""), 6000);
+      const L = (r.asks?.length ? r.parts : []).map(p => [p.id, p.asks.filter(x => x.src == K && ["sec", "part"].includes(x.fix?.do))]).filter(x => x[1].length);           // 목차에 적은 절 · 장을 본문에도
+      if (L.length && await ask(`목차에 넣은 것이 본문에는 없습니다. 본문에도 넣을까요?\n${L.flatMap(x => x[1].map(a => "· " + a.want)).join("\n")}`)) for (const [id, a] of L) say((await answer(await post("/api/do", { op: "take", id, ids: a.map(x => x.id) }))).say + ".", 6000);
+      take(await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)), true);
     });
   },
   /* 서식 */
@@ -233,6 +230,8 @@ const A = {
   async add(x) { const [v, end] = x.split("="), b = block(); if (!b) return say("먼저 종이에서 넣을 자리의 앞 글을 눌러 주세요."); await commit(); if (v == "pic") { want = { v: "add", b }; $("fi").value = ""; return $("fi").click(); } turn++; const s = await act({ op: "add", b, v, end: !!end }); if (s) focusOn(s.got); },
   async del() { const b = block(); if (!b) return say("먼저 지울 글이나 표를 눌러 주세요."); await commit(); last?.blur(); last = null; if (await act({ op: "del", b })) say("지웠습니다. [되돌리기]로 살릴 수 있습니다."); },
   async dsec() { const b = block(), h = b && [...S.pages.flat()].slice(0, S.pages.flat().indexOf(b) + 1).reverse().map(i => S.heads.find(x => x.b == i && x.lv)).find(Boolean); if (!h) return say("지울 절의 제목이나 그 안의 글을 눌러 주세요."); await commit(); if (!await ask(`'${h.t}' 절을 모두 지울까요? 제목과 그 아래 글, 표, 그림이 함께 지워지고 뒤의 번호와 차례가 바뀝니다. [되돌리기]로 살릴 수 있습니다.`)) return; last?.blur(); last = null; act({ op: "del", v: "section", b: h.b }); },
+  async chap(v) { const b = block(); if (!b) return say("먼저 종이에서 장 안의 글을 눌러 주세요."); await commit(); if (v == "del" && !await ask("지금 누른 장을 모두 지울까요? 표지와 그 안의 글, 표, 그림이 함께 지워지고 뒤의 장 번호가 바뀝니다. [되돌리기]로 살릴 수 있습니다.")) return; last?.blur(); last = null; turn++; const s = await act({ op: "chap", b, v }); if (s?.got) focusOn(s.got); },
+  tk(n) { act({ op: "take", ids: n.split(",") }); }, sk(n) { act({ op: "skip", ids: [n] }); },
   async mv(v) { const b = block(); if (!b) return say(NEED); await commit(); act({ op: "move", b, v: +v }); }, async brk(v) { const b = block(); if (!b) return say(NEED); await commit(); act({ op: "break", b, v: +v }); },
   /* 표 */
   async tb(v) {
@@ -247,11 +246,11 @@ const A = {
   yes() { ans?.(true); }, no() { ans?.(false); },
 };
 $("fi").addEventListener("change", () => { const f = $("fi").files[0], w = want; if (!f || !w) return; queue(async () => { const s = await answer(await post(`/ed/pic?${Q}&rev=${rev}&${new URLSearchParams({ ...w, name: f.name })}`, f, true)); take(s); if (w.v == "add") flash(H.get(s.got.b)); }); });
-let ans = null; const ask = t => new Promise(r => { const d = document.createElement("dialog"); d.innerHTML = `<p>${E(t)}</p><div style="display:flex;gap:8px;justify-content:flex-end"><button data-a="no">아니요</button><button class="p" data-a="yes">예</button></div>`; d.style.cssText = "border:1px solid var(--ln);border-radius:12px;padding:18px 20px;max-width:420px"; document.body.append(d); ans = v => { ans = null; d.close(); d.remove(); r(v); }; d.addEventListener("cancel", e => { e.preventDefault(); ans(false); }); d.showModal(); });
+let ans = null; const ask = t => new Promise(r => { const d = document.createElement("dialog"); d.innerHTML = `<p style="white-space:pre-line">${E(t)}</p><div style="display:flex;gap:8px;justify-content:flex-end"><button data-a="no">아니요</button><button class="p" data-a="yes">예</button></div>`; d.style.cssText = "border:1px solid var(--ln);border-radius:12px;padding:18px 20px;max-width:420px"; document.body.append(d); ans = v => { ans = null; d.close(); d.remove(); r(v); }; d.addEventListener("cancel", e => { e.preventDefault(); ans(false); }); d.showModal(); });
 const B = (a, t, x = "") => `<button data-a="${a}" ${x}>${t}</button>`, bar = '<i class="v"></i>';
 const TL = {
   fmt: () => B("sty:b", "<b>굵게</b>", 'title="Ctrl+B"') + B("sty:i", "<i>기울임</i>") + B("sty:u", "<u>밑줄</u>") + bar + B("sty:z-1", "글자 작게") + B("sty:z1", "글자 크게") + `<input type="color" id="co" value="#c00000" aria-label="글자색">` + B("color", "글자색") + bar + B("par:LEFT", "왼쪽") + B("par:CENTER", "가운데") + B("par:RIGHT", "오른쪽") + B("par:JUSTIFY", "양쪽") + bar + B("par:-10", "줄 간격 좁게") + B("par:+10", "넓게"),
-  ins: () => B("add:body", "문단") + B("add:h1", "절 제목") + B("add:h2", "작은 제목") + B("add:table", "표") + B("add:pic", "그림") + bar + B("mv:-1", "위로") + B("mv:1", "아래로") + bar + B("brk:1", "여기서 쪽 나누기") + B("brk:0", "쪽 나누기 없애기") + bar + B("del", "지우기") + B("dsec", "절 지우기"),
+  ins: () => B("add:body", "문단") + B("add:h1", "절 제목") + B("add:h2", "작은 제목") + B("add:table", "표") + B("add:pic", "그림") + bar + B("mv:-1", "위로") + B("mv:1", "아래로") + bar + B("brk:1", "여기서 쪽 나누기") + B("brk:0", "쪽 나누기 없애기") + bar + B("del", "지우기") + B("dsec", "절 지우기") + (S?.one ? bar + B("chap:add", "장 넣기") + B("chap:del", "장 지우기") : ""),
   tbl: () => B("tb:up", "위에 줄") + B("tb:down", "아래에 줄") + B("tb:rd", "줄 빼기") + bar + B("tb:left", "왼쪽에 칸") + B("tb:right", "오른쪽에 칸") + B("tb:cd", "칸 빼기") + bar + B("tb:mr", "칸 합치기") + B("tb:sp", "좌우로 나누기") + B("tb:sp=r", "위아래로 나누기") + bar + B("tb:wide=-2", "칸 좁게") + B("tb:wide=2", "칸 넓게") + bar + B("tb:bg=#FFF4CC", "노란 바탕") + B("tb:bg=#E8EDF3", "회색 바탕") + B("tb:bg=", "바탕 없음") + bar + B("del", "표 지우기"),
   pic: () => B("pf", "다른 그림으로 바꾸기") + B("ps:1.1", "크게") + B("ps:0.9", "작게") + B("pd", "그림 빼기") + bar + B("aiphoto", "이 그림을 AI에게 묻기") + "<small>종이에서 그림을 누른 뒤 쓰세요</small>",
 };
@@ -273,20 +272,22 @@ function left() {
   } else if (V.lt == "chk") {
     const L = S.found || [], X = L.map((x, n) => x.fix ? n : -1).filter(n => n >= 0);
     h = !S.found ? '<p class="note" style="padding:12px">검사하는 중…</p>' : !L.length ? '<p class="note" style="padding:12px">찾은 것이 없습니다. 문장의 뜻이나 공학적 판단은 검사하지 않습니다.</p>' : L.map((x, n) => `<div class="fd"><div><span class="tag">${E(x.kind)}</span> <small>${E(x.at)}</small></div><div class="o">${E(x.now)}</div><div class="w">${E(x.want)}</div><small>${E(x.why)}</small>${x.fix && !S.old ? `<button data-a="fix:${n}">고치기</button>` : ""}</div>`).join("");
+    const Y = S.asks || [], Z = Y.filter(x => x.fix);
+    h = (Y.length ? `<h3 style="margin:10px 12px 4px">다른 장과 견줘 고칠 것</h3>` + (Z.length > 1 ? `<button style="margin:0 12px 6px" data-a="tk:${Z.map(x => x.id).join()}">${Z.length}건 모두 반영</button>` : "") + Y.map(x => `<div class="fd"><small>${E(x.who)} · ${E(x.at.slice(5))}</small><div class="o">${E(x.now)}</div><div class="w">${E(x.want)}</div><small>${E(x.why)}</small>${x.fix ? `<button data-a="tk:${x.id}">반영</button>` : ""}<button data-a="sk:${x.id}">${x.fix ? "안 함" : "확인"}</button></div>`).join("") + `<h3 style="margin:14px 12px 4px">검사</h3>` : "") + h;
     f = `<button data-a="look">다시 검사</button>${X.length > 1 && !S.old ? `<button class="p" data-a="fix:${X.join()}">바로 고칠 수 있는 ${X.length}건 모두 고치기</button>` : ""}${S.found && S.old ? "<small>검사한 뒤에 내용이 바뀌었습니다.</small>" : ""}`;
   } else { if (!$("ra")) h = `<div class="pd"><label>찾을 글<input id="ra" value="${E(V.a)}"></label><label>바꿀 글<input id="rb" value="${E(V.b)}"></label><button data-a="find">다음 찾기</button><button class="p" data-a="rep">이 장에서 모두 바꾸기</button></div>`; else h = null; }
   if (h != null) inner($("lf"), h); inner($("lb"), f); $("lb").hidden = !f;
 }
 function ui() {
   $("ti").textContent = S.name; $("ts").textContent = `${S.building} · ${S.task}`; document.title = `StrCAD 편집 ${S.name}`; $("un").disabled = !S.undo; $("re").disabled = !S.redo; $("stt").value = S.state; $("gs").hidden = !(S.nofont ?? []).length; $("gs").textContent = `이 PC에 없는 글꼴(${(S.nofont ?? []).join(", ")})은 비슷한 글꼴로 보입니다. 줄과 쪽은 그대로입니다`;
-  $("lc").textContent = S.found?.length ? `검사 ${S.found.length}` : "검사"; $("bad").hidden = !S.err && !S.newer;
+  { const n = (S.found?.length || 0) + (S.asks?.length || 0); $("lc").textContent = n ? `검사 ${n}` : "검사"; } $("bad").hidden = !S.err && !S.newer;
   inner($("bad"), S.err ? `<span>${E(S.err)}</span>${S.clash ? B("reload", "한글에서 고친 것 쓰기") + B("mine", "이 창에서 고친 것 쓰기") : ""}` : S.newer ? `<span>${E(S.newer)}. 지금 고치는 것은 그 전 파일에서 시작한 것입니다. 보낼 때 다시 여쭤봅니다.</span>` : "");
   left(); ribbon(); saved();
 }
 
 /* ------------------------------------------------ AI와 작업 (정기점검의 ai.js) */
 const { B: AIB, aiChip } = aiPanel({
-  V, say, ask, send: (u, q) => post(u.replace("/api/ai/", "/ed/ai/") + `?${Q}`, { ...q, rev }), get: () => fetch(`/ed/ai?${Q}`), answer, take: s => take(s), commit: () => commit(), zoom: () => zoom(), inner, img,
+  V, say, ask, send: (u, q) => post(u.replace("/api/ai/", "/ed/ai/") + `?${Q}`, { ...q, rev }), get: () => fetch(`/ed/ai?${Q}`), answer, take: s => take(s), commit: () => commit(), zoom: () => zoom(), inner, img, trial: trialView,
   pic: () => V.pic || "", at: () => now()?.dataset.p || "", find: id => id.includes("/") ? byP(id) || cv.querySelector(`td[data-k="${CSS.escape(id)}"]`) : H.get(+id), what: "이 장의 글 전체(함께 보기로 고른 장도)",
   qs: ["이 장에서 틀린 곳이나 앞뒤가 맞지 않는 곳을 찾아 고쳐줘", "맞춤법과 띄어쓰기를 고쳐줘", "지금 누른 문단을 보고서 말투로 다듬어줘", "이 장의 내용을 짧게 요약해줘"],
   more: () => S?.parts.length ? `<details class="wt"${S.withs.length ? " open" : ""}><summary>함께 보여 줄 다른 장 고르기</summary>${S.parts.map(([k, n]) => `<label><input type="checkbox" data-w="${E(k)}"${S.withs.includes(k) ? " checked" : ""}>${E(n)}</label>`).join("")}</details>` : "" });
@@ -294,10 +295,34 @@ Object.assign(A, AIB);
 const ask0 = A.aiask; A.aiask = async t => { const x = t || $("aq").value.trim(); if (!x) return; await commit(); ask0(x); };
 $("al").addEventListener("change", e => { if (e.target.dataset.w) act({ op: "with", ks: [...$("al").querySelectorAll("[data-w]:checked")].map(x => x.dataset.w) }); });
 
+/* ------------------------------------------------ 오른쪽에 다른 장을 나란히 (보기 전용. view.html · pdf.html) */
+function two(k) {
+  const L = S?.parts || []; if (!L.length) return say("볼 수 있는 다른 장이 없습니다.");
+  const now = k || $("vk").value || V.vk, at = L.some(x => x[0] == now) ? now : L[0][0];
+  inner($("vk"), L.map(([i, n]) => `<option value="${E(i)}">${E(n)}</option>`).join("")); $("vk").value = at;
+  if (V.vk != at || $("vw").hidden) { V.vk = at; $("vf").src = `/view?id=${encodeURIComponent(at)}&view=1`; }
+  if ($("vw").hidden) { $("vw").hidden = false; $("mn").classList.add("two"); $("mn").classList.toggle("nl", innerWidth < 1900); side2(); }
+}
+const side2 = () => { const on = !$("vw").hidden; $("twb").ariaPressed = on; $("lfb").ariaPressed = !$("mn").classList.contains("nl"); zoom(); };
+A.two = () => { if ($("vw").hidden) return two(); $("vw").hidden = true; $("vf").src = "about:blank"; $("mn").classList.remove("two", "nl"); side2(); };
+A.lft = () => { $("mn").classList.toggle("nl"); side2(); };
+$("vk").addEventListener("change", e => two(e.target.value));
+const news = newsBar({ hide: 12000, seen: ids => post("/api/do", { op: "seen", ids }), go: x => { if (x.k == K) return; if (S.parts.some(p => p[0] == x.k)) two(x.k); }, can: x => x.k && x.k != K && S.parts.some(p => p[0] == x.k) });
+
 /* ------------------------------------------------ 시작 */
-load();
+/* 창을 열면 먼저 고칠 것부터 */
+async function first() {
+  const L = S?.asks || []; if (!L.length || S.err) return;
+  const d = document.createElement("dialog"); d.className = "fst";
+  d.innerHTML = `<h2>먼저 고칠 것 ${L.length}건</h2><p>다른 장과 견줘 보니 아래가 다릅니다. 맞는 것만 골라 반영하세요.</p><div class="fs">${L.map(x => `<label class="fk">${x.fix ? `<input type="checkbox" checked value="${x.id}">` : "<i>직접</i>"}<span><s>${E(x.now)}</s><b>${E(x.want)}</b><small>${E(x.why)}</small></span></label>`).join("")}</div><div class="act"><button value="">나중에</button><button class="p" value="y">고른 것 반영</button></div>`;
+  document.body.append(d); d.showModal();
+  const v = await new Promise(r => { d.querySelectorAll(".act button").forEach(b => { b.onclick = () => d.close(b.value); }); d.onclose = () => r(d.returnValue); }), C = [...d.querySelectorAll("input:checked")].map(x => x.value); d.remove();
+  if (v == "y" && C.length) return A.tk(C.join());
+  V.lt = "chk"; ui();
+}
+load().then(first);
 let lost = 0; setInterval(async () => { try { if (!(await fetch(`/ed/here?${Q}`)).ok) throw 0; lost = 0; } catch { if (++lost == 2) document.body.innerHTML = '<p style="margin:auto;text-align:center;font-size:16px">편집을 마쳤습니다. 고친 것은 이 PC에 저장되어 있습니다.<br>이 창을 닫아 주세요.</p>'; } }, 4000);
-const fresh = () => { if (!busy && !dirty && !comp && S && !document.hidden) queue(async () => take(await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)), true)); };
+const fresh = () => { if (!busy && !dirty && !comp && S && !document.hidden) queue(async () => { const s = await answer(await fetch(`/ed/state?${Q}&rev=${rev}`)); take(s, true); news(s.news); }); };
 setInterval(fresh, 8000); addEventListener("focus", fresh);
 addEventListener("pagehide", () => { commit(); fetch(`/ed/gone?${Q}`, { method: "POST", headers: { "X-Strcad": "1" }, keepalive: true }); });
 addEventListener("pageshow", e => { if (e.persisted) location.reload(); });

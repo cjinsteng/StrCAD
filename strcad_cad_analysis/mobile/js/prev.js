@@ -1,5 +1,5 @@
 /* StrCAD 현장조사 — 전차비교 (PC 에서 분석한 전차 정밀안전진단 보고서: 외관조사망도 손상 · 현장조사 사진첩)
-   · 목록 탭 '전차비교' : 층별 손상(번호 · 부재 · 손상내용 · 규모) + 다시 조사한 기록(ORB1 …) · 외관사진(위치 · 내용)
+   · 목록 탭 '전차비교' : 층별 손상(번호 · 부재 · 손상내용 · 규모) + 다시 조사한 기록(전차번호 그대로) · 외관사진(위치 · 내용)
    · 눌러서 = 전차도면에서 그 위치 · 길게 = 사진보기 / 위치 찍기 / 닫기
    · 균열·손상 종류 창 '전차보고서 내용 ›' → 전차 손상 고르기 → 입력창 (부재 · B/D mm · 개소 · 전차비교 · 전차사진/현재사진)
    기록 = 균열검토 (fields.prev_key = 전차 손상 key) — 조사목록에는 안 보이고 전차비교 탭에만 */
@@ -378,9 +378,19 @@
     }
     b.append(box, el("div", { class: "btns" }, el("button", { class: "b gray", onclick: o.onBack }, "‹ 종류"), el("span", { class: "sp" }), el("button", { class: "b gray", onclick: o.onClose }, "취소")));
   };
+  // 전차 손상의 번호 — '1 기둥+벽체' · '지하 6.2 2층' 처럼 옆 칸 글자가 섞여도 번호만 (PC prev_report.place_items 와 같음)
+  PV.noOf = (it) => { const m = /(?<![\d.])\d+(?:\.\d+)*(?![\d.]|\s*층)/.exec(String((it && it.no) || "")); return m ? m[0] : ""; };
+  // 그 도면(전차도면)에 그려진 전차번호 (정수만)
+  PV.sheetNos = (sid) => {
+    const sh = (S.sheets || []).find((s) => s.id === sid), out = new Set(); if (!sh || sh.analysis_id == null) return out;
+    for (const it of data().items || []) if ((it.pts || []).some((p) => p[4] === sh.analysis_id)) { const n = PV.noOf(it); if (/^\d+$/.test(n)) out.add(+n); }
+    return out;
+  };
+  PV.openRec = (r) => openRec(r, S.sheetIdx);
   PV.initRec = function (rec, it) {
     const t = CRACK_BY[it.ctype] ? it.ctype : "기타", code = "O" + (CRACK_BY[t] || { code: "ET" }).code;
-    rec.label = code + crackNextNo(code);
+    rec.label = PV.noOf(it) || code + crackNextNo(code);      // (v2.131) 전차번호 그대로 (번호를 못 읽은 손상만 ORB1 …)
+    rec.no = parseInt(rec.label) || rec.no;
     rec.fields = { ctype: t, cmem: it.cmem || it.member || "", cx_b: it.b || "", cx_d: it.d || "", prev_key: it.key, prev_txt: it.content || "",
       prev_skind: it.skind || "", prev_cmp: "" };
     if (it.ea && it.ea !== "1") rec.fields.ea = String(it.ea);
@@ -438,11 +448,12 @@
     void rerender;
   }
   PV.oldForm = function (b, rec, it, o) {
-    b.append(el("h3", { class: "pv-title" }, `${rec.label} · (OLD)${it.content || ""}`));
+    b.append(el("h3", { class: "pv-title" }, `${/^\d/.test(rec.label) ? rec.label + "번" : rec.label} · (OLD)${it.content || ""}`));
+    if (o.onNo && crackDups(rec.label, rec).length) b.append(el("div", { class: "ck-dupnote" }, el("span", {}, `⚠ ${rec.label}번은 이 도면에 또 있습니다`), el("button", { class: "val", onclick: o.onNo }, "번호 바꾸기")));
     fields(b, rec, it, true, (k, v, r) => { rec.fields[k] = v; if (r) o.render(); }, o.render);
     b.append(photoRow(it, rec, true, async (files, inp) => { const ids = await addPhotoFiles(files, rec); rec.photos.push(...ids); inp.value = ""; o.render(); },
       () => rec, o.render));
-    b.append(el("p", { class: "small" }, `사진 이름: crack_${rec.label}_01, _02 …`), notesBox(rec, true, () => rec, o.render));
+    b.append(el("p", { class: "small" }, `사진 이름: ${sheetPart()}${stemOf(rec)} · 두 장부터 …-01, …-02`), notesBox(rec, true, () => rec, o.render));
     b.append(el("div", { class: "btns" }, el("button", { class: "b gray", onclick: o.onBack }, "‹ 종류"), el("span", { class: "sp" }),
       el("button", { class: "b gray", onclick: o.onCancel }, "취소"),
       o.at ? el("button", { class: "b ok", onclick: () => o.onSave(false) }, "💾 저장") :
@@ -490,7 +501,7 @@
   PV.onSheet = function () {
     const b = document.querySelector('#listTabs [data-t="prev"]');
     if (b) b.classList.toggle("hidden", !PV.has());
-    PV.paintOvBtn();
+    PV.paintOvBtn(); if (window.MONO) MONO.paint();
     // 전차도면이면 목록 = 전차비교 — 단, 내가 조사목록 · 스케치목록 · 일람표를 골라 둔 때는 그대로 (조사목록 줄을 눌러 도면이 바뀌어도)
     if (PV.isPrevSheet() && PV.has() && (!S.listTab || S.listTab === "prev")) { S.listTab = "prev"; st.inited = false; }
     else if (S.listTab === "prev" && !PV.has()) S.listTab = null;

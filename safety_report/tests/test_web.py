@@ -2,6 +2,7 @@
 import os
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -53,3 +54,73 @@ def test_edit(book, tmp_path, fake):
         S.stop()
     p = [own_text(x) for x in Hwpx(book.path("02-2")).secs["Contents/section0.xml"].iter(f"{HP}p")]
     assert [x.split("\t")[0] for x in p if "7." in x] == ["7.1 보수ㆍ보강 방안Ⅱ-135", "7.2 주요 점검관리 사항Ⅱ-137", "7.3 긴급 조치Ⅱ-137"], p
+
+
+def test_trial(book, tmp_path, fake):
+    book.put("10", ch7(tmp_path / "a.hwpx"), "7장.hwpx")
+    S = Session(book, opener=print)
+    url, e = S.start(), {"value": "", "rows": [], "why": "짧게"}
+    fake(S.desk("10"), [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": tag(q, "균열의 진전"), "text": "(1) 균열의 진전을 AI가 고친 글", **e}, {**e, "kind": "add_after", "target": tag(q, "지붕 방수층"), "text": "긴급 조치", "value": "h1"}, {"kind": "delete", "target": tag(q, "누수를 확인"), "text": "", **e}])], [text("다듬었습니다.")]])
+    try:
+        run("trial.js", url, *os.environ.get("SHOT", "").split())
+    finally:
+        S.stop()
+
+
+def test_team(tmp_path, monkeypatch):
+    """두 사람이 같은 폴더로"""
+    from .test_team import two                                   # noqa: F401
+    a, b = two.__wrapped__(tmp_path)
+    A, B = Session(a, opener=print), Session(b, opener=print)
+    monkeypatch.setattr(Session, "team", lambda self: [])
+    ua, ub = A.start(), B.start()
+    try:
+        run("team.js", ua, ub, *os.environ.get("SHOT", "").split())
+    finally:
+        A.stop()
+        B.stop()
+
+
+def test_first(tmp_path):
+    """새로 넣은 장 · 처음 여는 장에서 먼저 고칠 것을 알림"""
+    from .test_meet import INFO, OTHER
+    from .test_team import chap, sent, user
+    a = user(tmp_path, "u1", "김진단")
+    a.put("04", chap(tmp_path / "1", 1, "시설물 개요", 1, body=INFO), "1.hwpx")
+    a.put("05", chap(tmp_path / "2", 2, "기초자료 조사", 5, body=OTHER[:2]), "2.hwpx")
+    S = Session(a, opener=print)
+    url = S.start()
+    sent(S, "04", {"op": "replace", "a": "12,345㎡", "b": "12,999㎡"})
+    a.asked("05", lambda _: [])
+    try:
+        run("first.js", url, chap(tmp_path / "06. 3jang.hwpx", 3, "외관조사", 9, body=OTHER), *os.environ.get("SHOT", "").split())
+    finally:
+        S.stop()
+
+
+def test_two(tmp_path):
+    """고치면서 다른 장을 나란히: 다른 사람이 수정 중인 장 · 새로 보낸 파일 · PDF"""
+    from PIL import Image
+
+    from .test_team import sent, two, user                       # noqa: F401
+    a, b = two.__wrapped__(tmp_path)
+    Image.new("RGB", (300, 400), "#fff").save(tmp_path / "s.pdf")
+    a.put("부록 1", str(tmp_path / "s.pdf"), "부록 1.pdf")
+    a.join()
+    b.join()
+    A, B = Session(a, opener=print), Session(b, opener=print)
+    url = A.start()
+    b.hold("06")
+    go = tmp_path / "go"
+
+    def other():
+        while not go.exists():
+            time.sleep(.1)
+        sent(B, "06", {"op": "replace", "a": "손상", "b": "새 손상표"})
+    threading.Thread(target=other, daemon=True).start()
+    try:
+        run("two.js", url, str(go), *os.environ.get("SHOT", "").split())
+    finally:
+        go.touch()
+        A.stop()
+        B.stop()

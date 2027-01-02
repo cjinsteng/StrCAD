@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""보고서를 이루는 파일 목록 (본보고서 · 부록).  이름 · 차례를 바꿀 때 여기만 고침
+"""보고서를 이루는 파일 목록 (본보고서 · 부록).  처음 목록의 이름 · 차례를 바꿀 때 여기만 고침
 
 (번호, 묶음, 이름, 편)   번호 = 파일 이름 맨 앞의 번호.  편 = 쪽 번호가 이어지는 묶음 ("Ⅰ" · "Ⅱ" · "")
+건물마다 더하고 뺀 목록은 <report/건물>/list.json 에 있고(plan.py), 그것을 읽은 것이 Parts.   Part.id = 바뀌지 않는 이름(폴더 이름), Part.no = 보이는 번호
 """
 import re
+from typing import NamedTuple
 
 MAIN, APP = "본보고서", "부록"
 PARTS = [
@@ -19,26 +21,47 @@ PARTS = [
     ("부록 6", APP, "구조해석 DATA", ""), ("부록 7", APP, "건축물 평가결과", ""), ("부록 8", APP, "보수공사 개략공사비", ""),
     ("부록 9-1", APP, "건축물 관리대장", ""), ("부록 9-2", APP, "시설물 관리대장", ""),
 ]
-IDS = [p[0] for p in PARTS]
-BY = {p[0]: p for p in PARTS}
 
 
-def label(k):
-    """화면에 보이는 이름"""
-    return f"{k}. {BY[k][2]}" if BY[k][1] == APP else BY[k][2]
+class Part(NamedTuple):
+    id: str
+    kind: str
+    name: str
+    part: str
+    no: str
 
 
 def _plain(s):
     return re.sub(r"[\s.,·ㆍ⋅()_-]", "", s)
 
 
-def match(name):
-    """파일 이름 → 번호 (모르면 None).  맨 앞 번호를 먼저 보고, 없으면 이름으로 찾음"""
-    s = re.sub(r"^v\d+_", "", name.rsplit(".", 1)[0]).strip()
-    m = re.match(r"(부록\s*)?(\d+(?:-\d+)*)(?:\.\d+)?(?=[.\s_(])", s)
-    if m:
-        k = ("부록 " if m[1] else "") + m[2]
-        if k in BY:
-            return k
-    hits = [k for k in IDS if _plain(BY[k][2]) in _plain(s) and (BY[k][1] == APP) == s.startswith("부록")]
-    return max(hits, key=lambda k: len(BY[k][2])) if hits else None
+class Parts:
+    def __init__(self, L):
+        self.L = [Part(*p[:4], p[4] if len(p) > 4 else p[0]) for p in L]
+        self.IDS, self.BY = [p.id for p in self.L], {p.id: p for p in self.L}
+
+    def label(self, k):
+        """화면에 보이는 이름"""
+        p = self.BY.get(k)
+        return "" if p is None else f"{p.no}. {p.name}" if p.kind == APP else p.name
+
+    def chap(self, k):
+        """제2편의 몇 장인가 (아니면 0)"""
+        m = re.match(r"제2편\s*(\d+)장", self.BY[k].name) if k in self.BY and self.BY[k].part == "Ⅱ" else None
+        return int(m[1]) if m else 0
+
+    def match(self, name):
+        """파일 이름 → 번호 (모르면 None).  맨 앞 번호를 먼저 보고, 없으면 이름으로 찾음"""
+        s = re.sub(r"^v\d+_", "", name.rsplit(".", 1)[0]).strip()
+        m = re.match(r"(부록\s*)?(\d+(?:-\d+)*)(?:\.\d+)?(?=[.\s_(])", s)
+        if m:
+            no = ("부록 " if m[1] else "") + m[2]
+            k = next((p.id for p in self.L if p.no == no), None)
+            if k:
+                return k
+        hits = [p for p in self.L if _plain(p.name) in _plain(s) and (p.kind == APP) == s.startswith("부록")]
+        return max(hits, key=lambda p: len(p.name)).id if hits else None
+
+
+FIRST = Parts(PARTS)
+match, label = FIRST.match, FIRST.label

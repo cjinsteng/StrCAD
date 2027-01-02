@@ -194,6 +194,9 @@ def items(res, P, purposes=("균열검토", "기타"), sheet="", with_unplaced=F
         if not with_unplaced and not SV.is_placed(r):
             continue
         key = (r.get("owner") or "", r["label"]) if (group and r.get("label")) else r["uid"]
+        pk = (r.get("fields") or {}).get("prev_key")
+        if pk and isinstance(key, tuple) and key[1][:1].isdigit():      # (v2.131) 전차번호 그대로: 번호가 같아도 다른 전차 손상이면 따로
+            key += (str(pk),)
         groups.setdefault(key, []).append(r)
     for gkey, lst in groups.items():                           # (gkey = 묶음 키 — 앞 반복의 key 를 쓰면 모두 같은 key 가 됨)
         r = lst[0]

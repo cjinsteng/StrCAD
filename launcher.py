@@ -14,7 +14,11 @@ STR Design & Check  —  런처 메인 화면
 등급별로 열리는 프로그램: 관리자가 [🛠 관리자] 창(admin_window.py) › PC 권한 에서 정함 (기본값 = cad_analysis/license/licensing.py 의 PLAN_DEFAULT)
 """
 
-import sys, os, hashlib, threading, subprocess, webbrowser
+import sys, os
+if len(sys.argv) == 2 and os.environ.get("STRCAD_LOGIN_URL") and sys.argv[1].startswith("https://"):     # Claude Code 가 로그인 주소를 열려고 부름 → 주소만 적고 끝 (inspection_report/ai_login.py)
+    with open(os.environ["STRCAD_LOGIN_URL"], "w", encoding="utf-8") as _f: _f.write(sys.argv[1] + "\n")
+    os._exit(0)
+import hashlib, threading, subprocess, webbrowser
 from pathlib import Path
 
 if getattr(sys, 'frozen', False):

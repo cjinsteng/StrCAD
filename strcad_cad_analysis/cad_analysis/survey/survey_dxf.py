@@ -194,21 +194,34 @@ def _draw_table(msp, lay, text, rows, x, ytop, hmax, th):
     return col_x + W
 
 
-def _add_image(doc, msp, png, rect, dxf_path, layer, tag):
-    """그림(PNG)을 DXF 옆에 복사하고 IMAGE 로 넣음 (DXF 와 같은 폴더 — 상대 경로)"""
+def _add_image(doc, msp, png, rect, dxf_path, layer, tag, T=None, clear=False):
+    """그림(PNG)을 DXF 옆에 복사하고 IMAGE 로 넣음 (DXF 와 같은 폴더 — 상대 경로)
+    T = (a, b) 복소수: 다른 도면의 그림을 이 도면 좌표로 (크기 · 회전 · 이동) · clear = 흰 바탕을 투명하게 (여러 장이 서로 가리지 않게)"""
+    import cmath
     import shutil
     from PIL import Image
     if not png or not os.path.exists(png) or not rect:
         return False
     stem = os.path.splitext(dxf_path)[0]
-    dst = f"{stem}_{tag}{os.path.splitext(png)[1] or '.png'}"
-    if os.path.abspath(dst) != os.path.abspath(png):
+    dst = f"{stem}_{tag}{'.png' if clear else os.path.splitext(png)[1] or '.png'}"
+    if clear:
+        import numpy as np
+        with Image.open(png) as im:
+            px = np.asarray(im.convert("RGB"))
+        Image.fromarray(np.dstack([px, np.where(px.min(axis=2) >= 250, 0, 255).astype(np.uint8)]), "RGBA").save(dst)
+    elif os.path.abspath(dst) != os.path.abspath(png):
         shutil.copyfile(png, dst)
     with Image.open(dst) as im:
         w, h = im.size
+        alpha = im.mode in ("RGBA", "LA")
     x0, y0, x1, y1 = rect
+    a, b = T or (1, 0)
+    p = a * complex(x0, y0) + b
     idef = doc.add_image_def(filename=os.path.basename(dst), size_in_pixel=(w, h))
-    msp.add_image(idef, insert=(x0, y0), size_in_units=(x1 - x0, y1 - y0), dxfattribs={"layer": layer})
+    e = msp.add_image(idef, insert=(p.real, p.imag), size_in_units=((x1 - x0) * abs(a), (y1 - y0) * abs(a)),
+                      rotation=math.degrees(cmath.phase(a)), dxfattribs={"layer": layer})
+    if alpha:
+        e.dxf.flags |= 8                                    # 투명 켜기 — 안 켜면 캐드에서 밑의 도면을 가림
     return True
 
 
@@ -223,10 +236,11 @@ def _moved_rec(rec, dx, dy):
     return r
 
 
-def export(path, res, P, include_base=True, extra_images=(), devs=()):
+def export(path, res, P, bases=None, extra_images=(), devs=()):
     """res: AnalysisResult (surveys · sketches · members), P: 용도 정의. → 저장한 레이어 수
-    include_base: 바탕 = 원본 DXF 선·글자(BASE-ORIG) · PDF/사진 그림(BASE-IMAGE, DXF 옆에 PNG) · 분석 부재 · 격자
-    extra_images: [(png, (x0,y0,x1,y1), 레이어, 파일 꼬리말)] — 예: 겹친 전차도면
+    bases: 바탕 도면 [(도면, 좌표 변환 (a, b) 또는 None, 그림 파일 꼬리말)] · None = 이 도면 · [] = 바탕 없음
+        바탕 = 원본 DXF 선·글자(BASE-ORIG) · PDF/사진 그림(BASE-IMAGE, DXF 옆에 PNG) · 분석 부재 · 격자
+    extra_images: [(png, (x0,y0,x1,y1), 레이어, 파일 꼬리말, 좌표 변환)] — 예: 겹친 전차도면
     devs: [(dev dict, 전개도 스케치 [..], 도면 이름, 검측점 [..])] — 어플 전개도 → 도면 오른쪽에 캐드 선 · 검측점으로 (검측점은 없어도 됨)"""
     import ezdxf
     from ezdxf.enums import TextEntityAlignment as TA
@@ -274,44 +288,56 @@ def export(path, res, P, include_base=True, extra_images=(), devs=()):
                 e.dxf.insert = (p[0] + dx * ca - dy * sa, p[1] + dx * sa + dy * ca, 0)
 
     # ---- 바탕
-    if include_base:
-        org = getattr(res, "orig", None) or {}
+    def draw_base(r, T, tag, clear):
+        a, b = T or (1 + 0j, 0j)
+        k, rot = abs(a), math.degrees(math.atan2(a.imag, a.real))
+
+        def q(x, y):
+            z = a * complex(x, y) + b
+            return z.real, z.imag
+        org = getattr(r, "orig", None) or {}
         if org.get("l") or org.get("t"):                    # 원본 DXF (담아 둔 선 · 글자)
             Lo = lay("BASE-ORIG", 8)
             ln = org.get("l") or []
             for i in range(0, len(ln) - 3, 4):
-                msp.add_line((ln[i], ln[i + 1]), (ln[i + 2], ln[i + 3]), dxfattribs=Lo)
+                msp.add_line(q(ln[i], ln[i + 1]), q(ln[i + 2], ln[i + 3]), dxfattribs=Lo)
             Lot = lay("BASE-ORIG-TXT", 8)
             for t in org.get("t") or []:
                 try:
                     s0, tx, ty, th, tr = t[:5]
-                    msp.add_text(str(s0), height=float(th or 100), dxfattribs={**Lot, "rotation": float(tr or 0), "insert": (tx, ty)})
+                    msp.add_text(str(s0), height=float(th or 100) * k,
+                                 dxfattribs={**Lot, "rotation": float(tr or 0) + rot, "insert": q(tx, ty)})
                 except Exception:       # noqa: BLE001
                     continue
-        if getattr(res, "bg_image", None) and getattr(res, "bg_rect", None):     # PDF · 사진 도면 = 그림 그대로
+        if getattr(r, "bg_image", None) and getattr(r, "bg_rect", None):     # PDF · 사진 도면 = 그림 그대로
             lay("BASE-IMAGE", 8)
-            _add_image(doc, msp, res.bg_image, tuple(res.bg_rect), path, "BASE-IMAGE", "바탕")
-        for k, (png, rect, layer, tag) in enumerate(extra_images or ()):
-            lay(layer, 1)
-            _add_image(doc, msp, png, tuple(rect), path, layer, tag or f"그림{k + 1}")
+            _add_image(doc, msp, r.bg_image, tuple(r.bg_rect), path, "BASE-IMAGE", tag, T, clear)
         Lg, Lb = lay("BASE-GRID", 8, "CENTER"), lay("BASE-LINE", 9)
-        for s in res.grid:
-            msp.add_line((s.x1, s.y1), (s.x2, s.y2), dxfattribs=Lg)
-        for s in res.background:
-            msp.add_line((s.x1, s.y1), (s.x2, s.y2), dxfattribs=Lb)
+        for s in r.grid:
+            msp.add_line(q(s.x1, s.y1), q(s.x2, s.y2), dxfattribs=Lg)
+        for s in r.background:
+            msp.add_line(q(s.x1, s.y1), q(s.x2, s.y2), dxfattribs=Lb)
         KL = {"column": ("BASE-COLUMN", 1), "girder": ("BASE-GIRDER", 4), "beam": ("BASE-BEAM", 3), "wall": ("BASE-WALL", 8)}
-        for m in res.members:
+        for m in r.members:
             nm, col = KL.get(m.kind, ("BASE-ETC", 8))
             L = lay(nm, col)
             if m.kind == "column":
                 if m.polygon:
-                    msp.add_lwpolyline(m.polygon, close=True, dxfattribs=L)
+                    msp.add_lwpolyline([q(*p[:2]) for p in m.polygon], close=True, dxfattribs=L)
                 c = m.center
             else:
-                msp.add_line(m.p1, m.p2, dxfattribs=L)
+                msp.add_line(q(*m.p1[:2]), q(*m.p2[:2]), dxfattribs=L)
                 c = ((m.p1[0] + m.p2[0]) / 2, (m.p1[1] + m.p2[1]) / 2)
             if m.name and c:
+                c = q(*c[:2])
                 text(lay("BASE-NAME", 8), (c[0], c[1] + H * 0.7), H * 0.6, m.name)
+
+    bases = [(res, None, "바탕")] if bases is None else bases
+    for r, T, tag in bases:
+        draw_base(r, T, tag, len(bases) > 1)
+    for k, (png, rect, layer, tag, *T) in enumerate(extra_images or ()):
+        lay(layer, 1)
+        _add_image(doc, msp, png, tuple(rect), path, layer, tag or f"그림{k + 1}", T[0] if T else None)
     # ---- 검측점 (v2.77) — 도면에는 점 · 지시선 · 번호 동그라미만, 내용은 오른쪽 '검측 조사 목록' 표로
     #   번호 = 가림막(WIPEOUT) + 굵은 원 + 맑은 고딕 굵은 글자 / 점 = 채운 원 / 지시선 = 굵은 폴리선 (점과 겹치면 밀어서라도 선을 그림)
     byid = res.by_id()

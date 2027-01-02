@@ -189,6 +189,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                                                       ("📂  이 프로젝트 도면 열기", self.open_db),
                                                       ("📑  PDF 시트 등록", self.register_pdf))))
         self._big(g, "📏\n축척\n맞추기", self.calibrate_scale, 6)
+        b = self._big(g, "↻\n도면\n회전 ▾", None, 6)
+        b.config(command=lambda b=b: self._bd_menu(b, self._turn_items()))
         b = self._big(g, "📋\n부재\n리스트 ▾", None, 6)
         b.config(command=lambda b=b: self._bd_menu(b, (("📂  불러오기 (Auto Table 에서 저장한 리스트)", self.import_schedule),
                                                       ("✏  새로작성 (Auto Table)", self.edit_in_autotable),
@@ -209,6 +211,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         self._big(g, "🧩\n평면도에\n겹치기", self.bd_prev_overlay, 8)
         self.show_prev_ov = tk.BooleanVar(value=True)
         ttk.Checkbutton(g, text="전차도면\n겹쳐 보기", variable=self.show_prev_ov, command=self.redraw).pack(side="left", padx=(4, 0))
+        self.hide_color = tk.BooleanVar(value=False)
+        ttk.Checkbutton(g, text="색 표시\n숨기기", variable=self.hide_color, command=self.bd_hide_color).pack(side="left", padx=(4, 0))
         # ── 현장조사 시 : 현장조사 현황 · 검토자 협업
         p = T["on"]
         # ④ 현장조사 현황 (작업자별)
@@ -306,6 +310,56 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         """장비조사 보기 — 건물의 모든 도면에서 어플로 적은 시험 · 값 · 메모 · 사진"""
         from cad_analysis.survey import equip_ui as EU
         return EU.open_window(self)
+
+    # ------------------------------------------------------------------ 도면 돌리기 → survey/sheet_turn.py
+    def _turn_items(self, aids=None):
+        return [(t, lambda d=d: self.bd_turn(d, aids)) for t, d in
+                (("⟳  오른쪽으로 90°", 90), ("⟲  왼쪽으로 90°", 270), ("↕  180°", 180))]
+
+    def bd_turn(self, deg, aids=None):
+        """도면(없으면 지금 연 도면)을 시계 방향으로 돌려 저장 — 그림 · PDF · 검측점 · 스케치 · 축 · 전차 위치 모두 같이"""
+        from cad_analysis.survey import sheet_turn as TN
+        if self.busy:
+            return
+        if aids is None:
+            if not self.res or self.mode != "result":
+                messagebox.showinfo("도면 회전", "먼저 도면을 여세요.", parent=self.root)
+                return
+            bad = TN.why(self.res, (self._bd_tags().get(str(self.db_id)) or {}).get("type", ""))
+            if bad:
+                messagebox.showinfo("도면 회전", bad + ".", parent=self.root)
+                return
+        if self.res is not None and (aids is None or self.db_id in aids) and (self.dirty or self.db_id is None):
+            if not messagebox.askokcancel("도면 회전", "지금 도면의 바뀐 내용을 먼저 저장하고 돌립니다.", parent=self.root) or not self.save_db():
+                return
+        aids = list(aids) if aids else [self.db_id]
+        types = {a: (self._bd_tags().get(str(a)) or {}).get("type", "") for a in aids}
+
+        def work():
+            ok, bad = [], []
+            for a in aids:
+                try:
+                    ok.append((a, TN.turn_sheet(a, deg, types[a])))
+                except Exception as e:      # noqa: BLE001 — 한 장이 안 돼도 나머지는 돌림
+                    bad.append(str(e))
+            return ok, bad
+
+        def done(r):
+            ok, bad = r
+            w = getattr(self, "_reg_win", None)
+            for a, _r in ok:
+                if w is not None and w.winfo_exists():
+                    w._pv_img.pop(("s", a), None)
+            if any(a == self.db_id for a, _r in ok):
+                self._open_db_id(self.db_id)
+            if ok:
+                n = sum(x["prev"] for _a, x in ok)
+                msg = f"도면 회전: {ok[0][1]['name']}" + (f" 외 {len(ok) - 1}장" if len(ok) > 1 else "") + f" — {TN.NAMES[deg % 360]} 돌려 저장했습니다"
+                self.log(msg + (f" · 전차보고서 위치 {n}곳도 같이" if n else ""))
+                self.status.config(text=msg)
+            if bad:
+                messagebox.showwarning("도면 회전", "돌리지 못한 도면이 있습니다.\n" + "\n".join(bad), parent=self.root)
+        self._run_bg(work, done, f"도면 {len(aids)}장 돌리는 중…")
 
     def _bd_menu(self, btn, items):
         mn = tk.Menu(self.root, tearoff=0)
@@ -581,6 +635,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         from cad_analysis.survey import sheets as SH
         from cad_analysis.common.model import AnalysisResult
         path, pages, scale, typ = o["path"], list(o["pages"]), float(o["scale"]), o["type"]
+        rot = o.get("rot") or {}                    # 여는 창에서 돌린 쪽
         self.cfg["pdf_scale"] = scale
         self._save_cfg()
         stories, taken = [], []
@@ -600,11 +655,11 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             out = []
             os.makedirs(SH.SHEET_DIR, exist_ok=True)
             for p in pages:
-                pil, mm_px = PD.render(path, p, 6000)
+                pil, mm_px = PD.render(path, p, 6000, turn=rot.get(p, 0))
                 uid = SH.new_uid()
                 fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
                 pil.save(fp)
-                SH.keep_pdf_page(path, p, uid)                  # 확대할 때 선명하게 (PDF 한 쪽 같이 보관)
+                SH.keep_pdf_page(path, p, uid, rot.get(p, 0))                  # 확대할 때 선명하게 (PDF 한 쪽 같이 보관)
                 w, h = pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale      # 도면 mm (축척 반영)
                 out.append((p, uid, fp, (0.0, 0.0, w, h), pil.size))
             return out
@@ -613,7 +668,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             res = AnalysisResult(extents=tuple(rect), source_file=path, kind="arch" if typ == "건축평면도" else "struct")
             res.region, res.axes, res.layer_roles = tuple(rect), [], {}
             res.bg_image, res.bg_rect, res.sheet_uid = fp, tuple(rect), uid
-            res.pdf_page, res.pdf_scale = p, scale
+            res.pdf_page, res.pdf_scale, res.turn = p, scale, rot.get(p, 0)
             return res
 
         def nm_of(story):
@@ -731,8 +786,10 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
     def _bd_prev_go(self, o):
         from cad_analysis.recog import pdf_plan as PD
         from cad_analysis.survey import prev_report as PR
+        from cad_analysis.survey import mono as MN
         from cad_analysis.survey import sheets as SH
-        book, pairs, scale = o["book"], o["pairs"], float(o["scale"])
+        import tempfile
+        book, pairs, scale, rot = o["book"], o["pairs"], float(o["scale"]), o.get("rot") or {}
         self.cfg["prev_scale"] = scale
         self._save_cfg()
         info = self._pinfo()
@@ -742,12 +799,37 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             return
 
         def work():
+            with tempfile.TemporaryDirectory(prefix="strcad_rot_", ignore_cleanup_errors=True) as tmp:
+                turned = {}
+
+                def at(p):                              # 여는 창에서 돌린 쪽은 돌린 PDF 로 읽음 (번호 · 표 · 그림 모두 그 방향)
+                    path, k = book.locate(p)
+                    if not rot.get(p):
+                        return path, k
+                    if p not in turned:
+                        turned[p] = SH.rotated_page(path, k, os.path.join(tmp, f"{p}.pdf"), rot[p])
+                    return turned[p], 0
+                return read(at)
+
+        def read(at):
             out, pages = [], {}                         # pages = 이미 그린 위치도 쪽 (계단실 1~2 처럼 여러 짝이 같이 쓰는 쪽은 한 번만)
             os.makedirs(SH.SHEET_DIR, exist_ok=True)
-            for dw, tb in pairs:
+            bubs, marks = {}, {}
+
+            def bubbles(p):
+                if p not in bubs:
+                    bubs[p] = PR.parse_bubbles(*at(p), marks.setdefault(p, []))
+                return bubs[p]
+            tabs = [[PR.parse_table(*at(p)) for p in tb] for _dw, tb in pairs]
+            use = [list(dw) for dw, _tb in pairs]
+            spare = [p for p in book.left(pairs) if not book.kinds[p][1]] if o.get("auto") else []
+            lone = {i: {it["no"] for _t, its in tabs[i] for it in its} for i, dw in enumerate(use) if not dw}
+            if spare and lone:                          # 이름이 안 읽히는 위치도 → 번호가 같은 현황표에
+                for i, p in PR.pair_by_numbers(lone, {p: {b["no"] for b in bubbles(p)} for p in spare}).items():
+                    use[i] = [p]
+            for dw, (_dw, tb), tab in zip(use, pairs, tabs):
                 items, st = [], ""
-                for p in tb:
-                    t, its = PR.parse_table(*book.locate(p))
+                for t, its in tab:
                     st = st or t
                     items += its
                 dws = []
@@ -755,18 +837,19 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     if p in pages:
                         dws.append(pages[p])
                         continue
-                    path, k = book.locate(p)            # p = 이어진 쪽 번호, k = 그 PDF 안의 쪽
+                    path, k = at(p)                     # p = 이어진 쪽 번호, k = 그 PDF 안의 쪽
+                    src, src_k = book.locate(p)
                     pil, mm_px = PD.render(path, k, 6000)
                     uid = SH.new_uid()
                     fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
                     pil.save(fp)
                     SH.keep_pdf_page(path, k, uid)
                     rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
-                    pages[p] = {"page": p, "src": path, "src_page": k, "uid": uid, "fp": fp, "rect": rect, "bub": PR.parse_bubbles(path, k)}
+                    pages[p] = {"page": p, "src": src, "src_page": src_k, "rot": rot.get(p, 0), "uid": uid, "fp": fp, "rect": rect, "bub": bubbles(p), "gray": MN.gray_of(marks[p])}
                     dws.append(pages[p])
                 if not st and dw:
                     try:
-                        st = PR.drawing_title(PR.text_lines(*book.locate(dw[0]))[0])
+                        st = PR.drawing_title(PR.text_lines(*at(dw[0]))[0])
                     except Exception:       # noqa: BLE001
                         st = ""
                 PR.place_items(items, [(d["page"], d["bub"]) for d in dws], scale)
@@ -810,7 +893,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                     res = AnalysisResult(extents=tuple(dd["rect"]), source_file=dd["src"], kind="struct")
                     res.region, res.axes, res.layer_roles = tuple(dd["rect"]), [], {}
                     res.bg_image, res.bg_rect, res.sheet_uid = dd["fp"], tuple(dd["rect"]), dd["uid"]
-                    res.pdf_page, res.pdf_scale = dd["src_page"], scale
+                    res.pdf_page, res.pdf_scale, res.turn = dd["src_page"], scale, dd["rot"]
+                    MN.save_gray(res, dd["gray"])
                     aid = self._bd_save_new(res, f"{nm} {t}", t, nm)
                     if aid is not None:
                         page_aid[dd["page"]] = aids[dd["page"]] = aid
@@ -930,6 +1014,58 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         ovs = pr.get("overlays") or []
         return [o for o in ovs if aid is None or o.get("dst") == aid]
 
+    # ------------------------------------------------------------------ 전차도면의 색 표시(손상 번호 · 균열 …) 숨기기 → survey/mono.py
+    def _is_prev_sheet(self):
+        return bool(self.res and self.db_id is not None and getattr(self.res, "bg_image", "") and
+                    (self._pinfo().get("bdoi_sheets", {}).get(str(self.db_id)) or {}).get("type") == self.PREV_TYPE)
+
+    def bd_hide_color(self):
+        if self.hide_color.get() and not self._is_prev_sheet():
+            self.log("색 표시 숨기기: 전차도면을 열면 손상 번호 · 균열 같은 색 표시를 빼고 흑백 도면만 보입니다")
+        self.redraw()
+
+    def _mono_res(self):
+        """'색 표시 숨기기' 가 켜진 전차도면 → 흑백 그림을 쓰는 사본 · 아니면(아직 안 만들었으면) None"""
+        from cad_analysis.survey import mono as MN
+        if not getattr(self, "hide_color", None) or not self.hide_color.get() or not self._is_prev_sheet():
+            return None
+        if not MN.ready(self.res):
+            return None
+        import copy
+        r = copy.copy(self.res)
+        r.bg_image, r.mono_of = MN.mono_path(self.res), self.res
+        return r
+
+    def _bg_res(self):
+        r = self._mono_res()
+        if r is None and getattr(self, "hide_color", None) and self.hide_color.get() and self._is_prev_sheet():
+            if not self.busy and os.path.exists(self.res.bg_image) and not getattr(self, "_mono_wait", False):
+                self._mono_wait = True                   # 처음 한 번만 만들고 (몇 초), 그동안은 원래 그림
+                self.root.after_idle(self._mono_make)
+        return r or self.res
+
+    def _mono_make(self):
+        from cad_analysis.survey import mono as MN
+        self._mono_wait = False
+        if self.busy or not self.hide_color.get() or not self._is_prev_sheet() or MN.ready(self.res):
+            return
+        res = self.res
+
+        def work():
+            try:
+                return MN.make(res)
+            except Exception as e:      # noqa: BLE001
+                return e
+
+        def done(r):
+            if isinstance(r, Exception):
+                self.hide_color.set(False)               # 다시 그릴 때마다 되풀이하지 않게 끔
+                messagebox.showerror("색 표시 숨기기", f"이 도면에서 색 표시를 뺄 수 없습니다.\n{r}", parent=self.root)
+            else:
+                self.status.config(text="색 표시를 숨겼습니다 — 리본의 '색 표시 숨기기' 를 끄면 다시 보입니다")
+            self.redraw()
+        self._run_bg(work, done, "색 표시를 빼는 중…")
+
     def _draw_result(self):
         super()._draw_result()
         if not getattr(self, "show_prev_ov", None) or not self.show_prev_ov.get() or self.db_id is None:
@@ -954,14 +1090,58 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             bi.draw(cv, _ty.SimpleNamespace(bg_image=o["file"], bg_rect=tuple(o["rect"])), self.w2s, (x0, y0, x1, y1),
                     cv.winfo_width(), cv.winfo_height())
 
-    def _dxf_extra_images(self):
-        if self.db_id is None:
-            return []
-        try:
-            return [(o["file"], o["rect"], "BASE-전차도면", f"전차도면{k + 1}") for k, o in enumerate(self._prev_ovs(self.db_id))
-                    if os.path.exists(o.get("file", ""))]
-        except Exception:       # noqa: BLE001
-            return []
+    # ------------------------------------------------------------------ 검측·스케치 DXF 의 바탕 고르기 → survey/dxf_base_ui.py
+    def _dxf_links(self):
+        """이 도면과 '평면도에 겹치기' 로 맞춰 둔 것 → [(겹친 자료, 짝 도면 aid, 짝 도면 좌표 → 이 도면 좌표)]"""
+        from cad_analysis.survey import prev_overlay as PO
+        prev, out = self._is_prev_sheet(), []
+        live = {r[0] for r in db.list_analyses()}
+        for o in self._prev_ovs() if self.db_id is not None else []:
+            s, d = o.get("ref_src") or [], o.get("ref_dst") or []      # 기준점은 돌리기 · 축척 맞추기 때 늘 같이 옮겨짐
+            if o.get("src" if prev else "dst") != self.db_id or o.get("dst" if prev else "src") not in live or len(s) < 2 or len(d) < 2:
+                continue
+            out.append((o, o["dst"], PO.similarity(d[0], d[1], s[0], s[1])) if prev else
+                       (o, o["src"], PO.similarity(s[0], s[1], d[0], d[1])))
+        return out
+
+    def _dxf_why(self):
+        links = self._dxf_links()
+        marks = any(os.path.exists(o.get("file", "")) for o, _a, _T in links)
+        if self._is_prev_sheet():
+            return ({} if links else {"orig": "이 전차도면과 맞춰 둔 평면도가 없습니다. 리본의 [평면도에 겹치기]로 "
+                                              "기준점 2개를 맞추면 고를 수 있습니다."}), \
+                "mono" if self.hide_color.get() else "prev", marks
+        no = "이 도면에 맞춰 둔 전차도면이 없습니다. 리본의 [평면도에 겹치기]로 기준점 2개를 맞추면 고를 수 있습니다."
+        return ({} if links else {"prev": no, "mono": no}), "orig", marks
+
+    def _dxf_parts(self, kind, over):
+        import copy
+        from cad_analysis.survey import mono as MN
+        if kind == "none":
+            return [], [], []
+        prev, links = self._is_prev_sheet(), self._dxf_links()
+        if (kind == "orig") != prev:                     # 지금 연 도면이 바탕
+            rs = [(self.res, None)]
+        else:                                            # 맞춰 둔 짝 도면이 바탕 → 이 도면 좌표로
+            rs = [(db.load(a)[1], T) for _o, a, T in (links[:1] if prev else links)]
+        extra = []
+        if kind == "orig":
+            if over:
+                use = links[:1] if prev else links
+                extra = [(o["file"], o["rect"], "BASE-전차도면", f"전차표시{k + 1}", T if prev else None)
+                         for k, (o, _a, T) in enumerate(use) if os.path.exists(o.get("file", ""))]
+            return [(r, T, "바탕") for r, T in rs], extra, []
+        todo = []
+        if kind == "mono":
+            todo = [r for r, _T in rs if not MN.ready(r)]
+            new = []
+            for r, T in rs:
+                c = copy.copy(r)
+                c.bg_image = MN.mono_path(r)
+                new.append((c, T))
+            rs = new
+        tag = "전차도면_흑백" if kind == "mono" else "전차도면"
+        return [(r, T, tag + (str(k + 1) if len(rs) > 1 else "")) for k, (r, T) in enumerate(rs)], extra, todo
 
     def _prev_targets(self):
         """겹칠 수 있는 평면도 (구조평면도 · 건축평면도 · 그 밖의 평면도) → [(이름, aid)]"""
@@ -1600,6 +1780,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         ① 원본을 읽어 축 레이어 선을 빨갛게 띄움 → ② 클릭·드래그로 대상 선을 넣고/빼고 (axes_ui.AxisPicker)
         ③ [▶ 이 선으로 축 분석] → 고른 선으로만 축을 읽어 res.axes (검측·스케치는 그대로)"""
         from cad_analysis.recog.region import crop
+        from cad_analysis.survey import sheets as SH
         res = self.res
         path = res.source_file or ""
         low = path.lower()
@@ -1609,7 +1790,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         if res.axes and not messagebox.askyesno("축 읽기", f"이미 축이 {len(res.axes)}개 있습니다. 원본에서 다시 읽어 바꿀까요?\n"
                                                 "(다음 화면에서 축으로 읽을 선을 고릅니다)", parent=self.root):
             return
-        rect = tuple(res.region) if res.region else None
+        rect = SH.orig_rect(res)                    # 돌린 도면: 원본 좌표로 오려서 같이 돌림
         cache = getattr(self, "_bd_dd_cache", None)
         dd0 = cache if cache is not None and getattr(cache, "path", None) == path else (
             self.dd if self.dd is not None and getattr(self.dd, "path", None) == path else None)
@@ -1631,7 +1812,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             else:
                 from cad_analysis.recog.dxf_loader import load_drawing
                 dd = dd0 or load_drawing(path, progress=self.log)
-            sub = crop(dd, rect) if rect else dd
+            sub = SH.turn_drawing(crop(dd, rect) if rect else dd, res)
             roles = {k: (v[0] if isinstance(v, (tuple, list)) else v) for k, v in self._classify_roles(sub, "struct", ctx).items()}
             return dd, sub, roles
 
@@ -1677,6 +1858,10 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                        command=self.bd_axes_import)
         mn.add_command(label="# 축 읽기", command=self.bd_axes_only)
         mn.add_command(label="✎ 축 편집", state="normal" if res_ok else "disabled", command=self.bd_axes_edit)
+        sub = tk.Menu(mn, tearoff=0)
+        for t, c in self._turn_items():
+            sub.add_command(label=t, command=c)
+        mn.add_cascade(label="⟳ 도면 회전", menu=sub, state="normal" if res_ok else "disabled")
         try:
             mn.tk_popup(e.x_root, e.y_root)
         finally:
@@ -2448,6 +2633,11 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                 for t2 in self._bd_types():
                     sub.add_command(label=t2, state="disabled" if t2 == t_ else "normal", command=lambda t2=t2: self.bd_move_type(d["aid"], t2))
                 mn.add_cascade(label="🗂 분류 바꾸기", menu=sub)
+                aids = [x["aid"] for x in (self._wmap.get(i) or {} for i in tv.selection()) if x.get("bd_open") and x.get("aid") is not None]
+                sub2 = tk.Menu(mn, tearoff=0)
+                for t, c in self._turn_items(aids):
+                    sub2.add_command(label=t, command=c)
+                mn.add_cascade(label="⟳ 도면 회전" + (f" — {len(aids)}장" if len(aids) > 1 else ""), menu=sub2)
             if not sched_sheet:
                 try:
                     mn.tk_popup(e.x_root, e.y_root)

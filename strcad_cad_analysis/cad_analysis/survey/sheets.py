@@ -208,8 +208,43 @@ def _turn_png(path, deg):
     return dst
 
 
-def turn(res, deg):
-    """(v2.111) 도면 돌리기 (시계 방향) — 그림 · PDF 원본 · 격자 · 검측점 · 스케치 · 축 · 부재 모두 같이"""
+def orig_rect(res):
+    """돌린 도면의 영역(region) → 돌리기 전, 원본 DXF · PDF 좌표의 영역. 안 돌린 도면은 그대로"""
+    r, deg = getattr(res, "region", None), int(getattr(res, "turn", 0) or 0) % 360
+    if not r or deg not in (90, 180, 270):
+        return tuple(r) if r else None
+    P = turn_fn(res.extents, 360 - deg)[0]
+    (ax, ay), (bx, by) = P(r[0], r[1]), P(r[2], r[3])
+    return min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)
+
+
+def turn_drawing(dd, res):
+    """원본에서 읽은 선 · 글자(DrawingData, 돌리기 전 좌표)를 돌린 도면과 같은 방향으로 → 새 DrawingData (원래 것은 그대로)"""
+    from dataclasses import replace
+    deg = int(getattr(res, "turn", 0) or 0) % 360
+    if deg not in (90, 180, 270) or dd is None:
+        return dd
+    x0, y0, x1, y1 = res.extents
+    P = turn_fn((x0, y0, x0 + (y1 - y0), y0 + (x1 - x0)) if deg != 180 else res.extents, deg)[0]
+    seg = lambda s: replace(s, **dict(zip(("x1", "y1", "x2", "y2"), (*P(s.x1, s.y1), *P(s.x2, s.y2)))))          # noqa: E731
+    poly = lambda p: [P(*q) for q in p]                                                                       # noqa: E731
+    th = math.radians(deg)
+    layers = {}
+    for name, ld in dd.layers.items():
+        new = {id(s): seg(s) for s in ld.segments}                  # line_segments 는 segments 와 같은 선을 가리킴
+        layers[name] = replace(
+            ld, segments=list(new.values()), line_segments=[new.get(id(s)) or seg(s) for s in ld.line_segments],
+            arcs=[replace(a, **dict(zip(("cx", "cy"), P(a.cx, a.cy))), a0=a.a0 - th, a1=a.a1 - th) for a in ld.arcs],
+            circles=[(*P(c[0], c[1]), *c[2:]) for c in ld.circles], polygons=[poly(p) for p in ld.polygons],
+            hatches=[poly(p) for p in ld.hatches],
+            texts=[replace(t, **dict(zip(("x", "y"), P(t.x, t.y))), rot=(t.rot - deg) % 360) for t in ld.texts])
+    (ax, ay), (bx, by) = P(*dd.extents[:2]), P(*dd.extents[2:4])
+    return replace(dd, layers=layers, extents=(min(ax, bx), min(ay, by), max(ax, bx), max(ay, by)))
+
+
+def turn(res, deg, image=True):
+    """(v2.111) 도면 돌리기 (시계 방향) — 그림 · PDF 원본 · 격자 · 검측점 · 스케치 · 축 · 부재 모두 같이.
+    image=False: 그림 파일은 두고 좌표만 (어플 자료를 합치는 동안 잠깐 돌릴 때)"""
     deg = int(deg) % 360
     if deg not in (90, 180, 270):
         return
@@ -222,12 +257,16 @@ def turn(res, deg):
 
     def flat(p, r=round):
         return [r(v) for i in range(0, len(p) - 1, 2) for v in P(p[i], p[i + 1])]
-    if res.bg_image and image_ok(res.bg_image):              # 그림 먼저 (실패하면 아무것도 안 바뀌게)
+    if image and res.bg_image and image_ok(res.bg_image):              # 그림 먼저 (실패하면 아무것도 안 바뀌게)
         pdf = pdf_source(res)
         new = _turn_png(res.bg_image, deg)
         if pdf:                                              # 확대할 때 쓰는 PDF 한 쪽도 같은 방향으로
             _turn_pdf(pdf, os.path.splitext(new)[0] + ".pdf", deg)
+        gray = _turn_gray(res, pdf, deg)
         res.bg_image = new
+        if gray:
+            from cad_analysis.survey import mono
+            mono.save_gray(res, gray)
     if res.bg_rect:
         res.bg_rect = box(res.bg_rect)
     if res.region and len(res.region) == 4:
@@ -292,39 +331,59 @@ def turn(res, deg):
     res.turn = (int(getattr(res, "turn", 0) or 0) + deg) % 360
 
 
-def _turn_pdf(src, dst, deg):
+def _turn_gray(res, pdf, deg):
+    """회색 손상 번호 자리(mono.gray_of — PDF 쪽 좌표)도 같은 방향으로 → 돌린 것 · 없으면 None"""
+    from cad_analysis.survey import mono
+    g = mono.load_gray(res)
+    if not pdf or not g.get("rings"):
+        return None
     try:
         import pypdfium2 as pdfium
-        d = pdfium.PdfDocument(src[0])
+        d = pdfium.PdfDocument(pdf[0])
         try:
-            n = pdfium.PdfDocument.new()
-            n.import_pages(d, [src[1]])
-            pg = n[0]
-            pg.set_rotation((pg.get_rotation() + deg) % 360)
-            n.save(dst)
-            n.close()
+            w, h = d[pdf[1]].get_size()
         finally:
             d.close()
+    except Exception:       # noqa: BLE001 — PDF 를 못 열면 색 숨기기를 켤 때 다시 찾음
+        return None
+    P = turn_fn((0, 0, w, h), deg)[0]
+    bars = [(*P(b[0], b[1]), *P(b[2], b[3])) for b in g.get("bars", [])]
+    return {**g, "rings": [[*P(x, y), r] for x, y, r in g["rings"]],
+            "bars": [[min(b[0], b[2]), min(b[1], b[3]), max(b[0], b[2]), max(b[1], b[3])] for b in bars]}
+
+
+def _turn_pdf(src, dst, deg):
+    try:
+        rotated_page(src[0], src[1], dst, deg)
     except Exception:       # noqa: BLE001 — PDF 는 확대용이라 없어도 그림으로 보임
         pass
 
 
-def keep_pdf_page(src, page, uid):
-    """PDF 도면을 넣을 때 그 한 쪽만 도면 폴더에 같이 보관 ({uid}.pdf) — 확대할 때 선명하게 다시 그리기 · 일람표 글자 읽기용
-    (원본 PDF 를 옮기거나 다른 PC 여도). 실패해도 조용히 None"""
+def rotated_page(src, page, dst, deg=0):
+    """PDF 의 한 쪽만 시계 방향으로 deg 돌려 새 PDF 로 → dst (글자 · 선은 그대로 살아 있음)"""
+    import pypdfium2 as pdfium
+    s = pdfium.PdfDocument(src)
     try:
-        import pypdfium2 as pdfium
-        os.makedirs(SHEET_DIR, exist_ok=True)
-        dst = os.path.join(SHEET_DIR, f"{uid}.pdf")
-        s = pdfium.PdfDocument(src)
+        n = pdfium.PdfDocument.new()
         try:
-            n = pdfium.PdfDocument.new()
             n.import_pages(s, [int(page)])
+            if deg % 360:
+                pg = n[0]
+                pg.set_rotation((pg.get_rotation() + deg) % 360)
             n.save(dst)
-            n.close()
         finally:
-            s.close()
-        return dst
+            n.close()
+    finally:
+        s.close()
+    return dst
+
+
+def keep_pdf_page(src, page, uid, deg=0):
+    """PDF 도면을 넣을 때 그 한 쪽만 도면 폴더에 같이 보관 ({uid}.pdf) — 확대할 때 선명하게 다시 그리기 · 일람표 글자 읽기용
+    (원본 PDF 를 옮기거나 다른 PC 여도). deg = 여는 창에서 돌린 각도. 실패해도 조용히 None"""
+    try:
+        os.makedirs(SHEET_DIR, exist_ok=True)
+        return rotated_page(src, page, os.path.join(SHEET_DIR, f"{uid}.pdf"), deg)
     except Exception:       # noqa: BLE001
         return None
 
@@ -445,7 +504,8 @@ class BgImage:
         """보이는 부분을 PDF 에서 화면 크기로 다시 그리기 (작업 스레드 · 잠깐 멈춘 뒤 — 끌기/휠 도중엔 안 함)"""
         if self._hi_want == key:
             return
-        src = pdf_source(res)
+        mono = getattr(res, "mono_of", None)            # '색 표시 숨기기' 로 보는 전차도면 → survey/mono.py
+        src = pdf_source(mono or res)
         if not src:
             return
         self._hi_want = key
@@ -458,7 +518,12 @@ class BgImage:
 
             def run():
                 try:
-                    box_["im"] = pdf_region(src, (box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih), (sw, sh))
+                    fr = (box[0] / iw, box[1] / ih, box[2] / iw, box[3] / ih)
+                    if mono is not None:
+                        from cad_analysis.survey import mono as MN
+                        box_["im"] = MN.render(src, MN.load_gray(mono), (sw, sh), frac=fr)
+                    else:
+                        box_["im"] = pdf_region(src, fr, (sw, sh))
                 except Exception:       # noqa: BLE001
                     box_["im"] = None
             th = threading.Thread(target=run, daemon=True)

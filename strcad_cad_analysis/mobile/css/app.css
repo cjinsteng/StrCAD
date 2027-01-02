@@ -837,6 +837,9 @@ td.small { font-size: 11px; color: #475569; }
 #btnPrevOv { font-size: 12px; font-weight: 700; color: #b91c1c; width: auto; min-width: 44px; padding: 0 8px; border-radius: 20px; order: 3; margin-left: 0; }
 #btnPrevOv.off { background: #e2e8f0; color: #94a3b8; text-decoration: line-through; }
 #btnPrevOv.hidden { display: none; }
+#btnNoCol { font-size: 12px; font-weight: 700; color: #00805f; width: auto; min-width: 44px; padding: 0 8px; border-radius: 20px; order: 3; margin-left: 0; }
+#btnNoCol.off { background: #e2e8f0; color: #94a3b8; text-decoration: line-through; }
+#btnNoCol.hidden { display: none; }
 @media (max-width: 520px) { #btnPrevOv { min-width: 36px; padding: 0 5px; font-size: 11px; } }
 
 /* 촬영본 스케치 */
@@ -851,3 +854,10 @@ td.small { font-size: 11px; color: #475569; }
 @media (max-width: 520px) { .act-row.four { grid-template-columns: repeat(2, 1fr); } }
 .rb-grid .rb-dir { grid-column: 1 / -1; font-weight: 700; font-size: 14px; color: var(--navy); padding: 6px 2px 0; }
 @media (max-width: 820px) { #skOps.pt { top: 126px; } }      /* 휴대폰: 검측점엔 스케치의 둘째 · 셋째 줄이 없어서 위로 (아래 목록에 안 가리게) */
+
+/* (v2.131) 번호 겹침 */
+.ck-dup { color: #b91c1c; }
+.ck-duplist { display: grid; gap: 6px; margin: 4px 0 10px; }
+.ck-duplist > div { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 9px; background: #fef2f2; border: 1px solid #fecaca; }
+.ck-dupnote { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 10px; margin-bottom: 8px; border-radius: 9px; background: #fef2f2; color: #b91c1c; font-weight: 700; }
+.ck-dupnote .val { min-height: 44px; width: auto; padding: 0 12px; }
