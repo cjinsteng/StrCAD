@@ -291,7 +291,7 @@ def _line(app, g, n, rec, c, e, phs):
         w.grid(row=n, column=col, sticky="nsew", padx=1, pady=1)
         return w
     b(2, SV.eq_no_txt(e["no"]) if on else "등록", lambda: pick_no(app, c, e.get("no")), on, width=6)
-    b(3, " / ".join(vs) or ("메모 있음" if (e.get("v") or {}).get("memo") else "입력"), lambda: open_input(app, c, rec), bool(vs), wraplength=88)
+    b(3, " / ".join(vs) or ("메모 있음" if (e.get("v") or {}).get("memo") else "입력"), lambda: open_input(app, c, rec), bool(vs), wraplength=76)
     w = b(4, f"사진 {len(phs)}" if phs else "사진", lambda: add_dialog(app, c), bool(phs), width=6)
     SU.add_drop(w, lambda fs: add_photos(app, c, fs))
 
