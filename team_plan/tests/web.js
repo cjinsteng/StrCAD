@@ -5,6 +5,8 @@ const { chromium } = require("playwright");
   p.setDefaultTimeout(6000); p.on("pageerror", (e) => errs.push(e.stack)); p.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
   const ok = (n, v, x = "") => console.log(v ? "ok" : "FAIL", n, v ? "" : JSON.stringify(x)), K = (k) => p.keyboard.press(k), type = (t) => p.keyboard.type(t);
   const evs = () => p.evaluate(() => TEAM.all("ev").map((x) => x.data)), cell = (r, col) => p.locator(`td[data-r="${r}"][data-c="${col}"]`), txt = async (r, col) => (await cell(r, col).textContent()).trim(), find = async (f) => (await evs()).filter(f);
+  // 토 · 일에 돌려도 같은 결과가 나오게, 주말이면 화면의 시계를 그 주 수요일로
+  await p.addInitScript(() => { const R = Date, w = new R().getDay(), off = w === 6 ? 3 * 864e5 : w === 0 ? 4 * 864e5 : 0; if (off) window.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() - off); } static now() { return R.now() - off; } }; });
   await p.goto(url); await p.waitForFunction(() => window.TEAM && TEAM.S.mode === "live");
   const D = await p.evaluate(() => { const m = WEEK.monday(TEAM.today()); return Array.from({ length: 14 }, (_, i) => TEAM.addDay(m, i)); }), T0 = await p.evaluate(() => TEAM.today());
 
