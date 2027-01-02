@@ -8,9 +8,48 @@
 """
 from __future__ import annotations
 
+import atexit
+import functools
 import math
+import threading
+import weakref
 
 PT_MM = 25.4 / 72.0
+
+
+class _Lock:
+    """pdfium 은 한 번에 한 곳에서만 쓸 수 있음 (동시에 부르면 프로그램이 꺼짐) → PDF 를 만지는 곳은 모두 with LOCK 안에서"""
+
+    def __init__(self):
+        self._l = threading.RLock()
+
+    def __enter__(self):
+        self._l.acquire()
+
+    def __exit__(self, *_e):
+        self._l.release()
+
+    def at_exit(self):
+        """프로그램을 끌 때: 그리던 쪽이 끝나기를 기다린 뒤 아무도 더 못 쓰게 (그리는 중에 pdfium 이 먼저 닫히면 오류 창이 뜸)"""
+        self._l.acquire(timeout=10)
+
+
+LOCK = _Lock()
+try:
+    import pypdfium2  # noqa: F401 — 먼저 불러야 아래 at_exit 가 pdfium 을 닫기 전에 불림
+except ImportError:
+    pass                # 없으면 available() 이 안내
+weakref.finalize(LOCK, int)             # 끌 때 열린 PDF 를 닫는 일(weakref)이 먼저 등록돼 있어야 at_exit 가 그보다 앞서 불림 (나중에 등록한 것부터 불림)
+atexit.register(LOCK.at_exit)
+
+
+def locked(fn):
+    """함수 전체를 LOCK 안에서"""
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with LOCK:
+            return fn(*a, **k)
+    return run
 
 
 def available() -> tuple[bool, str]:
@@ -26,6 +65,7 @@ def _doc(path):
     return pdfium.PdfDocument(path)
 
 
+@locked
 def page_count(path) -> int:
     d = _doc(path)
     try:
@@ -34,13 +74,14 @@ def page_count(path) -> int:
         d.close()
 
 
+@locked
 def page_sizes(path) -> list[tuple[float, float]]:
     """각 페이지 (가로 mm, 세로 mm) — 회전 반영, 화면에 보이는 방향."""
     d = _doc(path)
     try:
         out = []
         for i in range(len(d)):
-            w, h = d[i].get_size()
+            w, h = d.get_page_size(i)                # 쪽을 열지 않고 크기만 (선이 많은 도면도 바로)
             out.append((w * PT_MM, h * PT_MM))
         return out
     finally:
@@ -55,6 +96,7 @@ def paper_name(w_mm, h_mm) -> str:
     return f"{w_mm:.0f}×{h_mm:.0f}mm"
 
 
+@locked
 def render(path, page=0, long_px=5000, turn=0):
     """→ (PIL 이미지 RGB, 용지 mm/px). long_px: 긴 변 픽셀 수. turn: 시계 방향으로 더 돌릴 각도 (0 · 90 · 180 · 270)"""
     d = _doc(path)
@@ -68,6 +110,88 @@ def render(path, page=0, long_px=5000, turn=0):
         d.close()
 
 
+def page_lines(pg):
+    """연 쪽(pdfium)의 글자를 한 줄씩 → [(글자, 가운데 x, 가운데 y, 글자 높이)] (왼쪽 아래가 0, pt).
+    제목 찾기용 — pdfminer 로 쪽 전체를 읽는 것보다 훨씬 빠름. 한 줄이어도 사이가 글자 높이 2배보다 넓으면 다른 칸으로 나눔"""
+    import pypdfium2.raw as R
+    rot = pg.get_rotation()
+    ox, oy = pg.get_cropbox()[:2]                  # 원점이 0 이 아닌 도면
+    w, h0 = pg.get_size()
+    w, h0 = (h0, w) if rot % 180 else (w, h0)      # 돌리기 전 크기
+
+    def turn(b):
+        """글자 칸 → 화면에 보이는 방향 · 왼쪽 아래가 0"""
+        x0, y0, x1, y1 = b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy
+        return {90: (y0, w - x1, y1, w - x0), 180: (w - x1, h0 - y1, w - x0, h0 - y0), 270: (h0 - y1, x0, h0 - y0, x1)}.get(rot, (x0, y0, x1, y1))
+    tp = pg.get_textpage()
+    out, cs, box, last = [], [], [], None
+
+    def flush():
+        t = "".join(cs).strip()
+        if t and box:
+            x0, y0, x1, y1 = (f(b[i] for b in box) for i, f in enumerate((min, min, max, max)))
+            hs = sorted(min(b[2] - b[0], b[3] - b[1]) if (y1 - y0) > 2 * (x1 - x0) else b[3] - b[1] for b in box)
+            out.append((t, (x0 + x1) / 2, (y0 + y1) / 2, hs[len(hs) // 2]))
+        cs.clear()
+        box.clear()
+    try:
+        for i in range(tp.count_chars()):
+            ch = chr(R.FPDFText_GetUnicode(tp.raw, i) or 32)
+            if ch in "\r\n":
+                flush()
+                last = None
+                continue
+            if ch.isspace():
+                cs.append(" ")
+                continue
+            b = turn(tp.get_charbox(i, loose=True))
+            h = max(min(b[2] - b[0], b[3] - b[1]), (b[3] - b[1]) / 2, 0.5)
+            if last is not None and max(b[0] - last[2], last[0] - b[2], b[1] - last[3], last[1] - b[3]) > 2 * h:
+                flush()
+            cs.append(ch)
+            box.append(b)
+            last = b
+        flush()
+    finally:
+        tp.close()
+    return out
+
+
+class Pages:
+    """PDF 쪽을 차례로 그리면서 제목 글자도 같이 읽기 — 파일은 한 번만 열고 쪽도 한 번만 엶. 다 쓰면 close()"""
+
+    def __init__(self):
+        self._docs = {}
+
+    def read(self, path, page, fit, turn=0, text=True):
+        """→ (그림 RGB, 글자 줄 [(글자, x, y, 높이)], 쪽 크기 pt). fit = (폭, 높이) px 안에 맞춤"""
+        from PIL import Image
+        with LOCK:
+            if path not in self._docs:
+                self._docs[path] = _doc(path)
+            pg = self._docs[path][page]
+            try:
+                W, H = pg.get_size()
+                w, h = (H, W) if turn % 180 else (W, H)
+                k = min(fit[0] / w, fit[1] / h)
+                big = 3 if max(fit) < 300 else 1         # 작은 그림은 크게 그려 줄이기 (가는 선이 까맣게 뭉치지 않게)
+                bm = pg.render(scale=k * big, rotation=turn % 360, fill_color=(255, 255, 255, 255))
+                img = bm.to_pil().convert("RGB")
+                bm.close()
+                lines = page_lines(pg) if text else []
+            finally:
+                pg.close()
+        if big > 1:
+            img = img.resize((max(1, round(w * k)), max(1, round(h * k))), Image.LANCZOS)
+        return img, lines, (W, H)
+
+    def close(self):
+        with LOCK:
+            for d in self._docs.values():
+                d.close()
+            self._docs = {}
+
+
 def pdf_texts(path, page, img_h_px, mm_px):
     """PDF 안의 글자 → photo_plan.ocr_texts 와 같은 형식 [(text, cx, cy, ang, h_px, 1.0)] (그림 px 좌표).
     회전된 페이지나 글자가 없는 PDF 는 []."""
@@ -79,7 +203,7 @@ def pdf_texts(path, page, img_h_px, mm_px):
     k = PT_MM / mm_px                              # px per pt
     out = []
     try:
-        for lp in (extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=True))):
+        for lp in (extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=True, boxes_flow=None))):     # boxes_flow=None: 글상자 읽는 순서 계산을 뺌 (순서는 안 쓰는데 글자가 많으면 수십 초)
             if getattr(lp, "rotate", 0) % 360:
                 return []
             x0b, y0b = lp.bbox[0], lp.bbox[1]
@@ -120,7 +244,7 @@ def pdf_words(path, page=0):
         return [], None
     out, size = [], None
     try:
-        for lp in extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=False)):
+        for lp in extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=False, boxes_flow=None)):
             if getattr(lp, "rotate", 0) % 360:
                 return [], None
             x0b, y0b, x1b, y1b = lp.bbox

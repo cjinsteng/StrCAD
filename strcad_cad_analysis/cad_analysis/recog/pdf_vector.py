@@ -131,7 +131,7 @@ def load_pdf_vector(path, page=0, scale=100.0, log=print, min_paths=200):
             elif hasattr(c, "_objs") and not isinstance(c, LTChar):
                 walk(c)
 
-    for lp in extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=True)):
+    for lp in extract_pages(path, page_numbers=[page], laparams=LAParams(detect_vertical=True, boxes_flow=None)):
         info["rotate"] = getattr(lp, "rotate", 0) % 360
         walk(lp)
         info["size_mm"] = ((lp.bbox[2] - lp.bbox[0]) * PT_MM, (lp.bbox[3] - lp.bbox[1]) * PT_MM)

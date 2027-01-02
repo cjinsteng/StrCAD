@@ -9,6 +9,8 @@ from __future__ import annotations
 import math
 import re
 
+from cad_analysis.recog import pdf_plan as PD
+
 # 도면 제목에 들어가는 말 (점수: 평면도·일람표는 높게)
 _KW = (("평면도", 3), ("일람표", 3), ("리스트", 3), ("LIST", 3), ("PLAN", 3), ("현황표", 2), ("위치도", 2), ("배치도", 2),
        ("주심도", 2), ("심도", 1.5), ("단면도", 1), ("입면도", 1), ("상세도", 1), ("배근도", 1), ("구조도", 1), ("계획도", 1), ("도면", 0.5))
@@ -75,51 +77,23 @@ def dxf_title(texts, rect):
     return pick_title(c)
 
 
+def lines_title(lines, size):
+    """쪽의 글자 줄(pdf_plan.page_lines) → 제목 (없으면 '')"""
+    W, H = max(size[0], 1), max(size[1], 1)
+    return pick_title([(part, hh, x / W, y / H) for t, x, y, hh in lines for part in re.split(r"\s{3,}", t)])
+
+
 def pdf_title(path, page):
-    """PDF 쪽 제목 (글자 없는 스캔 PDF = '') — pdfminer(글자 크기·위치) → 없으면 pypdfium2"""
+    """PDF 쪽 제목 (글자 없는 스캔 PDF · 못 여는 PDF = '')"""
     try:
-        from cad_analysis.recog import pdf_plan as PD
-        d0 = PD._doc(path)
-        try:
-            W, H = d0[page].get_size()
-        finally:
-            d0.close()
-        tx = PD.pdf_texts(path, page, H, PD.PT_MM)          # 1px = 1pt
-        if tx:
-            c = []
-            for t, cx, cy, ang, hh, _c in tx:
-                for part in re.split(r"\s{3,}", t):          # 한 줄에 붙은 다른 칸 글자
-                    c.append((part, hh, cx / max(W, 1), 1 - cy / max(H, 1)))
-            ti = pick_title(c)
-            if ti:
-                return ti
-    except Exception:       # noqa: BLE001
-        pass
-    try:
-        import pypdfium2 as pdfium
-    except ImportError:
-        return ""
-    try:
-        d = pdfium.PdfDocument(path)
+        with PD.LOCK:
+            d = PD._doc(path)
+            try:
+                return lines_title(PD.page_lines(d[page]), d.get_page_size(page))
+            finally:
+                d.close()
     except Exception:       # noqa: BLE001
         return ""
-    try:
-        pg = d[page]
-        W, H = pg.get_size()
-        tp = pg.get_textpage()
-        try:
-            full = tp.get_text_range() or ""
-            corner = tp.get_text_bounded(left=W * 0.6, bottom=0, right=W, top=H * 0.32) or ""
-        finally:
-            tp.close()
-        lines = [clean(x) for x in re.split(r"[\r\n]+", full) if clean(x)]
-        cset = {clean(x) for x in re.split(r"[\r\n]+", corner) if clean(x)}
-        cands = [(t, 1.0, 0.9 if t in cset else 0.3, 0.1 if t in cset else 0.6) for t in lines]
-        return pick_title(cands)
-    except Exception:       # noqa: BLE001
-        return ""
-    finally:
-        d.close()
 
 
 def guess(title, types=("구조평면도", "건축평면도", "일람표")):

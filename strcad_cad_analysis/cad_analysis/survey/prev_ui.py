@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from cad_analysis import theme as TH
-from cad_analysis.survey.pdf_open_ui import PageGrid, format_pages
+from cad_analysis.survey.pdf_open_ui import PageGrid, format_pages, wait_for
 
 SCALES = ("50", "100", "150", "200", "250", "300", "400", "500", "600")
 CMP_OPTS = ("변화없음", "범위확대", "보수완료")
@@ -89,7 +89,7 @@ class PrevOpenDialog(tk.Toplevel):
         n0 = len(self.book)
         for p in self.ask(self) or ():
             try:
-                self.book.add(p)
+                wait_for(self, lambda p=p: self.book.add(p), f"{os.path.basename(p)} 읽는 중…")
             except Exception as e:      # noqa: BLE001
                 messagebox.showerror("PDF 추가", f"{os.path.basename(p)}\n{e}", parent=self)
         if len(self.book) == n0:

@@ -15,6 +15,8 @@ import re
 import uuid
 from collections import Counter
 
+from cad_analysis.recog import pdf_plan as PD
+
 PT_MM = 25.4 / 72.0
 HEAD = ("구분", "부재", "손상내용", "손상규모", "개소", "손상물량", "전차비교", "보수방안", "발생요인", "표본단위", "사진번호")
 KEYS = ("no", "member", "content", "size", "ea_txt", "qty", "cmp", "repair", "cause", "part", "photo_txt")
@@ -77,7 +79,7 @@ def _fmt(v):
 def _layout(path, page, laparams=True):
     from pdfminer.high_level import extract_pages
     from pdfminer.layout import LAParams
-    lp = LAParams(char_margin=1.0, line_margin=0.2) if laparams else None
+    lp = LAParams(char_margin=1.0, line_margin=0.2, boxes_flow=None) if laparams else None
     for pl in extract_pages(path, page_numbers=[page], laparams=lp):
         return pl
     return None
@@ -105,10 +107,10 @@ def text_lines(path, page):
 
 
 def page_count(path):
-    from cad_analysis.recog import pdf_plan as PD
-    return len(PD.page_sizes(path))
+    return PD.page_count(path)
 
 
+@PD.locked
 def page_texts(path):
     """쪽마다 글자 전체 (빠름 — pdfium)"""
     import pypdfium2 as pdfium
@@ -148,6 +150,7 @@ ZONE = re.compile(r"([가-힣A-Za-z]+\s*-\s*\d+)\s+(?:\S+\s+){0,3}?\S*\s*외관\
 DWG_OBJS = 500                                         # 선 · 도형이 이만큼 있으면 도면 (표 쪽은 150개쯤)
 
 
+@PD.locked
 def _drawing_kinds(path, kinds):
     """글자로 종류를 못 찾은 쪽 가운데 도면(선이 아주 많은 쪽) → 'dwg' — 제목이 글자가 아니라 선으로 그려진 손상위치도.
     현황표가 있는 PDF 에서는 바로 쓰고, 없는 PDF 에서는 쪽에 '망도' 라고 적힌 것만"""
@@ -882,7 +885,8 @@ def parse_photos(path, out_dir, pages=None, progress=None, long_px=900):
     os.makedirs(out_dir, exist_ok=True)
     n = page_count(path)
     pages = list(range(n)) if pages is None else list(pages)
-    doc = pdfium.PdfDocument(path)
+    with PD.LOCK:
+        doc = pdfium.PdfDocument(path)
     out = []
     try:
         for k, p in enumerate(pages):
@@ -891,11 +895,12 @@ def parse_photos(path, out_dir, pages=None, progress=None, long_px=900):
             cells = parse_photo_page(path, p)
             if not cells:
                 continue
-            pg = doc[p]
-            pw, ph = pg.get_size()
             wmax = max(c["bbox"][2] - c["bbox"][0] for c in cells)
             sc = max(1.0, long_px / max(wmax, 1))
-            img = pg.render(scale=sc).to_pil().convert("RGB")
+            with PD.LOCK:
+                pg = doc[p]
+                pw, ph = pg.get_size()
+                img = pg.render(scale=sc).to_pil().convert("RGB")
             for c in cells:
                 x0, y0, x1, y1 = c["bbox"]
                 box = (int(x0 * sc) + 1, int((ph - y1) * sc) + 1, int(x1 * sc) - 1, int((ph - y0) * sc) - 1)
@@ -904,7 +909,8 @@ def parse_photos(path, out_dir, pages=None, progress=None, long_px=900):
                 img.crop(box).save(fp, "JPEG", quality=85)
                 out.append({"uid": u, "file": fp, "no": c["no"], "loc": c["loc"], "content": c["content"], "page": p})
     finally:
-        doc.close()
+        with PD.LOCK:
+            doc.close()
     return out
 
 

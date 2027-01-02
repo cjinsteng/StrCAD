@@ -27,7 +27,7 @@ def test_open_pdf_turned_then_turn_again(bdoi, tmp_path, monkeypatch):
     monkeypatch.setattr(messagebox, "askokcancel", lambda *a, **k: True)
     bdoi.bd_open_pdf()
     d = bdoi._bd_pdf_dlg
-    d.toggle_preview()
+    assert d.pv_on                                   # 쪽 그림은 처음부터 펼쳐져 있음
     d.mode.set("multi")
     d._mode()
     pump(bdoi, lambda: len(d.pv.thumbs) == 3, 5)

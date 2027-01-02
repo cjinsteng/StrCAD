@@ -52,6 +52,7 @@ class SheetRegWindow(tk.Toplevel):
         self._tk = []
         self._jobs, self._job_on = [], False
         self._drag = None
+        self._reading = None               # PDF 를 읽는 중이면 그만두게 하는 신호
         self.dxf = None
         types = list(app.bd_type_cb.cget("values"))
         self.typ = tk.StringVar(value=app.bd_type.get() if app.bd_type.get() in types else types[0])
@@ -116,13 +117,13 @@ class SheetRegWindow(tk.Toplevel):
                   foreground=TH.MUTED, font=TH.FONT_S, wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
         bb = ttk.Frame(left)
         bb.pack(fill="x", pady=(8, 0))
+        ttk.Button(bb, text="닫기", style="Accent.TButton", width=6, command=self.close).pack(side="right")     # 먼저 놓아 좁아도 안 잘리게
         ttk.Button(bb, text="＋ 층/종류 추가", command=self.add_row).pack(side="left")
         ttk.Button(bb, text="수정", command=self.rename_row).pack(side="left", padx=4)
         ttk.Button(bb, text="도면 빼기", command=self.remove_sheet).pack(side="left")
         ttk.Button(bb, text="줄 삭제", command=self.delete_row).pack(side="left", padx=4)
         ttk.Button(bb, text="▲", width=3, command=lambda: self.move_rows(-1)).pack(side="left", padx=(8, 0))
         ttk.Button(bb, text="▼", width=3, command=lambda: self.move_rows(1)).pack(side="left", padx=2)
-        ttk.Button(bb, text="닫기", style="Accent.TButton", command=self.close).pack(side="right")
         # ---- 오른쪽: 페이지
         hd = ttk.Frame(right)
         hd.pack(fill="x")
@@ -136,11 +137,14 @@ class SheetRegWindow(tk.Toplevel):
                                  command=lambda v: self._set_size(float(v)))
         self.size_sc.pack(side="left", padx=4)
         ttk.Checkbutton(hd2, text="넣은 것 숨기기", variable=self.hide_done, command=self.draw_pool).pack(side="left", padx=8)
-        ttk.Button(hd2, text="목록 비우기", command=self.clear_pool).pack(side="right")
-        ttk.Button(hd2, text="제목으로 자동 넣기", command=self.auto_assign).pack(side="right", padx=4)
-        ttk.Button(hd2, text="모두 선택", command=self.select_all).pack(side="right")
         for t, d in (("180°", 180), ("⟳ 90°", 90), ("⟲ 90°", 270)):                # 고른 쪽 돌리기 (PDF · 사진)
-            ttk.Button(hd2, text=t, width=6, command=lambda d=d: self.turn_sel(d)).pack(side="right", padx=(0, 4))
+            ttk.Button(hd2, text=t, width=6, command=lambda d=d: self.turn_sel(d)).pack(side="right", padx=(4, 0))
+        ttk.Label(hd2, text="돌리기", foreground=TH.MUTED).pack(side="right")
+        hd3 = ttk.Frame(right)                           # 버튼이 많아 좁은 화면에서 잘리던 것 → 두 줄로
+        hd3.pack(fill="x", pady=(0, 6))
+        ttk.Button(hd3, text="제목으로 자동 넣기", style="Accent.TButton", command=self.auto_assign).pack(side="left")
+        ttk.Button(hd3, text="모두 선택", command=self.select_all).pack(side="left", padx=4)
+        ttk.Button(hd3, text="목록 비우기", command=self.clear_pool).pack(side="left")
         pf = ttk.Frame(right)
         pf.pack(fill="both", expand=True)
         self.pc = tk.Canvas(pf, bg=TH.PANEL, highlightthickness=1, highlightbackground=TH.LINE)
@@ -731,8 +735,7 @@ class SheetRegWindow(tk.Toplevel):
 
     def clear_pool(self):
         if self.pool and messagebox.askyesno("목록 비우기", "페이지 목록을 비울까요? (등록한 도면은 그대로)", parent=self):
-            self.pool, self.sel = [], set()
-            self.draw_pool()
+            self._new_file()
 
     # ---- 크게 보기 (등록한 도면에 마우스 · 페이지 더블클릭)
     def show_sheet(self, aid, name):
@@ -807,6 +810,8 @@ class SheetRegWindow(tk.Toplevel):
 
     def _new_file(self):
         """(v2.75) 다른 파일을 열면 페이지 목록 = 새로 연 파일만 (등록한 도면은 왼쪽 줄에 그대로)"""
+        if self._reading is not None:
+            self._reading.set()
         self.pool, self.sel, self.anchor = [], set(), None
         self.pv = None
         self.draw_pool()
@@ -836,7 +841,8 @@ class SheetRegWindow(tk.Toplevel):
     def load_pdfs(self, paths):
         from cad_analysis.recog import pdf_plan as PD
         self._new_file()
-        out, prog = [], {"n": 0, "N": 0}
+        out, prog, box = [], {"n": 0, "N": 0}, max(480, int(self.tsize))
+        stop = self._reading = threading.Event()         # 창을 닫거나 다른 파일을 열면 그만 읽음
 
         def work():
             jobs = []
@@ -846,18 +852,24 @@ class SheetRegWindow(tk.Toplevel):
                 except Exception as e:      # noqa: BLE001
                     self.app.log(f"PDF 열기 실패: {p} — {e}")
             prog["N"] = len(jobs)
-            for p, k in jobs:
-                img, _ = PD.render(p, k, 480)
-                out.append({"src": "pdf", "path": p, "page": k, "img": img, "title": R.pdf_title(p, k),
-                            "label": f"{k + 1}쪽", "src_name": f"{os.path.basename(p)} · {k + 1}쪽"})
-                prog["n"] += 1
+            rd = PD.Pages()
+            try:
+                for p, k in jobs:
+                    if stop.is_set():
+                        break
+                    img, lines, size = rd.read(p, k, (box, box))
+                    out.append({"src": "pdf", "path": p, "page": k, "img": img, "title": R.lines_title(lines, size),
+                                "label": f"{k + 1}쪽", "src_name": f"{os.path.basename(p)} · {k + 1}쪽"})
+                    prog["n"] += 1
+            finally:
+                rd.close()
             return True
         shown = {"n": 0}
 
         def tick():                                      # 그리는 대로 하나씩 보이게
             if not self.winfo_exists():
                 return
-            if prog.get("end"):
+            if prog.get("end") or stop.is_set():
                 return
             n = len(out)
             if n > shown["n"]:
@@ -868,6 +880,8 @@ class SheetRegWindow(tk.Toplevel):
 
         def done(_v):
             prog["end"] = True
+            if stop.is_set():
+                return
             if len(out) > shown["n"]:
                 self._add_items(out[shown["n"]:])
                 shown["n"] = len(out)
@@ -1038,14 +1052,9 @@ class SheetRegWindow(tk.Toplevel):
         kind = "arch" if t == "건축평면도" else "struct"
         os.makedirs(SH.SHEET_DIR, exist_ok=True)
         if it["src"] == "pdf":
-            from cad_analysis.recog import pdf_plan as PD
             rot = it.get("rot", 0)
-            pil, mm_px = PD.render(it["path"], it["page"], 6000, turn=rot)
-            uid = SH.new_uid()
-            fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
-            pil.save(fp)
-            SH.keep_pdf_page(it["path"], it["page"], uid, rot)          # 확대할 때 선명하게 · 일람표 글자 읽기 (PDF 한 쪽 보관)
-            rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
+            uid, fp, isz, mm_px = SH.add_pdf_page(it["path"], it["page"], rot)
+            rect = (0.0, 0.0, isz[0] * mm_px * scale, isz[1] * mm_px * scale)
             res = AnalysisResult(extents=rect, source_file=it["path"], kind=kind)
             res.region, res.axes, res.layer_roles = rect, [], {}
             res.bg_image, res.bg_rect, res.sheet_uid = fp, rect, uid
@@ -1547,6 +1556,8 @@ class SheetRegWindow(tk.Toplevel):
             self.app._save_cfg()
         except Exception:       # noqa: BLE001
             pass
+        if self._reading is not None:
+            self._reading.set()                        # 읽던 PDF 는 그만
         self.app._works_fill()
         self.app._reg_win = None
         self.destroy()

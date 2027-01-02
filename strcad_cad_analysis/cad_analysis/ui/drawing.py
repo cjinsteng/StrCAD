@@ -61,6 +61,23 @@ HELP_KEYS = """마우스
 """
 
 
+def main_gc(root):
+    """버려진 것 치우기(gc)를 본 화면 스레드에서만 — 작업 스레드가 버려진 창 변수 · 그림을 치우면 화면이 멈추거나 프로그램이 꺼질 수 있음"""
+    import gc
+    top = root._root()
+    if getattr(top, "_gc_on", False):
+        return
+    top._gc_on = True
+    gc.disable()
+
+    def tick():
+        a, b, c = gc.get_count()
+        if a > 700:
+            gc.collect(2 if c > 10 else 1 if b > 10 else 0)
+        top.after(500, tick)
+    top.after(500, tick)
+
+
 class DrawingApp(SourceMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
     def __init__(self, root: tk.Misc):
         self.root = root
@@ -106,6 +123,7 @@ class DrawingApp(SourceMixin, ResultSelMixin, WorksMixin, ScheduleMixin):
             pass
         TH.apply(root)
         TH.set_icon(root)
+        main_gc(root)
         self._source_init()
         self._rs_init()
         self._works_init()

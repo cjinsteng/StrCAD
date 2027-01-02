@@ -157,8 +157,8 @@ def _strip(pg, gray):
 def render(src, gray, size=None, long_px=6000, frac=(0, 0, 1, 1)):
     """PDF (경로, 쪽) → 색 표시를 뺀 그림. frac = 보이는 부분 (위가 0), size = 그 그림 크기"""
     import pypdfium2 as pdfium
-    from cad_analysis.survey.sheets import _PDF_LOCK
-    with _PDF_LOCK:
+    from cad_analysis.recog.pdf_plan import LOCK
+    with LOCK:
         doc = pdfium.PdfDocument(src[0])
         try:
             pg = doc[src[1]]

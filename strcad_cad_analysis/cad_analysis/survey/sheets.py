@@ -12,6 +12,7 @@ import threading
 import uuid
 
 from cad_analysis.common.model import AnalysisResult, Segment
+from cad_analysis.recog import pdf_plan as PD
 
 SHEET_DIR = os.path.join(os.path.expanduser("~"), ".strcad", "sheets")
 MAX_SIDE = 4000            # 저장할 배경 이미지 최대 변 (px)
@@ -331,6 +332,7 @@ def turn(res, deg, image=True):
     res.turn = (int(getattr(res, "turn", 0) or 0) + deg) % 360
 
 
+@PD.locked
 def _turn_gray(res, pdf, deg):
     """회색 손상 번호 자리(mono.gray_of — PDF 쪽 좌표)도 같은 방향으로 → 돌린 것 · 없으면 None"""
     from cad_analysis.survey import mono
@@ -359,6 +361,7 @@ def _turn_pdf(src, dst, deg):
         pass
 
 
+@PD.locked
 def rotated_page(src, page, dst, deg=0):
     """PDF 의 한 쪽만 시계 방향으로 deg 돌려 새 PDF 로 → dst (글자 · 선은 그대로 살아 있음)"""
     import pypdfium2 as pdfium
@@ -404,14 +407,13 @@ def pdf_source(res):
     return None
 
 
-_PDF_LOCK = threading.Lock()
 
 
 def pdf_region(src, frac, size):
     """PDF (경로, 쪽) 의 한 부분 → 그 크기 그림 (RGB). frac = (x0, y0, x1, y1) 쪽 전체에 대한 비율, 위가 0"""
     import pypdfium2 as pdfium
     sw, sh = size
-    with _PDF_LOCK:
+    with PD.LOCK:
         d = pdfium.PdfDocument(src[0])
         try:
             pg = d[src[1]]
@@ -425,6 +427,58 @@ def pdf_region(src, frac, size):
     if im.size != (sw, sh):
         im = im.resize((sw, sh))
     return im
+
+
+# 마지막에 본 도면 그림 몇 장은 풀어 둔 채로 (층을 오갈 때 6000px 그림을 다시 풀지 않게)
+KEEP_IMGS = 3
+_IMGS = {}                                              # {경로: ((수정 시각, 크기), 그림 RGB)} — 오래된 것이 앞
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def remember(path, img):
+    """방금 만든 도면 그림 → 열 때 파일을 다시 풀지 않게"""
+    st = _stamp(path)
+    if st is None:
+        return
+    _IMGS.pop(path, None)
+    _IMGS[path] = (st, img)
+    for k in list(_IMGS)[:-KEEP_IMGS]:
+        _IMGS.pop(k, None)
+
+
+def remembered(path):
+    """→ 풀어 둔 그림 · 없거나 파일이 바뀌었으면 None"""
+    got = _IMGS.get(path)
+    if got is None or got[0] != _stamp(path):
+        _IMGS.pop(path, None)
+        return None
+    _IMGS[path] = _IMGS.pop(path)                       # 방금 본 것 = 맨 뒤
+    return got[1]
+
+
+def save_png(img, path):
+    """도면 그림 저장 — 압축을 약하게 (파일 크기는 비슷하고 저장은 더 빠름)"""
+    img.save(path, compress_level=1)
+
+
+def add_pdf_page(path, page, turn=0, long_px=6000):
+    """PDF 한 쪽 → 도면 그림 + 그 쪽 PDF 를 도면 폴더에 → (uid, 그림 경로, (폭, 높이) px, 용지 mm/px)
+    여러 쪽을 작업 스레드 몇 개에서 같이 불러도 됨 (그리기는 차례로, 저장은 동시에)"""
+    os.makedirs(SHEET_DIR, exist_ok=True)
+    pil, mm_px = PD.render(path, page, long_px, turn=turn)
+    uid = new_uid()
+    fp = os.path.join(SHEET_DIR, f"{uid}.png")
+    save_png(pil, fp)
+    remember(fp, pil)
+    keep_pdf_page(path, page, uid, turn)               # 확대할 때 선명하게 · 일람표 글자 읽기 (PDF 한 쪽 같이 보관)
+    return uid, fp, pil.size, mm_px
 
 
 class BgImage:
@@ -453,16 +507,16 @@ class BgImage:
         except (RuntimeError, ImportError) as e:
             self.error = f"그림을 여는 부품(Pillow)이 없어 도면을 그릴 수 없습니다 ({e})"
             return
-        try:
-            st = os.stat(path)
-            stamp = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            stamp = None
+        stamp = _stamp(path)
         if path != self.path or (stamp is not None and stamp != self.stamp):
             self.path, self.stamp, self.key, self.photo, self.img = path, stamp, None, None, None
             try:
-                with Image.open(path) as im:
-                    self.img = im.convert(self.mode)
+                self.img = remembered(path) if self.mode == "RGB" else None
+                if self.img is None:
+                    with Image.open(path) as im:
+                        self.img = im.convert(self.mode)
+                    if self.mode == "RGB":
+                        remember(path, self.img)
             except Exception:       # noqa: BLE001 — 없는 파일 · 깨진 파일 · 모르는 형식
                 self.stamp = None                       # 다음에 그릴 때 다시 열어 봄
         if self.img is None:
@@ -490,9 +544,7 @@ class BgImage:
                 return
             self._want_pdf(cv, res, key, box, (iw, ih), sw, sh)
         if key != self.key:
-            crop = self.img.crop(box)
-            crop = crop.resize((sw, sh), Image.BILINEAR if (sw < crop.size[0]) else Image.NEAREST
-                               if sw > 3 * crop.size[0] else Image.BILINEAR)
+            crop = self.img.resize((sw, sh), Image.NEAREST if sw > 3 * (box[2] - box[0]) else Image.BILINEAR, box=box, reducing_gap=2.0)
             self.photo = ImageTk.PhotoImage(crop)
             self.key = key
         cv.create_image(a[0], a[1], image=self.photo, anchor="nw", tags=(self.tag,))

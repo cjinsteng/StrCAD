@@ -125,11 +125,52 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             b.bind("<Leave>", lambda e, b=b, k=k: b.config(bg=TH.NAVY_2, fg=TAB_FG) if k != self._bd_tab_cur else None)
             self.bd_tab_btn[k] = b
             self.bd_tab_pg[k] = ttk.Frame(body, style="Rib.TFrame", padding=(6, 4))
+        self._bd_quick(bar)
         self._bd_tab_cur = None
         T = self.bd_tab_pg
         self._bd_ribbon_groups(T)
         TH.paint_ribbon(body)                    # 리본 안 글자·체크 = 흰 바탕
         self.bd_tab(self.cfg.get("bdoi_tab") or "file")
+
+    def _bd_quick(self, bar):
+        """탭 줄 오른쪽: 어느 탭에서나 보이는 버튼 — 이전 · 다음 도면 | PDF 열기 · 도면 등록 | 저장"""
+        box = tk.Frame(bar, bg=TH.NAVY_2)
+        box.pack(side="right", padx=(0, 12))
+        self.bd_quick = {}
+        for k, t, c in (("prev", "◀ 이전 도면", lambda: self.bd_step(-1)), ("next", "다음 도면 ▶", lambda: self.bd_step(1)),
+                        ("pdf", "PDF 열기", self.bd_open_pdf), ("reg", "도면 등록", lambda: self.bd_sheet_reg()),
+                        ("save", "저장", self._ctrl_s)):
+            b = tk.Label(box, text=t, bg=TH.NAVY_3, fg="white", font=TH.FONT, padx=12, pady=5, cursor="hand2")
+            b.pack(side="left", padx=(14 if k in ("pdf", "save") else 3, 0), pady=5)
+            b.bind("<Button-1>", lambda e, c=c: c())
+            b.bind("<Enter>", lambda e, b=b: b.config(bg=TH.ACCENT))
+            b.bind("<Leave>", lambda e: self._bd_quick_paint())
+            self.bd_quick[k] = b
+        for seq, d in (("<Control-Prior>", -1), ("<Control-Next>", 1)):
+            self.root.bind(seq, lambda e, d=d: self.bd_step(d) or "break")
+        self.root.bind("<Control-o>", lambda e: self.bd_open_pdf() or "break")
+
+    def _bd_quick_paint(self):
+        """[저장] = 저장 안 한 것이 있으면 파랗게"""
+        for k, b in getattr(self, "bd_quick", {}).items():
+            on = k == "save" and getattr(self, "dirty", False)
+            b.config(bg=TH.ACCENT if on else TH.NAVY_3, text="저장 ●" if on else "저장" if k == "save" else b.cget("text"))
+
+    def bd_step(self, d):
+        """왼쪽 도면보기 목록 순서로 이전(-1) · 다음(1) 도면 열기"""
+        if self.busy:
+            return
+        rows = []
+        self._bd_rows_sheet(lambda _p, _i, _t, _c=None, _info="", _n="", data=None: rows.append(data or {}))
+        ids = [r["aid"] for r in rows if r.get("aid") is not None]
+        if not ids:
+            self.status.config(text="아직 넣은 도면이 없습니다 — [PDF 열기] 또는 [도면 등록] 으로 넣으세요")
+            return
+        k = ids.index(self.db_id) + d if self.db_id in ids else 0 if d > 0 else len(ids) - 1
+        if not 0 <= k < len(ids):
+            self.status.config(text="마지막 도면입니다" if d > 0 else "첫 도면입니다")
+        elif self._confirm_discard():
+            self._open_db_id(ids[k])
 
     def bd_tab(self, k):
         """메뉴 탭 누름 — 같은 탭을 다시 누르면 아래 기능 숨기기 (도면을 넓게)"""
@@ -618,7 +659,23 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                                          self._bd_levels, add_type=add_type,
                                          add_story=lambda t, w: self.bd_add_story(t, master=w),
                                          cur_type=self.bd_type.get(), cur_story=self.bd_story.get(),
-                                         scale=str(int(sc)) if float(sc).is_integer() else str(sc))
+                                         scale=str(int(sc)) if float(sc).is_integer() else str(sc),
+                                         suggest=self._bd_story_of)
+
+    def _bd_story_of(self, typ, title, taken=()):
+        """도면 제목 → 층/종류 이름 (이 종류에 이미 그 도면이 있거나 제목에서 못 읽으면 '')"""
+        from cad_analysis.survey import sheet_reg as R
+        _t, st = R.guess(title or "", self._bd_types())
+        plan = typ in ("구조평면도", "건축평면도")
+        if not st and not plan:
+            st = (title or "").replace(typ, "").strip() or (title or "")
+        if not st:
+            return ""
+        info = self._pinfo()
+        names = self._bd_levels(typ, info)
+        nm = next((x for x in names if x == st or (plan and R.norm_story(x) == R.norm_story(st))), st)
+        same = (lambda x: R.norm_story(x) == R.norm_story(nm)) if plan else (lambda x: x == nm)
+        return "" if self._bd_sheet_of(typ, nm, info) is not None or any(same(x) for x in taken) else nm
 
     def _bd_undecided(self, typ, page, taken=()):
         """여러장 · 층 안 고름 → '[미정] n쪽' (겹치면 (2)…)"""
@@ -631,37 +688,42 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
 
     def _bd_pdf_go(self, o):
         """PDF 쪽 → 그림(원본 그대로) → 조사 도면으로 저장 · 글자·선 분석 없음 (축은 나중에 '축 읽기' — PDF 벡터에서)"""
-        from cad_analysis.recog import pdf_plan as PD
+        from concurrent.futures import ThreadPoolExecutor
         from cad_analysis.survey import sheets as SH
+        from cad_analysis.survey import sheet_reg as R
         from cad_analysis.common.model import AnalysisResult
         path, pages, scale, typ = o["path"], list(o["pages"]), float(o["scale"]), o["type"]
         rot = o.get("rot") or {}                    # 여는 창에서 돌린 쪽
         self.cfg["pdf_scale"] = scale
         self._save_cfg()
-        stories, taken = [], []
-        for p in pages:
-            st = o.get("story") if not o.get("multi") else ""
-            if not st:
-                st = self._bd_undecided(typ, p, taken)
-                taken.append(st)
-            stories.append(st)
-        if taken:                                   # [미정] 층/종류 등록
-            info = self._pinfo()
-            lv = info.setdefault("bdoi_levels", {}).setdefault(typ, [])
-            lv += [x for x in taken if x not in lv]
-            self._pinfo_save(info)
+        titles, n = dict(o.get("titles") or {}), [0]
+
+        def one(p):
+            uid, fp, isz, mm_px = SH.add_pdf_page(path, p, rot.get(p, 0))
+            if p not in titles and not o.get("story"):
+                titles[p] = R.pdf_title(path, p)
+            n[0] += 1
+            if len(pages) > 1:
+                self.q.put(("call", lambda k=n[0]: self.prog_lbl.config(text=f"⏳ PDF 넣는 중… {k}/{len(pages)}장")))
+            return p, uid, fp, (0.0, 0.0, isz[0] * mm_px * scale, isz[1] * mm_px * scale), isz      # 도면 mm (축척 반영)
 
         def work():
-            out = []
-            os.makedirs(SH.SHEET_DIR, exist_ok=True)
+            with ThreadPoolExecutor(3) as ex:           # 그림 저장은 세 장씩 같이
+                return list(ex.map(one, pages))
+
+        def name_them():
+            """쪽마다 층/종류: 고른 것 → 제목에서 읽은 것 → '[미정] n쪽'"""
+            out, new = [], []
             for p in pages:
-                pil, mm_px = PD.render(path, p, 6000, turn=rot.get(p, 0))
-                uid = SH.new_uid()
-                fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
-                pil.save(fp)
-                SH.keep_pdf_page(path, p, uid, rot.get(p, 0))                  # 확대할 때 선명하게 (PDF 한 쪽 같이 보관)
-                w, h = pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale      # 도면 mm (축척 반영)
-                out.append((p, uid, fp, (0.0, 0.0, w, h), pil.size))
+                st = o.get("story") if not o.get("multi") else ""
+                st = st or self._bd_story_of(typ, titles.get(p, ""), new) or self._bd_undecided(typ, p, new)
+                new.append(st)
+                out.append(st)
+            info = self._pinfo()
+            have = set(self._bd_levels(typ, info))
+            lv = info.setdefault("bdoi_levels", {}).setdefault(typ, [])
+            lv += [x for x in new if x not in have and x not in lv]
+            self._pinfo_save(info)
             return out
 
         def make(p, uid, fp, rect):
@@ -675,6 +737,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
             return story if typ and typ in story else f"{story} {typ}".strip()
 
         def done(out):
+            stories = name_them()
             if not o.get("multi"):
                 p, uid, fp, rect, isz = out[0]
                 res, story = make(p, uid, fp, rect), stories[0]
@@ -694,8 +757,9 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                 aid = self._bd_save_new(make(p, uid, fp, rect), nm_of(story), typ, story)
                 if aid is not None and first is None:
                     first = (aid, story)
-            msg = (f"PDF 여러 장 넣기: {len(out)}장 → {typ} · 층/종류 '[미정]' — "
-                   "Works › 도면보기 에서 [미정] 을 더블클릭해 이름(층)을 바꾸세요")
+            und = sum(1 for s in stories if s.startswith("[미정]"))
+            msg = f"PDF 여러 장 넣기: {len(out)}장 → {typ}" + (f" · 제목에서 층/종류를 읽음 {len(out) - und}장" if und < len(out) else "") + (
+                f" · [미정] {und}장은 Works › 도면보기 에서 더블클릭해 이름(층)을 바꾸세요" if und else "")
             self.log(msg)
             if first:
                 self.dirty = False
@@ -745,11 +809,12 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
         if not paths:
             return
         from cad_analysis.survey import prev_report as PR
+        from cad_analysis.survey.pdf_open_ui import wait_for
         from cad_analysis.survey.prev_ui import PrevOpenDialog
         book = PR.Book()
         for p in paths:
             try:
-                book.add(p)
+                wait_for(self.root, lambda p=p: book.add(p), f"{os.path.basename(p)} 읽는 중…")
             except Exception as e:      # noqa: BLE001
                 messagebox.showerror("외관조사망도", f"{os.path.basename(p)}\n{e}", parent=self.root)
                 return
@@ -839,12 +904,8 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
                         continue
                     path, k = at(p)                     # p = 이어진 쪽 번호, k = 그 PDF 안의 쪽
                     src, src_k = book.locate(p)
-                    pil, mm_px = PD.render(path, k, 6000)
-                    uid = SH.new_uid()
-                    fp = os.path.join(SH.SHEET_DIR, f"{uid}.png")
-                    pil.save(fp)
-                    SH.keep_pdf_page(path, k, uid)
-                    rect = (0.0, 0.0, pil.size[0] * mm_px * scale, pil.size[1] * mm_px * scale)
+                    uid, fp, isz, mm_px = SH.add_pdf_page(path, k)
+                    rect = (0.0, 0.0, isz[0] * mm_px * scale, isz[1] * mm_px * scale)
                     pages[p] = {"page": p, "src": src, "src_page": src_k, "rot": rot.get(p, 0), "uid": uid, "fp": fp, "rect": rect, "bub": bubbles(p), "gray": MN.gray_of(marks[p])}
                     dws.append(pages[p])
                 if not st and dw:
@@ -1424,10 +1485,20 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
     def _draw_welcome(self):
         W, H = self.cv.winfo_width(), self.cv.winfo_height()
         self.cv.configure(bg=TH.SURFACE)
-        self.cv.create_text(W / 2, H / 2 - 24, text=f"{self.bd_story.get() or '-'}  ·  {self.bd_type.get()}",
+        self.cv.create_text(W / 2, H / 2 - 70, text=f"{self.bd_story.get() or '-'}  ·  {self.bd_type.get()}",
                             font=(TH.FAM, 18, "bold"), fill=TH.NAVY)
-        self.cv.create_text(W / 2, H / 2 + 12, font=TH.FONT_M, fill=TH.MUTED,
-                            text="도면이 없습니다 — 리본 '새 조사 도면 ▾' 또는 '불러오기 ▾' 로 만들면 이 도면 종류·층으로 저장됩니다.")
+        self.cv.create_text(W / 2, H / 2 - 34, font=TH.FONT_M, fill=TH.MUTED, text="아직 도면이 없습니다. 무엇으로 시작할까요?")
+        bs = (("PDF 열기", self.bd_open_pdf), ("도면 등록 (여러 파일)", lambda: self.bd_sheet_reg()), ("어플 자료 불러오기", self.mobile_import))
+        bw, gap = 176, 12
+        x = W / 2 - (len(bs) * bw + (len(bs) - 1) * gap) / 2
+        for k, (t, c) in enumerate(bs):
+            tg = f"start{k}"
+            self.cv.create_rectangle(x, H / 2 - 6, x + bw, H / 2 + 40, fill=TH.ACCENT if k == 0 else TH.PANEL, outline=TH.ACCENT, tags=(tg,))
+            self.cv.create_text(x + bw / 2, H / 2 + 17, text=t, font=TH.FONT_B, fill="white" if k == 0 else TH.ACCENT, tags=(tg,))
+            self.cv.tag_bind(tg, "<ButtonRelease-1>", lambda e, c=c: self.root.after(10, c))
+            self.cv.tag_bind(tg, "<Enter>", lambda e: self.cv.config(cursor="hand2"))
+            self.cv.tag_bind(tg, "<Leave>", lambda e: self.cv.config(cursor=""))
+            x += bw + gap
 
     def _open_db_id(self, aid):
         self._pv_rescale = []                              # 저장 안 한 축척 맞추기는 버림
@@ -1544,6 +1615,7 @@ class BdoiApp(SurveyMixin, MobileMixin, DamageMixin, DrawingApp):
 
     def _set_dirty(self, v=True):
         super()._set_dirty(v)
+        self._bd_quick_paint()
         name = self.db_name or (f"{self.bd_story.get()} {self.bd_type.get()}".strip() if hasattr(self, "bd_type") else "")
         self.root.title(f"{self.WIN_TITLE} — {self.bd_task['name']} / {self.bd_proj['name']}"
                         + (f" — {name}{' *' if v else ''}" if name else ""))

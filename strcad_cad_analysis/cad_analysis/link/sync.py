@@ -134,15 +134,8 @@ def _write_sheet_ext(con, k, res):
         if src and blob:
             if src[1] != 0 or not src[0].lower().startswith(os.path.abspath(SH.SHEET_DIR).lower()):
                 import tempfile
-                import pypdfium2 as pdfium
-                d = pdfium.PdfDocument(src[0])
-                n = pdfium.PdfDocument.new()
-                n.import_pages(d, [src[1]])
                 tmp = os.path.join(tempfile.gettempdir(), f"strcad_pg_{res.sheet_uid}.pdf")
-                n.save(tmp)
-                n.close()
-                d.close()
-                src = (tmp, 0)
+                src = (SH.rotated_page(src[0], src[1], tmp), 0)
             if os.path.getsize(src[0]) <= 25 * 1024 * 1024:
                 with open(src[0], "rb") as f:
                     con.execute("INSERT OR REPLACE INTO sheet_pdf VALUES (?,?,?)", (k, 0, f.read()))
@@ -219,12 +212,14 @@ def _pdf_as_image(con, sid, origin, log):
             return None
         import io
         import pypdfium2 as pdfium
-        d = pdfium.PdfDocument(bytes(data))
-        try:
-            pg = d[int(page or 0)]
-            im = pg.render(scale=4000 / max(pg.get_size())).to_pil().convert("RGB")
-        finally:
-            d.close()
+        from cad_analysis.recog.pdf_plan import LOCK
+        with LOCK:
+            d = pdfium.PdfDocument(bytes(data))
+            try:
+                pg = d[int(page or 0)]
+                im = pg.render(scale=4000 / max(pg.get_size())).to_pil().convert("RGB")
+            finally:
+                d.close()
         rot = int(json.loads(origin or "{}").get("pdfRot") or 0) % 360
         if rot:
             im = im.rotate(-rot, expand=True)       # 어플에서 넣을 때 오른쪽으로 돌린 각도
