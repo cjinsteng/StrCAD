@@ -23,7 +23,7 @@
   function siteSheet(bid, id) {
     sheet((T.site(bid) || { s: "건물" }).s, ({ close, paint }) => {
       const x = T.site(bid), e = id && S.items.get(id), L = T.visits(bid), again = () => siteSheet(bid, id); if (!x) return { body: h("div", { class: "nt" }, "현장조사에서 지워진 건물입니다."), foot: h("button", { class: "bt", onclick: close }, "닫기") };
-      const row = (y) => h("button", { class: "it" + (y.id === id ? " me" : ""), onclick: () => { close(); schedule({ ev: y.id }); } }, h("span", { class: "k" }, mdw(y.data.d0)), h("span", { class: "g1" }, h("b", { class: "el" }, [y.data.tm, y.data.sub].filter(Boolean).join(" ")), h("small", { class: "el" }, T.names(y.data.w).join(", "))), h("span", { class: "mu" }, "고치기"));
+      const row = (y) => h("button", { class: "it" + (y.id === id ? " me" : ""), onclick: () => { close(); schedule({ ev: y.id }); } }, h("span", { class: "k" }, mdw(y.data.d0)), h("span", { class: "g1" }, h("b", { class: "el" }, [y.data.tm, T.subOf(y.data)].filter(Boolean).join(" ")), h("small", { class: "el" }, T.names(y.data.w).join(", "))), h("span", { class: "mu" }, "고치기"));
       return { body: [h("div", { class: "mu" }, [x.who.length ? "담당 " + x.who.join(", ") : "", dueTxt(x), x.n ? `검측점 ${x.n}점` : "", x.last ? "마지막 기록 " + mdw(x.last) : ""].filter(Boolean).join(" · ")),
         TU.group("진행 단계", chips(Object.keys(SG).map((k) => [k, k]), x.st, (k) => { if (!can()) return; T.setStage(x.pid, bid, k); paint(); })),
         h("section", { class: "cd dl" }, h("h3", {}, "일정", h("i", {}, String(L.length)), h("span", { class: "sp" }), h("button", { class: "bt", onclick: () => { close(); schedule({ bid, day: C.day >= T.today() ? C.day : T.today(), done: seeDay }); } }, "+ 일정 잡기")), e && !L.some((y) => y.id === id) ? row(e) : "", L.length || e ? L.map(row) : h("div", { class: "emp" }, "잡힌 일정이 없습니다."))],
@@ -58,7 +58,7 @@
     if (S.me.dept === "S") {                                                            // 설계팀: 사무실 업무가 대부분이라 앞으로 할 일과 날짜 없는 일
       const go_ = (id) => () => schedule({ ev: id }), N = T.events(T.teams()).filter((e) => e.d > T0 && e.d <= T.addDay(T0, 7) && !e.cut && !e.ok && !e.sup && ts.includes(e.team) && (!mineOnly || T.isMe(e.w)));
       const U = T.all("ev").filter((x) => !x.data.d0 && !x.data.ok && !x.data.x && ts.includes(x.team) && (!mineOnly || T.isMe(x.data.w)));
-      return [a, ["앞으로 할 일", N.map((e) => item(mdw(e.d), "n", e.s, [e.sub !== e.type ? e.sub : "", mineOnly ? "" : T.names(e.w).join(", ")].filter(Boolean).join(" · "), "", go_(e.id)))], ["날짜 없는 일", U.map((x) => item("할 일", "n", x.data.s || x.data.sub, [x.data.s ? x.data.sub : "", mineOnly ? "" : T.names(x.data.w).join(", ")].filter(Boolean).join(" · "), "", go_(x.id)))]];
+      return [a, ["앞으로 할 일", N.map((e) => item(mdw(e.d), "n", e.s, [e.sub !== e.type ? e.sub : "", mineOnly ? "" : T.names(e.w).join(", ")].filter(Boolean).join(" · "), "", go_(e.id)))], ["날짜 없는 일", U.map((x) => item("할 일", "n", x.data.s || T.subOf(x.data), [x.data.s ? T.subOf(x.data) : "", mineOnly ? "" : T.names(x.data.w).join(", ")].filter(Boolean).join(" · "), "", go_(x.id)))]];
     }
     if (S.me.dept === "D") {
       const X = T.surveys(ts).filter((x) => !mineOnly || x.who.includes(S.me.name)).sort((p, q) => (p.end || "9").localeCompare(q.end || "9")), near = (x, n) => (x.end && T.diff(x.end, T0) <= n ? "y" : "n");

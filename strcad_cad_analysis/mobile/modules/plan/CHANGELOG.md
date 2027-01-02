@@ -1,5 +1,9 @@
 # 일정관리 — 바뀐 기록 (맨 위가 최신)
 
+## 2026-12-30 (2차) · 프로젝트 · 공정 칸
+- 일정 등록 창에 [프로젝트](점검팀은 [공정]) 칸 → `../_shared/team-ui.js` `schedule()`
+- 업무홈 · 캘린더에는 "프로젝트 · 내용" 으로 나옴 → `../../js/team.js` `subOf()` · `events()`, `app.js` `siteSheet()` · `home()`, `../../js/projects.js` 의 방문 일정
+
 ## 2026-12-30 · PC 전체일정표와 잇기
 - PC 에 [전체일정표] 탭 → `app.js` 맨 아래 `M0`, 화면은 `team_plan/web/board.js`
 - 전체일정표의 과업을 고른 일정은 그 과업의 지금 이름으로 나옴 (앱에서도) → `../../js/team.js` `coName()` · `events()`

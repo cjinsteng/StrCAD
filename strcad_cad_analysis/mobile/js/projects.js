@@ -143,7 +143,7 @@ const PJ = (() => {
     const t = team(); if (!t) return "";
     const plan = (o) => STRHOST.openModule("plan", Object.assign({ pid: p.id, bid: b.id }, o)), L = t.visits(b.id);
     return el("div", { class: "pj-cardbox pj-sched" + (L.length ? " on" : "") }, el("div", { class: "pj-cardh" }, el("b", {}, "다음 일정"), el("span", { class: "sp" }), el("button", { class: "pj-btn-s", onclick: () => plan({ add: 1 }) }, "+ 일정 잡기")),
-      L.length ? L.slice(0, 3).map((x) => { const d = x.data.d0, n = t.diff(d, t.today()); return el("button", { class: "pj-visit", onclick: () => plan({ ev: x.id }) }, el("b", {}, n <= 0 ? "오늘" : n === 1 ? "내일" : `${+d.slice(5, 7)}.${+d.slice(8)} ${WK[pd(d).getDay()]}`), el("span", {}, el("b", {}, [x.data.tm, x.data.sub].filter(Boolean).join(" ")), el("small", {}, t.names(x.data.w).map((w) => (w === t.S.me.name ? "나" : w)).join(", "))), el("span", { "aria-hidden": "true" }, "›")); })
+      L.length ? L.slice(0, 3).map((x) => { const d = x.data.d0, n = t.diff(d, t.today()); return el("button", { class: "pj-visit", onclick: () => plan({ ev: x.id }) }, el("b", {}, n <= 0 ? "오늘" : n === 1 ? "내일" : `${+d.slice(5, 7)}.${+d.slice(8)} ${WK[pd(d).getDay()]}`), el("span", {}, el("b", {}, [x.data.tm, t.subOf(x.data)].filter(Boolean).join(" ")), el("small", {}, t.names(x.data.w).map((w) => (w === t.S.me.name ? "나" : w)).join(", "))), el("span", { "aria-hidden": "true" }, "›")); })
         : el("p", { class: "small" }, "잡힌 일정이 없습니다."), L.length > 3 ? el("small", { class: "small" }, `외 ${L.length - 3}건`) : "");
   }
   function stageCard(p, b) {
