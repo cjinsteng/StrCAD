@@ -250,7 +250,7 @@ class Edit:
     def pages(self):
         """→ [(문단, 첫 쪽, 끝 쪽)].  자리는 self.spots, 한글이 저장한 자리와 달라진 문단은 self.stale"""
         if self._pages[0] is not self.blocks:
-            L = [(b.el, b.sec, b.el.get("pageBreak") == "1" or b.el.get("columnBreak") == "1", b.el is b.orig) for b in self.blocks]
+            L = [(b.el, b.sec, b.el.get("pageBreak") == "1" or b.el.get("columnBreak") == "1", b.el is b.orig and (1 if a is None and b.seq == 1 or a and a.seq == b.seq - 1 else 2)) for a, b in zip([None] + self.blocks, self.blocks)]
             self.spots = self.look.lay.flow(L, self.body)
             self.stale = {b.id for b, s in zip(self.blocks, self.spots) if s.loose}
             self._pages = self.blocks, [(b, s.at[0][0], s.at[-1][0]) for b, s in zip(self.blocks, self.spots)]

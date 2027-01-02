@@ -287,7 +287,7 @@ function ui() {
 
 /* ------------------------------------------------ AI와 작업 (정기점검의 ai.js) */
 const { B: AIB, aiChip } = aiPanel({
-  V, say, ask, send: (u, q) => post(u.replace("/api/ai/", "/ed/ai/") + `?${Q}`, { ...q, rev }), get: () => fetch(`/ed/ai?${Q}`), answer, take: s => take(s), commit: () => commit(), zoom: () => zoom(), inner, img,
+  V, say, ask, send: (u, q) => post(u.replace("/api/ai/", "/ed/ai/") + `?${Q}`, { ...q, rev }), get: () => fetch(`/ed/ai?${Q}`), answer, take: s => take(s), commit: () => commit(), zoom: () => zoom(), inner, img, trial: trialView,
   pic: () => V.pic || "", at: () => now()?.dataset.p || "", find: id => id.includes("/") ? byP(id) || cv.querySelector(`td[data-k="${CSS.escape(id)}"]`) : H.get(+id), what: "이 장의 글 전체(함께 보기로 고른 장도)",
   qs: ["이 장에서 틀린 곳이나 앞뒤가 맞지 않는 곳을 찾아 고쳐줘", "맞춤법과 띄어쓰기를 고쳐줘", "지금 누른 문단을 보고서 말투로 다듬어줘", "이 장의 내용을 짧게 요약해줘"],
   more: () => S?.parts.length ? `<details class="wt"${S.withs.length ? " open" : ""}><summary>함께 보여 줄 다른 장 고르기</summary>${S.parts.map(([k, n]) => `<label><input type="checkbox" data-w="${E(k)}"${S.withs.includes(k) ? " checked" : ""}>${E(n)}</label>`).join("")}</details>` : "" });

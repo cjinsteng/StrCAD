@@ -56,6 +56,17 @@ def test_edit(book, tmp_path, fake):
     assert [x.split("\t")[0] for x in p if "7." in x] == ["7.1 보수ㆍ보강 방안Ⅱ-135", "7.2 주요 점검관리 사항Ⅱ-137", "7.3 긴급 조치Ⅱ-137"], p
 
 
+def test_trial(book, tmp_path, fake):
+    book.put("10", ch7(tmp_path / "a.hwpx"), "7장.hwpx")
+    S = Session(book, opener=print)
+    url, e = S.start(), {"value": "", "rows": [], "why": "짧게"}
+    fake(S.desk("10"), [lambda q: [tool("propose_edits", edits=[{"kind": "replace", "target": tag(q, "균열의 진전"), "text": "(1) 균열의 진전을 AI가 고친 글", **e}, {**e, "kind": "add_after", "target": tag(q, "지붕 방수층"), "text": "긴급 조치", "value": "h1"}, {"kind": "delete", "target": tag(q, "누수를 확인"), "text": "", **e}])], [text("다듬었습니다.")]])
+    try:
+        run("trial.js", url, *os.environ.get("SHOT", "").split())
+    finally:
+        S.stop()
+
+
 def test_team(tmp_path, monkeypatch):
     """두 사람이 같은 폴더로"""
     from .test_team import two                                   # noqa: F401

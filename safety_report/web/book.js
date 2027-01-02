@@ -93,7 +93,7 @@ function side() {
   const P = S.people.filter(x => !S.me.includes(x.id));
   h += `<h3>특정 사람에게 알림 남기기</h3>` + (P.length ? `<div class="tk"><select id="to" aria-label="알릴 사람"><option value="">누구에게</option>${P.map(x => `<option value="${esc(x.id)}"${x.id === to ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select><textarea id="tk" aria-label="알릴 내용" placeholder="예: 3.2절 사진 번호를 확인해 주세요">${esc(K)}</textarea><button data-a="talk">알림 남기기</button></div>` : `<p class="n">함께 작업하는 사람이 아직 없습니다. 위의 [요청]으로 팀원을 부르면 그 사람에게 알림을 남길 수 있습니다.</p>`)
     + p.talk.map(t => `<div class="v${!t.done && S.me.includes(t.to.id) ? " me" : ""}"><div><b>${esc(t.from.name)} → ${esc(t.to.name)}</b> <small>${esc(t.at.slice(5))}${t.done ? " · 확인함" : ""}</small><br>${esc(t.text)}</div>${!t.done && S.me.includes(t.to.id) ? `<button data-a="ack" data-n="${t.id}">확인</button>` : ""}</div>`).join("");
-  if (p.files.length) h += `<h3>보낸 기록</h3>` + p.files.map((f, i) => `<div class="v"><div>${esc(f.who)} · ${esc(f.at)}<br><small>${esc(f.why)} · ${mb(f.size)}</small></div><a class="b" href="/file?id=${encodeURIComponent(p.id)}&v=${f.v}">받기</a>${i ? `<button data-a="back" data-v="${f.v}">되돌리기</button>` : ""}</div>`).join("");
+  if (p.files.length) h += `<h3>보낸 기록</h3>` + p.files.map((f, i) => `<div class="v"><div>${esc(f.who)} · ${esc(f.at)}<br><small>${esc(f.why)} · ${mb(f.size)}</small></div><a class="b" href="/file?id=${encodeURIComponent(p.id)}&v=${f.v}">받기</a>${/\.hwpx$/i.test(f.name) && can(p) && (i || p.mine === "edit") ? `<button data-a="diff" data-v="${f.v}">비교</button>` : ""}${i ? `<button data-a="back" data-v="${f.v}">되돌리기</button>` : ""}</div>`).join("");
   e.innerHTML = h;
   e.querySelectorAll("button").forEach(b => { b.disabled = !!busy; });
 }
@@ -194,6 +194,7 @@ document.addEventListener("click", async ev => {
   if (a === "remove" && await ask(`<h2>'${esc(part(id).name)}'을(를) 목록에서 지울까요?</h2><p style="margin-top:8px">뒤의 번호와 목차가 함께 바뀝니다. 파일은 남아 있어 목록 아래 [지운 것]에서 되살릴 수 있습니다.</p>`, [["", "취소"], ["y", "지우기", "p"]]) === "y") { const r = await run({ op: a, id }, "지우는 중…"); if (r) { cur = null; draw(); say("지웠습니다. " + r.say, 6000); await look(); } }
   if (a === "rename") { const p = part(id), old = p.name.replace(/^제2편 \d+장\. |^부록 [\d-]+\. /, ""); if (await ask(`<h2>이름 바꾸기</h2><label>이름<input id="an" value="${esc(old)}"></label>`, [["", "취소"], ["y", "바꾸기", "p"]]) === "y") { const r = await run({ op: a, id, name: $("#an").value }, "바꾸는 중…"); if (r) { say(r.say || "이름을 바꿨습니다.", 5000); await look(); } } }
   if (a === "drop") { if (await ask(`<h2>고친 것을 버릴까요?</h2><p style="margin-top:8px">보내지 않은 내용은 없어지고, 마지막으로 보낸 파일로 돌아갑니다.</p>`, [["", "취소"], ["y", "버리기", "p"]]) === "y") await run({ op: "drop", id }); }
+  if (a === "diff") { const f = document.createElement("iframe"); f.id = "df"; f.title = "비교"; f.src = `/diff?id=${encodeURIComponent(id)}&v=${b.dataset.v}`; document.body.append(f); f.onload = () => f.contentWindow.focus(); }
   if (a === "back") { if (await run({ op: "back", id, v: +b.dataset.v })) { say("되돌렸습니다."); await look(); } }
   if (a === "fix" && await run({ op: "fix", id, ns: b.dataset.n.split(",").map(Number) }, "고치는 중…")) say("고쳤습니다. 보낸 기록에서 되돌릴 수 있습니다.");
 });
@@ -212,5 +213,7 @@ addEventListener("drop", e => { if (!hasFile(e)) return; e.preventDefault(); dee
 /* 다른 사람이 보낸 것 · 한글에서 저장한 것을 알아채기 */
 async function fresh() { if (busy || $("#dlg").open || document.hidden) return; try { const r = await call("/api/state"); if (busy || JSON.stringify(r) === JSON.stringify(S)) return; const v = x => x.parts.map(p => p.last && p.last.v).join(), more = looked && v(r) !== v(S); S = r; draw(); if (more) await look(); } catch (e) { /* 다음에 다시 */ } }
 setInterval(() => fetch("/api/ping").catch(() => { }), 5000); setInterval(fresh, 6000); addEventListener("focus", fresh);
+/* 비교 창(diff.html)에서 온 것: 닫기 · 그 파일로 되돌리기 */
+addEventListener("message", async e => { const f = $("#df"); if (!f || e.source !== f.contentWindow) return; f.remove(); if (e.data.back && await run({ op: "back", id: e.data.id, v: e.data.back })) { say("되돌렸습니다."); await look(); } });
 addEventListener("pagehide", () => navigator.sendBeacon("/api/bye"));
 call("/api/state").then(r => { S = r; draw(); if (S.parts.some(can)) look(); }).catch(e => say(e.message));

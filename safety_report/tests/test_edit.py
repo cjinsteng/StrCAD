@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from inspection_report.draft import DraftError
 from inspection_report.tests.fake_ai import text as said
 from inspection_report.tests.fake_ai import tool
 from safety_report import toc as TOC
@@ -151,8 +152,15 @@ def ask(D, f, edits):
         time.sleep(.02)
     m = D.ai.view()["msgs"][-1]
     assert m["edits"], (m, f.asked[-1][1]["messages"][-1])
+    was, css, n = D.E.view(0), D.E.head, len(D.E.past)
+    see = D.ai.call("show", {"n": m["edits"][0]["n"]})["show"]         # 적용하기 전에 보기: 지금 것은 그대로, '바뀐 뒤'는 진짜 적용한 것과 같음
+    assert D.E.view(0) == was and D.E.head is css and len(D.E.past) == n and not any(e["state"] for e in D.ai.view()["msgs"][-1]["edits"])
+    assert [e["n"] for e in see["edits"]] == [e["n"] for e in m["edits"]] and all(e["go"] and not e["bad"] and not e["late"] for e in see["edits"]), [(e["what"], e["go"], e["bad"], e["late"]) for e in see["edits"]]
+    assert all(see["a"][k] == was[k] for k in see["a"])
     for e in m["edits"]:
         D.ai.call("apply", {"n": e["n"]})
+    now = D.E.view(0)
+    assert all(see["b"][k] == now[k] for k in see["b"])
     return D.ai.view()["msgs"][-1]["edits"]
 
 
@@ -223,8 +231,30 @@ def test_ai_late(D, fake):
     D.ai.call("apply", {"n": 0})
     e = D.ai.view()["msgs"][-1]["edits"][0]
     assert e["late"] and not e["state"] and "사람이 새로 쓴 글" in str(all_text(D.E))
+    see = D.ai.call("show", {"n": "all:1"})["show"]
+    assert see["edits"][0]["late"] and "완전히 다른 글" in str(see["b"]["html"]) and "사람이 새로 쓴 글" in str(all_text(D.E))
     D.ai.call("apply", {"n": 0, "force": 1})
     assert "완전히 다른 글" in str(all_text(D.E))
+
+
+def test_ai_shift(D, fake):
+    """앞의 제안으로 절 번호가 밀려도 뒤의 제안이 그대로 들어감.  이미 쓴 제안은 다시 보지 못함"""
+    f = fake(D, [])
+    L = ask(D, f, lambda q: [{"kind": "add_after", "target": tag(q, "제 7 장"), "text": "먼저 할 일", "value": "h1"}, {"kind": "page_break", "target": tag(q, "7.2 주요"), "value": "빼기"}, {"kind": "delete_section", "target": tag(q, "7.1 보수")}])
+    assert [x["state"] for x in L] == ["done"] * 3, L
+    with pytest.raises(DraftError):
+        D.ai.call("show", {"n": L[0]["n"]})
+
+
+def test_gap(E):
+    """문단을 빼거나 옮기면 그대로인 다음 문단도 당겨짐 (빈자리가 남지 않음).  되돌리면 한글이 저장한 자리로"""
+    was = E.view(0)
+    i = E.at(bid(E, "균열의 진전"))
+    a, b = E.blocks[i], E.blocks[i + 1]
+    E.run(lambda: E.drop({a.id}))
+    assert E.view(0)["down"][b.id][1] <= was["down"][a.id][1] < was["down"][b.id][1]
+    E.step(True)
+    assert E.view(0)["down"] == was["down"]
 
 
 def test_ai_veil(book, tmp_path, fake):

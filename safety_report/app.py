@@ -2,7 +2,7 @@
 """보고서 창 (안전진단 › 용역 › 건물 줄의 [보고서])
 
 open_report(부모 창, 과업 데이터 폴더, 과업 이름, 건물, 사용자)      건물 = {"uid", "name"}
-서버와 창의 바탕은 pc_web/host.py · door.py.   길: / · /web/… 화면   /file?id=&v= 파일 받기   /view?id= 보기 전용(/view/state · /view/img)   /api/state · /api/do · /api/upload · /api/zip
+서버와 창의 바탕은 pc_web/host.py · door.py.   길: / · /web/… 화면   /file?id=&v= 파일 받기   /view?id= 보기 전용(/view/state · /view/img)   /diff?id=&v= 보낸 기록의 비교(/diff/state)   /api/state · /api/do · /api/upload · /api/zip
 장 편집 창(desk.py): /edit?id=   /insp/… 정기점검과 같이 쓰는 화면 파일   /ed/state · /ed/do · /ed/pic · /ed/img · /ed/here · /ed/gone · /ed/ai/…   (모두 id = 장 번호)
 """
 import json
@@ -23,7 +23,7 @@ from inspection_report.server import WEB as INSP
 from pc_web.host import Handler as Base
 from pc_web.host import AWAY, HostError, Web
 
-from . import check, meet, pdf, pics, plan, ripple, share, toc
+from . import check, diff, meet, pdf, pics, plan, ripple, share, toc
 from .book import Book, BookError, Clash
 from .desk import Desk, follow
 from .edit import EditError
@@ -154,6 +154,8 @@ class Session(Web):
     def view(self, k):
         """장 k 를 보기만 → (표, Edit, 알릴 말).   이 PC 에서 고치는 중이면 그것까지, 아니면 마지막으로 보낸 파일.  누가 수정 중이어도 됨"""
         B = self.book
+        if "@" in k:                                                   # "장@판" = 보낸 기록의 그 파일
+            return self._past(*k.split("@"))
         if k not in B.parts.BY or not (B.path(k) or "").lower().endswith(".hwpx"):
             raise BookError("볼 수 있는 파일이 없습니다")
         self._flush(k)
@@ -162,16 +164,36 @@ class Session(Web):
         st = os.stat(src)
         key = f"{'m' if mine else last['v']}-{st.st_size}-{st.st_mtime_ns}"
         note = "이 PC에서 고친 내용까지 보입니다" if mine else (f"{d['who']} 님이 수정 중입니다. " if d and not d["me"] else "") + f"{last['who']} 님이 {last['at'][5:]} 에 보낸 파일"
+        return key, self._copy(k, key, src), note
+
+    def _copy(self, k, key, src):
+        """파일 src 를 보기 전용으로 엶.  셋까지 열어 둠"""
         with self.vlock:
             if self.views.get(k, ("",))[0] != key:
-                p = os.path.join(B.work, "_view", f"{k}.hwpx")           # 읽다가 고쳐 쓰는 일이 있으므로(mend) 베껴서 엶
+                p = os.path.join(self.book.work, "_view", f"{k}.hwpx")   # 읽다가 고쳐 쓰는 일이 있으므로(mend) 베껴서 엶
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 shutil.copyfile(src, p)
                 self.views.pop(k, None)
                 while len(self.views) > 2:
                     self.views.pop(next(iter(self.views)))
                 self.views[k] = key, Edit(p, f"/view/img?id={quote(k)}&v={key}&f=")
-            return key, self.views[k][1], note
+            return self.views[k][1]
+
+    def _past(self, k, v):
+        """보낸 기록의 파일 (판 v) → view() 와 같은 꼴"""
+        B = self.book
+        f = next((x for x in B.info(k)["files"] if str(x["v"]) == v), None) if k in B.parts.BY else None
+        p = B.path(k, f["v"]) if f else None
+        if not p or not os.path.isfile(p) or not p.lower().endswith(".hwpx"):
+            raise BookError("견줄 수 있는 파일이 없습니다")
+        return v, self._copy(f"{k}@{v}", v, p), f"{f['who']} 님이 {f['at'][5:]} 에 보낸 파일"
+
+    def diff(self, k, v):
+        """보낸 기록의 파일과 지금 파일의 다른 곳"""
+        _, a, was = self.view(f"{k}@{int(v)}")
+        _, b, now = self.view(k)
+        with self.vlock:
+            return dict(diff.show(a, b), name=self.book.parts.label(k), was=was, now=now, last=self.book.info(k)["files"][-1]["v"] == int(v))
 
     def look(self):
         with self.lock:                                            # 두 번 눌러도 한 번씩
@@ -437,6 +459,13 @@ class Handler(Base):
             if path == "/view":                                          # 보기 전용 (편집 창의 오른쪽 칸 · 따로 연 창)
                 k = q.get("id", "")
                 return self._file(WEB, "pdf.html" if k in BY and (S.book.path(k) or "").lower().endswith(".pdf") else "view.html")
+            if path == "/diff":                                          # 보낸 기록의 [비교] (보고서 창 위에 뜸)
+                return self._file(WEB, "diff.html")
+            if path == "/diff/state":
+                try:
+                    return self._json(S.diff(q.get("id", ""), q.get("v") or 0))
+                except (BookError, DraftError, ValueError) as e:
+                    return self._json({"error": str(e)}, 400)
             if path == "/view/state":
                 key, e, note = S.view(q.get("id", ""))
                 v = {"key": key, "note": note, "name": S.book.parts.label(q["id"])}
